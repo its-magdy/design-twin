@@ -314,16 +314,31 @@ screens.
     Nothing else the designer set by hand is carried, so each such edit is said (#320, `hand-edits.ts` `lostBy`), on the
     review card they approve as well as in the reply's `warnings`: "'Total' is built anew, and what was set by hand on it
     (font size and line height) is lost". Read for a text: its font, size, line height, letter spacing, letter case,
-    underline or strikethrough and text style, on the whole text and on part of it (each character is held to the run of
-    the stored spec it is in, or, on words typed since, to every run), its paragraph spacing and indent, alignment,
-    opacity and visibility, and its words, colour and name when the new spec changes those too. A text in a text style is
-    held to the style when the new spec names it too; one only the old spec named is not looked up. An edit is lost when
-    the text is other than the stored spec made it and other than the new spec makes it: one the new spec gives it too
+    underline or strikethrough, text style, link and list, on the whole text and on part of it (each character is held
+    to the run of the stored spec it is in, or, on words typed since, to every run), its paragraph spacing and indent,
+    alignment, opacity and visibility, and its words, colour and name when the new spec changes those too. A text in a
+    text style is held to the style. The batch resolves only the styles the new spec names, so for a text whose style
+    the new spec drops (one cause of a text built anew), the styles the text is in are looked up by id before the update
+    is planned, and the result is read again after that wait: in none of the name its stored spec gives, the text was
+    taken out of its style or put in another, and "text style" is said (also when the style was renamed since). Read for
+    a text and a frame alike (`lookEdits`), against what a build of the stored spec leaves: the stroke (its paints or
+    paint style and, where one is drawn, weight, sides, dashes, and the side of the edge, which for a text is held to
+    the spec only when it says one), the effects (or effect style), the size on each side the spec fixes (a side that
+    follows the content, the parent's auto-layout or a sizing mode has none; how a text's box follows its words, and its
+    truncation, count as its size and "truncation"), a turn, constraints, a blend mode and prototype links (no spec
+    makes those four, so any is lost); for a frame also its fill, corner radius, auto-layout (on or off, direction, gap,
+    padding, alignment, wrapping), size limits and clipping. An edit is lost when
+    the layer is other than the stored spec made it and other than the new spec makes it: one the new spec gives it too
     is not said, nor is anything on an update in place. Any other layer built anew (an instance of another component, a
-    drawing, a copy, another kind of layer) takes nothing over: said the same way, with what was changed on the layers of
-    the spec inside it counted, and for an instance what Figma lists as overridden inside it (not the words and
-    visibility its `props` give). Not read: what the spec language cannot say of a layer (effects, strokes, rotation,
-    constraints set by hand), which goes with the old layer unsaid.
+    drawing, a copy, another kind of layer) takes nothing over: said the same way, with every layer of the spec inside
+    it counted that has any of the above changed (a frame that becomes a text takes its layers with it), and for an
+    instance what Figma lists as overridden, inside it and on the instance itself (a fill, stroke, effects or corners
+    of its own; not the words and visibility its `props` give, and not its size, which Figma lists whenever the spec
+    gives one: that is read against the spec's `box`). Not read, because nothing recorded says what a build left
+    there: the layers of a drawing (its markup's) and a copy with its layers (its source's, as it was then; of a copy,
+    only the name, opacity and visibility its own spec gives), a layer's place and its order in its frame, and smaller
+    settings no spec gives (layout grids, export settings, corner smoothing, a list's nesting level). A number the spec
+    once bound to a variable and a later update unbound keeps the variable's last value, so it reads as set by hand.
     A text that sizes to its content grows around its middle when centred, and to the left when right-aligned, so new
     words, a font or a style move it. Middle- or bottom-aligned, it grows upwards too, and so does one of a fixed width as
     its lines wrap (#525): its `y` alone, for Figma keeps its width. One that stood at its spec's `x`/`y` before the update is put back there (#514,

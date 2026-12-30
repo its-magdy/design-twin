@@ -42,7 +42,7 @@ import { fontOf, nodeKind, type TreeFont, type TreeNodeSpec } from "../../bridge
 import { ID_DATA, keyBuilt, ownership, PARENT_DATA, readIndex, readOld, SPEC_DATA, stampNode } from "./keyed-store";
 import { applyPatch, fontsToKeep, keepText, resolvePatchNode, restoring, type PatchTarget } from "./patch";
 import { asLeft, backFrom, guarded, ShownChanged, stillAsShown } from "./card-guard";
-import { carriedFrom, carryOver, insideEdits, lostBy, type Carried, type StyleOf } from "./hand-edits";
+import { carriedFrom, carryOver, editsSaid, insideEdits, lostBy, stylesToLookUp, type Carried, type HeldStyles, type StyleOf } from "./hand-edits";
 import { DECORATION, LETTER_SPACING, LINE_HEIGHT, TEXT_CASE } from "./text-runs";
 import { buildSubtree, checkMade, createdCount, madeFrom, madeNodes, newMade, placeAgain, stampAll, standing, type TreeTarget } from "./tree";
 import { componentKey, componentRootOf } from "../../bridge/src/component-spec.ts";
@@ -118,10 +118,31 @@ function oldNodes(old: OldNode<SceneNode>, out: Map<SceneNode, OldNode<SceneNode
   for (const c of old.children) oldNodes(c, out);
   return out;
 }
-/** How many nodes below `o` the designer changed by hand. */
-function editedBelow(o: OldNode<SceneNode>): number {
+/** The ids of the text styles to look up before `plan`'s losses can be told (hand-edits.ts stylesToLookUp): those of
+ *  every text a build replaces, or that goes with a layer one replaces. */
+function stylesWanted(old: OldNode<SceneNode>, plan: Plan<SceneNode>, styleOf: StyleOf): string[] {
+  const out: string[] = [];
+  let olds: Map<SceneNode, OldNode<SceneNode>> | null = null;
+  const visit = (o: OldNode<SceneNode>): void => {
+    for (const id of stylesToLookUp(o.ref, o.spec, styleOf)) if (out.indexOf(id) < 0) out.push(id);
+    for (const c of o.children) visit(c);
+  };
+  for (const b of plan.builds) {
+    if (!b.replaces || !b.was) continue;
+    if (!olds) olds = oldNodes(old);
+    const o = olds.get(b.replaces);
+    if (o) visit(o);
+  }
+  return out;
+}
+/** How many nodes below `o` the designer changed by hand: whatever of each is other than its spec made it (hand-edits.ts
+ *  editsSaid; an instance's overrides too), not only what a pairing looks at (`edited`). */
+function editedBelow(o: OldNode<SceneNode>, styleOf: StyleOf, held: HeldStyles): number {
   let n = 0;
-  for (const c of o.children) n += (c.edited === true ? 1 : 0) + editedBelow(c);
+  for (const c of o.children) {
+    const changed = c.edited === true || editsSaid(c.ref, c.spec, styleOf, held).length > 0 || (c.ref.type === "INSTANCE" && (insideEdits(c.ref, c.spec) || []).length > 0);
+    n += (changed ? 1 : 0) + editedBelow(c, styleOf, held);
+  }
   return n;
 }
 
@@ -311,6 +332,22 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
       if ("ours" in found && (await loadPageOf(found.ours)) && inDocument(found.ours)) root = found.ours;
     } else root = await findResult(key);
     if (!root) continue; // built fresh, and stamped
+    // The text styles the new spec names (resolveTreeOps): what a styled text is held to (hand-edits.ts).
+    const styleOf: StyleOf = (ref) => t.refs.textStyles.get(ref);
+    let old = readOld(root, key);
+    let plan = old ? planUpdate(old, t.spec) : null;
+    // A text built anew (or going with a layer built anew) in a text style the new spec no longer names: the batch did not
+    // resolve that style, so the ones the text is in are looked up here, and what was set by hand over them can be told
+    // (#320). The result is read and planned again after the wait: nothing read before it is used.
+    const held = new Map<string, TextStyle | null>();
+    const wanted = old && plan ? stylesWanted(old, plan, styleOf) : [];
+    if (wanted.length) {
+      const got = await Promise.all(wanted.map((id) => figma.getStyleByIdAsync(id).then((st) => (st && st.type === "TEXT" ? st : null), () => null)));
+      wanted.forEach((id, i) => { const st = got[i]; held.set(id, st === undefined ? null : st); });
+      if (!inDocument(root)) { bad(what + ": its result was deleted while the update was planned; send the spec again"); continue; }
+      old = readOld(root, key);
+      plan = old ? planUpdate(old, t.spec) : null;
+    }
     // The page and section the op names, held across the result's page load (node-lookup.ts): gone, it is missing, never
     // read.
     const namedPage = op.page !== undefined ? t.dest.page.node : null;
@@ -351,30 +388,26 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
       bad(what + ": its result " + label(root) + where + named + "; an update stays where the result is — " + leaveOut(op, ["section", "createSection"]) + page);
       continue;
     }
-    const old = readOld(root, key);
-    if (!old) { bad(what + ": the spec stored on its result " + label(root) + " cannot be read; " + (comp ? "give the component another name to build it again" : "give the spec another key to build it again")); continue; }
-    const plan = planUpdate(old, t.spec);
+    if (!old || !plan) { bad(what + ": the spec stored on its result " + label(root) + " cannot be read; " + (comp ? "give the component another name to build it again" : "give the spec another key to build it again")); continue; }
     const before = problems.length;
     const carried = new Map<number, Carried>();
     const loses = new Map<number, Loss>();
-    // The text styles the new spec names (resolveTreeOps): what a styled text is held to (hand-edits.ts).
-    const styleOf: StyleOf = (ref) => t.refs.textStyles.get(ref);
     const olds = oldNodes(old);
     for (const [i, b] of plan.builds.entries()) {
       const from = b.replaces;
       if (!from || !b.was) continue;
       if (from.type === "TEXT" && nodeKind(b.spec) === "TEXT") {
-        const c = carriedFrom(from, b.was, b.spec, styleOf);
+        const c = carriedFrom(from, b.was, b.spec, styleOf, held);
         if (c && "problem" in c) bad(b.path + ": " + label(from) + " has to be built anew (" + (b.why || "it changed") + "), but " + c.problem + "; " + c.way + ", then send it again");
         else if (c) { carried.set(i, c); if (c.lost) loses.set(i, { lost: c.lost, inside: 0 }); }
         continue;
       }
       // Any other layer built anew takes nothing over: what was set by hand on it, in it (the layers of the spec below
       // it, an instance's own), goes with the old one.
-      const lost = lostBy(from, b.was, nodeKind(b.spec) === nodeKind(b.was) ? b.spec : null, styleOf);
+      const lost = lostBy(from, b.was, nodeKind(b.spec) === nodeKind(b.was) ? b.spec : null, styleOf, held);
       if (from.type === "INSTANCE") for (const e of insideEdits(from, b.was) || []) if (lost.indexOf(e) < 0) lost.push(e);
       const o = olds.get(from);
-      const inside = o ? editedBelow(o) : 0;
+      const inside = o ? editedBelow(o, styleOf, held) : 0;
       if (lost.length || inside) loses.set(i, { lost, inside });
     }
     // A node stamped by a build that recorded no node ids cannot be told from a copy the designer made of it (a copy

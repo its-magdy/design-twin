@@ -1495,11 +1495,17 @@ same key comes back and the result is still in the file, it is updated instead o
   `warnings` says so. Nothing else set by hand is carried over to a layer built anew, so each such edit is named, on the
   review card the designer approves and in `warnings`: "'Total' is built anew, and what was set by hand on it (font size
   and line height) is lost". Named for a text: its font, size, line height, letter spacing, letter case, underline or
-  strikethrough, text style, paragraph spacing, alignment, opacity and visibility, on the whole text or a part of it;
-  for an instance: what was overridden inside it, and its own opacity. An edit the new spec sets to the same value is not
-  named, nor is anything on a layer updated in place. A card that builds many layers anew names the first five and counts
-  the rest; `warnings` has them all. Not offered: effects, strokes, rotation and constraints set by hand are not read, so
-  they go with the old layer unsaid; the dry run does not carry these sentences (the card and the applied reply do); a
+  strikethrough, text style (also one the new spec no longer names), link, list, paragraph spacing and alignment, on
+  the whole text or a part of it; for a text and a frame: stroke, effects, size, truncation, rotation, constraints,
+  blend mode, prototype links, opacity and visibility; for a frame also its fill, corner radius, auto-layout (gap and
+  padding included) and clipping; for an instance: what was overridden inside it and on the instance itself (its own
+  fill, stroke, effects, corners), its size where the spec gives one, and its opacity. A frame that becomes another
+  kind of layer goes with its layers: the card counts each layer inside it that has any of these changed ("and on 2
+  layers inside it"). An edit the new spec sets to the same value is not named, nor is anything on a layer updated in
+  place. A card that builds many layers anew names the first five and counts the rest; `warnings` has them all. Not
+  read: hand edits to the layers of a drawing (`svg`) or of a copy (`clone`), which have no spec of their own to be
+  held to; a layer's place and order in its frame; a text's stroke side when the spec gives no `align`; layout grids
+  and export settings. Not offered: the dry run does not carry these sentences (the card and the applied reply do); a
   re-send gives no list of every layer edited by hand, only those whose edit it would lose or that refuse it; and a
   `patch` still cannot set a text's `font` (use a text style, or re-send the spec). New `runs` over words they edited,
   or new words over a text they coloured in part, are refused;

@@ -2461,5 +2461,163 @@ export const cases: Case[] = [{
       ok(`[CARD-LOSS] an instance built anew, ${what}: ${lost ? "said on the card and in the reply" : "no warning"} (${JSON.stringify(x.lines)}; ${said(x.r)}; ${String(first.r.error ?? x.r.error ?? "")})`,
         first.r.ok && x.r.ok && named(w, "Action") !== n && lossOf(x.lines) === want && (lost ? said(x.r).includes("what the designer had set by hand on the old one (" + lost + ") is not on it") : said(x.r) === ""));
     }
+    // The instance's own look, overridden by hand (Figma lists the instance itself among its overrides): it goes too. Its
+    // size and name are the spec's, and its opacity is read against the spec, so those listed alone say nothing.
+    for (const [what, edit, lost] of [
+      ["its own fill, radius, stroke and effects", (n) => { n.fills = solid("#ff0000"); n.cornerRadius = 9; n.overrides = [{ id: String(n.id), overriddenFields: ["fills", "cornerRadius", "strokes", "effects"] }]; }, "colour, corner radius, stroke and effects"],
+      ["its own fill, and a colour inside it", (n) => { n.overrides = [{ id: String(n.id), overriddenFields: ["fills"] }, { id: "I" + String(n.id) + ";1:2", overriddenFields: ["fills"] }]; }, "colour"],
+      ["only its size, name and the spec's opacity listed", (n) => { n.overrides = [{ id: String(n.id), overriddenFields: ["width", "height", "name", "opacity", "visible", "pluginData"] }]; }, ""],
+      ["its opacity, listed too", (n) => { n.opacity = 0.5; n.overrides = [{ id: String(n.id), overriddenFields: ["opacity"] }]; }, "opacity"],
+      ["its size, where the spec gives one", (n) => { call(n, "resize", 300, 60); }, "size"],
+    ] as Array<[string, (n: FakeNode) => void, string]>) {
+      const w = await world();
+      const inst = (component: string): Spec => ({ key: "k", name: "S", children: [{ component, name: "Action", handle: "a", box: { w: 120, h: 40 }, opacity: 0.8, props: component === "Button" ? { Label: "Go" } : {} }] });
+      const first = await approved(w, [{ op: "createTree", tree: inst("Button") }]);
+      const n = named(w, "Action");
+      edit(n);
+      const x = await approved(w, [{ op: "createTree", tree: inst("Badge") }]);
+      const want = lost ? "'Action' is built anew, and what was set by hand on it (" + lost + ") is lost" : "";
+      ok(`[CARD-LOSS] an instance built anew, ${what}: ${lost ? "said on the card and in the reply" : "no warning"} (${JSON.stringify(x.lines)}; ${said(x.r)}; ${String(first.r.error ?? x.r.error ?? "")})`,
+        first.r.ok && x.r.ok && named(w, "Action") !== n && lossOf(x.lines) === want && (lost ? said(x.r).includes("what the designer had set by hand on the old one (" + lost + ") is not on it") : said(x.r) === ""));
+    }
+    // A text in a text style the new spec no longer names (one of the causes of a text built anew): the style is looked
+    // up from the text itself, so what was set by hand over it is still told.
+    const plainAgain = (): Spec => ({ text: "Pay now", name: "Total", handle: "t", box: { w: 100, h: 20 }, font: { size: 24 } });
+    for (const [what, edit, lost] of [
+      ["untouched", () => {}, ""],
+      ["a word made bold", (t) => { call(t, "setRangeFontName", 4, 7, bold); }, "font"],
+      ["a word made bold and larger", (t) => { call(t, "setRangeFontName", 4, 7, bold); call(t, "setRangeFontSize", 4, 7, 30); }, "font and font size"],
+      ["an underline on a word", (t) => { call(t, "setRangeTextDecoration", 4, 7, "UNDERLINE"); }, "underline or strikethrough"],
+      ["the whole text put in another text style", (t) => { t.textStyleId = "S:h1,"; t.fontName = bold; }, "text style"],
+      ["the whole text taken out of its style and made larger", (t) => { t.textStyleId = ""; t.fontSize = 40; }, "text style"],
+    ] as Array<[string, (t: FakeNode) => void, string]>) {
+      const w = await world(true);
+      const first = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [styled()] } }]);
+      const t = named(w, "Total");
+      edit(t);
+      const x = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [plainAgain()] } }]);
+      const want = lost ? "'Total' is built anew, and what was set by hand on it (" + lost + ") is lost" : "";
+      ok(`[CARD-LOSS] a styled text whose style the new spec drops, ${what}: ${lost ? "the card says it is lost" : "no warning"} (${JSON.stringify(x.lines)}; ${said(x.r)}; ${String(first.r.error ?? x.r.error ?? "")})`,
+        first.r.ok && x.r.ok && named(w, "Total") !== t && lossOf(x.lines) === want && (lost ? said(x.r).endsWith("what they had set by hand is not on it: " + lost) : !/not on it/.test(said(x.r))));
+    }
+    // Everything else a designer sets on a text by hand, each alone. `spec`: what the text is built with; `next`: what the
+    // re-send adds to it (it always adds truncation, which builds the text anew).
+    type Look = readonly [what: string, spec: Spec, edit: (t: FakeNode) => void, lost: string, next?: Spec];
+    const shadow = { type: "drop_shadow", color: "#00000040", offset: { x: 0, y: 2 }, radius: 4 };
+    const SHADOW = { type: "DROP_SHADOW", color: { r: 0, g: 0, b: 0, a: 0.5 }, offset: { x: 0, y: 8 }, radius: 16, spread: 0, visible: true, blendMode: "NORMAL" };
+    const TEXT_LOOKS: readonly Look[] = [
+      ["a stroke", {}, (t) => { t.strokes = solid("#0000ff"); }, "stroke"],
+      ["another stroke colour than the spec's", { strokes: { colors: ["#00ff00"], weight: 2 } }, (t) => { t.strokes = solid("#0000ff"); }, "stroke"],
+      ["another stroke weight than the spec's", { strokes: { colors: ["#00ff00"], weight: 2 } }, (t) => { t.strokeWeight = 5; }, "stroke"],
+      ["a shadow", {}, (t) => { t.effects = [SHADOW]; }, "effects"],
+      ["another shadow than the spec's", { effects: [shadow] }, (t) => { t.effects = [SHADOW]; }, "effects"],
+      ["its box made wider", {}, (t) => { call(t, "resize", 160, 20); }, "size"],
+      ["a turn", {}, (t) => { t.rotation = 10; }, "rotation"],
+      ["a link on a word", {}, (t) => { call(t, "setRangeHyperlink", 4, 7, { type: "URL", value: "https://example.com" }); }, "link"],
+      ["a list", {}, (t) => { call(t, "setRangeListOptions", 0, 7, { type: "UNORDERED" }); }, "list"],
+      ["a prototype link", {}, (t) => { t.reactions = [{ trigger: { type: "ON_CLICK" }, actions: [{ type: "BACK" }] }]; }, "prototype links"],
+      ["constraints and a blend mode", {}, (t) => { t.constraints = { horizontal: "MAX", vertical: "MIN" }; t.blendMode = "MULTIPLY"; }, "constraints and blend mode"],
+      ["a stroke and a shadow, with the size and the opacity", {}, (t) => { t.strokes = solid("#0000ff"); t.effects = [SHADOW]; t.fontSize = 20; t.opacity = 0.5; }, "font size, stroke, effects and opacity"],
+      // The opposite risk: the spec's own look, untouched, and a hand edit the new spec makes too.
+      ["nothing, on a text with a stroke, a shadow and an opacity of its spec", { strokes: { colors: ["#00ff00"], weight: 2, align: "center" }, effects: [shadow], opacity: 0.6 }, () => {}, ""],
+      ["nothing, on a text with a stroke of the default weight", { strokes: { colors: ["#00ff00"] } }, () => {}, ""],
+      ["the stroke the new spec gives it too", {}, (t) => { t.strokes = solid("#0000ff"); t.strokeWeight = 3; }, "", { strokes: { colors: ["#0000ff"], weight: 3 } }],
+      ["the size the new spec gives it too", {}, (t) => { call(t, "resize", 160, 20); }, "", { box: { w: 160, h: 20 } }],
+      ["the shadow the new spec gives it too", {}, (t) => { t.effects = [SHADOW]; }, "", { effects: [{ type: "drop_shadow", color: "#00000080", offset: { x: 0, y: 8 }, radius: 16 }] }],
+    ];
+    for (const [what, spec, edit, lost, next] of TEXT_LOOKS) {
+      const w = await world();
+      const first = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text(spec)] } }]);
+      const t = named(w, "Total");
+      edit(t);
+      const x = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text({ ...spec, ...again, ...next })] } }]);
+      const want = lost ? "'Total' is built anew, and what was set by hand on it (" + lost + ") is lost" : "";
+      ok(`[CARD-LOSS] a text built anew, ${what} set by hand: ${lost ? "the card says it is lost" : "no warning"} (${JSON.stringify(x.lines)}; ${said(x.r)}; ${String(first.r.error ?? x.r.error ?? "")})`,
+        first.r.ok && x.r.ok && named(w, "Total") !== t && lossOf(x.lines) === want && (lost ? said(x.r).endsWith("what they had set by hand is not on it: " + lost) : !/not on it/.test(said(x.r))));
+    }
+    // A frame the new spec makes another kind of layer goes whole: what was set by hand on it, each by name, and every
+    // layer inside it that was changed, whatever was changed on it.
+    const boxed = (more: Spec = {}, inner: Spec = {}): Spec => ({ key: "k", name: "S", children: [{ name: "Box", handle: "b", ...more, children: [{ text: "Inner", name: "Inner", handle: "i", font: { size: 14 }, ...inner }] }] });
+    const asText: Spec = { key: "k", name: "S", children: [{ text: "Now a text", name: "Box", handle: "b" }] };
+    const rich = { box: { w: 240, h: 80 }, fills: [{ type: "solid", color: "#eeeeee" }], radius: { tl: 8, tr: 8 }, clip: true, opacity: 0.9, strokes: { colors: ["#111111"], weight: 2, weights: { bottom: 4 }, align: "outside" },
+      effects: [shadow], layout: { display: "flex", flexDirection: "column", gap: 8, padding: [4, 8, 4, 8], alignItems: "center", justifyContent: "center" }, sizeLimits: { minWidth: 100 } };
+    for (const [what, spec, edit, lost, inside] of [
+      ["nothing", {}, () => {}, "", 0],
+      ["nothing, on a frame with a fill, corners, a stroke, a shadow and auto-layout", rich, () => {}, "", 0],
+      ["nothing, on a frame that hugs its layers", { layout: { display: "flex" }, widthMode: "hug", heightMode: "hug" }, () => {}, "", 0],
+      ["its fill", {}, (b) => { b.fills = solid("#ff0000"); }, "colour", 0],
+      ["its corner radius", {}, (b) => { b.cornerRadius = 12; }, "corner radius", 0],
+      ["one corner, on a frame with corners", rich, (b) => { b.bottomLeftRadius = 6; }, "corner radius", 0],
+      ["a stroke", {}, (b) => { b.strokes = solid("#0000ff"); }, "stroke", 0],
+      ["one side of its stroke", rich, (b) => { b.strokeBottomWeight = 9; }, "stroke", 0],
+      ["a shadow", {}, (b) => { b.effects = [SHADOW]; }, "effects", 0],
+      ["its size", {}, (b) => { call(b, "resize", 300, 100); }, "size", 0],
+      ["its size, on a frame of a given size", rich, (b) => { call(b, "resize", 300, 80); }, "size", 0],
+      ["auto-layout", {}, (b) => { b.layoutMode = "VERTICAL"; }, "auto-layout", 0],
+      ["its padding", rich, (b) => { b.paddingLeft = 24; }, "auto-layout", 0],
+      ["its gap", rich, (b) => { b.itemSpacing = 20; }, "auto-layout", 0],
+      ["clipping taken off", rich, (b) => { b.clipsContent = false; }, "clipping", 0],
+      ["a turn", {}, (b) => { b.rotation = 15; }, "rotation", 0],
+      ["its opacity, visibility and name", {}, (b) => { b.opacity = 0.5; b.visible = false; b.name = "Panel"; }, "name, visibility and opacity", 0],
+      ["the line height of the text in it", {}, (b) => { const c = kids(b)[0]; if (c) c.lineHeight = { unit: "PIXELS", value: 30 }; }, "", 1],
+      ["the letter spacing of the text in it, and its own radius", {}, (b) => { const c = kids(b)[0]; if (c) c.letterSpacing = { unit: "PIXELS", value: 2 }; b.cornerRadius = 12; }, "corner radius", 1],
+      ["a stroke on the text in it", {}, (b) => { const c = kids(b)[0]; if (c) c.strokes = solid("#0000ff"); }, "", 1],
+    ] as Array<[string, Spec, (b: FakeNode) => void, string, number]>) {
+      const w = await world();
+      const first = await approved(w, [{ op: "createTree", tree: boxed(spec) }]);
+      const b = named(w, "Box");
+      edit(b);
+      const x = await approved(w, [{ op: "createTree", tree: asText }]);
+      const where = [...(lost ? ["on it (" + lost + ")"] : []), ...(inside ? ["on " + inside + " layer inside it"] : [])].join(" and ");
+      const name = lost.includes("name") ? "Panel" : "Box";
+      const want = where ? "'" + name + "' is built anew, and what was set by hand " + where + " is lost" : "";
+      ok(`[CARD-LOSS] a frame built anew as a text, ${what} set by hand: ${where ? "the card says it is lost" : "no warning"} (${JSON.stringify(x.lines)}; ${said(x.r)}; ${String(first.r.error ?? x.r.error ?? "")})`,
+        first.r.ok && x.r.ok && lossOf(x.lines) === want && (where ? /what the designer had set by hand on /.test(said(x.r)) : said(x.r) === ""));
+    }
+    // A look the spec had and an update in place took off again is not the designer's: the layer is read against the
+    // spec it was last updated to.
+    {
+      const w = await world();
+      const look = { strokes: { colors: ["#00ff00"], weight: 2 }, effects: [shadow], opacity: 0.6 };
+      const first = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text(look)] } }]);
+      const t = named(w, "Total");
+      const plain = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text()] } }]);
+      const kept = named(w, "Total") === t;
+      const x = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text(again)] } }]);
+      ok(`[CARD-LOSS] a text whose stroke and shadow an update took off, then built anew: no warning (${JSON.stringify(x.lines)}; ${said(x.r)}; ${String(first.r.error ?? plain.r.error ?? x.r.error ?? "")})`,
+        first.r.ok && plain.r.ok && kept && x.r.ok && named(w, "Total") !== t && lossOf(x.lines) === "" && said(x.r) === "");
+      const v = await world();
+      const made = await approved(v, [{ op: "createTree", tree: boxed(rich) }]);
+      const b = named(v, "Box");
+      const bare = await approved(v, [{ op: "createTree", tree: boxed() }]);
+      const stayed = named(v, "Box") === b;
+      const y = await approved(v, [{ op: "createTree", tree: asText }]);
+      ok(`[CARD-LOSS] a frame whose look an update took off, then built anew as a text: no warning (${JSON.stringify(y.lines)}; ${said(y.r)}; ${String(made.r.error ?? bare.r.error ?? y.r.error ?? "")})`,
+        made.r.ok && bare.r.ok && stayed && y.r.ok && lossOf(y.lines) === "" && said(y.r) === "");
+    }
+    // A drawing and a copy built anew: their own size, turn, opacity and name are read; a copy's are its source's
+    // unless its spec says them, so nothing is said of one that was not touched.
+    {
+      const w = await world();
+      const draw = (color: string): Spec => ({ key: "k", name: "S", children: [{ svg: "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'><path d='M0 0h24v24H0z' fill='#000'/></svg>", name: "Mark", handle: "m", box: { w: 24, h: 24 }, color }] });
+      const first = await approved(w, [{ op: "createTree", tree: draw("#111111") }]);
+      const same = await approved(w, [{ op: "createTree", tree: draw("#222222") }]);
+      ok(`[CARD-LOSS] a drawing built anew, untouched: no warning (${JSON.stringify(same.lines)}; ${said(same.r)}; ${String(first.r.error ?? same.r.error ?? "")})`, first.r.ok && same.r.ok && lossOf(same.lines) === "" && said(same.r) === "");
+      const m = named(w, "Mark");
+      m.opacity = 0.5;
+      call(m, "resize", 48, 48);
+      const x = await approved(w, [{ op: "createTree", tree: draw("#333333") }]);
+      ok(`[CARD-LOSS] a drawing built anew, its size and opacity set by hand: said (${JSON.stringify(x.lines)}; ${String(x.r.error ?? "")})`, x.r.ok && named(w, "Mark") !== m && lossOf(x.lines) === "'Mark' is built anew, and what was set by hand on it (size and opacity) is lost");
+    }
+    {
+      const w = await world();
+      await approved(w, [{ op: "createTree", tree: { key: "src", name: "Source", opacity: 0.5, hidden: true, children: [{ text: "Hello", name: "Hello" }] } }]);
+      const src = named(w, "Source");
+      const copy = (y: number): Spec => ({ key: "k", name: "S", children: [{ clone: String(src.id), name: "Copy", handle: "c", y }] });
+      const first = await approved(w, [{ op: "createTree", tree: copy(0) }]);
+      const c = named(w, "Copy");
+      const x = await approved(w, [{ op: "createTree", tree: copy(40) }]);
+      ok(`[CARD-LOSS] a copy of a faded, hidden layer built anew, untouched: no warning (${JSON.stringify(x.lines)}; ${said(x.r)}; ${String(first.r.error ?? x.r.error ?? "")})`, first.r.ok && x.r.ok && named(w, "Copy") !== c && lossOf(x.lines) === "" && said(x.r) === "");
+    }
   },
 }];

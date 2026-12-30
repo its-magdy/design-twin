@@ -950,12 +950,16 @@ list of merged PRs.
 - `figma_write` takes `paragraphIndent` on a text's `runs`: how far a paragraph's first line starts in. Update the Figma plugin.
 - When a design sent again rebuilds a layer, the review card now says what you had set on that layer by hand and the new
   one will not have: "'Total' is built anew, and what was set by hand on it (font size and line height) is lost". It
-  covers a text's font, size, line height, letter spacing, case, underline, text style, paragraph spacing, alignment,
-  opacity and visibility, and what was overridden inside an instance. The card said nothing of these before, and the
-  agent's reply named only a font. A card names five such layers and counts the rest; the reply lists them all. Nothing
-  is said when the edit is carried over or the new design sets the same value. Effects, strokes, rotation and
-  constraints set by hand are still not checked, and a dry run does not say what would be lost. Update the Figma
-  plugin. (#320)
+  covers a text's font, size, line height, letter spacing, case, underline, text style, link, list, paragraph spacing
+  and alignment; a text's or a frame's stroke, effects, size, rotation, constraints, blend mode, prototype links,
+  opacity and visibility; a frame's fill, corner radius, auto-layout and clipping; and what was overridden inside an
+  instance or on the instance itself, such as its own fill. A frame that becomes another kind of layer goes with its
+  layers, and the card counts the ones you had changed. A text whose text style the new design no longer names is
+  checked too. The card said nothing of these before, and the agent's reply named only a font. A card names five such
+  layers and counts the rest; the reply lists them all. Nothing is said when the edit is carried over, when the new
+  design sets the same value, or for a copy of a faded or hidden layer that nobody touched. Still not checked: edits
+  inside a drawing or a copy, and a layer you moved by hand. A dry run does not say what would be lost. Update the
+  Figma plugin. (#320)
 - A layer you approved for deletion is no longer deleted when you swap an instance inside it for another component in
   the moment before the delete: the card comes up again with the file as it is. An edit, a move or a lock made then was
   already caught. One case is still not seen: an instance you named by hand, swapped in those few milliseconds between two

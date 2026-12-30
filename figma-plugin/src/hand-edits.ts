@@ -2,13 +2,15 @@
 // read against the spec it was built from. A re-send asks it for two things: whether pairing a layer with the wrong child
 // would move someone's edit (tree-match.ts), and what a text that has to be built anew must carry over (keyed.ts). What is
 // not carried is lost with the old layer, and said on the review card and in the reply (#320, lostBy): for that a text's
-// type is read part by part (typeEdits), against what a build of the spec gives each of its characters.
+// type is read part by part (typeEdits), against what a build of the spec gives each of its characters, and the rest of
+// a layer's look (lookEdits: its stroke, effects, corners, size, auto-layout) against what a build of the spec gives it.
 //
 // Only what can be told is told: a field the spec leaves to a variable or a style reads as edited once it is no longer
 // bound (or styled) at all; bound to another one, it is not looked up.
 import type { HandEdit } from "../../bridge/src/tree-diff.ts";
-import { fontOf, placeRuns, runsOf, textOf, type TreeFill, type TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
+import { fontOf, givenSize, nodeKind, placeRuns, runsOf, textOf, type EffectSpec, type NodeKind, type NumberTokenField, type TreeFill, type TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
 import { parseHexColor } from "../../bridge/src/hex-color.ts";
+import { effectOf } from "./effect-of";
 import { boundId } from "./kept";
 import { leftoverPaint } from "./text-paint";
 import { DECORATION, LETTER_SPACING, LINE_HEIGHT, runFontName, TEXT_CASE } from "./text-runs";
@@ -104,6 +106,49 @@ export function handEdits(n: SceneNode, s: TreeNodeSpec): HandEdit[] {
 
 /** The text style a spec names, when the batch resolved it (the new spec's names; one only the old spec has is not). */
 export type StyleOf = (ref: string) => TextStyle | undefined;
+/** The text styles the texts of a result are in, by id, looked up before the update is planned (keyed.ts): what a text
+ *  whose stored spec names a style the batch did not resolve is held to. Null: Figma did not hand the style back. */
+export type HeldStyles = ReadonlyMap<string, TextStyle | null>;
+/** In no style the text is in: the id of a style its spec names and it has left (never a style's id). */
+const LEFT = "\u0000left";
+
+/** The ids of the text styles `n`'s characters are in. */
+function styleIdsOn(n: TextNode): string[] {
+  const out: string[] = [];
+  try {
+    for (const seg of n.characters.length ? n.getStyledTextSegments(["textStyleId"]) : []) if (seg.textStyleId && out.indexOf(seg.textStyleId) < 0) out.push(seg.textStyleId);
+  } catch { return []; }
+  return out;
+}
+/** The text styles to look up on `n` before its type can be told against `s`: the ones it is in, when `s` names a text
+ *  style the batch did not resolve (the new spec dropped it). */
+export function stylesToLookUp(n: SceneNode, s: TreeNodeSpec, styleOf: StyleOf): string[] {
+  if (n.type !== "TEXT") return [];
+  const refs: string[] = [];
+  if (s.styles && s.styles.text !== undefined) refs.push(s.styles.text);
+  for (const r of Array.isArray(s.runs) ? s.runs : []) if (r.textStyle !== undefined) refs.push(r.textStyle);
+  return refs.some((r) => !styleOf(r)) ? styleIdsOn(n) : [];
+}
+/** `styleOf`, and for a name it does not know the style of that name `n` is in (by its name, key or id, as a spec names
+ *  one): null when `n` is in none of that name (it was taken out of it, or put in another), undefined when it cannot be told. */
+function styleFinder(n: TextNode, styleOf: StyleOf, held: HeldStyles | undefined): (ref: string) => TextStyle | undefined | null {
+  let on: TextStyle[] | null | undefined;
+  return (ref) => {
+    const st = styleOf(ref);
+    if (st || !held) return st;
+    if (on === undefined) {
+      on = [];
+      for (const id of styleIdsOn(n)) {
+        const h = held.get(id);
+        if (!h) { on = null; break; }
+        on.push(h);
+      }
+    }
+    if (on === null) return undefined;
+    for (const h of on) if (h.name === ref || h.key === ref || h.id === ref) return h;
+    return null;
+  };
+}
 
 /** What a spec makes of the type of some of a text's characters. A part left out cannot be told (a text style the batch
  *  did not resolve), and is not compared. */
@@ -116,11 +161,18 @@ interface TypeLook {
   decoration?: TextDecoration | undefined;
   /** the id of the text style the characters are in ("": in none) */
   styleId?: string | undefined;
+  /** what the characters open ("": no link) */
+  link?: string | undefined;
+  /** the list their paragraph is in */
+  list?: string | undefined;
 }
 type Part = keyof TypeLook;
 /** What the designer calls each part, in the order they are said. */
-const PARTS: ReadonlyArray<readonly [Part, string]> = [["styleId", "text style"], ["font", "font"], ["size", "font size"], ["lineHeight", "line height"], ["letterSpacing", "letter spacing"], ["textCase", "letter case"], ["decoration", "underline or strikethrough"]];
-const SEGMENT_FIELDS = ["fontName", "fontSize", "lineHeight", "letterSpacing", "textCase", "textDecoration", "textStyleId"] as const;
+const PARTS: ReadonlyArray<readonly [Part, string]> = [["styleId", "text style"], ["font", "font"], ["size", "font size"], ["lineHeight", "line height"], ["letterSpacing", "letter spacing"], ["textCase", "letter case"], ["decoration", "underline or strikethrough"], ["link", "link"], ["list", "list"]];
+/** The parts a text style decides: one of them changed takes the characters out of their style. */
+const STYLE_PARTS: readonly string[] = ["font", "font size", "line height", "letter spacing", "letter case", "underline or strikethrough"];
+const SEGMENT_FIELDS = ["fontName", "fontSize", "lineHeight", "letterSpacing", "textCase", "textDecoration", "textStyleId", "hyperlink", "listOptions"] as const;
+const linkOf = (h: HyperlinkTarget | null | undefined): string => (h ? (h.type === "URL" ? h.value : "node " + h.value) : "");
 const close = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-3;
 const spaced = (a: { unit: string; value?: number }, b: { unit: string; value?: number }): boolean => {
   const av = a.value === undefined ? 0 : a.value, bv = b.value === undefined ? 0 : b.value;
@@ -137,7 +189,7 @@ function sameLook(k: Part, a: TypeLook, b: TypeLook): boolean {
 
 /** What a build of `s` gives a text's characters, run by run (tree.ts applyText, text-runs.ts applyRuns), and the text
  *  as a whole. */
-function typeOf(s: TreeNodeSpec, styleOf: StyleOf): { text: string; runs: Array<{ start: number; end: number; look: TypeLook }>; paragraphSpacing?: number; paragraphIndent?: number; alignH: string; alignV: string } {
+function typeOf(s: TreeNodeSpec, styleOf: (ref: string) => TextStyle | undefined | null): { text: string; runs: Array<{ start: number; end: number; look: TypeLook }>; paragraphSpacing?: number; paragraphIndent?: number; alignH: string; alignV: string } {
   const font = s.font || {};
   const ref = s.styles && s.styles.text;
   const nodeStyle = ref !== undefined ? styleOf(ref) : undefined;
@@ -145,7 +197,7 @@ function typeOf(s: TreeNodeSpec, styleOf: StyleOf): { text: string; runs: Array<
   const of = (st: TextStyle): TypeLook => ({ font: { family: st.fontName.family, style: st.fontName.style }, size: st.fontSize, lineHeight: st.lineHeight, letterSpacing: st.letterSpacing, textCase: st.textCase || "ORIGINAL", decoration: st.textDecoration || "NONE", styleId: st.id });
   const name = fontOf(font);
   // A text style's own, or the node's `font` with a new text's values where it says none.
-  const base: TypeLook = nodeStyle ? of(nodeStyle) : unknown ? {} : {
+  const base: TypeLook = nodeStyle ? of(nodeStyle) : unknown ? (nodeStyle === null ? { styleId: LEFT } : {}) : {
     font: { family: name.family, style: name.weight }, size: font.size !== undefined ? font.size : 12,
     lineHeight: font.lineHeight ? LINE_HEIGHT(font.lineHeight) : { unit: "AUTO" }, letterSpacing: font.letterSpacing ? LETTER_SPACING(font.letterSpacing) : { unit: "PERCENT", value: 0 },
     textCase: font.case ? TEXT_CASE(font.case) : "ORIGINAL", decoration: font.decoration ? DECORATION(font.decoration) : "NONE", styleId: "",
@@ -157,7 +209,7 @@ function typeOf(s: TreeNodeSpec, styleOf: StyleOf): { text: string; runs: Array<
   else for (const { run, start, end } of placeRuns(runs)) {
     const f = run.font || {};
     const own = run.textStyle !== undefined ? styleOf(run.textStyle) : nodeStyle;
-    if (run.textStyle !== undefined && !own) { out.push({ start, end, look: {} }); continue; }
+    if (run.textStyle !== undefined && !own) { out.push({ start, end, look: own === null ? { styleId: LEFT } : {} }); continue; }
     if (own) {
       const look = of(own);
       // A weight of its own takes the run out of its style (text-runs.ts): whether it is in one is then not compared.
@@ -168,7 +220,7 @@ function typeOf(s: TreeNodeSpec, styleOf: StyleOf): { text: string; runs: Array<
       out.push({ start, end, look });
       continue;
     }
-    if (unknown) { out.push({ start, end, look: {} }); continue; }
+    if (unknown) { out.push({ start, end, look: nodeStyle === null ? { styleId: LEFT } : {} }); continue; }
     const fn = runFontName(f, font);
     out.push({ start, end, look: {
       font: { family: fn.family, style: fn.style }, size: f.size !== undefined ? f.size : base.size, lineHeight: f.lineHeight ? LINE_HEIGHT(f.lineHeight) : base.lineHeight,
@@ -179,11 +231,17 @@ function typeOf(s: TreeNodeSpec, styleOf: StyleOf): { text: string; runs: Array<
       styleId: "",
     } });
   }
+  // A link and a list are a run's own, whatever style it is in.
+  const placed = runs ? placeRuns(runs) : [];
+  out.forEach((o, i) => {
+    const p = placed[i];
+    o.look = { ...o.look, link: p && p.run.href !== undefined ? p.run.href : "", list: p && p.run.list !== undefined ? (p.run.list === "ordered" ? "ORDERED" : "UNORDERED") : "NONE" };
+  });
   const indented = !!runs && runs.some((r) => r.paragraphIndent !== undefined);
   return {
     text, runs: out,
-    ...(unknown ? {} : { paragraphSpacing: nodeStyle ? nodeStyle.paragraphSpacing : 0 }),
-    ...(unknown || indented ? {} : { paragraphIndent: nodeStyle ? nodeStyle.paragraphIndent : 0 }),
+    ...(unknown ? {} : { paragraphSpacing: nodeStyle ? nodeStyle.paragraphSpacing || 0 : 0 }),
+    ...(unknown || indented ? {} : { paragraphIndent: nodeStyle ? nodeStyle.paragraphIndent || 0 : 0 }),
     alignH: font.align === "justified" ? "JUSTIFIED" : font.align === "center" ? "CENTER" : font.align === "right" ? "RIGHT" : "LEFT",
     alignV: font.valign === "center" ? "CENTER" : font.valign === "bottom" ? "BOTTOM" : "TOP",
   };
@@ -191,42 +249,240 @@ function typeOf(s: TreeNodeSpec, styleOf: StyleOf): { text: string; runs: Array<
 
 /** The parts of a text's type that are other than a build of `s` gives it, on the whole text or on some of its
  *  characters, by the designer's name for each. On the spec's own words each character is held to its run; on other words
- *  (typed since) a character differs when no run of the spec looks like it. */
-export function typeEdits(n: TextNode, s: TreeNodeSpec, styleOf: StyleOf): string[] {
-  const want = typeOf(s, styleOf);
+ *  (typed since) a character differs when no run of the spec looks like it.
+ *  `held`: the styles the text is in, for a style of `s` that `styleOf` does not know (styleFinder). */
+export function typeEdits(n: TextNode, s: TreeNodeSpec, styleOf: StyleOf, held?: HeldStyles): string[] {
+  const want = typeOf(s, styleFinder(n, styleOf, held));
   const placed = n.characters === want.text;
   const differs = new Set<Part>();
   for (const seg of n.characters.length ? n.getStyledTextSegments(SEGMENT_FIELDS.slice()) : []) {
-    const now: TypeLook = { font: { family: seg.fontName.family, style: seg.fontName.style }, size: seg.fontSize, lineHeight: seg.lineHeight, letterSpacing: seg.letterSpacing, textCase: seg.textCase, decoration: seg.textDecoration, styleId: seg.textStyleId };
+    const now: TypeLook = { font: { family: seg.fontName.family, style: seg.fontName.style }, size: seg.fontSize, lineHeight: seg.lineHeight, letterSpacing: seg.letterSpacing, textCase: seg.textCase, decoration: seg.textDecoration, styleId: seg.textStyleId, link: linkOf(seg.hyperlink), list: seg.listOptions ? seg.listOptions.type : "NONE" };
     const runs = placed ? want.runs.filter((r) => r.start < seg.end && r.end > seg.start) : want.runs;
     for (const [k] of PARTS) {
       if (differs.has(k) || !runs.length) continue;
       if (placed ? runs.some((r) => !sameLook(k, now, r.look)) : runs.every((r) => !sameLook(k, now, r.look))) differs.add(k);
     }
   }
+  const said = PARTS.filter(([k]) => differs.has(k)).map(([, word]) => word);
   // Taken out of its style by a change of its type: the change is what is said.
-  if (differs.has("styleId") && differs.size > 1) differs.delete("styleId");
-  const out = PARTS.filter(([k]) => differs.has(k)).map(([, word]) => word);
+  const out = said.some((w) => STYLE_PARTS.indexOf(w) >= 0) ? said.filter((w) => w !== "text style") : said;
   if (want.paragraphSpacing !== undefined && typeof n.paragraphSpacing === "number" && !close(n.paragraphSpacing, want.paragraphSpacing)) out.push("paragraph spacing");
   if (want.paragraphIndent !== undefined && typeof n.paragraphIndent === "number" && !close(n.paragraphIndent, want.paragraphIndent)) out.push("paragraph indent");
   if ((n.textAlignHorizontal || "LEFT") !== want.alignH || (n.textAlignVertical || "TOP") !== want.alignV) out.push("alignment");
   return out;
 }
 
-/** Everything of `n` that is other than a build of `s` gives it, as far as it can be told, by the designer's name for it:
- *  handEdits, with a text's type part by part. */
-export function editsSaid(n: SceneNode, s: TreeNodeSpec, styleOf: StyleOf): string[] {
-  const edits = handEdits(n, s);
-  const has = (e: HandEdit): boolean => edits.indexOf(e) >= 0;
-  // What is said of a layer never stops the write that asks: a text Figma will not read part by part says nothing of its type.
-  let type: string[] = [];
-  if (n.type === "TEXT") { try { type = typeEdits(n, s, styleOf); } catch { type = []; } }
-  return [...(has("words") ? ["words"] : []), ...(has("colour") ? ["colour"] : []), ...type, ...(has("name") ? ["name"] : []), ...(has("hidden") ? ["visibility"] : []), ...(has("opacity") ? ["opacity"] : [])];
+const read = (n: object, k: string): unknown => (k in n ? Reflect.get(n, k) : undefined);
+/** Whether the number field `k` of `n` is other than a build of `s` leaves it: `want` (null: none), or the variable the
+ *  spec binds it to. A field the layer does not have is not compared. */
+function numberEdited(n: SceneNode, s: TreeNodeSpec, k: NumberTokenField, want: number | null): boolean {
+  const bound = boundId(n, k) !== null;
+  if (s.tokens && s.tokens[k] !== undefined) return !bound;
+  if (bound) return true;
+  if (!(k in n)) return false;
+  const v = read(n, k);
+  if (typeof v !== "number") return want !== null;
+  return want === null || Math.abs(v - want) > 0.01;
+}
+const names = (v: string | string[] | undefined): string[] => (v === undefined ? [] : typeof v === "string" ? [v] : v);
+
+/** A layer's stroke is other than the spec's: its paints (or paint style), and, where one is drawn, its weight, sides,
+ *  side of the edge and dashes. A new layer has none; one drawn is of weight 1 and, on a frame, inside its edge. */
+function strokeEdited(n: SceneNode, s: TreeNodeSpec): boolean {
+  if (!("strokes" in n)) return false;
+  const now = n.strokes;
+  const style = typeof n.strokeStyleId === "string" ? n.strokeStyleId : "";
+  const st = s.strokes || {};
+  if (s.styles && s.styles.stroke !== undefined) { if (style === "") return true; }
+  else {
+    if (style !== "") return true;
+    const bound = names(s.tokens && s.tokens.strokes);
+    const want = st.colors ? st.colors.map((c, i) => ({ color: c, token: bound[i] !== undefined })) : bound.map(() => ({ color: "#000000", token: true }));
+    if (now.length !== want.length) return true;
+    if (want.some((w, i) => {
+      const p = now[i];
+      const isBound = !!p && p.type === "SOLID" && !!p.boundVariables && !!p.boundVariables.color;
+      return w.token ? !isBound : isBound || !isSolid(p, w.color, undefined);
+    })) return true;
+  }
+  if (!now.length) return false; // nothing is drawn: a weight or a side alone shows nothing
+  const even = st.weight !== undefined ? st.weight : 1;
+  const sides = st.weights;
+  if (sides) {
+    for (const [k, side] of [["strokeTopWeight", "top"], ["strokeRightWeight", "right"], ["strokeBottomWeight", "bottom"], ["strokeLeftWeight", "left"]] as const) {
+      const v = sides[side];
+      if (numberEdited(n, s, k, v !== undefined ? v : even)) return true;
+    }
+  } else if (read(n, "strokeWeight") === figma.mixed || numberEdited(n, s, "strokeWeight", even)) return true;
+  // A text's own side of the edge is Figma's to choose (a re-send that drops `align` builds the text anew for it): held
+  // to the spec's only when it says one.
+  const align = read(n, "strokeAlign");
+  if (typeof align === "string" && (st.align || n.type !== "TEXT") && align !== (st.align === "outside" ? "OUTSIDE" : st.align === "center" ? "CENTER" : "INSIDE")) return true;
+  const dashes = read(n, "dashPattern");
+  return Array.isArray(dashes) && dashes.length > 0;
 }
 
-/** What the designer changed by hand inside an instance, as Figma lists it (`overrides`), by their name for it. The
- *  values a spec's `props` set are the properties' (words, visibility, a swapped layer), so with `props` those are not
- *  counted. Null when Figma cannot say. */
+/** Whether the effect `now` is what a build of `e` makes (effect-of.ts): each field its value, or bound where `e` binds it. */
+function effectIs(now: Effect | undefined, e: EffectSpec): boolean {
+  const want = effectOf(e);
+  if (!now || now.type !== want.type || now.visible === false) return false;
+  const tokens: Record<string, string | undefined> = e.tokens || {};
+  const bound: unknown = read(now, "boundVariables");
+  const value = (of: object, k: string): unknown => {
+    if (k === "offsetX" || k === "offsetY") { const o = read(of, "offset"); return typeof o === "object" && o !== null ? read(o, k === "offsetX" ? "x" : "y") : undefined; }
+    return read(of, k);
+  };
+  for (const k of ["color", "radius", "spread", "offsetX", "offsetY"]) {
+    const isBound = typeof bound === "object" && bound !== null && !!read(bound, k);
+    if ((tokens[k] !== undefined) !== isBound) return false;
+    if (isBound) continue;
+    const a = value(now, k), b = value(want, k);
+    if (k === "color") {
+      if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) { if (a !== b && !(a === undefined && b === undefined)) return false; continue; }
+      for (const c of ["r", "g", "b", "a"]) {
+        const x = read(a, c), y = read(b, c);
+        if (!near(typeof x === "number" ? x : 1, typeof y === "number" ? y : 1)) return false;
+      }
+    } else if (Math.abs((typeof a === "number" ? a : 0) - (typeof b === "number" ? b : 0)) > 0.01) return false;
+  }
+  return (read(now, "showShadowBehindNode") === true) === (read(want, "showShadowBehindNode") === true);
+}
+/** A layer's shadows and blurs are other than the spec's (or its effect style is off). */
+function effectsEdited(n: SceneNode, s: TreeNodeSpec): boolean {
+  if (!("effects" in n)) return false;
+  const style = typeof n.effectStyleId === "string" ? n.effectStyleId : "";
+  if (s.styles && s.styles.effect !== undefined) return style === "";
+  if (style !== "") return true;
+  const want = s.effects || [], now = n.effects;
+  return now.length !== want.length || want.some((e, i) => !effectIs(now[i], e));
+}
+
+/** A frame's corners are other than the spec's (a new frame's are square). */
+function cornersEdited(n: SceneNode, s: TreeNodeSpec): boolean {
+  const r = s.radius;
+  for (const [k, c] of [["topLeftRadius", "tl"], ["topRightRadius", "tr"], ["bottomRightRadius", "br"], ["bottomLeftRadius", "bl"]] as const) {
+    const v = typeof r === "number" ? r : r ? r[c] : undefined;
+    if (numberEdited(n, s, k, v !== undefined ? v : 0)) return true;
+  }
+  return false;
+}
+
+const MAIN = { "flex-start": "MIN", center: "CENTER", "flex-end": "MAX", "space-between": "SPACE_BETWEEN", "space-evenly": "SPACE_EVENLY", "space-around": "SPACE_AROUND" } as const;
+const CROSS = { "flex-start": "MIN", center: "CENTER", "flex-end": "MAX", baseline: "BASELINE" } as const;
+/** A frame's auto-layout is other than the spec's: on or off, its direction, gap, padding, alignment and wrapping
+ *  (tree.ts applyFrame; what the spec leaves out is a new auto-layout frame's: no gap, no padding, from the start). */
+function layoutEdited(n: SceneNode, s: TreeNodeSpec): boolean {
+  const mode = read(n, "layoutMode");
+  if (typeof mode !== "string") return false;
+  const l = s.layout;
+  if (!l || l.display !== "flex") return mode !== "NONE";
+  if (mode !== (l.flexDirection === "column" ? "VERTICAL" : "HORIZONTAL")) return true;
+  const main = l.justifyContent ? MAIN[l.justifyContent] : "MIN";
+  const is = (k: string, want: string): boolean => { const v = read(n, k); return typeof v !== "string" || v === want; };
+  if (!is("primaryAxisAlignItems", main) || !is("counterAxisAlignItems", l.alignItems ? CROSS[l.alignItems] : "MIN") || !is("layoutWrap", l.flexWrap ? "WRAP" : "NO_WRAP")) return true;
+  // Spread along the frame, the layers have the room that is left between them, not a gap.
+  if (main === "MIN" || main === "CENTER" || main === "MAX") { if (numberEdited(n, s, "itemSpacing", l.gap !== undefined ? l.gap : 0)) return true; }
+  const p = l.padding || [];
+  return ([["paddingTop", 0], ["paddingRight", 1], ["paddingBottom", 2], ["paddingLeft", 3]] as const).some(([k, i]) => numberEdited(n, s, k, p[i] || 0));
+}
+
+/** A layer's size is other than the spec's, on the sides the spec fixes: a side that follows the layer's content, its
+ *  parent's auto-layout or a sizing mode has no size of the spec's. `loose`: such a side counts as another size (asked of
+ *  the spec a layer is built anew from: a size set by hand is not what that side will have). */
+function sizeEdited(n: SceneNode, s: TreeNodeSpec, kind: NodeKind, loose: boolean): boolean {
+  if (!("width" in n)) return false;
+  const flows = s.grow !== undefined || s.alignSelf !== undefined;
+  let w: number | undefined, h: number | undefined, fixedW = true, fixedH = true;
+  if (kind === "TEXT") {
+    const auto = s.autoResize !== undefined ? s.autoResize : s.box ? "none" : "width_and_height";
+    fixedW = auto !== "width_and_height";
+    fixedH = auto !== "width_and_height" && auto !== "height";
+    w = s.box ? s.box.w : undefined;
+    h = s.box ? s.box.h : undefined;
+    // How its box follows its words (a sizing mode sets that too; "TRUNCATE" is a fixed box, as "NONE" is).
+    const now = read(n, "textAutoResize");
+    if (!flows && s.widthMode === undefined && s.heightMode === undefined && typeof now === "string" && (now === "TRUNCATE" ? "NONE" : now) !== (auto === "height" ? "HEIGHT" : auto === "width_and_height" ? "WIDTH_AND_HEIGHT" : "NONE")) return true;
+  } else if (kind === "FRAME") {
+    const g = givenSize(s);
+    const flex = !!s.layout && s.layout.display === "flex";
+    // A plain frame with no size is a new frame's (100 by 100: tree-diff.ts translate); with auto-layout, a side the
+    // spec gives no size is whatever the frame was when its sizing was fixed.
+    const own = n.type === "FRAME" && !flex ? 100 : undefined;
+    w = g.w !== undefined ? g.w : own;
+    h = g.h !== undefined ? g.h : own;
+    for (const [k, m] of [["layoutSizingHorizontal", s.widthMode], ["layoutSizingVertical", s.heightMode]] as const) {
+      const v = read(n, k);
+      if (flows || typeof v !== "string" || m === "fill" || (m === "hug" && !flex)) continue;
+      if (v !== (m === "hug" ? "HUG" : "FIXED")) return true;
+    }
+    const m = s.sizeLimits || {};
+    for (const k of ["minWidth", "maxWidth", "minHeight", "maxHeight"] as const) { const v = m[k]; if (numberEdited(n, s, k, v !== undefined ? v : null)) return true; }
+  } else {
+    w = s.box ? s.box.w : undefined;
+    h = s.box ? s.box.h : undefined;
+  }
+  for (const [k, mode, fixed, want] of [["width", s.widthMode, fixedW, w], ["height", s.heightMode, fixedH, h]] as const) {
+    if (flows || mode !== undefined || !fixed || want === undefined) { if (loose) return true; continue; }
+    if (numberEdited(n, s, k, want)) return true;
+  }
+  return false;
+}
+
+/** What of `n`'s look, other than its paint and its type, is other than a build of `s` gives it (tree.ts), by the
+ *  designer's name for each: its stroke, effects, corner radius, size, auto-layout, clipping, truncation, and what a
+ *  spec cannot say and a build never sets (a turn, constraints, a blend mode, prototype links). A frame's and a text's are read whole; an
+ *  instance's and a drawing's look is their component's and their markup's, so only their size (where the spec gives
+ *  one) and turn are; a copy's is its source's, and nothing of it is. */
+export function lookEdits(n: SceneNode, s: TreeNodeSpec, loose = false): string[] {
+  const kind = nodeKind(s) || "FRAME";
+  const fits = kind === "TEXT" ? n.type === "TEXT" : kind === "INSTANCE" ? n.type === "INSTANCE" : kind === "FRAME" ? n.type === "FRAME" || n.type === "COMPONENT" || n.type === "COMPONENT_SET" : kind === "SVG" ? n.type === "FRAME" : false;
+  if (!fits) return [];
+  const out: string[] = [];
+  const whole = kind === "FRAME" || kind === "TEXT";
+  if (whole && strokeEdited(n, s)) out.push("stroke");
+  if (whole && effectsEdited(n, s)) out.push("effects");
+  if (kind === "FRAME" && cornersEdited(n, s)) out.push("corner radius");
+  if (sizeEdited(n, s, kind, loose)) out.push("size");
+  if (kind === "FRAME" && layoutEdited(n, s)) out.push("auto-layout");
+  if (kind === "FRAME" && typeof read(n, "clipsContent") === "boolean" && read(n, "clipsContent") !== (s.clip === true)) out.push("clipping");
+  if (kind === "TEXT" && !(s.autoResize === "truncate" && !s.truncate)) {
+    const cut = read(n, "textTruncation");
+    if (typeof cut === "string" && cut !== (s.truncate ? "ENDING" : "DISABLED")) out.push("truncation");
+  }
+  const turn = read(n, "rotation");
+  if (typeof turn === "number" && Math.abs(turn) > 0.01) out.push("rotation");
+  if (whole) {
+    const c = read(n, "constraints");
+    if (typeof c === "object" && c !== null && (read(c, "horizontal") !== "MIN" || read(c, "vertical") !== "MIN")) out.push("constraints");
+    const blend = read(n, "blendMode");
+    if (typeof blend === "string" && blend !== "PASS_THROUGH" && blend !== "NORMAL") out.push("blend mode");
+    // No spec makes these (setReactions does, on a layer that exists): whoever drew them, they go with the layer.
+    const links = read(n, "reactions");
+    if (Array.isArray(links) && links.length) out.push("prototype links");
+  }
+  return out;
+}
+
+/** Everything of `n` that is other than a build of `s` gives it, as far as it can be told, by the designer's name for it:
+ *  handEdits, with a text's type part by part (typeEdits) and the rest of the layer's look (lookEdits). A copy is its
+ *  source as it was, so only what its own spec says of it is held to that. */
+export function editsSaid(n: SceneNode, s: TreeNodeSpec, styleOf: StyleOf, held?: HeldStyles, loose = false): string[] {
+  const copy = s.clone !== undefined;
+  const edits = handEdits(n, s);
+  const has = (e: HandEdit): boolean => edits.indexOf(e) >= 0;
+  // What is said of a layer never stops the write that asks: one Figma will not read part by part says nothing of that part.
+  let type: string[] = [], look: string[] = [];
+  if (n.type === "TEXT" && !copy) { try { type = typeEdits(n, s, styleOf, held); } catch { type = []; } }
+  if (!copy) { try { look = lookEdits(n, s, loose); } catch { look = []; } }
+  return [...(has("words") && !copy ? ["words"] : []), ...(has("colour") ? ["colour"] : []), ...type, ...look, ...(has("name") ? ["name"] : []),
+    ...(has("hidden") && !(copy && s.hidden === undefined) ? ["visibility"] : []), ...(has("opacity") && !(copy && s.opacity === undefined) ? ["opacity"] : [])];
+}
+
+/** What the designer changed by hand on an instance and inside it, as Figma lists it (`overrides`), by their name for
+ *  it. The values a spec's `props` set are the properties' (words, visibility, a swapped layer), so with `props` those
+ *  are not counted. Of the instance itself, its look counts (a fill, a stroke, effects, corners of its own); its opacity
+ *  and visibility are read against the spec (handEdits), and its size is listed whenever the spec gives one, or its
+ *  content grows (lookEdits reads it where the spec fixes it). Null when Figma cannot say. */
 export function insideEdits(n: InstanceNode, s: TreeNodeSpec): string[] | null {
   let list: InstanceNode["overrides"];
   try { list = n.overrides || []; } catch { return null; }
@@ -236,14 +492,20 @@ export function insideEdits(n: InstanceNode, s: TreeNodeSpec): string[] | null {
     paragraphSpacing: "paragraph spacing", paragraphIndent: "paragraph indent", textCase: "letter case", textDecoration: "underline or strikethrough", textStyleId: "text style",
     textAlignHorizontal: "alignment", textAlignVertical: "alignment", fills: "colour", fillStyleId: "colour", strokes: "stroke", strokeWeight: "stroke", strokeStyleId: "stroke",
     effects: "effects", effectStyleId: "effects", opacity: "opacity", visible: "visibility", cornerRadius: "corner radius",
+    topLeftRadius: "corner radius", topRightRadius: "corner radius", bottomLeftRadius: "corner radius", bottomRightRadius: "corner radius", cornerSmoothing: "corner radius",
+    strokeAlign: "stroke", strokeTopWeight: "stroke", strokeRightWeight: "stroke", strokeBottomWeight: "stroke", strokeLeftWeight: "stroke", dashPattern: "stroke", strokeCap: "stroke", strokeJoin: "stroke",
+    blendMode: "blend mode", clipsContent: "clipping", hyperlink: "link", listSpacing: "list",
+    layoutMode: "auto-layout", itemSpacing: "auto-layout", counterAxisSpacing: "auto-layout", paddingTop: "auto-layout", paddingRight: "auto-layout", paddingBottom: "auto-layout", paddingLeft: "auto-layout",
+    primaryAxisAlignItems: "auto-layout", counterAxisAlignItems: "auto-layout", layoutWrap: "auto-layout",
   };
   const PROPS = ["characters", "styledTextSegments", "visible"];
+  const OWN = ["opacity", "visible"];
   const out: string[] = [];
   for (const o of list) {
-    if (o.id === n.id) continue; // the instance's own fields are its spec's (its size, its name), read by handEdits
+    const own = o.id === n.id;
     for (const f of o.overriddenFields as readonly string[]) {
       const word = Object.prototype.hasOwnProperty.call(WORDS_OF, f) ? WORDS_OF[f] : undefined;
-      if (word === undefined || (byProps && PROPS.indexOf(f) >= 0)) continue;
+      if (word === undefined || (own ? OWN.indexOf(f) >= 0 : byProps && PROPS.indexOf(f) >= 0)) continue;
       if (out.indexOf(word) < 0) out.push(word);
     }
   }
@@ -260,7 +522,7 @@ const fillOf = (s: TreeNodeSpec): string => JSON.stringify([Array.isArray(s.runs
 /** What `next` must carry over from `n`, built from `was` (null: nothing), or why it cannot. `lost`: every hand edit the
  *  new text will not have: the text is other than `was` made it there, and other than `next` makes it, and it is not
  *  carried. */
-export function carriedFrom(n: TextNode, was: TreeNodeSpec, next: TreeNodeSpec, styleOf: StyleOf = () => undefined): Carried | { problem: string; way: string } | null {
+export function carriedFrom(n: TextNode, was: TreeNodeSpec, next: TreeNodeSpec, styleOf: StyleOf = () => undefined, held?: HeldStyles): Carried | { problem: string; way: string } | null {
   const out: Carried = {};
   if (wordsEdited(n, was) && textOf(was) === textOf(next) && n.characters !== textOf(next)) {
     if (Array.isArray(next.runs)) return { problem: "its words were changed by hand to “" + n.characters + "”, and the spec's `runs` say the old ones", way: WORDS };
@@ -273,19 +535,21 @@ export function carriedFrom(n: TextNode, was: TreeNodeSpec, next: TreeNodeSpec, 
     out.colour = true;
   }
   if (was.name !== undefined && was.name === next.name && n.name !== was.name) out.name = n.name;
-  const lost = lostBy(n, was, next, styleOf).filter((e) => !(e === "words" && out.words !== undefined) && !(e === "colour" && out.colour) && !(e === "name" && out.name !== undefined));
+  const lost = lostBy(n, was, next, styleOf, held).filter((e) => !(e === "words" && out.words !== undefined) && !(e === "colour" && out.colour) && !(e === "name" && out.name !== undefined));
   if (lost.length) out.lost = lost;
   return Object.keys(out).length ? out : null;
 }
 
 /** The hand edits on `n` (built from `was`) that a layer built anew from `next` does not have: `n` is other than `was`
- *  made it there, and other than `next` makes it. One the new spec gives it too is not lost. */
-export function lostBy(n: SceneNode, was: TreeNodeSpec, next: TreeNodeSpec | null, styleOf: StyleOf): string[] {
-  const edits = editsSaid(n, was, styleOf);
+ *  made it there, and other than `next` makes it. One the new spec gives it too is not lost. `held`: the text styles `n`
+ *  is in, for one `was` names and the batch did not resolve. */
+export function lostBy(n: SceneNode, was: TreeNodeSpec, next: TreeNodeSpec | null, styleOf: StyleOf, held?: HeldStyles): string[] {
+  const edits = editsSaid(n, was, styleOf, held);
   if (!next || !edits.length) return edits;
   // The designer's words stay on the old text: the new one is held to the spec's.
-  const after = editsSaid(n, next, styleOf);
-  return edits.filter((e) => after.indexOf(e) >= 0);
+  const after = editsSaid(n, next, styleOf, undefined, true);
+  // Out of its style, the text is whatever was made of it since: lost when the new one's type is anything else.
+  return edits.filter((e) => after.indexOf(e) >= 0 || (e === "text style" && after.some((a) => STYLE_PARTS.indexOf(a) >= 0)));
 }
 
 /** Give `to`, just built, what it carries over from `from`. `still` is called after each await. */

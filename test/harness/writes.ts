@@ -466,6 +466,8 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
         }
         // Every corner follows cornerRadius (as Figma's do).
         if (key === "cornerRadius" && typeof v === "number") for (const c of ["topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius"]) t[c] = v;
+        // Every side follows strokeWeight, on a layer that has sides (as Figma's do).
+        if (key === "strokeWeight" && typeof v === "number") for (const c of ["strokeTopWeight", "strokeRightWeight", "strokeBottomWeight", "strokeLeftWeight"]) if (c in t) t[c] = v;
         // A raw value unbinds the variable bound to the field (as Figma's does).
         if (numberFields.includes(key) && isNode(t.boundVariables) && key in t.boundVariables) { const b = { ...t.boundVariables }; delete b[key]; t.boundVariables = b; }
         // Every font of a mixed text (charText) must be loaded, as in Figma.
