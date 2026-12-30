@@ -5,8 +5,9 @@ import type { BrowserContext, Page } from "playwright";
 import type { FontDrawn } from "./types.ts";
 import { normFamily } from "./verify-shared.ts";
 
-/** The face Chromium drew a text with: its family, and its PostScript name (which names its style). */
-export interface Rendered { family: string; face: string }
+/** The face Chromium drew a text with: its family, and its PostScript name (which names its style). `custom`: it is one of
+ *  the page's own (an @font-face), not the platform's. */
+export interface Rendered { family: string; face: string; custom?: true }
 
 /** The family Chromium drew each element's text with (the face with the most glyphs), by path; an element CDP cannot
  *  find (inside a shadow root) is left out — its caller keeps the computed stack's first family. */
@@ -14,10 +15,41 @@ export async function renderedFamilies(context: BrowserContext, page: Page, path
   const out = new Map<string, Rendered>();
   for (const [p, fonts] of await platformFonts(context, page, paths)) {
     const best = [...fonts].sort((a, b) => b.glyphCount - a.glyphCount)[0];
-    if (best && best.familyName) out.set(p, { family: best.familyName, face: best.postScriptName });
+    if (best && best.familyName) out.set(p, { family: best.familyName, face: best.postScriptName, ...(best.isCustomFont ? { custom: true as const } : {}) });
   }
   return out;
 }
+
+/** The font a platform draws a CSS generic family with that Figma does not offer, and the one written in its place. One
+ *  pair, not a font map: Chromium on a Mac draws `monospace` with Courier, which is installed there but which Figma does not
+ *  list, so a write that asks for it is refused whole and there is nothing to install (#543). Courier New has the same
+ *  advance width (0.6 em), so every line breaks where it did; its strokes are lighter. */
+const GENERIC_PICKS: Readonly<Record<string, { generic: string; family: string }>> = { courier: { generic: "monospace", family: "Courier New" } };
+/** the families a CSS font-family list names: unquoted, in lower case */
+const namedIn = (stack: string): string[] => stack.split(",").map((f) => f.trim().replace(/^["']|["']$/g, "").trim().toLowerCase()).filter((f) => f !== "");
+/** What a text drawn with `drawn`, whose CSS asks for `stack`, has to do with such a font. `standIn`: the family it is
+ *  written in, when the page asked only for the generic family and named no such font itself (a font the page names first
+ *  and the browser lacks falls through to the generic one too); `named`: the page names that font itself, so it is written
+ *  as it is — a font a page names is never swapped. null: another font, or one of the page's own (@font-face).
+ *  `own`: the families of the page's @font-face rules that loaded (ownFaces): one of them named before the generic family
+ *  can be that very font under another name (`src: local(…)`, which Chromium reports as the platform's), so it counts as named. */
+export function genericPick(drawn: Rendered | undefined, stack: string, own: ReadonlySet<string> = new Set()): { standIn: string; drawn: string } | { named: string; like: string } | null {
+  const key = drawn && !drawn.custom ? drawn.family.trim().toLowerCase() : "", pick = Object.hasOwn(GENERIC_PICKS, key) ? GENERIC_PICKS[key] : undefined;
+  if (!drawn || !pick) return null;
+  const names = namedIn(stack);
+  if (names.includes(key) || names.some((n) => own.has(n))) return { named: drawn.family, like: pick.family };
+  return names.includes(pick.generic) ? { standIn: pick.family, drawn: drawn.family } : null;
+}
+/** The families of the page's own fonts that loaded (its @font-face rules: document.fonts), as genericPick reads them. */
+export async function ownFaces(page: Page): Promise<Set<string>> {
+  const families = await page.evaluate("Array.from(document.fonts).filter((f) => f.status === 'loaded').map((f) => String(f.family))").catch(() => []);
+  return new Set(Array.isArray(families) ? families.flatMap((f) => (typeof f === "string" ? namedIn(f) : [])) : []);
+}
+/** The font written in the place of `family` where the page asks for the generic family only, null when it is no such font. */
+export const standInOf = (family: string): string | null => { const key = family.trim().toLowerCase(); return Object.hasOwn(GENERIC_PICKS, key) ? GENERIC_PICKS[key]?.family ?? null : null; };
+/** The weight a stand-in is written in: Courier New has a regular and a bold face, and the browser draws 600 and more with
+ *  the bold one, anything less with the regular. */
+export const standInWeight = (weight: number): number => (weight >= 600 ? 700 : 400);
 
 /** The weight and italic a face's PostScript name says (`Arial-BoldMT`, `Inter-SemiBoldItalic`), or null when it names
  *  none it knows. */
@@ -71,11 +103,11 @@ export async function ownFamilies<K>(context: BrowserContext, page: Page, groups
       const by = new Map<string, Rendered & { glyphs: number }>();
       for (const fonts of await Promise.all(texts.map(async ({ nodeId }) => await s.send("CSS.getPlatformFontsForNode", { nodeId }).then((r) => r.fonts, () => [])))) for (const f of fonts) {
         const had = by.get(f.postScriptName);
-        if (had) had.glyphs += f.glyphCount; else by.set(f.postScriptName, { family: f.familyName, face: f.postScriptName, glyphs: f.glyphCount });
+        if (had) had.glyphs += f.glyphCount; else by.set(f.postScriptName, { family: f.familyName, face: f.postScriptName, glyphs: f.glyphCount, ...(f.isCustomFont ? { custom: true as const } : {}) });
       }
       const faces = [...by.values()].filter((f) => f.family).sort((a, b) => b.glyphs - a.glyphs);
       const best = words ? faces.find((f) => !/emoji/i.test(f.family)) : faces[0];
-      if (best) out.set(key, { family: best.family, face: best.face });
+      if (best) out.set(key, { family: best.family, face: best.face, ...(best.custom ? { custom: true as const } : {}) });
     }));
   } finally {
     await s.detach().catch(() => undefined);

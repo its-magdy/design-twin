@@ -1452,7 +1452,11 @@ the MCP server. One such script ships with the Claude Code plugin: `<scripts>/ca
 1280,390] [--map <codeconnect.local.json>] [--no-instances] [--no-bind]` renders a page in the project's Playwright and
 writes a spec per width (and its images) under `design/capture/`, printing the `treeFile` ops that land it, each with
 `bind: true` (`--no-bind`: without). It scrolls through the page once first, and its summary line counts what was skipped,
-dropped and approximated at each width. An element the component map names (`design/codeconnect.local.json`, a root
+dropped and approximated at each width. Text is written in the font the browser drew it with, and a font the file
+lacks refuses the write; the one exception is text that asks for the generic `monospace` family alone, which a Mac draws
+in Courier, a font Figma does not offer: it is written in Courier New (the same letter widths) and counted as
+approximated (`generic-font`), while a page that names Courier itself is not changed, and the report's `notes` say that
+Figma will refuse it. An element the component map names (`design/codeconnect.local.json`, a root
 `codeconnect.local.json`, or `--map`; by its `data-component` — `Export` or `module#Export`, its props in `data-props`
 JSON — else the component a React development build rendered it with) is an instance of the map's Figma component (by
 its key, else its id, else its name), its props read back through the map's `props` and `variantOverrides`. The report

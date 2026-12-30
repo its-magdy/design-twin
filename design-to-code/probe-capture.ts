@@ -195,7 +195,7 @@ export interface WalkEl {
   /** a text field, a textarea, a select or an option of a list box: the string it shows (its value, its label, or its
    *  placeholder; dots for one it hides); `multiline`: a textarea, whose line breaks and spaces show
    *  (`unwrapped`: it wraps none); `hint`: what the ::placeholder's own style says */
-  control: { text: string; placeholder: boolean; multiline: boolean; unwrapped?: true; hint?: { size: number; letterSpacing: number; transform: string; opacity: number } } | null;
+  control: { text: string; placeholder: boolean; multiline: boolean; unwrapped?: true; hint?: { size: number; letterSpacing: number; transform: string; opacity: number; family?: string } } | null;
   /** a submit or reset button without a value: its words are the browser's own, which the page cannot read (probe-control.ts
    *  nativeLabels) */
   ownLabel?: true;
@@ -1291,7 +1291,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
       else if (own === "" && !ownLabel && (e.getAttribute("placeholder") || "").trim() && !transparent(of("color")) && parseFloat(of("opacity")) !== 0 && of("visibility") !== "hidden") {
         const faded = parseFloat(of("opacity"));
         control = { text: dt.asDrawn(e, lines ? e.getAttribute("placeholder") || "" : (e.getAttribute("placeholder") || "").replace(/[\r\n]+/g, ""), hint), placeholder: true, multiline: lines, ...unwrapped,
-          hint: { size: parseFloat(of("font-size")), letterSpacing: parseFloat(of("letter-spacing")) || 0, transform: of("text-transform"), opacity: Number.isFinite(faded) ? faded : 1 } };
+          hint: { size: parseFloat(of("font-size")), letterSpacing: parseFloat(of("letter-spacing")) || 0, transform: of("text-transform"), opacity: Number.isFinite(faded) ? faded : 1, family: of("font-family") } };
       }
       if (tag === "select" && !listBox(e) && get("appearance") !== "none") {
         const r = e.getBoundingClientRect(), sides = ["top", "right", "bottom", "left"];

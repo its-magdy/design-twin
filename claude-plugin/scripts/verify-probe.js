@@ -366,10 +366,28 @@ async function renderedFamilies(context, page, paths) {
   const out = /* @__PURE__ */ new Map();
   for (const [p, fonts] of await platformFonts(context, page, paths)) {
     const best = [...fonts].sort((a, b) => b.glyphCount - a.glyphCount)[0];
-    if (best && best.familyName) out.set(p, { family: best.familyName, face: best.postScriptName });
+    if (best && best.familyName) out.set(p, { family: best.familyName, face: best.postScriptName, ...best.isCustomFont ? { custom: true } : {} });
   }
   return out;
 }
+var GENERIC_PICKS = { courier: { generic: "monospace", family: "Courier New" } };
+var namedIn = (stack) => stack.split(",").map((f) => f.trim().replace(/^["']|["']$/g, "").trim().toLowerCase()).filter((f) => f !== "");
+function genericPick(drawn, stack, own = /* @__PURE__ */ new Set()) {
+  const key = drawn && !drawn.custom ? drawn.family.trim().toLowerCase() : "", pick = Object.hasOwn(GENERIC_PICKS, key) ? GENERIC_PICKS[key] : void 0;
+  if (!drawn || !pick) return null;
+  const names = namedIn(stack);
+  if (names.includes(key) || names.some((n) => own.has(n))) return { named: drawn.family, like: pick.family };
+  return names.includes(pick.generic) ? { standIn: pick.family, drawn: drawn.family } : null;
+}
+async function ownFaces(page) {
+  const families = await page.evaluate("Array.from(document.fonts).filter((f) => f.status === 'loaded').map((f) => String(f.family))").catch(() => []);
+  return new Set(Array.isArray(families) ? families.flatMap((f) => typeof f === "string" ? namedIn(f) : []) : []);
+}
+var standInOf = (family) => {
+  const key = family.trim().toLowerCase();
+  return Object.hasOwn(GENERIC_PICKS, key) ? GENERIC_PICKS[key]?.family ?? null : null;
+};
+var standInWeight = (weight) => weight >= 600 ? 700 : 400;
 function faceStyle(face) {
   const i = face.lastIndexOf("-");
   const tail = (i < 0 ? "" : face.slice(i + 1)).replace(/(MT|PS)$/, "").toLowerCase();
@@ -419,11 +437,11 @@ async function ownFamilies(context, page, groups) {
       for (const fonts of await Promise.all(texts.map(async ({ nodeId }) => await s.send("CSS.getPlatformFontsForNode", { nodeId }).then((r) => r.fonts, () => [])))) for (const f of fonts) {
         const had = by.get(f.postScriptName);
         if (had) had.glyphs += f.glyphCount;
-        else by.set(f.postScriptName, { family: f.familyName, face: f.postScriptName, glyphs: f.glyphCount });
+        else by.set(f.postScriptName, { family: f.familyName, face: f.postScriptName, glyphs: f.glyphCount, ...f.isCustomFont ? { custom: true } : {} });
       }
       const faces = [...by.values()].filter((f) => f.family).sort((a, b) => b.glyphs - a.glyphs);
       const best = words ? faces.find((f) => !/emoji/i.test(f.family)) : faces[0];
-      if (best) out.set(key, { family: best.family, face: best.face });
+      if (best) out.set(key, { family: best.family, face: best.face, ...best.custom ? { custom: true } : {} });
     }));
   } finally {
     await s.detach().catch(() => void 0);
@@ -1889,6 +1907,17 @@ function focusInfo(path18) {
 }
 
 // design-to-code/probe-control.ts
+function normalLines(items) {
+  const pen = document.createElement("canvas").getContext("2d");
+  return items.map(({ path: path18, hint }) => {
+    const el = window.__dt.find(path18);
+    if (!el || !pen) return null;
+    const cs = getComputedStyle(el, hint ? "::placeholder" : null);
+    pen.font = `${cs.getPropertyValue("font-style")} ${cs.getPropertyValue("font-weight")} ${cs.getPropertyValue("font-size")} ${cs.getPropertyValue("font-family")}`;
+    const m = pen.measureText("x"), high = (m.fontBoundingBoxAscent ?? NaN) + (m.fontBoundingBoxDescent ?? NaN);
+    return Number.isFinite(high) && high > 0 ? high : null;
+  });
+}
 async function nativeLabels(context, page, paths) {
   const out = /* @__PURE__ */ new Map();
   if (!paths.length) return out;
@@ -1960,7 +1989,7 @@ async function controlWords(context, page, paths) {
       const { nodeIds } = await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: [texts[first] ?? 0] });
       const nodeId = nodeIds[0], fonts = nodeId ? (await s.send("CSS.getPlatformFontsForNode", { nodeId })).fonts : [];
       const best = [...fonts].sort((a, b) => b.glyphCount - a.glyphCount)[0];
-      out.set(path18, { ...words, ...best?.familyName ? { font: { family: best.familyName, face: best.postScriptName } } : {} });
+      out.set(path18, { ...words, ...best?.familyName ? { font: { family: best.familyName, face: best.postScriptName, ...best.isCustomFont ? { custom: true } : {} } } : {} });
     };
     await Promise.all(paths.map(async (p) => {
       try {
@@ -4818,7 +4847,7 @@ function walkCapture(input) {
           placeholder: true,
           multiline: lines,
           ...unwrapped,
-          hint: { size: parseFloat(of("font-size")), letterSpacing: parseFloat(of("letter-spacing")) || 0, transform: of("text-transform"), opacity: Number.isFinite(faded) ? faded : 1 }
+          hint: { size: parseFloat(of("font-size")), letterSpacing: parseFloat(of("letter-spacing")) || 0, transform: of("text-transform"), opacity: Number.isFinite(faded) ? faded : 1, family: of("font-family") }
         };
       }
       if (tag === "select" && !listBox(e) && get("appearance") !== "none") {
@@ -13971,11 +14000,27 @@ async function pass(page, log, o) {
       });
       const partsOf2 = texts2.flatMap((t) => t.node.styles?.parts ?? []), own = await ownFamilies(page.context(), page, new Map(partsOf2.flatMap((p) => p.path !== void 0 ? [[p.path, { paths: [p.path], words: true }]] : [])));
       const around = await renderedFamilies(page.context(), page, [...new Set(partsOf2.flatMap((p) => p.path !== void 0 && !own.has(p.path) ? [p.path] : []))]);
+      const drawn = await renderedFamilies(page.context(), page, [...new Set(texts2.filter((t) => !t.node.styles?.parts).map((t) => t.path))]);
+      const controls2 = [...controlOf.values()].flatMap((c) => c.drawnWith !== void 0 ? [c.drawnWith] : []);
+      const faces = [...own.values(), ...around.values(), ...drawn.values()].map((d) => d.family).concat(controls2).some((f) => standInOf(f) !== null) ? await ownFaces(page) : /* @__PURE__ */ new Set();
+      const pairs = /* @__PURE__ */ new Set();
+      const standIn = (d, stack) => {
+        const pick = genericPick(d, stack, faces);
+        if (pick && "standIn" in pick) pairs.add(`${pick.standIn} for ${pick.drawn}`);
+        return pick && "standIn" in pick ? pick.standIn : null;
+      };
+      let stoodIn = 0;
+      const inStandIn = /* @__PURE__ */ new Set();
       for (const p of partsOf2) {
         const d = p.path !== void 0 ? own.get(p.path) ?? around.get(p.path) : void 0, face = d && faceStyle(d.face);
-        if (d && face) Object.assign(p, { family: d.family, ...p.ruled ? {} : { weight: drawnWeight(face.weight, p.weight ?? 400), italic: p.italic === true || face.italic } });
+        if (!d || !face) continue;
+        const as = standIn(d, p.family ?? ""), weight = (w) => as === null ? w : standInWeight(w);
+        Object.assign(p, { family: as ?? d.family, ...p.ruled ? as !== null && p.weight !== void 0 ? { weight: weight(p.weight) } : {} : { weight: weight(drawnWeight(face.weight, p.weight ?? 400)), italic: p.italic === true || face.italic } });
+        if (as !== null) {
+          stoodIn++;
+          inStandIn.add(p);
+        }
       }
-      const drawn = await renderedFamilies(page.context(), page, [...new Set(texts2.filter((t) => !t.node.styles?.parts).map((t) => t.path))]);
       let swapped = 0;
       for (const t of texts2) {
         const first = t.node.styles?.parts?.[0];
@@ -13985,14 +14030,32 @@ async function pass(page, log, o) {
             swapped++;
           }
           if (first.weight !== void 0) t.node.styles.fontWeight = first.weight;
+          if (inStandIn.has(first)) inStandIn.add(t);
           continue;
         }
-        const d = controlOf.get(t.node.nodeId)?.drawnWith ?? drawn.get(t.path)?.family;
-        if (d && t.node.styles && normFamily(d) !== normFamily(t.node.styles.fontFamily)) {
-          t.node.styles.fontFamily = d;
+        const control = controlOf.get(t.node.nodeId), d = control?.drawnWith !== void 0 ? { family: control.drawnWith, face: "" } : drawn.get(t.path);
+        if (!d || !t.node.styles) continue;
+        const as = standIn(d, control?.placeholder?.fontFamily ?? control?.label?.fontFamily ?? String(t.node.styles.fontFamily ?? ""));
+        if (as !== null) {
+          stoodIn++;
+          inStandIn.add(t);
+          if (typeof t.node.styles.fontWeight === "number") t.node.styles.fontWeight = standInWeight(t.node.styles.fontWeight);
+        }
+        if (normFamily(as ?? d.family) !== normFamily(t.node.styles.fontFamily)) {
+          t.node.styles.fontFamily = as ?? d.family;
           swapped++;
         }
       }
+      const unset = texts2.filter((t) => inStandIn.has(t) && t.node.styles && t.node.styles.lineHeight === null && t.node.unmeasured?.lineHeight !== void 0);
+      const highs = unset.length ? await page.evaluate(normalLines, unset.map((t) => ({ path: t.path, hint: controlOf.get(t.node.nodeId)?.placeholder !== void 0 }))).catch(() => []) : [];
+      unset.forEach((t, i) => {
+        const high = highs[i];
+        if (typeof high !== "number" || !t.node.styles || !t.node.unmeasured) return;
+        t.node.styles.lineHeight = Math.round(high * 100) / 100;
+        delete t.node.unmeasured.lineHeight;
+        if (!Object.keys(t.node.unmeasured).length) delete t.node.unmeasured;
+      });
+      if (stoodIn) stateNotes.add(`--tags: ${stoodIn} text(s) ask for a generic font family only and are drawn in a font Figma does not offer: compared as the stand-in the capture wrote them in (${[...pairs].join(", ")}: the same letter widths, lighter strokes), which the capture counts as approximated \u2014 its look is not compared`);
       if (swapped) stateNotes.add(`--tags: ${swapped} text(s) measured by the font Chromium drew them with (CSS.getPlatformFontsForNode), not the CSS family it lacks \u2014 as the capture wrote them`);
     } else await readFontsDrawn(page, matches.flatMap(({ spec, m }) => {
       const st = nodes.get(spec.nodeId)?.styles;

@@ -22,7 +22,9 @@
 //
 // Writes stay on the MCP server: this script writes files only (the specs, their images, a report); it is not a write
 // command. A font the Figma file lacks is never swapped: the plugin's createTree check refuses the batch, listing every
-// missing font with the closest names the file has, and the report lists every family and style up front.
+// missing font with the closest names the file has, and the report lists every family and style up front. The one font
+// written in another's place is the platform's pick for a generic CSS family that Figma does not offer (Courier for
+// `monospace` on a Mac, as Courier New: probe-fonts.ts genericPick), counted as approximated; a font the page names is not.
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -55,7 +57,7 @@ import { pwErrorKind } from "./pw-errors.ts";
 import { cliParse, scriptCmd } from "./cli-args.ts";
 import { runCli } from "./proc.ts";
 import { controlWords, nativeLabels, type ControlWords } from "./probe-control.ts";
-import { drawnWeight, faceStyle, ownFamilies, renderedFamilies, type FontGroup, type Rendered } from "./probe-fonts.ts";
+import { drawnWeight, faceStyle, genericPick, ownFaces, ownFamilies, renderedFamilies, standInOf, standInWeight, type FontGroup, type Rendered } from "./probe-fonts.ts";
 import { PAGE_MAP_SCHEMA, drawnButtons, lostOf, pageMapTree, type PageMap } from "./capture-verify.ts";
 import { verifyCapture } from "./capture-verify-run.ts";
 
@@ -84,7 +86,8 @@ const USAGE =
   "      --name: the files' slug (letters, digits, . _ -; default from the URL's path, else its host). The root of each spec\n" +
   "      is the frame '<name> @<width>' keyed capture:<name>@<width>, so sending it again updates that frame in place.\n" +
   "      Flex and grid become auto-layout, text real text in the font Chromium drew it with (a font the Figma file lacks is\n" +
-  "      refused when the spec lands, never swapped). An element the component map names (its data-component, \"Export\" or\n" +
+  "      refused when the spec lands, never swapped; but text in the generic monospace family alone, which a Mac draws in a\n" +
+  "      Courier that Figma does not offer, is written in Courier New and counted as approximated). An element the component map names (its data-component, \"Export\" or\n" +
   "      \"module#Export\" with its props in data-props JSON, else a React dev build's component) lands as an instance of the\n" +
   "      Figma component, its props read back through the map (a slot: the component the map names for the code component\n" +
   "      in it; one left empty keeps its default, warned). --map: the map (default design/codeconnect.local.json, then\n" +
@@ -464,21 +467,43 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
 
     const images = new Images(page, loaded, o.outRel, o.timeout, o.budget, deadline);
     const styleOf = (e: WalkEl): Record<string, PValue> => byPathM.get(e.path)?.styles ?? {};
+    // the page's own fonts, read only when a text is drawn with a font that a stand-in is written for
+    const pageFaces = [...ownDrawn.values(), ...families.values(), ...[...wordsOf.values()].flatMap((w) => (w.font ? [w.font] : []))].some((d) => standInOf(d.family) !== null) ? await within(ownFaces(page), deadline, reading) : new Set<string>();
+    // the fonts a page names before a generic family that the browser did not draw, where a stand-in is written
+    const passedOver = new Set<string>();
+    /** the family a text drawn with `drawn` is written in. A platform's pick for a generic family that Figma does not offer
+     *  (probe-fonts.ts genericPick: Courier for `monospace` on a Mac) is written as its stand-in when the page named no such
+     *  font itself: `standsFor` says so, and the text is counted as approximated. */
+    const familyOf = (drawn: Rendered, stack: string): Pick<CapFont, "family" | "standsFor"> => {
+      const pick = genericPick(drawn, stack, pageFaces), first = firstFamily(stack);
+      // (a font the page names before the generic family, which the browser lacks)
+      if (pick && "standIn" in pick && first !== "" && !/^(ui-)?monospace$/i.test(first)) passedOver.add(first);
+      return pick && "standIn" in pick ? { family: pick.standIn, standsFor: pick.drawn } : { family: drawn.family };
+    };
+    /** a font in another face: its family, weight and slant, and whether that family stands for another */
+    const inFace = (font: CapFont, face: Partial<Pick<CapFont, "family" | "weight" | "italic" | "standsFor">>): CapFont => {
+      if (face.family === undefined) return { ...font, ...face };
+      const { standsFor: _was, ...rest } = font;
+      return { ...rest, ...face };
+    };
     /** the font a text asking for these is drawn in: `drawn`, else what it asks for */
-    const faceOf = (drawn: Rendered | undefined, stack: string, asked: number, slanted: boolean): Pick<CapFont, "family" | "weight" | "italic"> => {
+    const faceOf = (drawn: Rendered | undefined, stack: string, asked: number, slanted: boolean): Pick<CapFont, "family" | "weight" | "italic" | "standsFor"> => {
       // the face drawn names the style when it is at least as bold as asked (a heavier face is what shows; a lighter one is
       // a variable font's default instance, or a bold the browser made up — the asked weight then)
       const face = drawn ? faceStyle(drawn.face) : { weight: null, italic: false };
+      const family = drawn ? familyOf(drawn, stack) : { family: firstFamily(stack) }, weight = drawnWeight(face.weight, asked);
       return {
-        family: drawn ? drawn.family : firstFamily(stack),
-        weight: drawnWeight(face.weight, asked),
+        ...family,
+        // (a stand-in has a regular and a bold face only)
+        weight: family.standsFor !== undefined ? standInWeight(weight) : weight,
         italic: face.italic || slanted,
       };
     };
     const fontOf = (e: WalkEl, placeholder = false): CapFont => {
       const s = styleOf(e), hint = placeholder ? e.control?.hint : undefined;
       return {
-        ...faceOf(wordsOf.get(e.path)?.font ?? ownDrawn.get(e.path) ?? families.get(e.path), str(s.fontFamily), num(s.fontWeight, 400), /italic|oblique/.test(str(s.fontStyle) || e.fontStyle)),
+        // (a placeholder's words ask for the ::placeholder's own family)
+        ...faceOf(wordsOf.get(e.path)?.font ?? ownDrawn.get(e.path) ?? families.get(e.path), (hint?.family ?? "") || str(s.fontFamily), num(s.fontWeight, 400), /italic|oblique/.test(str(s.fontStyle) || e.fontStyle)),
         size: num(s.fontSize, 16),
         lineHeight: typeof s.lineHeight === "number" ? s.lineHeight : null, letterSpacing: num(s.letterSpacing),
         color: (placeholder ? str(s.placeholderColor) : "") || str(s.color) || "rgb(0, 0, 0)",
@@ -494,7 +519,8 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       if (!st) return { ...(t.mixed ? { mixed: true as const } : {}), ...space };
       const own = fontOf(e), stack = str(styleOf(e).fontFamily);
       // (the face Chromium names can be the one of a first line that is most of the text)
-      if (st.fonts.some((f) => f.rule)) Object.assign(own, { weight: num(styleOf(e).fontWeight, 400), italic: /italic|oblique/.test(e.fontStyle) });
+      const asked = (w: number): number => (own.standsFor !== undefined ? standInWeight(w) : w);
+      if (st.fonts.some((f) => f.rule)) Object.assign(own, { weight: asked(num(styleOf(e).fontWeight, 400)), italic: /italic|oblique/.test(e.fontStyle) });
       // Signs alone (an emoji, a star) can be drawn with a font that has no bold or slanted face, which a file would be asked
       // for: beside words of the same CSS family they are in those words' font, and Figma falls back as the browser does. An
       // emoji shows no weight; another sign's is lost.
@@ -502,18 +528,19 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       if (!worded(undefined)) {
         const words = st.fonts.find((f, i) => f.face && !f.rule && f.family === stack && worded(i)), drawn = words && ownDrawn.get(words);
         // (its own weight and slant: with nothing but an emoji to read them from, the font read is the styled words')
-        Object.assign(own, { weight: num(styleOf(e).fontWeight, 400), italic: /italic|oblique/.test(e.fontStyle), ...(drawn ? { family: drawn.family } : {}) });
+        Object.assign(own, { weight: asked(num(styleOf(e).fontWeight, 400)), italic: /italic|oblique/.test(e.fontStyle) });
+        if (drawn && words) { const as = familyOf(drawn, words.family); delete own.standsFor; Object.assign(own, as, as.standsFor !== undefined ? { weight: standInWeight(own.weight) } : {}); }
       }
       let flat = false;
       const signs = (f: WalkFont, i: number): boolean => {
         const drawn = ownDrawn.get(f), face = drawn && faceStyle(drawn.face), slanted = /italic|oblique/.test(f.style);
-        if (!drawn || !face || f.family !== stack || worded(i) || drawn.family === own.family) return false;
+        if (!drawn || !face || f.family !== stack || worded(i) || familyOf(drawn, f.family).family === own.family) return false;
         if ((face.weight ?? 0) >= Math.min(f.weight, 700) && (face.italic || !slanted)) return false;
         if (!/emoji/i.test(drawn.family)) flat = true;
         return true;
       };
       const fonts = st.fonts.map((f, i): CapFont => ({
-        ...own, ...(f.rule && f.face && f.family === stack ? { weight: f.weight, italic: /italic|oblique/.test(f.style) } : f.face && !signs(f, i) ? faceOf(ownDrawn.get(f), f.family, f.weight, /italic|oblique/.test(f.style)) : {}),
+        ...inFace(own, f.rule && f.face && f.family === stack ? { weight: own.standsFor !== undefined ? standInWeight(f.weight) : f.weight, italic: /italic|oblique/.test(f.style) } : f.face && !signs(f, i) ? faceOf(ownDrawn.get(f), f.family, f.weight, /italic|oblique/.test(f.style)) : {}),
         size: f.size, lineHeight: f.lineHeight, letterSpacing: f.letterSpacing, wordSpacing: f.wordSpacing ?? 0, color: fadedColor(f.color, f.opacity), textTransform: f.transform, textDecoration: f.decoration,
       }));
       const runs = st.parts.map((p) => { const font = p.font === undefined ? undefined : fonts[p.font]; return { text: p.text, ...(font ? { font } : {}) }; });
@@ -546,13 +573,36 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       const align = str(s.strokeAlign);
       return { widths, color, from, align: align === "outside" || align === "center" ? align : "inside" };
     };
+    // the texts in a font the page names itself that Figma does not offer where the browser has it (written as it is), by font
+    const namedPicks = new Map<string, { like: string; count: number }>();
+    // …and those in a stand-in for the font the browser drew, by that font
+    const stoodIn = new Map<string, { as: string; count: number }>();
+    /** A text as it is handed over. One in a stand-in font gets the line height the browser drew, where the page's is
+     *  `normal`: that of the stand-in is another (Courier New's lines are higher than Courier's), and its lines would end
+     *  lower down. A control's: that of its words. */
+    const handed = (t: CapText): CapText => {
+      const fonts = [t.font, ...(t.runs ?? []).flatMap((r) => (r.font ? [r.font] : []))];
+      for (const family of new Set(fonts.filter((f) => f.standsFor === undefined).map((f) => f.family))) {
+        const like = standInOf(family), had = namedPicks.get(family);
+        if (like === null) continue;
+        if (had) had.count++; else namedPicks.set(family, { like, count: 1 });
+      }
+      for (const [was, as] of new Map(fonts.flatMap((f) => (f.standsFor !== undefined ? [[f.standsFor, f.family] as const] : [])))) {
+        const had = stoodIn.get(was);
+        if (had) had.count++; else stoodIn.set(was, { as, count: 1 });
+      }
+      const line = t.control ? (t.words && t.words.lines > 0 ? t.words.h / t.words.lines : 0) : t.rect.h / Math.max(1, t.lines);
+      const drawn = (f: CapFont): CapFont => (f.standsFor !== undefined && f.lineHeight === null && line > 0 ? { ...f, lineHeight: line } : f);
+      if (!fonts.some((f) => drawn(f) !== f)) return t;
+      return { ...t, font: drawn(t.font), ...(t.runs ? { runs: t.runs.map((r) => (r.font ? { ...r, font: drawn(r.font) } : r)) } : {}) };
+    };
     const runText = (r: WalkRun, parent: WalkEl): CapText => {
       const t: CapText = { kind: "text", text: r.text, rect: r.rect, lines: r.lines, ...(r.unwrapped ? { unwrapped: true as const } : {}), ...(r.room ? { room: r.room } : {}), ...(r.fit ? { fit: r.fit } : {}), ...(r.paints ? { paints: r.paints } : {}), font: fontOf(parent), ...styled(r, parent, r.text), ...(r.spread ? { spread: true } : {}), ...(r.unsure ? { unsure: true } : {}), ...(r.over ? { over: true } : {}), ...(r.hyphen ? { hyphen: true } : {}), ...(r.letter ? { letter: r.letter } : {}), ...(r.cut !== undefined ? { cut: r.cut } : {}) };
       const m = r.marker;
       const item = m ? parent.children.find((c): c is WalkEl => c.kind === "el" && c.path === m.of) : undefined;
-      if (!m || !item) return t;
+      if (!m || !item) return handed(t);
       // a list marker: its item's font, its own colour, never the item's alignment or decoration
-      return { ...t, marker: true, font: { ...fontOf(item), color: m.color || str(styleOf(item).color) || t.font.color, textAlign: "start", textTransform: "none", textDecoration: "none" } };
+      return handed({ ...t, marker: true, font: { ...fontOf(item), color: m.color || str(styleOf(item).color) || t.font.color, textAlign: "start", textTransform: "none", textDecoration: "none" } });
     };
     // the instances: the component map read in the write direction (code-usage.ts figmaUsageOf)
     // counts by user names: prototype-free records (a component called `constructor` counts from zero)
@@ -605,10 +655,10 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
         // the walk's drawn characters when part of the content is not drawn (the measured text counts it), else the measured text
         const text = e.text.drawn ?? str(s.text);
         el.text = { kind: "text", text, rect: e.text.rect, lines: e.text.lines, ...(e.text.unwrapped ? { unwrapped: true as const } : {}), ...(e.text.room ? { room: e.text.room } : {}), ...(e.text.fit ? { fit: e.text.fit } : {}), ...(e.text.paints ? { paints: e.text.paints } : {}), font: fontOf(e), ...styled(e.text, e, text), ...(e.text.unsure ? { unsure: true } : {}), ...(e.text.over ? { over: true } : {}), ...(e.text.cut !== undefined ? { cut: e.text.cut } : {}), of: { path: e.path } };
-        if (!el.text.text) el.text = null;
+        el.text = el.text.text ? handed(el.text) : null;
       }
       const words = wordsOf.get(e.path);
-      if (e.control && e.control.text) el.text = { kind: "text", text: controlText(e.control, e.tag, words), rect: e.rect, lines: 1, font: fontOf(e, e.control.placeholder), control: e.control.multiline ? "lines" : true, ...(e.control.unwrapped ? { unwrapped: true as const } : {}), ...(words ? { words } : {}) };
+      if (e.control && e.control.text) el.text = handed({ kind: "text", text: controlText(e.control, e.tag, words), rect: e.rect, lines: 1, font: fontOf(e, e.control.placeholder), control: e.control.multiline ? "lines" : true, ...(e.control.unwrapped ? { unwrapped: true as const } : {}), ...(words ? { words } : {}) });
       if (e.arrow !== undefined) { const arrow = await arrowOf(e, str(s.color)); if (arrow) el.arrow = arrow; else el.dropped.push(e.tag === "textarea" ? "resize-handle" : "select-arrow"); }
       // what the element draws itself: an <img> as the page loaded it (else a screenshot), anything else a screenshot
       if (e.media) {
@@ -647,6 +697,8 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       return el;
     };
     const root = await convert(walked.root, true);
+    for (const [was, { as, count }] of stoodIn) notes.push(`${count} text(s) ask for a generic font family only and are drawn in ${was}, which Figma does not offer: written in ${as} (the same letter widths, so the lines break as on the page; its strokes are lighter) and counted as approximated (generic-font)${passedOver.size ? `; the browser has none of ${[...passedOver].slice(0, 5).map((f) => `"${f}"`).join(", ")}, named before the generic family` : ""}. A file without ${as} refuses the write: ${as} is the font to enable then, not ${was}`);
+    for (const [family, { like, count }] of namedPicks) notes.push(`${count} text(s) are in ${family}, a font the page names itself: written in ${family}, never in another. Figma does not offer ${family} where the browser has it (on a Mac), so figma_write refuses this screen unless the file has that font, and there is none to install — name a font Figma has in the page's CSS (${like} has the same letter widths) or the generic family alone, then capture again`);
     if (unreadArrows) notes.push(`${unreadArrows} arrow(s) of a <select> or resize handle(s) of a <textarea> were not read, to keep within --timeout: counted as dropped (a longer --timeout reads them)`);
     // a read that ran past --timeout is refused, whatever it collected on the way
     const late = pastDeadline(deadline, `reading the page at ${width} px (${o.timeout} ms)`);
@@ -843,7 +895,9 @@ export async function main(argv: string[]): Promise<number> {
   const report = {
     url: f.url, name,
     fonts,
-    fontsNote: "every family and style the specs use; a font the Figma file lacks is refused when the spec lands (with the closest names it has), never swapped",
+    fontsNote: "every family and style the specs use; a font the Figma file lacks is refused when the spec lands (with the closest names it has), never swapped"
+      // (the one font written in another's place: said only where it is)
+      + (results.some((r) => r.stats.approximated["generic-font"]) ? " — but for text that asks for a generic CSS family only (monospace) and that the browser draws in a font Figma does not offer (Courier, on a Mac): it is written in the font of the same letter widths that Figma has (Courier New) and counted under approximated as generic-font; a font the page names itself is never written as another" : ""),
     map: mapRel,
     widths: results.map((r, i) => ({
       width: r.doc.width, height: r.doc.root.rect.h, spec: ops[i]?.treeFile, pageMap: pageMapRel(r.doc.width),

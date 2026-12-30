@@ -166,6 +166,23 @@ list of merged PRs.
 - `tokens` no longer warns that a font family "contains CSS-structural characters; escaped for safety" when it only
   put the name in quotes, as for `a(b`, written `"a(b", sans-serif`. The files were right and do not change. A family
   that is rewritten (a backslash or a line break in the name, an open quote) is still reported.
+- **Pages with code now capture on a Mac, with the code text in Courier New.** `capture-page` wrote a `<pre>`, a
+  `<code>`, a `<kbd>` or a plain `<textarea>` in Courier, the font a Mac draws the generic `monospace` family with.
+  Figma does not offer Courier there although it is installed, so `figma_write` refused the whole screen and there was
+  no font to install. Text that asks for `monospace` alone is now written in Courier New, which has the same letter
+  widths, so its lines break as on the page; its strokes are lighter. The same holds where the page names a font
+  before `monospace` that the browser lacks. The rule that a font is never swapped protects a font the page names, and
+  `monospace` names none.
+  - Each such text is counted under `approximated` as `generic-font`, with sample paths, and the report's `notes` say
+    which font stands for which. If the file has no Courier New, that is the font to enable.
+  - Weights 600 and more are Bold and lighter ones Regular, the two faces Courier New has; before, weight 500 asked
+    for a `Courier Medium` that does not exist. Slanted text is Italic. Where the page leaves the line height to the
+    font, the text gets the line height the browser drew, as Courier New's own lines are higher.
+  - A page that names Courier itself is not changed: it is written in Courier, and Figma still refuses it. The
+    report's `notes` now say so before the write, and to name a font Figma has (or `monospace` alone) in the page's CSS.
+  - `capture-page --verify` compares such text as Courier New and passes; it lists the look of that text as not
+    compared.
+  - Pages that name fonts the browser has are written exactly as before.
 - The plugin window no longer offers Cancel while an agent's edits are being applied. A write cannot be stopped partway,
   and clicking it made the window say "Export cancelled — nothing was delivered." although the edits were in the file.
   The window now keeps saying what the write did. Update the Figma plugin.
@@ -454,7 +471,7 @@ list of merged PRs.
     written; it came out solid. The spaces inside a one-line field stay, a button's words on several lines stay on several,
     and a text area with `wrap="off"` is not wrapped.
   - A text area with no font of its own is written in the font it is drawn with. It asked Figma for a font called
-    `monospace`, which no file has. (On a Mac that font is Courier; a file without it still refuses the write.) Its resize handle is there, as a small picture.
+    `monospace`, which no file has. (On a Mac that font is Courier, which Figma does not offer: it is written in Courier New, in the entry on pages with code above.) Its resize handle is there, as a small picture.
   - A `<meter>` or `<progress>` bar is captured, as a picture; it was missing, and nothing said so. A `<fieldset>` whose
     border makes room for its `<legend>` is counted as approximated.
 - `capture-page` writes text hidden by CSS (`-webkit-text-security`, a masked account number for example) as the dots the

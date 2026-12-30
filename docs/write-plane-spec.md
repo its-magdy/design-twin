@@ -178,7 +178,23 @@ not draw from the top (a button, a table cell, a grid's `place-items`) to a fram
 place; borders and rings to strokes, radius,
 opacity and clipping as they are; an element with no paint and one child of its box collapses into it. A weight is
 named by Figma's common style names (400 italic is "Italic"); a font the file lacks is refused by the plugin's own
-check, which lists every missing font with the closest the file has, and is never swapped. Pictures the page loaded
+check, which lists every missing font with the closest the file has, and is never swapped. One font is written in
+another's place, by the capture and not by the write (#543): the font a platform draws a generic CSS family with, where
+Figma does not offer it. That is Courier, which Chromium on a Mac draws `monospace` with: it is installed there, Figma
+lists no Courier, and so every page with a `<pre>`, a `<code>` or a plain `<textarea>` was refused whole with nothing to
+install. The rule protects a font the page's author named, and `monospace` names none, so such text is written in
+Courier New: the same advance width (0.6 em), so every line breaks where it did, with lighter strokes. It applies when
+the font drawn is Courier, is the platform's (no `@font-face` of the page, also none that loaded and is named before
+the generic family, which can be Courier by `src: local()`), and the text's own `font-family` names `monospace` and
+does not name Courier; a font named before `monospace` that the browser lacks falls through to it and is treated the
+same, and the report names it. The stand-in has a regular and a bold face, so 600 and more is Bold and anything less
+Regular, as the browser draws them; oblique is Italic. Where the page's line height is `normal`, the text gets the line
+height the browser drew (its lines' height; a control's, that of its words), since Courier New's own is higher. Each
+such text is counted as approximated (`generic-font`), and the report's `notes` say which font stands for which and that
+Courier New is the one to enable in a file that lacks it. A page that names Courier itself is written in Courier and
+still refused where Figma has none; `notes` says so up front, and to name a font Figma has (or the generic family
+alone) in the page's CSS. `capture-page --verify` compares such a text as the stand-in, in its weight and with the
+font's own line height, and lists its look as not compared (`probe-fonts.ts` `genericPick`). Pictures the page loaded
 are saved as they are when Figma takes them, anything else (WebP, AVIF, SVG, an inline `<svg>`, a `<canvas>`) as a
 PNG of that element alone (everything else hidden for the shot, transparent where it draws nothing), under `design/capture/images/<sha256>.<ext>`, and painted by `file`. What the page has but does not show is
 skipped and counted: `display: none`, a collapsed box that clips, a closed `<details>`, `content-visibility: hidden`; open
@@ -992,7 +1008,8 @@ screens.
       tolerance), as a fixed-width text already is: Figma sizes the box with its own font metrics (212 px against
       Chromium's 210.83 for a 28 px heading). And the probe measures a captured text by the family Chromium drew it with
       (`probe-fonts.ts`, the capture's own reading): a CSS family the browser lacks is drawn with another, the capture
-      writes that one, and the page shows it (Arial drawn as Liberation Sans on Linux). A design→code check grades all
+      writes that one, and the page shows it (Arial drawn as Liberation Sans on Linux; the one font the capture writes
+      in another's place, Courier New for the Courier a Mac draws `monospace` with, is compared as that stand-in). A design→code check grades all
       three as before.
     - **A form control is the element its frame was made from** (#522). In a design→code verify a frame's id on an
       `<input>`, `<select>` or `<textarea>` is a tag that slipped inside the field, so its box and paint are not graded. In a

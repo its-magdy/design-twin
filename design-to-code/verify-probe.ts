@@ -55,9 +55,9 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, Page, Request, Response } from "playwright";
-import { fontNotDrawn, platformFonts, renderedFamilies, drawnWeight, faceStyle, ownFamilies } from "./probe-fonts.ts";
+import { fontNotDrawn, platformFonts, renderedFamilies, drawnWeight, faceStyle, genericPick, ownFaces, ownFamilies, standInOf, standInWeight, type Rendered } from "./probe-fonts.ts";
 import { collectCandidates, declaredFonts, focusablePath, focusableWithin, focusInfo, freeHoverPoint, measureElements, rawHoverPoint, readFades } from "./probe-page.ts";
-import { controlsOf, hiddenValues, withoutHidden, type Hidden } from "./probe-control.ts";
+import { controlsOf, hiddenValues, normalLines, withoutHidden, type Hidden } from "./probe-control.ts";
 import type { ControlRead } from "./probe-control.ts";
 import { measureTextLines } from "./probe-lines.ts";
 import type { LinesItem } from "./probe-lines.ts";
@@ -1029,23 +1029,43 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       const partsOf = texts.flatMap((t) => t.node.styles?.parts ?? []), own = await ownFamilies(page.context(), page, new Map(partsOf.flatMap((p) => (p.path !== undefined ? [[p.path, { paths: [p.path], words: true }] as const] : []))));
       // (an element all of whose characters are a first letter has none of its own to ask: then the element's, as the capture)
       const around = await renderedFamilies(page.context(), page, [...new Set(partsOf.flatMap((p) => (p.path !== undefined && !own.has(p.path) ? [p.path] : [])))]);
+      const drawn = await renderedFamilies(page.context(), page, [...new Set(texts.filter((t) => !t.node.styles?.parts).map((t) => t.path))]);
+      // The platform's pick for a generic family that Figma does not offer (Courier for `monospace` on a Mac) is in the file as
+      // its stand-in, in a weight that one has: the capture wrote it so, and counted it as approximated (genericPick).
+      const controls = [...controlOf.values()].flatMap((c) => (c.drawnWith !== undefined ? [c.drawnWith] : []));
+      const faces = [...own.values(), ...around.values(), ...drawn.values()].map((d) => d.family).concat(controls).some((f) => standInOf(f) !== null) ? await ownFaces(page) : new Set<string>();
+      const pairs = new Set<string>();
+      const standIn = (d: Rendered, stack: string): string | null => { const pick = genericPick(d, stack, faces); if (pick && "standIn" in pick) pairs.add(`${pick.standIn} for ${pick.drawn}`); return pick && "standIn" in pick ? pick.standIn : null; };
+      let stoodIn = 0;
+      const inStandIn = new Set<unknown>();
       for (const p of partsOf) {
         const d = p.path !== undefined ? own.get(p.path) ?? around.get(p.path) : undefined, face = d && faceStyle(d.face);
-        if (d && face) Object.assign(p, { family: d.family, ...(p.ruled ? {} : { weight: drawnWeight(face.weight, p.weight ?? 400), italic: p.italic === true || face.italic }) });
+        if (!d || !face) continue;
+        const as = standIn(d, p.family ?? ""), weight = (w: number): number => (as === null ? w : standInWeight(w));
+        Object.assign(p, { family: as ?? d.family, ...(p.ruled ? (as !== null && p.weight !== undefined ? { weight: weight(p.weight) } : {}) : { weight: weight(drawnWeight(face.weight, p.weight ?? 400)), italic: p.italic === true || face.italic }) });
+        if (as !== null) { stoodIn++; inStandIn.add(p); }
       }
-      const drawn = await renderedFamilies(page.context(), page, [...new Set(texts.filter((t) => !t.node.styles?.parts).map((t) => t.path))]);
       let swapped = 0;
       for (const t of texts) {
         const first = t.node.styles?.parts?.[0];
         if (first && t.node.styles) {
           if (normFamily(first.family) !== normFamily(t.node.styles.fontFamily)) { t.node.styles.fontFamily = first.family ?? null; swapped++; }
           if (first.weight !== undefined) t.node.styles.fontWeight = first.weight;
+          if (inStandIn.has(first)) inStandIn.add(t);
           continue;
         }
-        // (a control's words are in the browser's own tree, which the element's fonts do not tell of)
-        const d = controlOf.get(t.node.nodeId)?.drawnWith ?? drawn.get(t.path)?.family;
-        if (d && t.node.styles && normFamily(d) !== normFamily(t.node.styles.fontFamily)) { t.node.styles.fontFamily = d; swapped++; }
+        // (a control's words are in the browser's own tree, which the element's fonts do not tell of; a placeholder's and a group's label ask for their own family)
+        const control = controlOf.get(t.node.nodeId), d = control?.drawnWith !== undefined ? { family: control.drawnWith, face: "" } : drawn.get(t.path);
+        if (!d || !t.node.styles) continue;
+        const as = standIn(d, control?.placeholder?.fontFamily ?? control?.label?.fontFamily ?? String(t.node.styles.fontFamily ?? ""));
+        if (as !== null) { stoodIn++; inStandIn.add(t); if (typeof t.node.styles.fontWeight === "number") t.node.styles.fontWeight = standInWeight(t.node.styles.fontWeight); }
+        if (normFamily(as ?? d.family) !== normFamily(t.node.styles.fontFamily)) { t.node.styles.fontFamily = as ?? d.family; swapped++; }
       }
+      // …with the line height the browser drew, where the page leaves that to the font: the stand-in's own is another
+      const unset = texts.filter((t) => inStandIn.has(t) && t.node.styles && t.node.styles.lineHeight === null && t.node.unmeasured?.lineHeight !== undefined);
+      const highs = unset.length ? await page.evaluate(normalLines, unset.map((t) => ({ path: t.path, hint: controlOf.get(t.node.nodeId)?.placeholder !== undefined }))).catch(() => []) : [];
+      unset.forEach((t, i) => { const high = highs[i]; if (typeof high !== "number" || !t.node.styles || !t.node.unmeasured) return; t.node.styles.lineHeight = Math.round(high * 100) / 100; delete t.node.unmeasured.lineHeight; if (!Object.keys(t.node.unmeasured).length) delete t.node.unmeasured; });
+      if (stoodIn) stateNotes.add(`--tags: ${stoodIn} text(s) ask for a generic font family only and are drawn in a font Figma does not offer: compared as the stand-in the capture wrote them in (${[...pairs].join(", ")}: the same letter widths, lighter strokes), which the capture counts as approximated — its look is not compared`);
       if (swapped) stateNotes.add(`--tags: ${swapped} text(s) measured by the font Chromium drew them with (CSS.getPlatformFontsForNode), not the CSS family it lacks — as the capture wrote them`);
     }
     // the stack may name the design's font first and the text still be drawn with the next one (its file did not load)

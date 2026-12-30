@@ -106,6 +106,49 @@ async function cases(browser: Browser): Promise<void> {
       check(`words longer than their field start at its edge, and the report says they are cut otherwise (${words?.font?.align})`, words?.font?.align === undefined && words?.maxLines === 1 && words.autoResize === "height" && (words.box?.h ?? 99) < 20 && long.stats.approximated["control-overflow"]?.count === 1);
     }
 
+    console.log("text in the generic monospace family is in a font the file can have (#543):");
+    {
+      // [what, the page, its words]
+      const N = "line-height:normal;margin:0";
+      const rows: Array<[string, string, string]> = [
+        ["a block of code", `<pre style="${N}">let a = 1;\nif (a) go();\nend();</pre>`, "let a = 1;\nif (a) go();\nend();"], ["code in a line", `<p style="margin:0">Run <code>make</code> first</p>`, "Run make first"], ["a key", `<p style="margin:0">Press <kbd>Esc</kbd> now</p>`, "Press Esc now"],
+        ["a sample", `<p style="margin:0">It says <samp>done</samp> then</p>`, "It says done then"], ["a text area", "<textarea>Typed line\nand two</textarea>", "Typed line\nand two"], ["a placeholder", '<textarea placeholder="Write here"></textarea>', "Write here"],
+        ["weight 500", `<pre style="${N};font-weight:500">medium</pre>`, "medium"], ["weight 600", `<pre style="${N};font-weight:600">semibold</pre>`, "semibold"], ["bold and slanted", `<pre style="${N};font-weight:bold;font-style:italic">both</pre>`, "both"], ["slanted", `<pre style="${N};font-style:oblique">leaning</pre>`, "leaning"],
+        ["a font the browser lacks, then the generic one", `<pre style="${N};font-family:'No Such Mono Face',monospace">fell through</pre>`, "fell through"],
+        ["a page that names Courier", `<pre style="${N};font-family:Courier,monospace">named</pre>`, "named"], ["a page that names a font and the generic one", `<pre style="${N};font-family:Arial,monospace">present</pre>`, "present"],
+        ["a placeholder that names Courier", '<input class="own" placeholder="Hint">', "Hint"],
+      ];
+      const r = await capture(rows.map(([, h]) => h), ".own::placeholder { font-family: Courier; }"), nodes = all(r.spec), said = r.stats.approximated["generic-font"], notes = r.notes.join(" | ");
+      /** the font of these words: the text's own, or the part's that holds them */
+      const fontOf = (words: string, part?: string): { family: string | undefined; weight: string | undefined; line?: number } => {
+        const n = nodes.find((x) => x.text === words), run = part === undefined ? undefined : n?.runs?.find((x) => x.text.trim() === part)?.font, lh = (run?.lineHeight ?? n?.font?.lineHeight);
+        return { family: run?.family ?? n?.font?.family, weight: run?.weight ?? n?.font?.weight, ...(lh && typeof lh === "object" && "value" in lh ? { line: lh.value } : {}) };
+      };
+      const of = (what: string, part?: string): ReturnType<typeof fontOf> => fontOf(rows.find(([w]) => w === what)?.[2] ?? "", part);
+      const fonts = [of("a block of code"), of("code in a line", "make"), of("a key", "Esc"), of("a sample", "done"), of("a text area"), of("a placeholder"), of("weight 500"), of("weight 600"), of("bold and slanted"), of("slanted"), of("a font the browser lacks, then the generic one")];
+      check(`no text asks the file for a font called monospace, or for the Courier a Mac draws it with (${fonts.map((f) => f.family).join(", ")})`, fonts.every((f) => f.family !== undefined && !/^(monospace|ui-monospace|courier)$/i.test(f.family)));
+      check(`a font the page names and the browser has is written as it is, with nothing said of it (${JSON.stringify(of("a page that names a font and the generic one"))})`, of("a page that names a font and the generic one").family !== "Courier New" && !(said?.samples ?? []).some((p) => p.includes("#c12")));
+      // what the browser draws these with, and how wide and how high
+      const probe = await context.newPage();
+      const drawn = await (async () => { try { await probe.setContent(html(rows.map(([, h]) => h), "")); return await probe.evaluate<{ line: number; mono: number; courier: number; standIn: number; bold: number; standInBold: number }>(`(() => { const pen = document.createElement("canvas").getContext("2d"), wide = (f) => { pen.font = f; return pen.measureText("let a = 1; if (a) go(); WWWW iiii").width; };
+        return { line: document.querySelector("#c0 pre").getBoundingClientRect().height / 3, mono: wide("16px monospace"), courier: wide("16px Courier"), standIn: wide("16px 'Courier New'"), bold: wide("bold 16px Courier"), standInBold: wide("bold 16px 'Courier New'") }; })()`); } finally { await probe.close(); } })();
+      if (process.platform === "darwin") {
+        // the generic monospace family is Courier there, which Figma does not offer
+        check(`code, a key, a sample, a text area and its placeholder are written in Courier New (${fonts.map((f) => f.family).join(", ")})`, fonts.every((f) => f.family === "Courier New"));
+        check(`…in the styles it has: regular up to 500, bold from 600, slanted as Italic (${fonts.slice(6, 10).map((f) => f.weight).join(", ")})`, same(fonts.slice(6, 10).map((f) => f.weight), ["Regular", "Bold", "Bold Italic", "Italic"]));
+        check(`…each counted as approximated, and the report says which font stands for which, and which named font was not drawn (${said?.count}; ${notes.slice(0, 200)})`, said?.count === 11 && /11 text\(s\) ask for a generic font family only and are drawn in Courier, which Figma does not offer: written in Courier New/.test(notes) && /"No Such Mono Face"/.test(notes) && /Courier New is the font to enable/.test(notes));
+        check(`its lines are as high as the browser drew them, where the page leaves that to the font: the stand-in's own are higher (${JSON.stringify([of("a block of code").line, drawn.line, of("a text area").line])})`, Math.abs((of("a block of code").line ?? 0) - drawn.line) < 0.01 && (of("a text area").line ?? 0) > 0 && (of("code in a line", "make").line ?? 0) > 0);
+        check(`…and its letters as wide, regular and bold, so its lines break where they did (${JSON.stringify(drawn)})`, drawn.mono === drawn.courier && Math.abs(drawn.courier - drawn.standIn) < 0.01 && Math.abs(drawn.bold - drawn.standInBold) < 0.01);
+        check(`a page that names Courier itself keeps it, uncounted, and is told up front that Figma will refuse it and what to do (${JSON.stringify([of("a page that names Courier"), of("a placeholder that names Courier")])})`, of("a page that names Courier").family === "Courier" && of("a placeholder that names Courier").family === "Courier" && of("a page that names Courier").line === undefined
+          && /2 text\(s\) are in Courier, a font the page names itself: written in Courier, never in another\. Figma does not offer Courier.*name a font Figma has in the page's CSS \(Courier New has the same letter widths\)/.test(notes));
+      } else {
+        check(`where the browser draws the generic family in another font, that font is written, nothing is counted and nothing said (${fonts.map((f) => f.family).join(", ")}; ${notes})`, said === undefined && !/generic font family|names itself/.test(notes) && fonts.every((f) => f.line === undefined));
+      }
+      // a page whose fonts are all named: the same spec as ever, with no line height the page does not set
+      const plain = await capture([`<pre style="${N};font-family:Arial">let a = 1;\nif (a) go();</pre>`, `<p style="margin:0;line-height:normal">Run <code style="font-family:Arial;font-style:italic">make</code> first</p>`, '<textarea style="font-family:Arial">Typed</textarea>']);
+      check(`a page that names its fonts is written as it was: no line height of the capture's, nothing counted, nothing said (${JSON.stringify(plain.stats.fonts)})`, plain.stats.approximated["generic-font"] === undefined && plain.notes.length === 0 && all(plain.spec).filter((n) => n.text !== undefined).every((n) => n.font?.lineHeight === undefined && (n.runs ?? []).every((x) => x.font?.lineHeight === undefined)));
+    }
+
     console.log("a control has the border the browser draws:");
     {
       const plain = [...["text", "password", "number", "search", "email", "url", "tel"].map((t) => `<input type="${t}">`), "<textarea></textarea>", "<select><option>A</select>", '<select size="3"><option>A</select>'];
