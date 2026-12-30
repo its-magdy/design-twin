@@ -731,7 +731,8 @@ console.log("tokens CLI — an argument too many, a flag given twice:");
   ok("the same value twice is one value", run(dir, vars, "out", "--web", "tailwind", "--web", "tailwind").status === 0 && fs.existsSync(path.join(dir, "out", "theme.css")));
   ok("flags before the paths, and --check with the target's flags", run(dir, "--web", "tailwind", "--also-generic", vars, "out").status === 0 && run(dir, vars, "--web", "tailwind", "--check", path.join(dir, "out", "theme.css")).status === 0);
   fs.rmSync(path.join(dir, "out"), { recursive: true });
-  ok("the catalog alone writes into the current folder", run(dir, vars).status === 0 && made() === "tokens,tokens.css,tokens.dtcg.json,tokens.resolver.json,variables.json");
+  const alone = run(dir, vars);
+  ok(`the catalog alone writes into the current folder (got ${alone.status}: ${made()}${alone.err.trim() ? `; ${alone.err.trim().split("\n")[0]}` : ""})`, alone.status === 0 && made() === "tokens,tokens.css,tokens.dtcg.json,tokens.resolver.json,variables.json");
 }
 
 // ---------- a font family is quoted, not escaped (#465) ----------

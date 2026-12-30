@@ -4,7 +4,7 @@
 // Locally this prints SKIPPED when chromium is not installed; in CI (CI=true) that is a failure.
 //   bun test/capture-controls.test.ts
 import path from "node:path";
-import type { Browser } from "playwright";
+import type { Browser, BrowserContext, Page } from "playwright";
 import { check, report } from "./assert.ts";
 import { decodePng, type Rgba } from "../bridge/src/png.ts";
 import { mapEntriesByCode } from "../design-to-code/code-usage.ts";
@@ -45,9 +45,9 @@ async function cases(browser: Browser): Promise<void> {
   let served = "";
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(served, { headers: { "content-type": "text/html; charset=utf-8" } }) });
   const html = (rows: string[], css: string): string => `<!doctype html><html><head><style>${CSS}${css}</style></head><body style="height:${rows.length * 80}px">${rows.map((h, i) => `<div class="c" id="c${i}" style="top:${i * 80 + 20}px">${h}</div>`).join("")}</body></html>`;
-  const capture = async (rows: string[], css = "", map: Parameters<typeof captureWidth>[2]["map"] = null): Promise<WidthResult> => {
+  const capture = async (rows: string[], css = "", map: Parameters<typeof captureWidth>[2]["map"] = null, by: Browser = browser): Promise<WidthResult> => {
     served = html(rows, css);
-    return await captureWidth(browser, 800, { url: `http://127.0.0.1:${server.port}/`, name: "t", root: null, height: 600, ready: null, timeout: 30_000, outRel: "out", budget: new ImageBudget(), map });
+    return await captureWidth(by, 800, { url: `http://127.0.0.1:${server.port}/`, name: "t", root: null, height: 600, ready: null, timeout: 30_000, outRel: "out", budget: new ImageBudget(), map });
   };
   const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
   const shoot = async (content: string): Promise<Rgba> => { const p = await context.newPage(); try { await p.setContent(content); return decodePng(await p.screenshot({ fullPage: true })); } finally { await p.close(); } };
@@ -119,14 +119,30 @@ async function cases(browser: Browser): Promise<void> {
         ["a page that names Courier", `<pre style="${N};font-family:Courier,monospace">named</pre>`, "named"], ["a page that names a font and the generic one", `<pre style="${N};font-family:Arial,monospace">present</pre>`, "present"],
         ["a placeholder that names Courier", '<input class="own" placeholder="Hint">', "Hint"],
       ];
-      const r = await capture(rows.map(([, h]) => h), ".own::placeholder { font-family: Courier; }"), nodes = all(r.spec), said = r.stats.approximated["generic-font"], notes = r.notes.join(" | ");
-      /** the font of these words: the text's own, or the part's that holds them */
-      const fontOf = (words: string, part?: string): { family: string | undefined; weight: string | undefined; line?: number } => {
-        const n = nodes.find((x) => x.text === words), run = part === undefined ? undefined : n?.runs?.find((x) => x.text.trim() === part)?.font, lh = (run?.lineHeight ?? n?.font?.lineHeight);
-        return { family: run?.family ?? n?.font?.family, weight: run?.weight ?? n?.font?.weight, ...(lh && typeof lh === "object" && "value" in lh ? { line: lh.value } : {}) };
+      const OWN = ".own::placeholder { font-family: Courier; }";
+      interface Face { family: string | undefined; weight: string | undefined; line?: number }
+      /** what a capture of the rows wrote: `of`, the font of a row's words (the text's own, or the part's that holds them); `fonts`, of the rows that ask for the generic family */
+      const read = (r: WidthResult): { of: (what: string, part?: string) => Face; fonts: Face[]; said: WidthResult["stats"]["approximated"][string] | undefined; notes: string } => {
+        const nodes = all(r.spec);
+        const fontOf = (words: string, part?: string): Face => {
+          const n = nodes.find((x) => x.text === words), run = part === undefined ? undefined : n?.runs?.find((x) => x.text.trim() === part)?.font, lh = (run?.lineHeight ?? n?.font?.lineHeight);
+          return { family: run?.family ?? n?.font?.family, weight: run?.weight ?? n?.font?.weight, ...(lh && typeof lh === "object" && "value" in lh ? { line: lh.value } : {}) };
+        };
+        const of = (what: string, part?: string): Face => fontOf(rows.find(([w]) => w === what)?.[2] ?? "", part);
+        return { of, fonts: [of("a block of code"), of("code in a line", "make"), of("a key", "Esc"), of("a sample", "done"), of("a text area"), of("a placeholder"), of("weight 500"), of("weight 600"), of("bold and slanted"), of("slanted"), of("a font the browser lacks, then the generic one")], said: r.stats.approximated["generic-font"], notes: r.notes.join(" | ") };
       };
-      const of = (what: string, part?: string): ReturnType<typeof fontOf> => fontOf(rows.find(([w]) => w === what)?.[2] ?? "", part);
-      const fonts = [of("a block of code"), of("code in a line", "make"), of("a key", "Esc"), of("a sample", "done"), of("a text area"), of("a placeholder"), of("weight 500"), of("weight 600"), of("bold and slanted"), of("slanted"), of("a font the browser lacks, then the generic one")];
+      /** The rule where the browser draws the generic family in a font that Figma has (anything but a Mac's Courier): that font
+       *  is written, nothing is counted, nothing is said of it, and no text gets a line height the page did not set — the words
+       *  in a paragraph keep the page's own 24px, the blocks and the fields (line-height: normal) have none. A page that names
+       *  Courier is told so only where the browser has that font and draws it. */
+      const asDrawn = (how: string, got: ReturnType<typeof read>): void => {
+        const families = [...new Set(got.fonts.map((f) => f.family))], named = [got.of("a page that names Courier"), got.of("a placeholder that names Courier")].filter((f) => f.family === "Courier").length;
+        check(`${how}, that font is written (${families.join(", ")})`, families.length === 1 && families[0] !== undefined && !/^((ui-)?monospace|courier( new)?)$/i.test(families[0]));
+        check(`…nothing is counted, and nothing is said of the generic family (${got.said?.count}; ${got.notes.slice(0, 120)})`, got.said === undefined && !/generic font family/.test(got.notes));
+        check(`…and no text has a line height the page did not set: the page's own in a paragraph, none in a block or a field (${got.fonts.map((f) => f.line ?? "-").join(", ")})`, got.fonts.every((f, i) => (i >= 1 && i <= 3 ? f.line === 24 : f.line === undefined)));
+        check(`…and a page is told that it names Courier only where the browser draws it in Courier (${named}; ${got.notes.slice(0, 60)})`, named ? new RegExp(`(^| \\| )${named} text\\(s\\) are in Courier, a font the page names itself`).test(got.notes) : !/names itself/.test(got.notes));
+      };
+      const { of, fonts, said, notes } = read(await capture(rows.map(([, h]) => h), OWN));
       check(`no text asks the file for a font called monospace, or for the Courier a Mac draws it with (${fonts.map((f) => f.family).join(", ")})`, fonts.every((f) => f.family !== undefined && !/^(monospace|ui-monospace|courier)$/i.test(f.family)));
       check(`a font the page names and the browser has is written as it is, with nothing said of it (${JSON.stringify(of("a page that names a font and the generic one"))})`, of("a page that names a font and the generic one").family !== "Courier New" && !(said?.samples ?? []).some((p) => p.includes("#c12")));
       // what the browser draws these with, and how wide and how high
@@ -142,8 +158,17 @@ async function cases(browser: Browser): Promise<void> {
         check(`…and its letters as wide, regular and bold, so its lines break where they did (${JSON.stringify(drawn)})`, drawn.mono === drawn.courier && Math.abs(drawn.courier - drawn.standIn) < 0.01 && Math.abs(drawn.bold - drawn.standInBold) < 0.01);
         check(`a page that names Courier itself keeps it, uncounted, and is told up front that Figma will refuse it and what to do (${JSON.stringify([of("a page that names Courier"), of("a placeholder that names Courier")])})`, of("a page that names Courier").family === "Courier" && of("a placeholder that names Courier").family === "Courier" && of("a page that names Courier").line === undefined
           && /2 text\(s\) are in Courier, a font the page names itself: written in Courier, never in another\. Figma does not offer Courier.*name a font Figma has in the page's CSS \(Courier New has the same letter widths\)/.test(notes));
+        // …and the other rule on this host too: the same pages with the generic family set to a font that Figma has, as
+        // another platform draws it (each page of the capture is told so before it loads)
+        const other = "Menlo";
+        const withFixed = <T extends object>(t: T, name: string, made: (was: (...a: unknown[]) => Promise<unknown>) => (...a: unknown[]) => Promise<unknown>): T => new Proxy(t, { get: (o, k) => { const v: unknown = Reflect.get(o, k); return typeof v !== "function" ? v : k === name ? made((...a) => Reflect.apply(v, o, a) as Promise<unknown>) : (...a: unknown[]): unknown => Reflect.apply(v, o, a); } });
+        const elsewhere = withFixed(browser, "newContext", (was) => async (...a) => {
+          const c = await was(...a) as BrowserContext;
+          return withFixed(c, "newPage", (make) => async (...b) => { const p = await make(...b) as Page, s = await c.newCDPSession(p); await s.send("Page.setFontFamilies", { fontFamilies: { fixed: other } }); return p; });
+        });
+        asDrawn(`where the browser draws the generic family in another font (${other}, set here as another platform has it)`, read(await capture(rows.map(([, h]) => h), OWN, null, elsewhere)));
       } else {
-        check(`where the browser draws the generic family in another font, that font is written, nothing is counted and nothing said (${fonts.map((f) => f.family).join(", ")}; ${notes})`, said === undefined && !/generic font family|names itself/.test(notes) && fonts.every((f) => f.line === undefined));
+        asDrawn("where the browser draws the generic family in another font", { of, fonts, said, notes });
       }
       // a page whose fonts are all named: the same spec as ever, with no line height the page does not set
       const plain = await capture([`<pre style="${N};font-family:Arial">let a = 1;\nif (a) go();</pre>`, `<p style="margin:0;line-height:normal">Run <code style="font-family:Arial;font-style:italic">make</code> first</p>`, '<textarea style="font-family:Arial">Typed</textarea>']);
