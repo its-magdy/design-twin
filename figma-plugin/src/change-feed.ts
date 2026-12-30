@@ -3,7 +3,8 @@
 //
 // What Figma gives a dynamic-page plugin (measured live): page.on("nodechange") per page and figma.on("stylechange");
 // figma.on("documentchange") throws unless every page is loaded first, which this does not do. So the current page is
-// subscribed at start and each page that becomes current after it, once each; a page never visited is not watched.
+// subscribed at start and each page that becomes current after it, once each; a page never visited is not watched,
+// unless a review card waits on a layer of it that the write removes (watchToo: an edit there is then seen at Apply).
 //
 // Batches arrive about half a second after the edit. Every read off an event is wrapped: a removed node throws on
 // nearly every field, and nothing here may ever throw into Figma or slow a read (a handler only copies a few fields).
@@ -318,6 +319,9 @@ export function watchToo(page: PageNode): void {
 }
 /** Where the feed is now, for touchedSince. */
 export const feedNow = (): number => seq;
+/** Whether more has changed since `since` (feedNow) than the feed keeps: touchedSince then answers true for every layer,
+ *  as it cannot say which were among it. */
+export const feedOverran = (since: number): boolean => evictedThrough > since;
 /** Whether a layer of `ids` was changed or removed after `since` (feedNow), said by an event that came at `from` (ms) or
  *  later: whatever the field, the ones no plugin can read included. Too much since then for the ring to say: true. */
 export function touchedSince(since: number, from: number, ids: ReadonlySet<string>): boolean {

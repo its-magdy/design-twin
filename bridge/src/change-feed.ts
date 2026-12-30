@@ -1,13 +1,15 @@
 // change-feed.ts — the live change feed's contract and its summary.
 //
 // The plugin (figma-plugin/src/change-feed.ts) keeps a bounded ring of what changed in the open file since it
-// started: Figma's nodechange events for every page that has been the current page, and its stylechange events.
+// started: Figma's nodechange events for every page that has been the current page (and for one a waiting review card
+// removes a layer on, from when the card went up), and its stylechange events.
 // `getChanges {since?}` hands back the records after a cursor; the CLI (`dtwin --changes`) and the MCP tool
 // (figma_get_changes) add summarizeChanges' coalesced view, which is what a "re-pull only what changed" consumer reads.
 //
 // Measured limits (real Figma, documentAccess "dynamic-page"), said again in the docs:
-//   - only a page that has been the current page since the plugin started is watched (figma.on("documentchange") throws
-//     in incremental mode unless every page is loaded first, which is too heavy to do on start);
+//   - only a page that has been the current page since the plugin started is watched, or one a review card that
+//     removes a layer on it has waited on (figma.on("documentchange") throws in incremental mode unless every page is
+//     loaded first, which is too heavy to do on start);
 //   - nothing from before the plugin started;
 //   - a library's styles are left out (Figma sends a "create" for each as it loads), so only this file's own are here;
 //   - a deleted node's own record names nothing (its name no longer reads), and the children deleted with it get no

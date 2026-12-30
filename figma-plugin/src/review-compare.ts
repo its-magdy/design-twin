@@ -183,6 +183,23 @@ async function mainsBelow(n: BaseNode): Promise<Reading> {
   }));
   return out;
 }
+/** Which main component `x`, and each instance in it, shows, as far as it can be told with no await (#321): the ids of an
+ *  instance's layers are its main component's layers' ("I5:2;9:4" is layer 9:4 of the main), so a swap gives it other
+ *  ones. One whose main component has no layers shows only what it takes from it: its paints, strokes, effects, corners,
+ *  layout and size. This is read again in the same turn as the removal (card-guard.ts stillGoing), which the main
+ *  component itself cannot be (mainsBelow awaits, and the designer can swap during that). */
+function shownBy(x: InstanceNode): unknown {
+  const out: unknown[] = [];
+  for (const c of nodesBelow(x)) {
+    if (c.type !== "INSTANCE") continue;
+    let layers: readonly SceneNode[];
+    try { layers = c.children; } catch { out.push([c.id, null]); continue; }
+    out.push(layers.length ? [c.id, layers.map((k) => k.id)] : [c.id, [], under(c, LOOK), Math.round(c.width * 100) / 100, Math.round(c.height * 100) / 100]);
+  }
+  return out;
+}
+/** What an instance with no layers takes from its main component. */
+const LOOK = { fills: 1, strokes: 1, effects: 1, radius: 1, layout: 1, clip: 1 } as const;
 /** An instance as the designer has it: its place, and each field they changed on it or on a layer of it. */
 function instance(x: InstanceNode, root: BaseNode): unknown {
   const changed = overridesOf(x) || [];
@@ -233,6 +250,7 @@ function whole(n: BaseNode): Record<string, unknown> {
       let p: unknown;
       try { p = x.componentProperties; } catch { p = null; }
       all["props " + x.id] = values(p);
+      all["layers " + x.id] = shownBy(x);
       continue;
     }
     // Its own field: an op of the batch that builds in it changes this and nothing else (keyed.ts).

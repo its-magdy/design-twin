@@ -324,4 +324,36 @@ export const cases: Case[] = [{
     const no = await write(w, [{ op: "patchWhere", where: { name: "Half bound" }, set: { tokens: { fills: null } } }]);
     ok(`[RULE] in two colours: refused, as a text whose paints differ always is (${String(no.error)})`, !no.ok && /paints differ from run to run/.test(no.error ?? ""));
   },
+}, {
+  // #321: an approved write reads each layer again right before it changes it. That must cost the same per layer however
+  // many a rule matches: counted in reads, which do not depend on how busy the machine is, not in milliseconds.
+  name: "patchWhere over 1,200 layers: each layer is read a fixed number of times before it is changed, however many match (#321)",
+  async run() {
+    const run = async (n: number, text: boolean): Promise<{ ok: boolean; changed: number; reads: number; cards: number; error?: string | undefined }> => {
+      const w = await treeWorld({ kit: true, extra: { reviewer: "approves", clientStorage: { reviewWrites: false } } });
+      // (A spec holds at most 500 nodes: the rows are several lists'.)
+      for (let at = 0; at < n; at += 400) {
+        const rows = Array.from({ length: Math.min(400, n - at) }, (_, i) => (text ? { name: "Row", text: "Legacy " + (at + i) } : { name: "Row", radius: 2 }));
+        const made = await write(w, [{ op: "createTree", tree: { name: "List " + at, children: rows } }]);
+        if (!made.ok) throw new Error("the rows did not build: " + String(made.error));
+      }
+      const rows = w.alive().filter((x) => x.name === "Row");
+      let reads = 0;
+      for (const node of rows) {
+        let v: unknown = node.opacity;
+        Object.defineProperty(node, "opacity", { configurable: true, enumerable: true, get: () => { reads++; return v; }, set: (x: unknown) => { v = x; } });
+      }
+      const op: WriteOp = { op: "patchWhere", where: { name: "Row" }, scope: "file", set: { opacity: 0.5 } };
+      const token = (await matchOf(w, op)).match?.token;
+      const r = await write(w, [{ ...op, ...(token !== undefined ? { token } : {}) }]);
+      return { ok: r.ok, changed: rows.filter((x) => x.opacity === 0.5).length, reads, cards: w.posted.filter((m) => m.type === "review").length, error: r.error };
+    };
+    for (const text of [false, true]) {
+      const small = await run(300, text), large = await run(1200, text);
+      const each = (x: { reads: number }, n: number): number => x.reads / n;
+      ok(`[RULE-COST] ${text ? "texts" : "frames"}: 1,200 matches all change, on a card (${String(large.error ?? "ok")}; ${large.changed} changed, ${large.cards} card)`, small.ok && large.ok && small.changed === 300 && large.changed === 1200 && large.cards === 1);
+      ok(`[RULE-COST] …each layer's value is read as often at 1,200 matches as at 300 (${each(small, 300)} and ${each(large, 1200)} reads a layer): the check does not grow with the rule`, each(small, 300) === each(large, 1200));
+      ok(`[RULE-COST] …and a handful of times, not once per other match (${each(large, 1200)} reads a layer)`, each(large, 1200) > 0 && each(large, 1200) <= 16);
+    }
+  },
 }];

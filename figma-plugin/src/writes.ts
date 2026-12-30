@@ -10,7 +10,7 @@ import { takeRunWarnings } from "./text-runs";
 import { previewOffered, reviewDecision } from "../../bridge/src/review-policy.ts";
 import { editsAllowed, editsAllowedNow } from "./edits";
 import { countUnreviewed, layersSinceApproval, openCard, outcomeOf, rememberWrite, reviewWrites, waitingTicket, type Card, type CardView, type PutBack, type Stale } from "./review";
-import { feedNow, touchedSince, watchToo } from "./change-feed";
+import { feedNow, feedOverran, touchedSince, watchToo } from "./change-feed";
 import { removeVariant } from "./variant-names";
 import { asLeft, guardWith, joined, layersMoved, ShownChanged, startOp, stillAsShown, stillGoing, stillMains, UNREADABLE, watchSides } from "./card-guard";
 import { changedSince, fileValues, type FileValues } from "./review-compare";
@@ -168,9 +168,15 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
         f.paddingLeft = op.padding[3];
       }
       if (fill) f.fills = [fill];
+      // Figma made it on the current page: one layer more there, for an op still to run that is numbered among that
+      // page's layers (a move with an `index`). It is this op's, not the designer's (#321) — while it is there, and once
+      // it has gone into its parent.
+      const madeOn = f.parent;
+      if (madeOn) joined(madeOn, f);
       stillAsShown(parent);
       parent.appendChild(f);
       asLeft(parent);
+      if (madeOn && madeOn !== parent && inDocument(madeOn)) joined(madeOn, f);
       return change.applied;
     }
     case "createText": {
@@ -180,6 +186,7 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
       const t = figma.createText();
       const change = createdNode(t);
       changes.push(change);
+      const madeOn = t.parent; // the current page, where Figma makes it
       // A font loaded just now is not waited for again (fonts.ts); the checks below are for when it was.
       const font = t.fontName as FontName;
       try { if (!fontReady(font)) await loadFontOrThrow(font); } catch (e) {
@@ -202,9 +209,12 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
       if (fill) t.fills = [fill];
       refuseIntoLocked(parent); // locked during it: put back with the rest
       joined(parent, t); // made on the page it goes into, before its font was awaited
+      // …or on the page its parent is on: there too it is this op's layer, until it has gone into the parent (#321).
+      if (madeOn && madeOn !== parent && inDocument(madeOn)) joined(madeOn, t);
       stillAsShown(parent);
       parent.appendChild(t);
       asLeft(parent);
+      if (madeOn && madeOn !== parent && inDocument(madeOn)) joined(madeOn, t);
       return change.applied;
     }
     // setFill/setText THROW rather than no-op. nodeById resolves to null for an invalid or
@@ -618,7 +628,7 @@ const MAX_ROUNDS = 50;
  *  just before (an earlier write, a batch put back). Edits made that soon are still seen by what they changed. */
 const FEED_LAG_MS = 1000;
 /** A card made anew: what it shows now, what that was read from, and the names of what had changed. */
-interface StaleCard { view: CardView; values: FileValues; locks: ReadonlySet<string>; changed: string[]; notes?: readonly Note[] }
+interface StaleCard { view: CardView; values: FileValues; locks: ReadonlySet<string>; changed: string[]; /** those of `changed` nothing was seen to change on: the file changed more than the feed keeps, so they may have (#321) */ unsure?: string[]; notes?: readonly Note[] }
 
 async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode: Mode, out: RunOut, expect: Expect, approved?: () => void): Promise<WriteResult | { card: Card } | { stale: StaleCard } | { own: readonly string[]; steps: number }> {
   const applied: AppliedWrite[] = [];
@@ -762,7 +772,11 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     // While the card waited the plugin changed nothing, so an event for a layer about to go is someone's edit, whatever the
     // field. (`waited`: before this run's first change, whose own events come later.)
     const feed = waited && !expect.loose ? expect.feed : undefined;
-    if (feed) for (const e of expect.values.values()) if (e.had && touchedSince(feed.seq, feed.at + FEED_LAG_MS, e.had) && (changed || []).indexOf(e.who) < 0) changed = (changed || []).concat(e.who);
+    // More changes than the feed keeps (a very busy file): it cannot say whether the layer was among them, so the card
+    // asks again all the same, and says that this is why.
+    const overran = !!feed && feedOverran(feed.seq);
+    const unsure: string[] = [];
+    if (feed) for (const e of expect.values.values()) if (e.had && touchedSince(feed.seq, feed.at + FEED_LAG_MS, e.had) && (changed || []).indexOf(e.who) < 0) { changed = (changed || []).concat(e.who); if (overran) unsure.push(e.who); }
     // As the card shows it: each op checks its own layers once more, right before it changes them (card-guard.ts).
     if (!changed && !skip) guardWith(values.values(), expect.loose);
     if (!changed) return null;
@@ -770,7 +784,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     // changed since, during the run too.
     if (swaps.targets.size) for (const [i, now] of (await resolveSwapOps(list)).targets) { const t = swaps.targets.get(i); if (t) t.plan = now.plan; }
     const { view, locks } = await readCard();
-    return { changed, values, view, locks };
+    return { changed, values, view, locks, ...(unsure.length ? { unsure } : {}) };
   };
   if (mode === "submit" && list.length) {
     // Started before the card's own reads, which can take a while: a change during them is then seen at Apply, never
@@ -786,7 +800,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
       // The pages those layers are on, watched from here if nobody has opened them.
       for (const v of values.values()) if (v.had && v.on) { const page = pageHolding(v.on as BaseNode); if (page) watchToo(page); }
       let from: Expect = { rules: shown, values, locks, feed: { seq: feedNow(), at: Date.now() } };
-      const anew = (r: { stale: StaleCard; landed: Landed }): Stale => { from = { rules: shown, values: r.stale.values, locks: r.stale.locks, feed: { seq: feedNow(), at: Date.now() } }; return { stale: r.stale.view, changed: r.stale.changed, notes: r.stale.notes || [], landed: r.landed }; };
+      const anew = (r: { stale: StaleCard; landed: Landed }): Stale => { from = { rules: shown, values: r.stale.values, locks: r.stale.locks, feed: { seq: feedNow(), at: Date.now() } }; return { stale: r.stale.view, changed: r.stale.changed, ...(r.stale.unsure ? { unsure: r.stale.unsure } : {}), notes: r.stale.notes || [], landed: r.landed }; };
       const card = openCard({
         ops: list, ...view,
         // Each a run of its own on the plugin's run chain, after whatever runs now: the batch is resolved again then.

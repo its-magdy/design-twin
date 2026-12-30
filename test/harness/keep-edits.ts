@@ -1565,6 +1565,108 @@ export const cases: Case[] = [{
     }
   },
 }, {
+  // #321: an instance's main component is read with an await, so the reads before a delete are a few milliseconds in
+  // which the designer can still act. Whatever they do there is seen in the same turn as the delete.
+  name: "Apply: a layer about to go changed during the very reads before the delete is not deleted: the card is shown anew (#321)",
+  async run() {
+    const other = { id: "other:1", type: "COMPONENT", name: "Other" };
+    const shape = (inst: FakeNode, main: string): FakeNode => ({ id: "I" + String(inst.id) + ";" + main, type: "RECTANGLE", name: "Shape", visible: true, opacity: 1, width: 10, height: 10, removed: false, parent: inst });
+    type Edit = (a: FakeNode, w: World) => void;
+    const edits: Record<string, Edit> = {
+      // A swap gives the instance the other component's layers, whose ids say which component they are of.
+      "swapped for another component": (a) => { a.getMainComponentAsync = async () => other; a.children = [shape(a, "7:7")]; },
+      "swapped, an instance named by hand whose components have no layers": (a) => { a.getMainComponentAsync = async () => other; a.fills = solid("#00ff00"); },
+      "moved out of the frame": (a, w) => { call(w.figma.currentPage, "appendChild", a); },
+      "locked": (a) => { a.locked = true; },
+      "edited by hand": (a) => { a.opacity = 0.3; },
+      "a text beside it retyped": (_a, w) => { named(w, "Note").characters = "Keep me"; },
+      "nothing": () => {},
+    };
+    for (const [what, edit] of Object.entries(edits)) for (const how of ["a delete", "a re-send that drops it"]) {
+      const w = await reviewed();
+      const old = { name: "Old", handle: "old", children: [{ component: "Badge", name: "First" }, { component: "Badge", name: "Second" }, { text: "Note", name: "Note" }] };
+      const seed = await send(w, [{ op: "createTree", tree: { key: "k", name: "K", children: [{ name: "Keep", handle: "keep" }, old] } }]);
+      const [a, b] = kids(named(w, "Old"));
+      if (!a || !b || !seed.ok) throw new Error("no instances: " + String(seed.error));
+      a.overrides = [];
+      b.overrides = [];
+      a.children = what.includes("no layers") ? [] : [shape(a, "9:9")];
+      b.children = [shape(b, "9:9")];
+      const main = b.mainComponent;
+      let armed = false, hit = 0;
+      // The second instance's read, in the reads right before the removals, takes a moment: the first one's is done by then.
+      b.getMainComponentAsync = async () => {
+        if (armed && /stillMains/.test(new Error().stack ?? "")) { armed = false; hit++; await new Promise((r) => setTimeout(r, 0)); edit(a, w); }
+        return main;
+      };
+      await w.send({ type: "set-review-writes", on: true });
+      const ops: WriteOp[] = how === "a delete" ? [{ op: "delete", nodeId: String(seed.applied[0]?.handles?.old) }] : [{ op: "createTree", tree: { key: "k", name: "K", children: [{ name: "Keep", handle: "keep" }] } }];
+      const { reply, card, from } = await carded(w, ops);
+      armed = true;
+      await press(w, card, "apply");
+      // The run is done once it answered, or the card is back anew and waiting.
+      let done: WriteResult | undefined;
+      void reply.then((x) => { done = x; });
+      await tick(() => done !== undefined || (w.posted.slice(from).filter((m) => m.type === "review").length === 2 && stateOf(w)?.state === "waiting"));
+      const cards = w.posted.slice(from).filter((m) => m.type === "review").length;
+      if (what === "nothing") {
+        const r = await reply;
+        ok(`[SWAP-WINDOW] ${how}, nothing done meanwhile: it goes, on the one card (${String(r.error)}; ${cards} card(s), ${hit} read(s))`, r.ok && hit === 1 && cards === 1 && !w.alive().some((n) => n.name === "Old"));
+        continue;
+      }
+      // A lock is never written through: the removal is refused (decisions 24 and 27), the layer stays.
+      if (what === "locked") ok(`[SWAP-WINDOW] ${how}, locked during the reads before it: refused, nothing removed (${String(done?.error)})`, hit === 1 && done?.ok === false && /locked/.test(done.error ?? "") && done.applied.length === 0 && kids(named(w, "Old")).length === 3);
+      else ok(`[SWAP-WINDOW] ${how}, ${what} during the reads before it: not removed, the card shown anew (${String(stateOf(w)?.note)}; ${cards} card(s), ${hit} read(s))`,
+        hit === 1 && done === undefined && w.alive().some((n) => n.name === "Old") && stateOf(w)?.state === "waiting" && cards === 2);
+      if (done === undefined) await press(w, card, "reject");
+      await reply;
+    }
+    // A delete nobody touches is not refused, and what it reads of each instance does not grow with how many go.
+    const cost = async (n: number): Promise<{ ok: boolean; gone: boolean; cards: number; reads: number; error?: string | undefined }> => {
+      const w = await reviewed();
+      const seed = await send(w, [{ op: "createTree", tree: { name: "Old", handle: "old", children: Array.from({ length: n }, (_, i) => ({ component: "Badge", name: "Icon " + i })) } }]);
+      if (!seed.ok) throw new Error("not built: " + String(seed.error));
+      let reads = 0;
+      for (const inst of kids(named(w, "Old"))) {
+        inst.overrides = [];
+        const layers = [shape(inst, "9:9")];
+        Object.defineProperty(inst, "children", { configurable: true, enumerable: true, get: () => { reads++; return layers; } });
+      }
+      await w.send({ type: "set-review-writes", on: true });
+      const { reply, card, from } = await carded(w, [{ op: "delete", nodeId: String(seed.applied[0]?.id) }]);
+      await press(w, card, "apply");
+      const r = await reply;
+      return { ok: r.ok, gone: !w.alive().some((x) => x.name === "Old"), cards: w.posted.slice(from).filter((m) => m.type === "review").length, reads: reads / n, error: r.error };
+    };
+    const few = await cost(40), many = await cost(160);
+    ok(`[SWAP-WINDOW] a frame of 160 instances nobody touched: deleted on its one card (${String(many.error ?? "ok")}; ${many.cards} card)`, few.ok && few.gone && many.ok && many.gone && many.cards === 1);
+    ok(`[SWAP-WINDOW] …and each instance's layers are read as often at 160 as at 40 (${few.reads} and ${many.reads} reads an instance)`, few.reads === many.reads && many.reads > 0 && many.reads <= 40);
+  },
+}, {
+  // #321: Figma makes a new frame or text on the current page, and the op then moves it into its parent. A later op of the
+  // batch that names a place among that page's layers saw one layer more there for a moment, took it for the designer's,
+  // and the whole batch was put back and run again.
+  name: "Apply: a new frame or text beside a move to a place on the page it was made on: the batch runs once (#321)",
+  async run() {
+    for (const kind of ["createFrame", "createText"] as const) for (const into of ["a frame on the page", "the page itself"]) {
+      const w = await reviewed();
+      const seed = await send(w, [{ op: "createTree", tree: { name: "Box" } }, { op: "createTree", tree: { name: "Mover" } }, { op: "createTree", tree: { name: "Last" } }]);
+      if (!seed.ok) throw new Error("not built: " + String(seed.error));
+      const page = w.figma.currentPage as FakeNode;
+      const parentId = into === "the page itself" ? String(page.id) : String(seed.applied[0]?.id);
+      await w.send({ type: "set-review-writes", on: true });
+      const made = w.made.length;
+      const create: WriteOp = kind === "createFrame" ? { op: "createFrame", parentId, name: "New", width: 10, height: 10 } : { op: "createText", parentId, text: "New" };
+      const { reply, card, from } = await carded(w, [create, { op: "move", nodeId: String(seed.applied[2]?.id), parentId: String(page.id), index: 0 }]);
+      await press(w, card, "apply");
+      const r = await reply;
+      const built = w.made.slice(made).filter((n) => n.type === (kind === "createFrame" ? "FRAME" : "TEXT")).length;
+      const order = kids(page).map((n) => (w.made.slice(made).includes(n) ? "New" : String(n.name))).filter((n) => ["Box", "Mover", "Last", "New"].includes(n)).join(",");
+      ok(`[RUN-ONCE] ${kind} into ${into}, then a move to the top of that page: applied, the layer made once (${String(r.error ?? "ok")}; made ${built}; ${order}; ${w.posted.slice(from).filter((m) => m.type === "review").length} card)`,
+        r.ok && built === 1 && order === (into === "the page itself" ? "Last,Box,Mover,New" : "Last,Box,Mover") && w.posted.slice(from).filter((m) => m.type === "review").length === 1);
+    }
+  },
+}, {
   name: "Apply: a main component's change that swaps an instance nested in many frames about to go: one more run, not one each (#285)",
   async run() {
     {
@@ -1621,6 +1723,16 @@ export const cases: Case[] = [{
         await send(w, [component("Initial")]);
         const c = named(w, "Pill"), key = Object.keys(defs(c))[0] ?? "";
         return { ops: [component("Proposed")], edit: () => { call(c, "editComponentProperty", key, { defaultValue: "Designer" }); }, kept: () => defs(c)[key]?.defaultValue === "Designer" };
+      },
+      // A slot is the designer's (a write cannot make one yet), and so is what they wrote about it (#321).
+      "a slot's description changed on a component sent again": async (w) => {
+        await send(w, [component("Initial")]);
+        const c = named(w, "Pill"), key = Object.keys(defs(c))[0] ?? "";
+        const slot = { type: "SLOT", description: "Takes a row" };
+        const real = Object.getOwnPropertyDescriptor(c, "componentPropertyDefinitions");
+        const own = (): Record<string, unknown> => (real && real.get ? (real.get.call(c) as Record<string, unknown>) : {});
+        Object.defineProperty(c, "componentPropertyDefinitions", { configurable: true, enumerable: true, get: () => ({ ...own(), "Body#9:1": { ...slot } }) });
+        return { ops: [component("Proposed")], edit: () => { slot.description = "Rows only, at most three"; }, kept: () => slot.description === "Rows only, at most three" && defs(c)[key]?.defaultValue === "Initial" };
       },
       "a property added by hand to a component sent again": async (w) => {
         await send(w, [component("Initial")]);
@@ -1754,6 +1866,27 @@ export const cases: Case[] = [{
     say(other);
     await press(w, second.card, "apply");
     ok("[COMPARE] an event right as the card goes up, or of another layer, asks nothing", (await second.reply).ok && other.removed === true);
+  },
+}, {
+  // #321: the plugin keeps the last 1,000 changes Figma tells it of. Past that it cannot say whether a layer about to go
+  // was among them, so it asks again; the card says that this is why, and that the same answer then goes through.
+  name: "Apply: more changes than the plugin keeps while a delete card waits: it asks again, saying it lost track, and the next Apply goes through (#321)",
+  async run() {
+    const w = await reviewed();
+    const seed = await send(w, [{ op: "createTree", tree: { name: "Old", children: [{ name: "In" }] } }, { op: "createTree", tree: { name: "Busy", children: [{ name: "One" }, { name: "Two" }] } }]);
+    const old = named(w, "Old"), busy = [named(w, "One"), named(w, "Two")];
+    await w.send({ type: "set-review-writes", on: true });
+    const { reply, card, from } = await carded(w, [{ op: "delete", nodeId: String(seed.applied[0]?.id) }]);
+    // Someone else is busy elsewhere in the file: two layers by turns, so each change is a record of its own.
+    for (let i = 0; i < 1100; i++) w.events.nodeChanges(w.pages.current, [nodeChanged(busy[i % 2] as FakeNode, ["x"])]);
+    await press(w, card, "apply");
+    const cards = (): number => w.posted.slice(from).filter((m) => m.type === "review").length;
+    const note = String(stateOf(w)?.note);
+    ok(`[COMPARE] kept, and the card shown anew (${note})`, old.removed !== true && cards() === 2 && stateOf(w)?.state === "waiting");
+    ok("[COMPARE] …saying that the plugin lost track, not that the layer changed, and what to do",
+      /^Not applied: so much changed in this file while this card was up that the plugin could not tell whether 'Old' changed too\. It shows what the file has now — check it, then answer again: the same answer goes through if nothing else changes\.$/.test(note));
+    await press(w, card, "apply");
+    ok("[COMPARE] …and the next Apply deletes it", (await reply).ok && old.removed === true && cards() === 2);
   },
 }, {
   name: "Apply: a new layer put where a later move counts its place is the batch's own: one run (#285)",

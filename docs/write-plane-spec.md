@@ -663,13 +663,29 @@ screens.
       a layer in it since the card went up, so an edit nobody thought to read is seen), and again in the
       approved run, after it resolved and once more after images and imports, before the first layer changes. Each op then
       checks its own layers in the same turn as its first change to them (`card-guard.ts`), since the designer can type
-      while a font loads; what the batch's earlier ops did to a layer is expected. Other by then, nothing runs (or what
+      while a font loads; what the batch's earlier ops did to a layer is expected. The cost of that is the same for each
+      layer however many a rule matches (#321, counted in the plugin's test harness, not yet timed in Figma): each
+      field a `patchWhere` sets is read about ten times per matched layer over the whole approved run, at 300 matches
+      as at 1,200, and no layer is read once per other match. Other by then, nothing runs (or what
       ran is put back): the card is made anew under the same ticket, with the file's values and a note naming what
       changed, and waits again. So does Preview on canvas. What Figma itself moves as the batch runs (a layout, a
       constraint, an instance following its main) is no edit: when a check trips and the file, put back, is just what the
       card shows, the batch runs again, only the fields that moved left unchecked partway. A target that is gone is refused as missing, as before. A
       layer that joined a main component meanwhile counts as changed, so the designer always sees that a write is a source
       edit.
+      Right before the removals (#321): the main component of an instance can only be read with an await, and the
+      designer can swap the instance while those reads are out, after its own was answered. So what an instance shows is
+      read with the layers that go, and compared in the same turn as the first removal, with no await between: the ids of
+      its layers, which are its main component's layers' ids (a swap gives it other ones), for each instance in it too;
+      and for one whose main component has no layers, the paints, strokes, effects, corners, layout and size it takes
+      from it. Still not seen: a swap, in those few milliseconds, between two components that both have no layers and
+      look the same, on an instance named by hand. A move, a lock and an edit by hand in that time were seen before, and
+      are tested with it; a lock refuses the removal (decisions 24 and 27) rather than showing the card anew.
+      Figma makes a new frame or text on the current page before the op moves it into its parent: that one layer more is
+      the op's own for a later op numbered among that page's layers, so such a batch runs once, not twice.
+      When more than 1,000 changes reached the plugin while a card that removes layers waited, it cannot tell whether
+      those layers were among them: it asks again, and the card says that this is why and that the same answer goes
+      through next time.
     - **How the agent waits — a ticket the plugin owns.** MCP clients built on the TypeScript SDK time a tool call out
       at 60 s by default, so one call holds at most 45 s from when it arrived (the MCP server sends what is left of it
       after reading files; `REVIEW_HOLD_MS`; `DTWIN_REVIEW_HOLD_MS` overrides it for

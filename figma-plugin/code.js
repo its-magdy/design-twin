@@ -11535,7 +11535,7 @@
   var UNREADABLE = "?";
   function nameOf(e, field2, now) {
     if (e.card.has(field2) || !e.ids) return e.key + "\n" + field2;
-    let id = field2.replace(/^(order|props|definitions) /, "");
+    let id = field2.replace(/^(order|props|definitions|layers) /, "");
     for (let n = 0; n < 100 && !e.card.has(id); n++) {
       const parent = /^\["([^"]*)"/.exec(now[id] || "");
       if (!parent || parent[1] === void 0) return e.key + "\n+";
@@ -11610,21 +11610,22 @@
     for (const id of chain(on).slice(1)) for (const e of on0.get(id) || []) out.add(e);
     return [...out].filter(open);
   }
-  function differs(e, moved = []) {
+  var SHOWN = "layers ";
+  function differs(e, moved = [], follows = false) {
     if (e.gone()) return [];
     const now = e.now();
     if (now[UNREADABLE] !== void 0) return e.card.has(UNREADABLE) ? [] : [UNREADABLE];
     const all = Object.keys(now).concat(Object.keys(e.value).filter((k) => now[k] === void 0));
-    return all.filter((k) => now[k] !== e.value[k] && moved.indexOf(k) < 0 && !(e.value[k] === void 0 && moved.indexOf("+") >= 0) && !(loose.size && loose.has(nameOf(e, k, now))));
+    return all.filter((k) => now[k] !== e.value[k] && moved.indexOf(k) < 0 && !(follows && k.indexOf(SHOWN) === 0) && !(e.value[k] === void 0 && moved.indexOf("+") >= 0) && !(loose.size && loose.has(nameOf(e, k, now))));
   }
-  function checkAll(list, moved = [], near0 = /* @__PURE__ */ new Set()) {
+  function checkAll(list, moved = [], near0 = /* @__PURE__ */ new Set(), follows = false) {
     const may = (e) => near0.has(e) ? moved : [];
-    const bad = list.filter((e) => differs(e, may(e)).length)[0];
+    const bad = list.filter((e) => differs(e, may(e), follows).length)[0];
     if (!bad) return;
     const fields2 = [];
     for (const e of (held || []).filter(open)) {
       const now = e.gone() ? {} : e.now();
-      for (const k of differs(e, may(e))) fields2.push(nameOf(e, k, now));
+      for (const k of differs(e, may(e), follows)) fields2.push(nameOf(e, k, now));
     }
     throw new ShownChanged(bad.who + " changed while the write was being applied", fields2);
   }
@@ -11656,7 +11657,7 @@
     if (sides) sides.back(on, moved.length > 0);
     const fields2 = moved.length ? moved.concat(idOf2(on)) : moved;
     const all = around(on);
-    checkAll(all, fields2, new Set(beside(on)));
+    checkAll(all, fields2, new Set(beside(on)), moved.length > 0 && isSource(on));
     for (const e of all) expectNow(e);
   }
   function stillGoing(op) {
@@ -21607,7 +21608,9 @@
     card.ending = card.queued > 0;
     postCard(card);
     const names = s.changed.slice(0, 3).join(", ") + (s.changed.length > 3 ? " and " + (s.changed.length - 3) + " more" : "");
-    setState(card, "waiting", "Not applied: " + names + " changed while this card was up. It shows what the file has now \u2014 check it, then answer again." + (s.notes.length ? " " + backLine("What had started was taken back", s.notes) : ""));
+    const lostTrack = !!s.unsure && s.changed.every((n) => (s.unsure || []).indexOf(n) >= 0);
+    const why = lostTrack ? "Not applied: so much changed in this file while this card was up that the plugin could not tell whether " + names + " changed too. It shows what the file has now \u2014 check it, then answer again: the same answer goes through if nothing else changes." : "Not applied: " + names + " changed while this card was up. It shows what the file has now \u2014 check it, then answer again.";
+    setState(card, "waiting", why + (s.notes.length ? " " + backLine("What had started was taken back", s.notes) : ""));
   }
   function act(card, step) {
     card.queued++;
@@ -22248,6 +22251,7 @@
     }
   }
   var feedNow = () => seq2;
+  var feedOverran = (since) => evictedThrough > since;
   function touchedSince(since, from, ids) {
     if (evictedThrough > since) return true;
     return ring.some((r) => r.seq > since && r.kind === "node" && r.type !== "create" && ids.has(r.id) && Date.parse(r.at) >= from);
@@ -22468,6 +22472,22 @@
     }));
     return out;
   }
+  function shownBy(x) {
+    const out = [];
+    for (const c of nodesBelow(x)) {
+      if (c.type !== "INSTANCE") continue;
+      let layers;
+      try {
+        layers = c.children;
+      } catch {
+        out.push([c.id, null]);
+        continue;
+      }
+      out.push(layers.length ? [c.id, layers.map((k) => k.id)] : [c.id, [], under2(c, LOOK), Math.round(c.width * 100) / 100, Math.round(c.height * 100) / 100]);
+    }
+    return out;
+  }
+  var LOOK = { fills: 1, strokes: 1, effects: 1, radius: 1, layout: 1, clip: 1 };
   function instance(x, root) {
     const changed = overridesOf(x) || [];
     const below2 = /* @__PURE__ */ new Map();
@@ -22537,6 +22557,7 @@
           p = null;
         }
         all["props " + x.id] = values(p);
+        all["layers " + x.id] = shownBy(x);
         continue;
       }
       if ("children" in x) all["order " + x.id] = x.children.map((c) => c.id);
@@ -24411,9 +24432,12 @@
           f.paddingLeft = op.padding[3];
         }
         if (fill) f.fills = [fill];
+        const madeOn = f.parent;
+        if (madeOn) joined(madeOn, f);
         stillAsShown(parent);
         parent.appendChild(f);
         asLeft(parent);
+        if (madeOn && madeOn !== parent && inDocument(madeOn)) joined(madeOn, f);
         return change.applied;
       }
       case "createText": {
@@ -24423,6 +24447,7 @@
         const t = figma.createText();
         const change = createdNode(t);
         changes.push(change);
+        const madeOn = t.parent;
         const font = t.fontName;
         try {
           if (!fontReady(font)) await loadFontOrThrow(font);
@@ -24453,9 +24478,11 @@
         if (fill) t.fills = [fill];
         refuseIntoLocked(parent);
         joined(parent, t);
+        if (madeOn && madeOn !== parent && inDocument(madeOn)) joined(madeOn, t);
         stillAsShown(parent);
         parent.appendChild(t);
         asLeft(parent);
+        if (madeOn && madeOn !== parent && inDocument(madeOn)) joined(madeOn, t);
         return change.applied;
       }
       // setFill/setText THROW rather than no-op. nodeById resolves to null for an invalid or
@@ -24896,8 +24923,13 @@
       const values2 = await fileValues(list, targets);
       let changed = changedSince(expect.values, values2, skip);
       const feed = waited2 && !expect.loose ? expect.feed : void 0;
+      const overran = !!feed && feedOverran(feed.seq);
+      const unsure = [];
       if (feed) {
-        for (const e of expect.values.values()) if (e.had && touchedSince(feed.seq, feed.at + FEED_LAG_MS, e.had) && (changed || []).indexOf(e.who) < 0) changed = (changed || []).concat(e.who);
+        for (const e of expect.values.values()) if (e.had && touchedSince(feed.seq, feed.at + FEED_LAG_MS, e.had) && (changed || []).indexOf(e.who) < 0) {
+          changed = (changed || []).concat(e.who);
+          if (overran) unsure.push(e.who);
+        }
       }
       if (!changed && !skip) guardWith(values2.values(), expect.loose);
       if (!changed) return null;
@@ -24906,7 +24938,7 @@
         if (t) t.plan = now.plan;
       }
       const { view: view2, locks } = await readCard();
-      return { changed, values: values2, view: view2, locks };
+      return { changed, values: values2, view: view2, locks, ...unsure.length ? { unsure } : {} };
     };
     if (mode2 === "submit" && list.length) {
       const [values2, { view: view2, wait, locks }] = await Promise.all([fileValues(list, targets), readCard()]);
@@ -24921,7 +24953,7 @@
         let from = { rules: shown4, values: values2, locks, feed: { seq: feedNow(), at: Date.now() } };
         const anew = (r) => {
           from = { rules: shown4, values: r.stale.values, locks: r.stale.locks, feed: { seq: feedNow(), at: Date.now() } };
-          return { stale: r.stale.view, changed: r.stale.changed, notes: r.stale.notes || [], landed: r.landed };
+          return { stale: r.stale.view, changed: r.stale.changed, ...r.stale.unsure ? { unsure: r.stale.unsure } : {}, notes: r.stale.notes || [], landed: r.landed };
         };
         const card = openCard({
           ops: list,
