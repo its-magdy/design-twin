@@ -47,6 +47,9 @@ export interface OpRead {
   updates?: string;
   /** a keyed createTree re-send or a component re-send: how many layers it removes (an instance is one) */
   removes?: number;
+  /** a keyed createTree re-send or a component re-send: each layer it builds anew whose hand edits the new one will not
+   *  have (a font, a line height, a colour the designer set), a sentence each */
+  loses?: string[];
   /** a component re-send: the property defaults it replaces (as the file has them now), the properties it deletes and what
    *  it keeps of the designer's changes to them, a sentence each */
   properties?: { edits: Array<{ name: string; from: string; to: string }>; deletes: string[]; keeps: string[] };
@@ -371,7 +374,7 @@ export function cardLines(ops: readonly WriteOp[], reads: ReadonlyArray<OpRead |
           // What goes is said first: the removed layers come back only with Undo in Figma.
           const props = r.properties;
           const rows = props ? props.edits.map((e): CardRow => ({ field: "property '" + e.name + "'", from: e.from, to: e.to })) : [];
-          const tail = [r.removes ? "removes " + plural(r.removes, "layer") : undefined, ...(props ? props.deletes.map((n) => "deletes the property '" + n + "'") : []), comp || inMain ? followTail(r) : undefined, ...(props ? props.keeps : [])].filter((t) => t !== undefined).join("; ");
+          const tail = [r.removes ? "removes " + plural(r.removes, "layer") : undefined, ...(props ? props.deletes.map((n) => "deletes the property '" + n + "'") : []), comp || inMain ? followTail(r) : undefined, ...(r.loses || []), ...(props ? props.keeps : [])].filter((t) => t !== undefined).join("; ");
           lines.push({ head: (comp ? "Updates component '" : inMain ? "Main component '" + String(r.component) + "': updates '" : "Updates '") + r.updates + "' in place", rows, ...(tail ? { tail } : {}), ops: [i] });
           return;
         }

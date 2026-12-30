@@ -311,6 +311,19 @@ screens.
     with a warning. A plain text's `font` is set in place (only the fields that differ); what still needs a new text (its
     runs, truncation, sizing mode, a dropped style) carries over hand-edited words, colour and name the new spec does not
     change, with a warning, and is refused when new `runs` leave the edited words no place.
+    Nothing else the designer set by hand is carried, so each such edit is said (#320, `hand-edits.ts` `lostBy`), on the
+    review card they approve as well as in the reply's `warnings`: "'Total' is built anew, and what was set by hand on it
+    (font size and line height) is lost". Read for a text: its font, size, line height, letter spacing, letter case,
+    underline or strikethrough and text style, on the whole text and on part of it (each character is held to the run of
+    the stored spec it is in, or, on words typed since, to every run), its paragraph spacing and indent, alignment,
+    opacity and visibility, and its words, colour and name when the new spec changes those too. A text in a text style is
+    held to the style when the new spec names it too; one only the old spec named is not looked up. An edit is lost when
+    the text is other than the stored spec made it and other than the new spec makes it: one the new spec gives it too
+    is not said, nor is anything on an update in place. Any other layer built anew (an instance of another component, a
+    drawing, a copy, another kind of layer) takes nothing over: said the same way, with what was changed on the layers of
+    the spec inside it counted, and for an instance what Figma lists as overridden inside it (not the words and
+    visibility its `props` give). Not read: what the spec language cannot say of a layer (effects, strokes, rotation,
+    constraints set by hand), which goes with the old layer unsaid.
     A text that sizes to its content grows around its middle when centred, and to the left when right-aligned, so new
     words, a font or a style move it. Middle- or bottom-aligned, it grows upwards too, and so does one of a fixed width as
     its lines wrap (#525): its `y` alone, for Figma keeps its width. One that stood at its spec's `x`/`y` before the update is put back there (#514,
@@ -603,7 +616,8 @@ screens.
       'color/accent': #3b82f6 → #16a34a — 40 layers follow", "New frame 'Settings card', 320 wide, height hugs content —
       lands right of the existing frames". Old → new values, with a colour swatch for a colour; a colour with its opacity and
       any value with the variable it is bound to now ("variable 'color/accent' (#3b82f6) → #16a34a at 50%"); two values
-      whose short forms read the same are shown where they differ. A keyed re-send says how many layers it removes, and
+      whose short forms read the same are shown where they differ. A keyed re-send says how many layers it removes, and what the
+      designer set by hand on each layer it builds anew that the new one will not have (decision 11, #320), and
       followers that could not be read are said, never "nothing uses it yet". No node ids, no
       schematic (a rendered before/after picture is decision 26). The lines come from `bridge/src/review-card.ts` (pure) over what the plugin reads of the
       resolved batch (`figma-plugin/src/review-reads.ts`: names, current values, followers, landing spot); the dry run's

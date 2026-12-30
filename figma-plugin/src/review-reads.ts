@@ -11,7 +11,7 @@ import { countLayers } from "../../bridge/src/review-policy.ts";
 import { followersOf, followersOfMany, mainComponentOf, mainsTaken, type FollowedSource, type StyleTarget, type VariableTarget } from "./sources";
 import type { TreeTarget } from "./tree";
 import { Canvas, landing, pageHolding } from "./places";
-import { changedBy, mainsChangedBy, removalCount, updatedNodes } from "./keyed";
+import { changedBy, lossesOf, mainsChangedBy, removalCount, updatedNodes } from "./keyed";
 import { lockedAround, lockedAs } from "./locks";
 import type { LockedLayer } from "../../bridge/src/lock-spec.ts";
 import type { PatchTarget } from "./patch";
@@ -394,6 +394,9 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
             read.updates = tt.update.root.name;
             const removes = removalCount(tt.update);
             if (removes) read.removes = removes;
+            // What the designer set by hand on a layer it builds anew, and the new one will not have (#320).
+            const loses = lossesOf(tt.update);
+            if (loses.length) read.loses = loses;
             if (tt.update.component) read.properties = defsSaid(tt.update.component.defs);
             const root = tt.update.root;
             // The existing layers the update plan changes, moves or removes (keyed.ts changedBy); Show me starts at the root.

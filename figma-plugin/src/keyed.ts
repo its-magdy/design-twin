@@ -42,7 +42,7 @@ import { fontOf, nodeKind, type TreeFont, type TreeNodeSpec } from "../../bridge
 import { ID_DATA, keyBuilt, ownership, PARENT_DATA, readIndex, readOld, SPEC_DATA, stampNode } from "./keyed-store";
 import { applyPatch, fontsToKeep, keepText, resolvePatchNode, restoring, type PatchTarget } from "./patch";
 import { asLeft, backFrom, guarded, ShownChanged, stillAsShown } from "./card-guard";
-import { carriedFrom, carryOver, type Carried } from "./hand-edits";
+import { carriedFrom, carryOver, insideEdits, lostBy, type Carried, type StyleOf } from "./hand-edits";
 import { DECORATION, LETTER_SPACING, LINE_HEIGHT, TEXT_CASE } from "./text-runs";
 import { buildSubtree, checkMade, createdCount, madeFrom, madeNodes, newMade, placeAgain, stampAll, standing, type TreeTarget } from "./tree";
 import { componentKey, componentRootOf } from "../../bridge/src/component-spec.ts";
@@ -69,6 +69,10 @@ export interface KeyedUpdate {
   patches: Map<number, PatchTarget>;
   /** what each text built anew takes over from the one it replaces, by its index in `plan.builds` (hand-edits.ts) */
   carried: Map<number, Carried>;
+  /** what the designer set by hand on each layer built anew that the new one will not have, by its index in `plan.builds`:
+   *  on the layer itself, by their name for each (`lost`), and how many layers inside it they changed (`inside`). The card
+   *  and the reply say it (lossesOf, #320) */
+  loses: Map<number, Loss>;
   /** the ids of every layer the update's removals take, as it was planned: all it may remove (checkRemoval) */
   goes: ReadonlySet<string>;
   /** nodes the new spec drops that are left in place: stamped by a build that recorded no node ids (keyed-store.ts) */
@@ -81,8 +85,41 @@ export interface KeyedUpdate {
   names?: VariantNames;
 }
 
+/** What a layer built anew loses of the designer's hand edits (KeyedUpdate.loses). */
+export interface Loss { lost: string[]; inside: number }
+
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const label = (n: BaseNode): string => "'" + n.name + "' (" + n.id + ")";
+const listed = (xs: readonly string[]): string => (xs.length > 1 ? xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1] : xs.join(""));
+/** "on it (font size and line height) and on 2 layers inside it": where a loss is. */
+const lossWhere = (l: Loss): string => [...(l.lost.length ? ["on it (" + listed(l.lost) + ")"] : []), ...(l.inside ? ["on " + l.inside + (l.inside === 1 ? " layer" : " layers") + " inside it"] : [])].join(" and ");
+
+/** For the review card (#320): each layer the update builds anew whose hand edits the new one will not have, a sentence
+ *  each, in plain words and by the layer's name. The designer approves the update on the card, so what it costs them is
+ *  said there, not only in the agent's reply. */
+export function lossesOf(u: KeyedUpdate): string[] {
+  const out: string[] = [];
+  for (const [i, l] of u.loses) {
+    const b = u.plan.builds[i];
+    const from = b ? b.replaces : null;
+    if (!from || !inDocument(from)) continue;
+    const name = from.name.length > 40 ? from.name.slice(0, 39) + "…" : from.name;
+    out.push("'" + name + "' is built anew, and what was set by hand " + lossWhere(l) + " is lost");
+  }
+  return out;
+}
+/** Every node of an earlier result, by the file's node. */
+function oldNodes(old: OldNode<SceneNode>, out: Map<SceneNode, OldNode<SceneNode>> = new Map<SceneNode, OldNode<SceneNode>>()): Map<SceneNode, OldNode<SceneNode>> {
+  out.set(old.ref, old);
+  for (const c of old.children) oldNodes(c, out);
+  return out;
+}
+/** How many nodes below `o` the designer changed by hand. */
+function editedBelow(o: OldNode<SceneNode>): number {
+  let n = 0;
+  for (const c of o.children) n += (c.edited === true ? 1 : 0) + editedBelow(c);
+  return n;
+}
 
 /** The live result the document holds for `key`, its page loaded; null when there is none (never built, or gone). */
 async function findResult(key: string): Promise<FrameNode | null> {
@@ -315,12 +352,26 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
     const plan = planUpdate(old, t.spec);
     const before = problems.length;
     const carried = new Map<number, Carried>();
+    const loses = new Map<number, Loss>();
+    // The text styles the new spec names (resolveTreeOps): what a styled text is held to (hand-edits.ts).
+    const styleOf: StyleOf = (ref) => t.refs.textStyles.get(ref);
+    const olds = oldNodes(old);
     for (const [i, b] of plan.builds.entries()) {
       const from = b.replaces;
-      if (!from || from.type !== "TEXT" || nodeKind(b.spec) !== "TEXT" || !b.was) continue;
-      const c = carriedFrom(from, b.was, b.spec);
-      if (c && "problem" in c) bad(b.path + ": " + label(from) + " has to be built anew (" + (b.why || "it changed") + "), but " + c.problem + "; " + c.way + ", then send it again");
-      else if (c) carried.set(i, c);
+      if (!from || !b.was) continue;
+      if (from.type === "TEXT" && nodeKind(b.spec) === "TEXT") {
+        const c = carriedFrom(from, b.was, b.spec, styleOf);
+        if (c && "problem" in c) bad(b.path + ": " + label(from) + " has to be built anew (" + (b.why || "it changed") + "), but " + c.problem + "; " + c.way + ", then send it again");
+        else if (c) { carried.set(i, c); if (c.lost) loses.set(i, { lost: c.lost, inside: 0 }); }
+        continue;
+      }
+      // Any other layer built anew takes nothing over: what was set by hand on it, in it (the layers of the spec below
+      // it, an instance's own), goes with the old one.
+      const lost = lostBy(from, b.was, nodeKind(b.spec) === nodeKind(b.was) ? b.spec : null, styleOf);
+      if (from.type === "INSTANCE") for (const e of insideEdits(from, b.was) || []) if (lost.indexOf(e) < 0) lost.push(e);
+      const o = olds.get(from);
+      const inside = o ? editedBelow(o) : 0;
+      if (lost.length || inside) loses.set(i, { lost, inside });
     }
     // A node stamped by a build that recorded no node ids cannot be told from a copy the designer made of it (a copy
     // carries the stamp): it is never removed. Dropped from the spec, it stays where it is and the reply says so
@@ -398,7 +449,7 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
       p.refs = t.refs; // every name the update uses is in the new spec, which resolveTreeOps resolved
       patches.set(i, p);
     }
-    if (problems.length === before) t.update = { key, root, plan, patches, carried, goes, strayed: moved.said, frames: framesOf(old), ...(comp && defs ? { component: { name: comp.name, defs } } : {}), ...(legacy.length ? { notRemoved: legacy } : {}) };
+    if (problems.length === before) t.update = { key, root, plan, patches, carried, loses, goes, strayed: moved.said, frames: framesOf(old), ...(comp && defs ? { component: { name: comp.name, defs } } : {}), ...(legacy.length ? { notRemoved: legacy } : {}) };
   }
   return { problems };
 }
@@ -937,8 +988,12 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
       placeAgain(n, b.spec); // the words it carries over are not the ones it was placed with
       still();
       const kept = [...(c.words !== undefined ? ["the words " + quoted(c.words)] : []), ...(c.colour ? ["the colour"] : []), ...(c.name !== undefined ? ["the name"] : [])];
-      t.landed.push(b.path + ": " + label(n) + " was built anew (" + (b.why || "it changed") + ")" + (kept.length ? " with " + (kept.length > 1 ? kept.slice(0, -1).join(", ") + " and " + kept[kept.length - 1] : kept.join("")) + " the designer had given it by hand" : "") +
-        (c.font ? (kept.length ? "; " : ", and ") + "a font they had set by hand is not on it" : ""));
+      t.landed.push(b.path + ": " + label(n) + " was built anew (" + (b.why || "it changed") + ")" + (kept.length ? " with " + listed(kept) + " the designer had given it by hand" : "") +
+        (c.lost ? (kept.length ? "; " : ", and ") + "what they had set by hand is not on it: " + listed(c.lost) : ""));
+    } else {
+      // Any other layer built anew: nothing is carried over, and what the designer had set by hand is said (as the card did).
+      const l = u.loses.get(i);
+      if (l) t.landed.push(b.path + ": " + label(n) + " was built anew (" + (b.why || "it changed") + "), and what the designer had set by hand " + lossWhere(l).replace(/\bit\b/g, "the old one") + " is not on it");
     }
     built.push(n);
   }
