@@ -303,27 +303,54 @@ async function rules(): Promise<void> {
     }
   }
   {
-    // The window is long (WINDOW) and every bound below is a part of it, so a busy machine changes no verdict: what is
-    // wrong here waits a whole window, what is right waits for the file (200 ms) or for nothing.
+    // No verdict here is a number of milliseconds, so a busy machine changes none (#297). The window is long (WINDOW), and
+    // what is checked is the order of things: connect() answers in the turns of the event loop right after the bridge has
+    // the file, and a request to a file that left is answered without the bridge being asked to wait, in a few turns too.
+    // A wait on any timer, of a second or of a whole window, takes many thousands of turns on a machine of any speed.
     const WINDOW = 30_000;
-    const rig = await ownRig();
+    /** The most turns of the event loop an answer that waits on no timer may take (measured: under 10). */
+    const SOON = 200;
+    const { b, port } = await bridge();
+    const own = ownUpstream(b);
+    // What the route asks of the bridge: each wait it starts, and the wait each request carries.
+    const asked: string[] = [];
+    const up: typeof own = {
+      ...own,
+      awaitClient: (target, waitMs) => { asked.push(`awaitClient ${waitMs}`); return own.awaitClient(target, waitMs); },
+      request: (cmd, args, o) => { asked.push(`request ${cmd} waitMs ${String(o.waitMs)}`); return own.request(cmd, args, o); },
+    };
+    const turn = (): Promise<void> => new Promise((r) => { setImmediate(r); });
     try {
-      const route = rig.route({ connectWaitMs: WINDOW, oneShot: true });
-      const alpha = sleep(200).then(() => plugin(rig.port, "Alpha"));
-      const c = await route.connect();
-      check(`[connect] connect() waits for the first file and says how long (${c.waitedMs} ms)`, c.waitedMs >= 150 && c.waitedMs < WINDOW / 2);
-      check("[connect] …and is spent once: a second connect() waits no more", (await route.connect()).waitedMs === c.waitedMs);
+      const route = createRoute(async () => up, { connectWaitMs: WINDOW, oneShot: true });
+      const alpha = sleep(200).then(() => plugin(port, "Alpha"));
+      // The turn the bridge first lists the file in, and the turn connect() answered in.
+      let turns = 0, listed = -1, answered = -1;
+      const connecting = route.connect().then((c) => { answered = turns; return c; });
+      while (answered < 0 && (listed < 0 || turns - listed <= SOON)) {
+        await turn();
+        turns++;
+        if (listed < 0 && (await own.listClients()).some((r) => r.file === "Alpha")) listed = turns;
+      }
+      check(`[connect] connect() waits for the first file, and answers as soon as the bridge has it (listed in turn ${listed}, answered in turn ${answered})`,
+        listed > 0 && answered >= listed - 1 && answered - listed <= SOON);
+      const c = await connecting;
+      check(`[connect] …and says how long it waited (${c.waitedMs} ms)`, c.waitedMs >= 150);
+      check("[connect] …and is spent once: a second connect() waits no more, and asks the bridge for no second wait", (await route.connect()).waitedMs === c.waitedMs && asked.join("; ") === `awaitClient ${WINDOW}`);
       // Alpha leaves, and the bridge has seen it go (asked, not slept for).
       (await alpha).terminate();
       for (let i = 0; i < 400 && (await route.listClients()).length > 0; i++) await sleep(25);
       check("[connect] (the file has left: the bridge lists none)", (await route.listClients()).length === 0);
-      const t0 = Date.now();
-      const left = await failure(route.request("ping", {}));
-      check("[connect] a file that connected and left: resolveClient's text, not the never-connected one",
-        NOT_CONNECTED.test(left));
-      check(`[connect] …at once, not after another connect window (${Date.now() - t0} ms)`, Date.now() - t0 < WINDOW / 2);
+      asked.length = 0;
+      let after = 0, settled = false;
+      const leaving = failure(route.request("ping", {})).then((m) => { settled = true; return m; });
+      while (!settled && after <= SOON) { await turn(); after++; }
+      check(`[connect] a file that connected and left is answered at once: in ${settled ? after : "over " + SOON} turns of the event loop, no timer waited for`, settled && after <= SOON);
+      check(`[connect] …the bridge was asked once, with no wait, not for another connect window (${asked.join("; ")})`, asked.join("; ") === "request ping waitMs 0");
+      // (a route that does wait would hold this for the whole window: the checks above have failed it by then)
+      const left = await leaving;
+      check("[connect] …with resolveClient's text, not the never-connected one", NOT_CONNECTED.test(left));
     } finally {
-      rig.stop();
+      b.close();
     }
   }
   {
