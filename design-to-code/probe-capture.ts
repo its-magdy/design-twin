@@ -138,8 +138,10 @@ export interface WalkRun {
   hyphen?: true;
   /** a first letter that floats (::first-letter), and what it is drawn on: its box and colours, when it has them */
   letter?: { rect: WalkRect; background: string | null; border: { widths: [number, number, number, number]; color: string } | null; radius: number };
-  /** a list item's marker, drawn in the item's font (`of`: the item's path) and this colour; placed out of the flow */
-  marker?: { of: string; color: string };
+  /** a list item's marker, drawn in the item's font (`of`: the item's path) and this colour; placed out of the flow.
+   *  `styled`: the page gives the marker a font of its own, which is not kept (dropped: marker-style) — but where none of
+   *  the item's words are in the item's font, the marker is written in the family and face it is drawn in */
+  marker?: { of: string; color: string; styled?: true };
 }
 /** One url() layer of background-image, with its own size and repeat. */
 export interface WalkBackground { url: string; size: string; repeat: string }
@@ -195,7 +197,7 @@ export interface WalkEl {
   /** a text field, a textarea, a select or an option of a list box: the string it shows (its value, its label, or its
    *  placeholder; dots for one it hides); `multiline`: a textarea, whose line breaks and spaces show
    *  (`unwrapped`: it wraps none); `hint`: what the ::placeholder's own style says */
-  control: { text: string; placeholder: boolean; multiline: boolean; unwrapped?: true; hint?: { size: number; letterSpacing: number; transform: string; opacity: number } } | null;
+  control: { text: string; placeholder: boolean; multiline: boolean; unwrapped?: true; hint?: { size: number; letterSpacing: number; transform: string; opacity: number; family?: string } } | null;
   /** a submit or reset button without a value: its words are the browser's own, which the page cannot read (probe-control.ts
    *  nativeLabels) */
   ownLabel?: true;
@@ -1291,7 +1293,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
       else if (own === "" && !ownLabel && (e.getAttribute("placeholder") || "").trim() && !transparent(of("color")) && parseFloat(of("opacity")) !== 0 && of("visibility") !== "hidden") {
         const faded = parseFloat(of("opacity"));
         control = { text: dt.asDrawn(e, lines ? e.getAttribute("placeholder") || "" : (e.getAttribute("placeholder") || "").replace(/[\r\n]+/g, ""), hint), placeholder: true, multiline: lines, ...unwrapped,
-          hint: { size: parseFloat(of("font-size")), letterSpacing: parseFloat(of("letter-spacing")) || 0, transform: of("text-transform"), opacity: Number.isFinite(faded) ? faded : 1 } };
+          hint: { size: parseFloat(of("font-size")), letterSpacing: parseFloat(of("letter-spacing")) || 0, transform: of("text-transform"), opacity: Number.isFinite(faded) ? faded : 1, family: of("font-family") } };
       }
       if (tag === "select" && !listBox(e) && get("appearance") !== "none") {
         const r = e.getBoundingClientRect(), sides = ["top", "right", "bottom", "left"];
@@ -1472,7 +1474,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
     if (m === "unknown" || !ctx) { el.dropped.push("list-marker"); return; }
     const ms = getComputedStyle(e, "::marker");
     // (it is written in its item's font)
-    if (["font-size", "font-weight", "font-style", "font-family"].some((p) => ms.getPropertyValue(p).trim() !== "" && ms.getPropertyValue(p) !== cs.getPropertyValue(p))) el.dropped.push("marker-style");
+    const styled = ["font-size", "font-weight", "font-style", "font-family"].some((p) => ms.getPropertyValue(p).trim() !== "" && ms.getPropertyValue(p) !== cs.getPropertyValue(p));
+    if (styled) el.dropped.push("marker-style");
     const size = px(cs, "font-size");
     ctx.font = ["font-style", "font-weight", "font-size", "font-family"].map((p) => cs.getPropertyValue(p)).join(" ");
     const w = ctx.measureText(m.text).width, glyphs = ctx.measureText(m.text.trim()).width;
@@ -1517,7 +1520,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const y = line ? line.top : r.top + px(cs, "border-top-width") + px(cs, "padding-top");
     count++;
     if (count > input.maxElements) return;
-    into.push({ kind: "run", text: m.text.trim(), rect: { x: r2(x + scrollX), y: r2(y + scrollY), w: r2(Math.max(1, glyphs)), h: r2(h) }, lines: 1, marker: { of: el.path, color: ms.getPropertyValue("color").trim() } });
+    into.push({ kind: "run", text: m.text.trim(), rect: { x: r2(x + scrollX), y: r2(y + scrollY), w: r2(Math.max(1, glyphs)), h: r2(h) }, lines: 1, marker: { of: el.path, color: ms.getPropertyValue("color").trim(), ...(styled ? { styled: true as const } : {}) } });
   };
 
   /** The element (or, for display: contents and a zero-size box, its children) as nodes of its parent. */

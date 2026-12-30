@@ -5,19 +5,95 @@ import type { BrowserContext, Page } from "playwright";
 import type { FontDrawn } from "./types.ts";
 import { normFamily } from "./verify-shared.ts";
 
-/** The face Chromium drew a text with: its family, and its PostScript name (which names its style). */
-export interface Rendered { family: string; face: string }
+/** The face Chromium drew a text with: its family, and its PostScript name (which names its style). `custom`: it is one of
+ *  the page's own (an @font-face), not the platform's. */
+export interface Rendered { family: string; face: string; custom?: true }
 
 /** The family Chromium drew each element's text with (the face with the most glyphs), by path; an element CDP cannot
- *  find (inside a shadow root) is left out — its caller keeps the computed stack's first family. */
+ *  find (inside a shadow root) is left out — its caller keeps the computed stack's first family.
+ *  The element's own text, that is: Chromium counts every glyph under an element, so where words under it ask for another
+ *  font family (code in a paragraph, in a list item) the face with the most glyphs can be theirs, which the element's own
+ *  family never drew. Such an element is read by the characters that ask for its family only (askingAlike), and is left
+ *  out when there are none. */
 export async function renderedFamilies(context: BrowserContext, page: Page, paths: readonly string[]): Promise<Map<string, Rendered>> {
   const out = new Map<string, Rendered>();
-  for (const [p, fonts] of await platformFonts(context, page, paths)) {
+  const alike = await askingAlike(page, paths);
+  for (const [p, fonts] of await platformFonts(context, page, paths.filter((q) => !alike.has(q)))) {
     const best = [...fonts].sort((a, b) => b.glyphCount - a.glyphCount)[0];
-    if (best && best.familyName) out.set(p, { family: best.familyName, face: best.postScriptName });
+    if (best && best.familyName) out.set(p, { family: best.familyName, face: best.postScriptName, ...(best.isCustomFont ? { custom: true as const } : {}) });
   }
+  for (const [p, d] of await ownFamilies(context, page, new Map([...alike].flatMap(([q, own]) => (own.length ? [[q, { paths: own, words: true }] as const] : []))))) out.set(p, d);
   return out;
 }
+/** Of these elements, those under which some text asks for another font-family than the element's own: each with the elements
+ *  (itself, and the first few under it) whose own text asks for its family. The others — all of one family, not found, or too
+ *  large to say — are not in it. Open trees only: what is in a shadow root is not looked at. */
+export async function askingAlike(page: Page, paths: readonly string[]): Promise<Map<string, string[]>> {
+  if (!paths.length) return new Map();
+  // SELF-CONTAINED: runs in the page
+  const read = `(paths) => paths.map((p) => {
+    let e = null;
+    try { e = document.querySelector(p); } catch (err) { return null; }
+    if (!e) return null;
+    const family = getComputedStyle(e).fontFamily, own = [], known = new Map();
+    const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+    let other = false, read = 0;
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (!(n.nodeValue || "").trim()) continue;
+      if (++read > 4000) return null;
+      const d = n.parentElement;
+      if (!d) continue;
+      let same = known.get(d);
+      if (same === undefined) {
+        same = d === e || getComputedStyle(d).fontFamily === family;
+        known.set(d, same);
+        if (same && own.length < 8) {
+          const steps = [];
+          for (let x = d; x !== e; x = x.parentElement) steps.unshift(CSS.escape(x.localName) + ":nth-child(" + (Array.prototype.indexOf.call(x.parentElement.children, x) + 1) + ")");
+          own.push([p, ...steps].join(" > "));
+        }
+      }
+      if (!same) other = true;
+      if (other && own.length >= 8) break;
+    }
+    return other ? own : null;
+  })`;
+  const got: unknown = await page.evaluate(`(${read})(${JSON.stringify(paths)})`).catch(() => null);
+  const out = new Map<string, string[]>();
+  if (Array.isArray(got)) paths.forEach((p, i) => { const own: unknown = got[i]; if (Array.isArray(own)) out.set(p, own.filter((q): q is string => typeof q === "string")); });
+  return out;
+}
+
+/** The font a platform draws a CSS generic family with that Figma does not offer, and the one written in its place. One
+ *  pair, not a font map: Chromium on a Mac draws `monospace` with Courier, which is installed there but which Figma does not
+ *  list, so a write that asks for it is refused whole and there is nothing to install (#543). Courier New has the same
+ *  advance width (0.6 em), so every line breaks where it did; its strokes are lighter. */
+const GENERIC_PICKS: Readonly<Record<string, { generic: string; family: string }>> = { courier: { generic: "monospace", family: "Courier New" } };
+/** the families a CSS font-family list names: unquoted, in lower case */
+const namedIn = (stack: string): string[] => stack.split(",").map((f) => f.trim().replace(/^["']|["']$/g, "").trim().toLowerCase()).filter((f) => f !== "");
+/** What a text drawn with `drawn`, whose CSS asks for `stack`, has to do with such a font. `standIn`: the family it is
+ *  written in, when the page asked only for the generic family and named no such font itself (a font the page names first
+ *  and the browser lacks falls through to the generic one too); `named`: the page names that font itself, so it is written
+ *  as it is — a font a page names is never swapped. null: another font, or one of the page's own (@font-face).
+ *  `own`: the families of the page's @font-face rules that loaded (ownFaces): one of them named before the generic family
+ *  can be that very font under another name (`src: local(…)`, which Chromium reports as the platform's), so it counts as named. */
+export function genericPick(drawn: Rendered | undefined, stack: string, own: ReadonlySet<string> = new Set()): { standIn: string; drawn: string } | { named: string; like: string } | null {
+  const key = drawn && !drawn.custom ? drawn.family.trim().toLowerCase() : "", pick = Object.hasOwn(GENERIC_PICKS, key) ? GENERIC_PICKS[key] : undefined;
+  if (!drawn || !pick) return null;
+  const names = namedIn(stack);
+  if (names.includes(key) || names.some((n) => own.has(n))) return { named: drawn.family, like: pick.family };
+  return names.includes(pick.generic) ? { standIn: pick.family, drawn: drawn.family } : null;
+}
+/** The families of the page's own fonts that loaded (its @font-face rules: document.fonts), as genericPick reads them. */
+export async function ownFaces(page: Page): Promise<Set<string>> {
+  const families = await page.evaluate("Array.from(document.fonts).filter((f) => f.status === 'loaded').map((f) => String(f.family))").catch(() => []);
+  return new Set(Array.isArray(families) ? families.flatMap((f) => (typeof f === "string" ? namedIn(f) : [])) : []);
+}
+/** The font written in the place of `family` where the page asks for the generic family only, null when it is no such font. */
+export const standInOf = (family: string): string | null => { const key = family.trim().toLowerCase(); return Object.hasOwn(GENERIC_PICKS, key) ? GENERIC_PICKS[key]?.family ?? null : null; };
+/** The weight a stand-in is written in: Courier New has a regular and a bold face, and the browser draws 600 and more with
+ *  the bold one, anything less with the regular. */
+export const standInWeight = (weight: number): number => (weight >= 600 ? 700 : 400);
 
 /** The weight and italic a face's PostScript name says (`Arial-BoldMT`, `Inter-SemiBoldItalic`), or null when it names
  *  none it knows. */
@@ -36,8 +112,9 @@ export function faceStyle(face: string): { weight: number | null; italic: boolea
 export const drawnWeight = (face: number | null, asked: number): number => (face !== null && face >= Math.round(asked / 100) * 100 ? face : asked);
 
 /** Characters read to say the font of: `paths`, the elements whose own text they are; `words`: its text nodes with a
- *  letter or a digit say it, the others only when there are none, and an emoji's font never does. */
-export interface FontGroup { paths: readonly string[]; words: boolean }
+ *  letter or a digit say it, the others only when there are none, and an emoji's font never does. `marker`: not their text
+ *  but the list marker the browser draws for each (its ::marker), which is no text node of the page. */
+export interface FontGroup { paths: readonly string[]; words: boolean; marker?: true }
 /** The family Chromium drew the characters of a group of elements with (the face with the most glyphs), by group: their own
  *  text only, not their children's, read from the first few text nodes of each. A group none is read for (no such text, an
  *  element inside a shadow root) is left out. The calls are sent together, not one after another: a page can need thousands.
@@ -59,9 +136,19 @@ export async function ownFamilies<K>(context: BrowserContext, page: Page, groups
       const { nodeIds } = await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: texts.map((n) => n.backendNodeId) });
       return nodeIds.map((id, i) => ({ nodeId: id, text: texts[i]?.nodeValue ?? "" }));
     };
+    const markerOf = async (p: string): Promise<Array<{ nodeId: number; text: string }>> => {
+      const { nodeId } = await s.send("DOM.querySelector", { nodeId: root.nodeId, selector: p });
+      if (!nodeId) return [];
+      const { node } = await s.send("DOM.describeNode", { nodeId, depth: 1 });
+      const marker = (node.pseudoElements ?? []).find((n) => n.pseudoType === "marker");
+      if (!marker) return [];
+      const { nodeIds } = await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: [marker.backendNodeId] });
+      return nodeIds.map((id) => ({ nodeId: id, text: "" }));
+    };
     const known = new Map<string, ReturnType<typeof textsOf>>();
-    await Promise.all([...groups].map(async ([key, { paths, words }]) => {
+    await Promise.all([...groups].map(async ([key, { paths, words, marker }]) => {
       const all = (await Promise.all([...new Set(paths)].map(async (p) => {
+        if (marker) return await markerOf(p).catch(() => []);
         // not a CSS selector CDP resolves (a shadow root path), or gone: the computed stack is used
         const had = known.get(p) ?? textsOf(p).catch(() => []);
         known.set(p, had);
@@ -71,16 +158,26 @@ export async function ownFamilies<K>(context: BrowserContext, page: Page, groups
       const by = new Map<string, Rendered & { glyphs: number }>();
       for (const fonts of await Promise.all(texts.map(async ({ nodeId }) => await s.send("CSS.getPlatformFontsForNode", { nodeId }).then((r) => r.fonts, () => [])))) for (const f of fonts) {
         const had = by.get(f.postScriptName);
-        if (had) had.glyphs += f.glyphCount; else by.set(f.postScriptName, { family: f.familyName, face: f.postScriptName, glyphs: f.glyphCount });
+        if (had) had.glyphs += f.glyphCount; else by.set(f.postScriptName, { family: f.familyName, face: f.postScriptName, glyphs: f.glyphCount, ...(f.isCustomFont ? { custom: true as const } : {}) });
       }
       const faces = [...by.values()].filter((f) => f.family).sort((a, b) => b.glyphs - a.glyphs);
       const best = words ? faces.find((f) => !/emoji/i.test(f.family)) : faces[0];
-      if (best) out.set(key, { family: best.family, face: best.face });
+      if (best) out.set(key, { family: best.family, face: best.face, ...(best.custom ? { custom: true as const } : {}) });
     }));
   } finally {
     await s.detach().catch(() => undefined);
   }
   return out;
+}
+
+/** The font Chromium drew each of these list items' markers with, read off the marker itself (its ::marker), by item. For
+ *  the items no reading of their words has a font for (ownFamilies, renderedFamilies): an item none of whose words ask for
+ *  its own family (all of it code, or a block in another font) has drawn that family in its marker alone, and a marker the
+ *  page gives a font of its own is drawn in that one. The one reading of it: a capture writes the marker by it, and the
+ *  check of a capture (verify-probe --tags) measures the marker by it, so what one wrote the other finds. An item without a
+ *  marker, or one CDP cannot find, is left out. */
+export async function markerFamilies(context: BrowserContext, page: Page, items: Iterable<string>): Promise<Map<string, Rendered>> {
+  return await ownFamilies(context, page, new Map([...new Set(items)].map((p) => [p, { paths: [p], words: false, marker: true as const }])));
 }
 
 /** One font Chromium drew an element's text with (CDP CSS.PlatformFontUsage); `isCustomFont`: from an @font-face. */

@@ -984,6 +984,13 @@ input has changed since (stale), 2 when the file has no such line (regenerate on
 With `--native <platform>` it also reads the style files beside the input (`styles.text.json`, `styles.effect.json`:
 each text style becomes the platform's text style, each effect style its shadows and blurs), and the native file's line adds ` · <n> styles · sha256 <12>` for them.
 A missing style file is fine; one that is there but cannot be read ends the run with exit 2 and nothing written.
+The files of a run are put in place together once all are written: a run that cannot write one of them, or that finds a
+file where a folder goes or a folder where a file goes, says which in one line, exits 1 and leaves the output folder as it was.
+A file that is replaced keeps its permissions and its group (its owner too, as root), not its access-control list or
+extended attributes. One with a second name (a hard link) is written in its place, the one write that is not all or none:
+if it fails part-way and what the file had cannot be put back, the run says that the file may be cut short.
+It takes the input and at most one output folder (the input alone with `--check` or `--lookup`): an extra argument, or two
+different values for one flag, is refused by name.
 
 Scope note: the **design system** (variables, styles, component catalog) always spans the whole
 file. **Frame trees** default to the current page; `--all-pages` walks every page (each screen is
@@ -1448,7 +1455,11 @@ the MCP server. One such script ships with the Claude Code plugin: `<scripts>/ca
 1280,390] [--map <codeconnect.local.json>] [--no-instances] [--no-bind]` renders a page in the project's Playwright and
 writes a spec per width (and its images) under `design/capture/`, printing the `treeFile` ops that land it, each with
 `bind: true` (`--no-bind`: without). It scrolls through the page once first, and its summary line counts what was skipped,
-dropped and approximated at each width. An element the component map names (`design/codeconnect.local.json`, a root
+dropped and approximated at each width. Text is written in the font the browser drew it with, and a font the file
+lacks refuses the write; the one exception is text that asks for the generic `monospace` family alone, which a Mac draws
+in Courier, a font Figma does not offer: it is written in Courier New (the same letter widths) and counted as
+approximated (`generic-font`), while a page that names Courier itself is not changed, and the report's `notes` say that
+Figma will refuse it. An element the component map names (`design/codeconnect.local.json`, a root
 `codeconnect.local.json`, or `--map`; by its `data-component` — `Export` or `module#Export`, its props in `data-props`
 JSON — else the component a React development build rendered it with) is an instance of the map's Figma component (by
 its key, else its id, else its name), its props read back through the map's `props` and `variantOverrides`. The report
@@ -1732,7 +1743,8 @@ tables' own. It goes first in a batch, like them; the 50-op limit counts the tab
   (alone, or on `:root` or `html`), `.dark` or `.light`, a class on `:root` or `html` (`html.sepia`), and
   `@media (prefers-color-scheme: dark) { :root { … } }`; all of them are one set of modes, the theme's, and the same
   mode name from two of them is one mode. In a file `tokens` wrote, a base value it says again for a section in
-  another mode is no change. Another `data-` attribute (`[data-density="compact"]`) is a set of modes of
+  another mode is no change, and neither are the values of a parent mode it says again for the brand modes that belong
+  to it, nor the base it says again under every theme for a variable only a brand changes: those are written in `:is(…)`, which names no mode, so a brand's collection holds its overrides alone. Another `data-` attribute (`[data-density="compact"]`) is a set of modes of
   its own. The tokens no theme selector sets go into `collection` (one mode); the ones a set of modes changes go into
   a collection of their own whose first mode is the base, `Default` (or the mode a selector list names with `:root`:
   `:root, [data-theme="light"]` makes it `light`; a file mode named `Default` otherwise is refused, as it would take the base's place), and a mode that does not set a token takes its base value, as the
@@ -1758,7 +1770,8 @@ tables' own. It goes first in a batch, like them; the 50-op limit counts the tab
   (`MAX_SEED_COLLECTIONS`: one `createVariables` op each, and a batch takes 50 ops) and names at most 200 files
   (`MAX_SEED_FILES`); a seed reads at most 20,000 tokens (`MAX_SEED_TOKENS`: a `tokens.dtcg.json`'s or a CSS file's custom properties, or a resolver's
   across its sets and every context; every token counts, one that is not seeded too, and the read stops once it is
-  past the limit; a CSS file's custom properties are counted once the whole file is parsed, which a 2 MB file bounds).
+  past the limit; a CSS file's custom properties are counted once the whole file is parsed, which a 2 MB file bounds;
+  what a file `tokens` wrote says again under `@scope`, `:where(…)` or `:is(…)` is not counted).
   A resolver's or a CSS file's build reads at most 1,500,000 values (`MAX_SEED_WORK`: a value per mode
   of each name a collection seeds; for a CSS file, checked once the file is parsed, and also counting each declaration
   once per theme selector of its rule). A CSS file gives one set of modes at most 40 modes, its default counted

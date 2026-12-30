@@ -33,7 +33,7 @@ import type { WhoamiReply, WriteResult } from "../bridge/src/commands.ts";
 import { isUnknownArray } from "../bridge/src/json-util.ts";
 import { captureSpec, checkCaptured, countNodes, firstFamily, fontStyleName, hexOf, type CapEl, type CapFont, type CapText, type CaptureDoc } from "../design-to-code/capture-spec.ts";
 import { CaptureError, ImageBudget, keptShot, nameFromUrl, outputEscape, within, type Kept } from "../design-to-code/capture-page.ts";
-import { faceStyle } from "../design-to-code/probe-fonts.ts";
+import { faceStyle, genericPick, standInOf, standInWeight } from "../design-to-code/probe-fonts.ts";
 import { hideChildren, walkCapture, type WalkEl, type WalkRun } from "../design-to-code/probe-capture.ts";
 import { INIT_SCRIPT } from "../design-to-code/probe-browser.ts";
 import { lookOf } from "../design-to-code/capture-button.ts";
@@ -308,6 +308,27 @@ console.log("converter:");
   check("weights → Figma style names", same([100, 200, 300, 400, 500, 600, 700, 800, 900].map((w) => fontStyleName(w, false)), ["Thin", "ExtraLight", "Light", "Regular", "Medium", "SemiBold", "Bold", "ExtraBold", "Black"]));
   check("italic → 'Italic' (400) or '<Weight> Italic'; an odd weight rounds", fontStyleName(400, true) === "Italic" && fontStyleName(600, true) === "SemiBold Italic" && fontStyleName(650, false) === "Bold");
   check("a face's PostScript name says its style (Sample-BoldMT, Sample-SemiBoldItalic, none)", same([faceStyle("Sample-BoldMT"), faceStyle("Sample-SemiBoldItalic"), faceStyle("Sample")], [{ weight: 700, italic: false }, { weight: 600, italic: true }, { weight: null, italic: false }]));
+  // (#543) the platform's pick for the generic monospace family, which Figma does not offer where the browser has it
+  const mono = { family: "Courier", face: "Courier" }, pick = (stack: string, drawn: { family: string; face: string; custom?: true } = mono, own?: Set<string>): string => JSON.stringify(genericPick(drawn, stack, own));
+  check(`a text that asks for the generic family alone, drawn in Courier, is written in Courier New (${pick("monospace")})`, pick("monospace") === '{"standIn":"Courier New","drawn":"Courier"}' && pick("ui-monospace, monospace") === pick("monospace"));
+  check("…and so is one whose named font the browser lacks, which fell through to the generic family", pick("\"Sample Mono\", 'Other Mono', monospace") === pick("monospace"));
+  check(`a page that names Courier itself keeps it: a named font is never written as another (${pick("Courier, monospace")})`, [pick("Courier, monospace"), pick("'courier'"), pick("\"Sample Mono\", COURIER, monospace")].every((p) => p === '{"named":"Courier","like":"Courier New"}'));
+  check("…nor is the page's own font of another name (an @font-face that loaded: it can be that font by src: local())", pick("Code, monospace", mono, new Set(["code"])) === '{"named":"Courier","like":"Courier New"}' && pick("Code, monospace", mono, new Set(["other"])) === pick("monospace"));
+  check("…nor one of the page's own files, a text that asks for no generic family, or any other font drawn", pick("monospace", { ...mono, custom: true }) === "null" && pick("Sample Sans, sans-serif") === "null" && pick("") === "null"
+    && [{ family: "Courier New", face: "CourierNewPSMT" }, { family: "Sample Mono", face: "SampleMono-Regular" }, { family: "Courier Prime", face: "CourierPrime" }].every((d) => pick("monospace", d) === "null") && genericPick(undefined, "monospace") === null);
+  check("the stand-in has a regular and a bold face: 600 and more is bold, as the browser draws it", same([100, 400, 500, 599, 600, 700, 900].map(standInWeight), [400, 400, 400, 400, 700, 700, 700]) && standInOf("Courier") === "Courier New" && standInOf("Courier New") === null && standInOf("constructor") === null);
+  {
+    const stood: Partial<CapFont> = { family: "Courier New", standsFor: "Courier", lineHeight: 18 }, rect = { x: 0, y: 0, w: 120, h: 18 };
+    const said = (d: CaptureDoc): { n: number; samples: string[]; fonts: string[] } => { const r = captureSpec(d); return r.ok ? { n: r.stats.approximated["generic-font"]?.count ?? 0, samples: r.stats.approximated["generic-font"]?.samples ?? [], fonts: r.stats.fonts.map((f) => `${f.family} ${f.style}`) } : { n: -1, samples: [], fonts: [] }; };
+    const whole = said(docOf(page([el({ path: "body > pre", tag: "pre", rect, text: txt("let a = 1;", rect, stood) })])));
+    check(`a text in a stand-in font is counted as approximated, once, with where it is (${JSON.stringify(whole)})`, whole.n === 1 && same(whole.samples, ["body > pre"]) && same(whole.fonts, ["Courier New Regular"]));
+    const part: CapText = { ...txt("Run it now", rect), runs: [{ text: "Run " }, { text: "it", font: { ...FONT, ...stood, weight: 700 } }, { text: " now" }, { text: "!", font: { ...FONT, ...stood } }] };
+    const mixed = said(docOf(page([el({ path: "body > p", tag: "p", rect, text: part })])));
+    check(`…and so is one with words in it, once however many (${JSON.stringify(mixed)})`, mixed.n === 1 && mixed.fonts.includes("Courier New Bold"));
+    const named = said(docOf(page([el({ path: "body > pre", tag: "pre", rect, text: txt("let a = 1;", rect, { family: "Courier New", lineHeight: 18 }) })])));
+    const a = captureSpec(docOf(page([el({ path: "body > pre", tag: "pre", rect, text: txt("let a = 1;", rect, { family: "Courier New", lineHeight: 18 }) })]))), b = captureSpec(docOf(page([el({ path: "body > pre", tag: "pre", rect, text: txt("let a = 1;", rect, stood) })])));
+    check("a text in the font the page names is not, and the spec of the two is the same: only the count says which one stands for another", named.n === 0 && a.ok && b.ok && same(a.spec, b.spec));
+  }
   check("the computed stack's first family that is not generic", firstFamily("\"Sample Sans\", system-ui, sans-serif") === "Sample Sans" && firstFamily("system-ui, sans-serif") === "system-ui");
   check("a CSS colour as hex; transparent is none", hexOf("rgb(255, 0, 0)") === "#ff0000" && hexOf("rgba(0, 0, 0, 0)") === null && hexOf("rgba(0, 0, 0, 0.5)") === "#00000080");
 }

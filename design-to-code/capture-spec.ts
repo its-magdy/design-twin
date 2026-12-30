@@ -60,6 +60,9 @@ export interface CapRect { x: number; y: number; w: number; h: number }
 /** A text's font as rendered: the family Chromium drew it with, the computed size, weight, style and colour. */
 export interface CapFont {
   family: string;
+  /** the font the browser drew, when `family` is written in its place: the platform's pick for a generic CSS family, which
+   *  Figma does not offer (probe-fonts.ts genericPick). Counted as approximated (`generic-font`) */
+  standsFor?: string;
   size: number;
   weight: number;
   italic: boolean;
@@ -476,9 +479,11 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
     return { font: out.font, runs, text };
   };
   const runsOver = (parts: NonNullable<CapText["runs"]>, t: CapText, at: string): { font: TreeFont; runs?: TreeRun[] } => {
-    if (parts.length < 2 && !parts.some((r) => r.font)) return { font: fontOf(t.font, at) };
     const inked = parts.filter((r) => r.text.trim() !== "");
     const base = inked.every((r) => r.font) ? inked[0]?.font ?? t.font : t.font;
+    // characters in a font written in the place of the one the browser drew (the platform's pick for a generic family): once a text
+    if ((parts.length < 2 && !parts.some((r) => r.font) ? [t.font] : [base, ...inked.map((r) => r.font ?? t.font)]).some((f) => f.standsFor !== undefined)) approx("generic-font", at);
+    if (parts.length < 2 && !parts.some((r) => r.font)) return { font: fontOf(t.font, at) };
     // white space in the text's own font: that font's look, in the face of the one that is used
     const own = base === t.font ? t.font : { ...t.font, family: base.family, weight: base.weight, italic: base.italic };
     const font = fontOf(base, at);

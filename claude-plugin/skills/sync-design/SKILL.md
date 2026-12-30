@@ -180,6 +180,8 @@ writes the real path here, not there).
    unreadable — that one exits 2 with the report still written, so read it before trusting the rest.
    A project with no `variables.json`, `design-system/` or `libraries/` has nothing for the second
    command (it exits 2 saying so): skip it.
+   A diff takes one file or one folder, so run it once per screen: a second file on the same line is
+   refused by name (exit 2), not skipped. Only `--snapshot` takes several.
    **Read any `Warning:` at the top of a report (or of a file's section) first** — it says when the baseline was not what you
    assumed (snapshot taken after the re-pull, only one export to compare, a truncated or partly unreadable re-pull), and
    a change list built on the wrong baseline is worse than none.

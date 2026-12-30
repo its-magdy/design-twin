@@ -2,7 +2,9 @@
 
 
 // design-to-code/tokens.ts
-import fs3 from "node:fs";
+import crypto2 from "node:crypto";
+import fs4 from "node:fs";
+import os from "node:os";
 import path4 from "node:path";
 
 // design-to-code/catalog-input.ts
@@ -594,6 +596,46 @@ ${usage}`;
   }
   console.error(failure);
   exitCli(exitCode);
+}
+function cliArity(tool, positionals, min, max, usage) {
+  if (positionals.length < min) {
+    console.error(usage);
+    return false;
+  }
+  if (positionals.length > max) {
+    console.error(`${tool}: unexpected argument ${positionals.slice(max).map((p) => p === "" ? '""' : p).join(", ")}
+${usage}`);
+    return false;
+  }
+  return true;
+}
+function cliOnce(tool, argv, options, usage) {
+  const { tokens } = parseArgs({ args: joinNegativeValues(argv, options), options, strict: false, allowPositionals: true, tokens: true });
+  const given = /* @__PURE__ */ new Map();
+  for (const t of tokens) {
+    const o = t.kind === "option" ? options[t.name] : void 0;
+    if (t.kind !== "option" || !o || o.type !== "string" || o.multiple || t.value === void 0) continue;
+    const list = given.get(t.name) ?? [];
+    given.set(t.name, list);
+    if (!list.includes(t.value)) list.push(t.value);
+  }
+  const twice = [...given].filter(([, values]) => values.length > 1);
+  if (!twice.length) return true;
+  console.error(twice.map(([name, values]) => `${tool}: --${name} takes one value, and it was given ${values.length}: ${values.join(", ")}`).join("\n") + `
+${usage}`);
+  return false;
+}
+function cliNoEmpty(tool, flags, usage, positionals = []) {
+  const empty = Object.entries(flags).filter(([, v]) => v === "" || Array.isArray(v) && v.includes("")).map(([name]) => "--" + name);
+  const blank = positionals.flatMap((p, i) => p === "" ? [i + 1] : []);
+  if (!empty.length && !blank.length) return true;
+  const lines = [
+    ...empty.length ? [`${tool}: ${empty.join(", ")} ${empty.length > 1 ? "are" : "is"} "" (an unset variable?): give ${empty.length > 1 ? "each" : "it"} a value, or leave ${empty.length > 1 ? "them" : "it"} out`] : [],
+    ...blank.length ? [`${tool}: argument ${blank.join(", ")} is "" (an unset variable?): give a file or folder there, or leave it out`] : []
+  ];
+  console.error(lines.join("\n") + `
+${usage}`);
+  return false;
 }
 
 // design-to-code/tokens.ts
@@ -2433,6 +2475,31 @@ function toNative(designSystem, platform, opts) {
 import crypto from "node:crypto";
 var sha256Hex = (data) => crypto.createHash("sha256").update(data).digest("hex");
 
+// bridge/src/atomic-write.ts
+import fs3 from "node:fs";
+var RENAME_RETRY_MS = 2e3;
+var RENAME_TRANSIENT = /* @__PURE__ */ new Set(["EPERM", "EACCES", "EBUSY"]);
+var sleeper = new Int32Array(new SharedArrayBuffer(4));
+function renameOver(from, to) {
+  const t0 = Date.now();
+  for (let delay = 5; ; delay = Math.min(delay * 2, 100)) {
+    try {
+      fs3.renameSync(from, to);
+      return;
+    } catch (e) {
+      const code = errCode(e);
+      if (process.platform !== "win32" || code === void 0 || !RENAME_TRANSIENT.has(code) || Date.now() - t0 >= RENAME_RETRY_MS) throw e;
+      let dir = false;
+      try {
+        dir = fs3.statSync(to).isDirectory();
+      } catch {
+      }
+      if (dir) throw e;
+      Atomics.wait(sleeper, 0, 0, delay);
+    }
+  }
+}
+
 // design-to-code/tokens.ts
 var isLeaf = (n) => n !== void 0 && n.$value !== void 0;
 var round = (x) => Math.round(x * 1e4) / 1e4;
@@ -3019,9 +3086,6 @@ function planModeScopes(designSystem) {
     const attrs = list.map((g) => `${attrOf.get(g) ?? "data-theme"}="${m}"`).join(" / ");
     warnings.push(`default mode '${m}' is also a mode of another collection: to go back to it inside a section in another mode, set ${attrs}, not data-theme="${m}"`);
   }
-  for (const [g, n] of overrideCount) {
-    warnings.push(`extended collection '${nameOf(g) ?? "(no collection)"}' overrides ${n} value(s) under [${attrOf.get(g) ?? "data-theme"}="<mode>"]: set that attribute on the element that picks the collection; inherited values keep following the parent collection's own blocks`);
-  }
   const scope = (g, m) => {
     return { collection: nameOf(g), attribute: isShared(m) || isExtended(g) ? attrOf.get(g) ?? "data-theme" : "data-theme" };
   };
@@ -3045,14 +3109,68 @@ function planModeScopes(designSystem) {
     const [group = "", ...via] = [...chain].map((x) => groupIds.get(x) ?? "");
     return { group, modes: c.modes || [], via, root: up && up.extended !== true ? groupIds.get(up) : void 0 };
   });
+  const viewsOf = /* @__PURE__ */ new Map();
+  const viewOf = (c) => {
+    const known = viewsOf.get(c);
+    if (known !== void 0) return known;
+    viewsOf.set(c, null);
+    const parent = parentOf(c), group = groupIds.get(c) ?? "", parentGroup = parent ? groupIds.get(parent) ?? "" : "";
+    const above = !parent ? null : parent.extended === true ? viewOf(parent) : void 0;
+    const view = /* @__PURE__ */ new Map();
+    for (const mode of c.modes || []) {
+      const to = c.parentModes && Object.hasOwn(c.parentModes, mode) ? c.parentModes[mode] : void 0;
+      if (!parent || above === null || to === void 0 || !(parent.modes || []).includes(to)) return null;
+      const up = above?.get(to);
+      if (above !== void 0 && !up) return null;
+      view.set(mode, up ? { group, mode, up: [{ group: parentGroup, mode: to }, ...up.up], rootMode: up.rootMode } : { group, mode, up: [], rootMode: to });
+    }
+    viewsOf.set(c, view);
+    return view;
+  };
+  const extendedOnes = collections.filter((c) => c.extended === true);
+  const resolved = new Set(extendedOnes.filter((c) => viewOf(c) !== null).map((c) => groupIds.get(c) ?? ""));
+  const brandModesByRoot = /* @__PURE__ */ new Map();
+  for (const [i, c] of extendedOnes.entries()) {
+    const root = lineages[i]?.root, view = viewOf(c);
+    if (root !== void 0 && view) getOrInit(brandModesByRoot, root, () => []).push(...view.values());
+  }
+  const depthOf = (g) => resolved.has(g) ? lineages.find((l) => l.group === g)?.via.length ?? 0 : 0;
   const heirsOf = (v) => {
     const g = groupOf(v), views = new Set((v.extensions || []).filter((e) => brands.listed(e)).map((e) => groupOf(extensionRow(v, e))));
     const overriding = new Set(overridesOf(v).map((o) => groupOf(extensionRow(v, o.extension))));
-    return lineages.filter((l) => l.root === void 0 ? views.has(l.group) : l.root === g).map((l) => {
+    return lineages.filter((l) => !resolved.has(l.group) && (l.root === void 0 ? views.has(l.group) : l.root === g)).map((l) => {
       const nearest = l.via.findIndex((b) => overriding.has(b));
       return { ...l, via: nearest < 0 ? [] : l.via.slice(nearest) };
     });
   };
+  const manyModes = (c) => (c?.modes || []).length > 1;
+  const differs = (c) => {
+    const g = groupIds.get(c), modes = c.modes || [];
+    return modes.length > 1 && (c.extended === true || vars.some((v) => groupOf(v) === g && new Set(modes.map((m) => JSON.stringify(v.values?.[m] ?? null))).size > 1));
+  };
+  const brandLine = (c, g, n) => {
+    const named = `extended collection '${c?.name ?? nameOf(g) ?? "(no collection)"}' overrides ${n} value(s) under [${attrOf.get(g) ?? "data-theme"}="<mode>"]: set that attribute on the element that picks the collection`;
+    const view = c?.extended === true ? viewOf(c) : null;
+    if (c && view) {
+      const root = lineages.find((l) => l.group === g)?.root, rootColl = root === void 0 ? void 0 : collOfGroup.get(root);
+      if (!n && !manyModes(rootColl)) return null;
+      const belongs = [...view.values()].map((b) => `${b.mode}: ${b.rootMode}`).join(", ");
+      return `${named}; each mode of it also has the values of the mode of '${rootColl?.name ?? c.parent ?? "its parent"}' it belongs to in Figma (${belongs}), whatever theme is set around the section, so the section needs no other attribute`;
+    }
+    const chain = [];
+    for (let up = c?.extended === true ? parentOf(c) : void 0; up && !chain.includes(up); up = up.extended === true ? parentOf(up) : void 0) chain.push(up);
+    const shows = c?.extended === true && (!chain.length || chain.at(-1)?.extended === true || chain.some(differs));
+    if (!n) return shows ? `extended collection '${c?.name ?? nameOf(g) ?? "(no collection)"}' overrides nothing, and this export does not say which mode of the parent each of its modes belongs to (parentModes), so the files have nothing for it: a section that sets [${attrOf.get(g) ?? "data-theme"}="<mode>"] shows the theme set around it where Figma shows that mode's own. Pull again with the current plugin, or set the parent's attribute on the section` : null;
+    return `${named}; inherited values keep following the parent collection's own blocks` + (shows ? `: this export does not say which mode of the parent each of its modes belongs to (parentModes), so a section in one of them shows the theme set around it where Figma shows that mode's own. Pull again with the current plugin, or set the parent's attribute beside it` : "");
+  };
+  for (const [g, n] of overrideCount) {
+    const w = brandLine(collOfGroup.get(g), g, n);
+    if (w !== null) warnings.push(w);
+  }
+  for (const c of extendedOnes) {
+    const g = groupIds.get(c) ?? "", w = overrideCount.has(g) ? null : brandLine(c, g, 0);
+    if (w !== null) warnings.push(w);
+  }
   const brandsOver = (v) => heirsOf(v).filter((l) => l.via.length <= MAX_VIA);
   const tooDeep = /* @__PURE__ */ new Map();
   for (const v of vars) {
@@ -3063,11 +3181,15 @@ function planModeScopes(designSystem) {
   for (const [g, n] of tooDeep) {
     warnings.push(`extended collection '${nameOf(g) ?? "(no collection)"}' ([${attrOf.get(g) ?? "data-theme"}]) inherits ${n} variable(s) through more than ${MAX_VIA} other extended collections: in tokens.css/theme.css, a section in a mode of it that does not override one of them keeps the value of the section around it`);
   }
-  return { groupOf, overridesOf, brandsOver, scope, modesOf: (v) => modesIn(groupOf(v), v), defaultScopes, warnings };
+  return { groupOf, overridesOf, brandsOver, brandModesOf: (v) => brandModesByRoot.get(groupOf(v)) ?? [], depthOf, scope, modesOf: (v) => modesIn(groupOf(v), v), defaultScopes, warnings };
 }
+var HEIR_NOTE = "/* A brand mode has the values of the parent mode it belongs to in Figma, whatever theme is set around it. */";
+var PIN_NOTE = "/* A theme set inside a brand mode's section has the parent's own values, without the brand's overrides, as in Figma. */";
 var ROOT = { css: ":root", rank: -1, group: null };
 function themeBlocks(scopes) {
-  const layers = { default: /* @__PURE__ */ new Map(), mode: /* @__PURE__ */ new Map(), brand: /* @__PURE__ */ new Map() };
+  const layers = { default: /* @__PURE__ */ new Map(), mode: /* @__PURE__ */ new Map(), pin: /* @__PURE__ */ new Map(), heir: /* @__PURE__ */ new Map(), brand: /* @__PURE__ */ new Map() };
+  const pinModes = /* @__PURE__ */ new Map();
+  const views = /* @__PURE__ */ new Map(), heirs = /* @__PURE__ */ new Map();
   const decls = /* @__PURE__ */ new Map();
   const inheriting = /* @__PURE__ */ new Map();
   const repeats = [];
@@ -3093,6 +3215,35 @@ function themeBlocks(scopes) {
     }
     for (const { extension, mode, value: raw } of scopes.overridesOf(v)) add("brand", scopes.groupOf(extensionRow(v, extension)), mode, value(raw));
     const own = new Set(states.filter((s) => s.brand).map((s) => s.key));
+    if (modes.some(differs) || own.size) {
+      const at = (m) => {
+        const raw = values[m];
+        return raw !== void 0 && m !== def && differs(m) ? value(raw) : baseValueOf;
+      };
+      const overridden = new Map(states.filter((s) => s.brand).map((s) => [s.key, s.value]));
+      const rootModes = /* @__PURE__ */ new Set();
+      for (const b of scopes.brandModesOf(v)) {
+        const key = b.group + "\0" + b.mode;
+        views.set(key, b);
+        rootModes.add(b.rootMode);
+        const heirKey = group + "\0" + b.rootMode;
+        getOrInit(heirs, "heir\0" + heirKey, () => /* @__PURE__ */ new Set()).add(key);
+        if (own.has(key)) continue;
+        const from = b.up.map((u) => u.group + "\0" + u.mode).find((k) => overridden.has(k));
+        if (from !== void 0) getOrInit(heirs, "brand\0" + from, () => /* @__PURE__ */ new Set()).add(key);
+        states.push({ key, group: b.group, brand: true, value: (from !== void 0 ? overridden.get(from) : void 0) ?? at(b.rootMode) });
+      }
+      for (const m of rootModes) getOrInit(layers.heir, group + "\0" + m, () => ({ group, mode: m, kind: "heir", lines: [] })).lines.push(line(prop, at(m)));
+      const said = new Set(scopes.brandModesOf(v).map((b) => b.group));
+      if (!modes.some(differs) && def !== void 0 && modes.length && states.some((s) => s.brand && own.has(s.key) && said.has(s.group))) {
+        getOrInit(layers.pin, group, () => ({ group, mode: def, kind: "pin", lines: [] })).lines.push(line(prop, baseValueOf));
+        const all = getOrInit(pinModes, group, () => /* @__PURE__ */ new Set([def]));
+        for (const m of [def, ...modes]) {
+          all.add(m);
+          states.push({ key: group + "\0" + m, group, brand: false, value: baseValueOf });
+        }
+      }
+    }
     const brands = !own.size ? [] : scopes.brandsOver(v).map(({ group: g, modes: names, via }) => {
       const all = names.map((mode) => {
         const key = g + "\0" + mode;
@@ -3121,18 +3272,48 @@ function themeBlocks(scopes) {
   const render = (selector) => {
     for (const add of repeats.splice(0)) add();
     const text = (mode, sc) => selector ? selector(mode, sc) : `[${sc.attribute}="${cssAttrEscape(mode)}"]`;
-    const blocks = [...layers.default.values(), ...layers.mode.values(), ...layers.brand.values()];
+    const brandBlocks = [...layers.brand.values()].map((b) => ({ b, depth: scopes.depthOf(b.group) })).sort((x, y) => x.depth - y.depth).map((x) => x.b);
+    const blocks = [...layers.default.values(), ...layers.mode.values(), ...layers.pin.values(), ...layers.heir.values(), ...brandBlocks];
     const selectors = /* @__PURE__ */ new Map();
+    const viewSel = (key) => {
+      const b = views.get(key);
+      return b ? text(b.mode, scopes.scope(b.group, b.mode)) : "";
+    };
     let out = blocks.length ? "\n" + CSS_MODES_NOTE + "\n" : "";
     blocks.forEach((b, rank) => {
+      if (b.kind === "pin") {
+        const list2 = [...pinModes.get(b.group) ?? []].map((m) => {
+          const css2 = (m === b.mode ? scopes.defaultScopes(b.group, m) : [scopes.scope(b.group, m)]).map((sc) => text(m, sc)).join(", ");
+          if (!selectors.has(b.group + "\0" + m)) selectors.set(b.group + "\0" + m, { css: css2, rank, group: b.group });
+          return css2;
+        });
+        out += `${rank ? "\n" : ""}${blocks[rank - 1]?.kind === "pin" ? "" : PIN_NOTE + "\n"}:is(${list2.join(", ")}) {
+${b.lines.join("\n")}
+}
+`;
+        return;
+      }
+      const key = b.group + "\0" + b.mode;
+      const also = [...heirs.get((b.kind === "heir" ? "heir" : "brand") + "\0" + key) ?? []].map(viewSel);
+      const more = b.kind !== "heir" && b.kind !== "brand" || !also.length ? "" : `:is(${also.join(", ")})`;
+      if (b.kind === "heir") {
+        out += `${rank ? "\n" : ""}${blocks[rank - 1]?.kind === "heir" ? "" : HEIR_NOTE + "\n"}${more} {
+${b.lines.join("\n")}
+}
+`;
+        return;
+      }
       const list = b.kind === "default" ? scopes.defaultScopes(b.group, b.mode) : [scopes.scope(b.group, b.mode)];
       const css = list.map((sc) => text(b.mode, sc)).join(", ");
-      selectors.set(b.group + "\0" + b.mode, { css, rank, group: b.group });
-      out += `${rank ? "\n" : ""}${b.kind === "default" ? ":root, " : ""}${css} {
+      selectors.set(key, { css, rank, group: b.group });
+      out += `${rank ? "\n" : ""}${b.kind === "default" ? ":root, " : ""}${css}${more && ", " + more} {
 ${b.lines.join("\n")}
 }
 `;
     });
+    for (const [key, b] of views) {
+      if (!selectors.has(key)) selectors.set(key, { css: viewSel(key), rank: selectors.size + blocks.length, group: b.group });
+    }
     for (const [key, { group, mode }] of inheriting) {
       if (!selectors.has(key)) selectors.set(key, { css: text(mode, scopes.scope(group, mode)), rank: selectors.size, group });
     }
@@ -3161,15 +3342,15 @@ ${b.lines.join("\n")}
     };
     const placesOf = (d, value, via) => {
       const states = via ? seenBy(d, via) : d.states, isBase = value.css === d.base.css;
-      const heirs = heirsOf(d, via ? d.brands.filter((b) => via.includes(b.group)) : d.brands);
-      const fixed = heirs.filter((h) => h.fixed).map((h) => h.sel), following = heirs.filter((h) => !h.fixed);
+      const heirs2 = heirsOf(d, via ? d.brands.filter((b) => via.includes(b.group)) : d.brands);
+      const fixed = heirs2.filter((h) => h.fixed).map((h) => h.sel), following = heirs2.filter((h) => !h.fixed);
       const from = [...isBase ? [ROOT, ...fixed] : [], ...pickSel(states.filter((s) => s.value.css === value.css).map((s) => s.key))];
       const to = [...isBase ? [] : fixed, ...following.map((h) => h.sel), ...pickSel(states.filter((s) => s.value.css !== value.css).map((s) => s.key))];
       const picks = pickSel(states.map((s) => s.key));
       return [
         ...from.length ? [[scopeOf(from, to)]] : [],
         ...following.flatMap((h) => {
-          const inside = scopeOf([h.sel], [...heirs.filter((o) => o !== h).map((o) => o.sel), ...picks]);
+          const inside = scopeOf([h.sel], [...heirs2.filter((o) => o !== h).map((o) => o.sel), ...picks]);
           return placesOf(d, value, h.via).map((outer) => [...outer, inside]);
         })
       ];
@@ -3245,12 +3426,17 @@ function twKind(v, opts) {
   const cls = classifyVariable(v, opts);
   return (cls && TW_KIND[cls]) ?? null;
 }
-function cssFontFamily(raw, hint) {
+function fontFamilyValue(raw, hint) {
   const s = raw.trim();
-  if (!s || /[,'"!]/.test(s) || GENERIC_FAMILY.test(s) || CSS_WIDE.test(s)) return cssEscapeText(raw);
-  const family = /^[A-Za-z_-][A-Za-z0-9_-]*$/.test(s) ? s : '"' + s.replace(/["\\\n\r\f]/g, hexEsc) + '"';
-  return family + ", " + genericFamily(s, hint);
+  if (!s || /[,'"!]/.test(s) || GENERIC_FAMILY.test(s) || CSS_WIDE.test(s)) {
+    const css = cssEscapeText(raw);
+    return { css, escaped: css !== raw };
+  }
+  const text = s.replace(/["\\\n\r\f]/g, hexEsc);
+  const family = /^[A-Za-z_-][A-Za-z0-9_-]*$/.test(s) ? s : '"' + text + '"';
+  return { css: family + ", " + genericFamily(s, hint), escaped: text !== s };
 }
+var cssFontFamily = (raw, hint) => fontFamilyValue(raw, hint).css;
 function fontFamilyNames(plan, vars, opts) {
   const fonts = vars.filter((v) => classifyVariable(v, opts) === "fontFamily");
   const chain = /* @__PURE__ */ new Set(), fontIds = /* @__PURE__ */ new Set(), inChain = /* @__PURE__ */ new Set();
@@ -3513,11 +3699,13 @@ function cssFilesOf(opts) {
 }
 function lintNames(designSystem, opts, warnings) {
   const base = designSystem && designSystem.variables || [];
-  const vars = base.concat(base.flatMap((v) => (v.extensions || []).map((e) => ({
+  const rows = base.flatMap((v) => (v.extensions || []).map((e) => ({ of: v, row: {
     ...extensionRow(v, e),
     ...ifDefined("scopes", v.scopes),
     values: Object.fromEntries(extensionOverrides(v).filter((o) => o.extension === e).map((o) => [o.mode, o.value]))
-  }))));
+  } })));
+  const vars = base.concat(rows.map((r) => r.row));
+  const origin = base.concat(rows.map((r) => r.of));
   const files = cssFilesOf(opts);
   const inCss = files.join("/") || "the CSS";
   for (const b of brandsOf(designSystem).clashes) {
@@ -3557,9 +3745,17 @@ function lintNames(designSystem, opts, warnings) {
     }
   }
   const brands = brandsOf(designSystem);
+  const fontPlan = plan ?? cssPlan(designSystem);
+  const fontIds = fontFamilyNames(fontPlan, base, opts).format;
+  const asFont = (i) => {
+    const o = origin[i], id = o && fontPlan.id(o);
+    return id !== void 0 && fontIds.has(id);
+  };
   for (const [i, v] of vars.entries()) {
     if (v.type !== "STRING") continue;
-    const modes = Object.keys(v.values || {}).filter((m) => cssNeedsEscape(v.values[m]));
+    const font = asFont(i);
+    const rewritten = (raw) => font && typeof raw === "string" ? fontFamilyValue(raw, v.name).escaped : cssNeedsEscape(raw);
+    const modes = Object.keys(v.values || {}).filter((m) => rewritten(v.values[m]));
     const of = i < base.length ? "" : ` of '${brands.label(v.collection ?? "", v.collectionKey)}'`;
     if (modes.length) warnings.push(`token '${v.name}' (mode ${modes.join(", ")}${of}) contains CSS-structural characters; escaped for safety in ${inCss}`);
   }
@@ -3681,7 +3877,7 @@ var sourceLineOf = (text) => PROVENANCE_RE.exec(text.slice(0, 4096));
 function notOurs(file) {
   let text;
   try {
-    text = fs3.readFileSync(file, "utf8");
+    text = fs4.readFileSync(file, "utf8");
   } catch (e) {
     const code = e instanceof Error && "code" in e ? e.code : void 0;
     return code === "ENOENT" || code === "ENOTDIR" ? null : `it is there and could not be read (${errMsg(e)})`;
@@ -3693,21 +3889,235 @@ function inTheWayOf(dir) {
     let unread;
     const shown = p === path4.resolve(dir) ? dir : path4.isAbsolute(dir) ? p : path4.relative("", p) || ".";
     try {
-      return fs3.statSync(p).isDirectory() ? null : { at: shown, what: "a file, not a folder" };
+      return fs4.statSync(p).isDirectory() ? null : { at: shown, what: "a file, not a folder" };
     } catch (e) {
       unread = e;
     }
     try {
-      if (fs3.lstatSync(p).isSymbolicLink()) return { at: shown, what: errCode(unread) === "ENOENT" ? "a link that leads nowhere" : `a link that cannot be followed (${errMsg(unread)})` };
+      if (fs4.lstatSync(p).isSymbolicLink()) return { at: shown, what: errCode(unread) === "ENOENT" ? "a link that leads nowhere" : `a link that cannot be followed (${errMsg(unread)})` };
     } catch {
     }
     if (p === path4.dirname(p)) return null;
   }
 }
+function leadsTo(file) {
+  let p = file;
+  for (let hops = 0; ; hops++) {
+    let link;
+    try {
+      link = fs4.readlinkSync(p);
+    } catch {
+      return p;
+    }
+    if (hops >= 40) throw Object.assign(new Error(`ELOOP: too many links to follow, '${file}'`), { code: "ELOOP" });
+    p = path4.resolve(path4.dirname(p), link);
+  }
+}
+var signalsHeld = false;
+function holdSignals() {
+  if (signalsHeld) return;
+  signalsHeld = true;
+  for (const sig of process.platform === "win32" ? ["SIGINT", "SIGTERM"] : ["SIGINT", "SIGTERM", "SIGHUP"]) {
+    const on = () => {
+      process.off(sig, on);
+      process.kill(process.pid, sig);
+    };
+    try {
+      process.on(sig, on);
+    } catch {
+    }
+  }
+}
+var HOST_TAG = crypto2.createHash("sha256").update(os.hostname()).digest("hex").slice(0, 8);
+var tmpName = () => `.tmp-${HOST_TAG}-${process.pid}-${crypto2.randomBytes(4).toString("hex")}`;
+var STALE_TMP_MS = 6e4;
+function staleBeside(to) {
+  const dir = path4.dirname(to), name = path4.basename(to);
+  let names = [];
+  try {
+    names = fs4.readdirSync(dir);
+  } catch {
+    return [];
+  }
+  return names.flatMap((n) => {
+    const m = n.startsWith(name + ".tmp-") ? /^([0-9a-f]{8})-(\d+)-[0-9a-f]{8}$/.exec(n.slice(name.length + 5)) : null, pid = Number(m?.[2]);
+    if (!m || m[1] !== HOST_TAG || !Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) return [];
+    try {
+      process.kill(pid, 0);
+      return [];
+    } catch (e) {
+      if (errCode(e) !== "ESRCH") return [];
+    }
+    try {
+      const st = fs4.lstatSync(path4.join(dir, n));
+      return st.isFile() && Date.now() - st.mtimeMs >= STALE_TMP_MS ? [path4.join(dir, n)] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+function keepOwner(tmp, was) {
+  let now;
+  try {
+    now = fs4.statSync(tmp);
+  } catch {
+    return;
+  }
+  if (now.uid === was.uid && now.gid === was.gid) return;
+  try {
+    fs4.chownSync(tmp, was.uid, was.gid);
+    return;
+  } catch {
+  }
+  if (now.gid !== was.gid) {
+    try {
+      fs4.chownSync(tmp, now.uid, was.gid);
+    } catch {
+    }
+  }
+}
+function makeFolder(dir) {
+  const there = () => {
+    try {
+      return fs4.statSync(dir).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  if (there()) return void 0;
+  try {
+    return fs4.mkdirSync(dir, { recursive: true });
+  } catch (e) {
+    if (errCode(e) === "EEXIST" && there()) return void 0;
+    throw e;
+  }
+}
+function writeTogether(files, staged) {
+  const made = [], ready = [];
+  const drop = (from) => {
+    for (const s of ready.slice(from)) {
+      try {
+        fs4.rmSync(s.tmp, { force: true });
+      } catch {
+      }
+    }
+  };
+  const unmake = (dir) => {
+    let names = [];
+    try {
+      names = fs4.readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const n of names) unmake(path4.join(dir, n));
+    try {
+      fs4.rmdirSync(dir);
+    } catch {
+    }
+  };
+  const places = [];
+  for (const { file, text } of files) {
+    let to;
+    try {
+      to = leadsTo(file);
+    } catch (e) {
+      return `cannot write '${file}' (${errMsg(e)}).
+Nothing was written.`;
+    }
+    let was = null;
+    try {
+      was = fs4.statSync(to);
+    } catch {
+    }
+    places.push({ file, text, to, was });
+  }
+  const locked = places.filter((p) => {
+    if (!p.was?.isFile()) return false;
+    try {
+      fs4.accessSync(p.to, fs4.constants.W_OK);
+      return false;
+    } catch {
+      return true;
+    }
+  });
+  if (locked.length) {
+    return locked.map((p) => `cannot write the file '${p.file}': it is read-only${p.to === p.file ? "" : ` (the link leads to '${p.to}')`}.`).join("\nerror  ") + `
+Nothing was written. Make ${locked.length > 1 ? "those files" : "it"} writable or move ${locked.length > 1 ? "them" : "it"} away, and run this again.`;
+  }
+  holdSignals();
+  let at = "";
+  try {
+    for (const { file, text, to, was } of places) {
+      at = file;
+      const first = makeFolder(path4.dirname(file));
+      if (first !== void 0) made.push(first);
+      for (const old2 of staleBeside(to)) {
+        try {
+          fs4.rmSync(old2, { force: true });
+        } catch {
+        }
+      }
+      const tmp = to + tmpName(), inPlace = was !== null && was.isFile() && was.nlink > 1;
+      let old = null;
+      if (inPlace) {
+        try {
+          old = fs4.readFileSync(to);
+        } catch {
+        }
+      }
+      ready.push({ tmp, to, file, text, inPlace, old });
+      fs4.writeFileSync(tmp, text, { flag: "wx" });
+      if (was?.isFile() && process.platform !== "win32") {
+        keepOwner(tmp, was);
+        fs4.chmodSync(tmp, was.mode & 4095);
+      }
+    }
+    staged?.();
+  } catch (e) {
+    drop(0);
+    for (const dir of made.reverse()) unmake(dir);
+    return `cannot write '${at}' (${errMsg(e)}).
+Nothing was written.`;
+  }
+  for (const [i, s] of ready.entries()) {
+    try {
+      if (s.inPlace) {
+        fs4.writeFileSync(s.to, s.text);
+        fs4.rmSync(s.tmp, { force: true });
+      } else renameOver(s.tmp, s.to);
+    } catch (e) {
+      drop(i);
+      const done = ready.slice(0, i).map((x) => `'${x.file}'`);
+      let cut = false;
+      if (s.inPlace) {
+        let now = null;
+        try {
+          now = fs4.readFileSync(s.to);
+        } catch {
+        }
+        if (!s.old || !now || !now.equals(s.old)) {
+          try {
+            if (!s.old) throw e;
+            fs4.writeFileSync(s.to, s.old);
+          } catch {
+            cut = true;
+          }
+        }
+      }
+      if (cut) {
+        return `cannot put '${s.file}' in place (${errMsg(e)}).
+'${s.file}' has another name too (a hard link), so it is written in its place and not swapped in whole: that write stopped part-way and what the file had could not be put back, so it may be cut short. ${done.length ? `Already replaced: ${done.join(", ")}; the` : "No other file was written: the"} other files are as they were, so the set is mixed \u2014 run this again once that is solved.`;
+      }
+      return `cannot put '${s.file}' in place (${errMsg(e)}).
+${done.length ? `Already replaced: ${done.join(", ")}; the other files are as they were, so the set is mixed \u2014 run this again once that is solved.` : "Nothing was written."}`;
+    }
+  }
+  return null;
+}
 function checkGenerated(ds, input, generated, cmd) {
   let text;
   try {
-    text = fs3.readFileSync(generated, "utf8");
+    text = fs4.readFileSync(generated, "utf8");
   } catch (e) {
     console.error(`error  --check: '${generated}' could not be read (${errMsg(e)}).`);
     return 2;
@@ -3742,7 +4152,8 @@ function main(args) {
        With --web/--native, ONLY the target's file is written to [outDir]; pass --also-generic to
        additionally write the generic set (tokens.dtcg.json, tokens.css, tokens.resolver.json, tokens/).
        A CSS / native file already there with no \`designtwin-source:\` line (a hand-written one) is never replaced: the run writes nothing and exits 1.
-       So does a run whose [outDir] is a file, or whose tokens/ folder in it is.
+       So does a run whose [outDir] is a file, or whose tokens/ folder in it is, or that finds a folder, or a read-only file, where one of its files goes.
+       The files of a run are put in place together, once all are written: a run that cannot write one of them leaves the folder as it was.
        Without a target flag, only the generic set is written (unchanged).
        --native also reads the style files beside the catalog (styles.text.json, styles.effect.json) into the file's typography and effects;
        one that is there but cannot be read ends the run with exit 2 and nothing written.
@@ -3761,11 +4172,29 @@ function main(args) {
   const { native, web, package: kotlinPackage } = flags;
   const alsoGeneric = !!flags["also-generic"];
   const input = positionals[0];
-  const outDir = positionals[1] || ".";
+  if (input === "") {
+    console.error(`tokens: the catalog is "" (an unset variable?): give the tokens.json or variables.json to read
+${USAGE}`);
+    return usageExit;
+  }
   if (!input) {
     console.error(USAGE);
     return usageExit;
   }
+  if (!cliOnce("tokens", args, OPTIONS, USAGE)) return usageExit;
+  if (!cliNoEmpty("tokens", flags, USAGE)) return usageExit;
+  if (readOnlyRun && positionals.length > 1) {
+    console.error(`tokens: unexpected argument ${positionals.slice(1).join(", ")} (--check and --lookup write nothing, so they take the catalog alone)
+${USAGE}`);
+    return usageExit;
+  }
+  if (!cliArity("tokens", positionals, 1, 2, USAGE)) return usageExit;
+  if (positionals[1] === "") {
+    console.error(`tokens: the output folder is "" (an unset variable?): leave it out to write into the current folder
+${USAGE}`);
+    return usageExit;
+  }
+  const outDir = positionals[1] ?? ".";
   if (native !== void 0 && !platformOf(native)) {
     console.error(`--native: unknown platform "${native}"
 ${USAGE}`);
@@ -3828,40 +4257,56 @@ ${USAGE}`);
   const styles = native === void 0 ? null : stylesBeside(input);
   const nativeOut = styles && toNative(ds, native, { ...ifDefined("package", kotlinPackage || void 0), textStyles: styles.text, effectStyles: styles.effect });
   const nativeText = styles && nativeOut && provenanceLine(input, ds, "line", styles) + nativeOut.text;
-  const setDirs = writeGeneric ? Object.keys(resolverFiles).map((rel) => path4.join(outDir, path4.dirname(rel))) : [];
-  for (const dir of /* @__PURE__ */ new Set([outDir, ...setDirs])) {
-    const found = inTheWayOf(dir);
-    if (found === null) continue;
-    console.error(`error  cannot write to the folder '${dir}': '${found.at}' is ${found.what}.
-Nothing was written. Pass another folder, or move '${found.at}' away and run this again.`);
-    return 1;
-  }
-  fs3.mkdirSync(path4.normalize(outDir), { recursive: true });
+  const files = [];
+  const put = (text, ...at) => {
+    files.push({ file: path4.join(outDir, ...at), text });
+  };
   if (writeGeneric) {
-    fs3.writeFileSync(path4.join(outDir, "tokens.dtcg.json"), JSON.stringify(dtcg, null, 2));
-    fs3.writeFileSync(path4.join(outDir, "tokens.css"), provenanceLine(input, ds, "css") + css);
-    fs3.writeFileSync(path4.join(outDir, "tokens.resolver.json"), JSON.stringify(resolver, null, 2));
-    for (const rel of Object.keys(resolverFiles)) {
-      const dest = path4.join(outDir, ...rel.split("/"));
-      fs3.mkdirSync(path4.dirname(dest), { recursive: true });
-      fs3.writeFileSync(dest, JSON.stringify(resolverFiles[rel], null, 2));
-    }
+    put(JSON.stringify(dtcg, null, 2), "tokens.dtcg.json");
+    put(provenanceLine(input, ds, "css") + css, "tokens.css");
+    put(JSON.stringify(resolver, null, 2), "tokens.resolver.json");
+    for (const rel of Object.keys(resolverFiles)) put(JSON.stringify(resolverFiles[rel], null, 2), ...rel.split("/"));
   }
   let canonicalFile = null;
   const tw = tailwind;
   if (web !== void 0 && webFile !== void 0 && tw !== void 0) {
     const file = webFile;
-    fs3.writeFileSync(path4.join(outDir, file), provenanceLine(input, ds, "css") + tw.text);
+    put(provenanceLine(input, ds, "css") + tw.text, file);
     canonicalFile = file;
     if (tw.tokens && !tw.utilities) warnings.push(`--web ${web}: no variable mapped to a Tailwind namespace, so ${file} generates no utilities \u2014 every token is a plain custom property you must reference with var()`);
     else if (tw.tokens > tw.utilities) warnings.push(`--web ${web}: ${tw.tokens - tw.utilities} of ${tw.tokens} token(s) match no Tailwind namespace (unitless FLOATs like opacity/font-weight, booleans, strings a font family aliases) \u2014 emitted as plain --figma-* properties, usable via var() but generating no utility`);
   }
   let styleCounts = "";
   if (styles && nativeOut && nativeText !== null) {
-    fs3.writeFileSync(path4.join(outDir, nativeOut.file), nativeText);
+    put(nativeText, nativeOut.file);
     styleCounts = `, ${styles.text.length} text styles, ${styles.effect.length} effect styles`;
     warnings.push(...nativeOut.warnings);
     canonicalFile = nativeOut.file;
+  }
+  for (const dir of /* @__PURE__ */ new Set([outDir, ...files.map((f) => path4.dirname(f.file))])) {
+    const found = inTheWayOf(dir);
+    if (found === null) continue;
+    console.error(`error  cannot write to the folder '${dir}': '${found.at}' is ${found.what}.
+Nothing was written. Pass another folder, or move '${found.at}' away and run this again.`);
+    return 1;
+  }
+  const isFolder = (p) => {
+    try {
+      return fs4.statSync(p).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  const folders = files.filter((f) => isFolder(f.file));
+  if (folders.length) {
+    for (const f of folders) console.error(`error  cannot write the file '${f.file}': a folder is there.`);
+    console.error(`Nothing was written. Pass another folder, or move ${folders.length > 1 ? "those folders" : `'${folders[0]?.file}'`} away and run this again.`);
+    return 1;
+  }
+  const failed = writeTogether(files);
+  if (failed !== null) {
+    console.error("error  " + failed);
+    return 1;
   }
   const vars = ds.variables || [];
   const slice = /\.vars\.json$/i.test(input) || path4.basename(input) === MERGED_VARIABLES_FILE;
@@ -3882,6 +4327,7 @@ Nothing was written. Pass another folder, or move '${found.at}' away and run thi
 }
 if (import.meta.main) runCli(main, { name: "tokens" });
 export {
+  STALE_TMP_MS,
   WEB_FULL_ROUND,
   emitTokens,
   hexToColorValue,
@@ -3890,5 +4336,6 @@ export {
   toCSS,
   toDTCG,
   toResolver,
-  toTailwind
+  toTailwind,
+  writeTogether
 };

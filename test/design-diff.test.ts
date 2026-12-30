@@ -1168,4 +1168,36 @@ check("a symlinked design/export addressed by its real directory has no snapshot
   return viaDesign.status === 0 && parseAs(viaDesign.stdout, isDiffResult, "design-diff --json").baseline === "snapshot" && viaReal.status === 2;
 })());
 
+console.log("CLI — an argument that would be dropped (#291):");
+{
+  const root = project(); putScreen(root, "v1", "2026-01-01T00:00:00Z");
+  fs.copyFileSync(path.join(root, LOGIN), path.join(root, "old.json")); fs.copyFileSync(path.join(root, LOGIN), path.join(root, "older.json"));
+  putScreen(root, "v2", "2026-02-01T00:00:00Z");
+  const all = (): string => fs.readdirSync(root, { recursive: true }).map(String).sort().join();
+  const before = all();
+  const refused = (said: string, ...a: string[]): boolean => { const r = cli(root, ...a); return r.status === 2 && r.stdout === "" && r.stderr.startsWith(`design-diff: ${said}\nusage: `) && all() === before; };
+  check("[args] a second file to diff is named (exit 2), nothing read or written", refused("unexpected argument old.json", LOGIN, "old.json", "--against", "old.json"));
+  check("[args] …so is a path whose space lost its quotes", refused("unexpected argument copy, 2.json", path.join("design", "export", "Login"), "copy", "2.json"));
+  check("[args] two baselines are named, not the last one taken", refused("--against takes one value, and it was given 2: old.json, older.json", LOGIN, "--against", "old.json", "--against=older.json"));
+  check("[args] two report files too", refused("--out takes one value, and it was given 2: a.md, b.md", LOGIN, "--against", "old.json", "--out", "a.md", "--out", "b.md"));
+  check("[args] --against, --out and --json do not go with --snapshot: no file is copied", refused("--against, --out, --json do not go with --snapshot, which copies files and writes no report", "--snapshot", LOGIN, "--against", "old.json", "--out", "a.md", "--json")
+    && refused("--json does not go with --snapshot, which copies files and writes no report", "--snapshot", LOGIN, "--json"));
+  check("[args] --force is --snapshot's: a diff with it is refused", refused("--force does not go with a diff: it is --snapshot's", LOGIN, "--against", "old.json", "--force"));
+  // an empty value (an unset shell variable) is not "no value": the diff would be against another baseline, the report printed and not written
+  check("[args] an empty --against is refused by name, not taken as none", refused('--against is "" (an unset variable?): give it a value, or leave it out', LOGIN, "--against", "") && refused('--against is "" (an unset variable?): give it a value, or leave it out', LOGIN, "--against="));
+  check("[args] …and an empty --out, and both", refused('--out is "" (an unset variable?): give it a value, or leave it out', LOGIN, "--against", "old.json", "--out", "") && refused('--against, --out are "" (an unset variable?): give each a value, or leave them out', LOGIN, "--against", "", "--out="));
+  check("[args] an empty file to diff or to snapshot is named too, with its place", refused('argument 2 is "" (an unset variable?): give a file or folder there, or leave it out', LOGIN, "") && refused('argument 1 is "" (an unset variable?): give a file or folder there, or leave it out', "--snapshot", "") && refused('argument 2 is "" (an unset variable?): give a file or folder there, or leave it out', "--snapshot", LOGIN, ""));
+  check("[args] a mistyped flag and one without its value are named as before", refused("unknown flag --agianst", LOGIN, "--agianst", "old.json") && refused("--against needs a value", LOGIN, "--against"));
+  check("[args] an --against file that is not there says so once, with no second line about the export", (() => {
+    const r = cli(root, LOGIN, "--against", "gone.json");
+    return r.status === 2 && r.stderr.trim() === "error  baseline (--against): 'gone.json' does not exist.";
+  })());
+  // what is right today stays right
+  check("[args] the same baseline twice is one baseline, and flags may come first", cli(root, LOGIN, "--against", "old.json", "--against", "old.json").status === 0 && cli(root, "--json", "--against", "old.json", LOGIN).status === 0);
+  check("[args] --snapshot still takes several files, with --force", (() => {
+    const r = cli(root, "--snapshot", LOGIN, LOGIN.replace(/\.json$/, ".vars.json"), "--force");
+    return r.status === 0 && fs.existsSync(path.join(root, SNAP_LOGIN));
+  })());
+}
+
 report();

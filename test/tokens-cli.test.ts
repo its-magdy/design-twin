@@ -1,10 +1,11 @@
 // test/tokens-cli.test.ts — the tokens.js CLI's provenance line + --check and --lookup <#hex>.
 // Fixture: invented catalogs (Acme Kit). The first runs are real subprocesses, so the exit codes are the ones a user
 // sees; the rest call tokens.ts's main in-process (test/cli-runner.ts; DT_SPAWN=1 spawns every run).
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { main as tokensMain } from "../design-to-code/tokens.ts";
+import { main as tokensMain, STALE_TMP_MS, writeTogether } from "../design-to-code/tokens.ts";
 import { check as ok, report } from "./assert.ts";
 import { cliRunner } from "./cli-runner.ts";
 
@@ -546,6 +547,284 @@ console.log("tokens CLI — a tokens.css or native file that is already there:")
   for (const f of ["tokens.css", "DesignTokens.kt"]) fs.writeFileSync(at(f), mine);
   ok("a target run without --also-generic leaves a hand-written tokens.css, and another platform's file, alone",
     run(dir, vars, "out", "--web", "tailwind", "--native", "swiftui").status === 0 && readOr(at("tokens.css")) === mine && readOr(at("DesignTokens.kt")) === mine);
+}
+
+// ---------- a folder where a file goes, and a run that stops on the way (#508) ----------
+console.log("tokens CLI — a folder where one of its files goes, and a write that fails:");
+{
+  const dir = path.join(tmp, "file-is-folder"); fs.mkdirSync(dir);
+  const vars = path.join(dir, "variables.json"), out = path.join(dir, "out");
+  const themed = (extra: V[] = []): string => catalog([...BASE, { name: "bg", type: "COLOR", collection: "Theme", tier: "semantic", values: { Light: "#ffffff", Dark: "#000000" }, key: "k9" }, ...extra]);
+  fs.writeFileSync(vars, themed());
+  const left = (): string => JSON.stringify(fs.readdirSync(out, { recursive: true }).map(String).sort().map((f) => [f, fs.statSync(path.join(out, f)).isDirectory() ? null : readOr(path.join(out, f))]));
+  const ALL = ["--web", "tailwind", "--native", "swiftui", "--also-generic"];
+  const plain = (r: { status: number | null; out: string; err: string }): boolean => r.status === 1 && r.out === "" && /Nothing was written/.test(r.err) && !/EISDIR|\n\s+at /.test(r.err);
+  for (const [name, args] of [["tokens.resolver.json", []], ["tokens.dtcg.json", []], [path.join("tokens", "theme.dark.json"), []], ["tokens.resolver.json", ALL], [path.join("tokens", "primitives.json"), ALL]] as const) {
+    fs.rmSync(out, { recursive: true, force: true });
+    fs.mkdirSync(path.join(out, name), { recursive: true });
+    const before = left(), r = run(dir, vars, "out", ...args);
+    ok(`a folder named ${name} (${args.join(" ") || "no flag"}): exit 1, the file named in plain words, no file written (got ${r.status}: ${r.err.trim()})`,
+      plain(r) && r.err.includes(`cannot write the file '${path.join("out", name)}': a folder is there.`) && r.err.trim().split("\n").length === 2 && left() === before);
+  }
+  fs.rmSync(out, { recursive: true, force: true });
+  for (const name of ["tokens.resolver.json", "tokens.dtcg.json"]) fs.mkdirSync(path.join(out, name), { recursive: true });
+  const two = run(dir, vars, "out");
+  ok("two such folders are both named", plain(two) && ["tokens.resolver.json", "tokens.dtcg.json"].every((n) => two.err.includes(`'${path.join("out", n)}'`)) && /move those folders away/.test(two.err));
+  // An empty folder named like a set file's folder is no obstacle, and a folder beside the files is left alone.
+  fs.rmSync(out, { recursive: true, force: true });
+  fs.mkdirSync(path.join(out, "tokens"), { recursive: true }); fs.mkdirSync(path.join(out, "notes"));
+  ok("the tokens/ folder being there already, and another folder beside the files, do not stop a run", run(dir, vars, "out", ...ALL).status === 0 && fs.readdirSync(out).sort().join() === ["DesignTokens.swift", "notes", "theme.css", "tokens", "tokens.css", "tokens.dtcg.json", "tokens.resolver.json"].join());
+  ok("no temporary file is left beside the set", !fs.readdirSync(out, { recursive: true }).map(String).some((f) => f.includes(".tmp-")));
+
+  // A write that fails after others were ready (a set folder nobody may write into; root may, and Windows has no such mode).
+  if (process.platform !== "win32" && process.getuid?.() !== 0) {
+    const before = left();
+    fs.writeFileSync(vars, themed([{ name: "gap", type: "FLOAT", collection: "Layout", tier: "primitive", values: { "Mode 1": 8 }, key: "k10" }]));
+    fs.chmodSync(path.join(out, "tokens"), 0o555);
+    const r = run(dir, vars, "out", ...ALL);
+    fs.chmodSync(path.join(out, "tokens"), 0o755);
+    ok(`a set file that cannot be written: exit 1 in plain words, and every file of the earlier run as it was (got ${r.status}: ${r.err.trim().split("\n")[0]})`,
+      plain(r) && /cannot write '.*tokens.*' \(EACCES/.test(r.err) && left() === before);
+    const fresh = path.join(dir, "ro"); fs.mkdirSync(fresh, { mode: 0o555 });
+    const none = run(dir, vars, path.join("ro", "new", "deeper"));
+    ok(`a folder that cannot be made: the same, and nothing is made (got ${none.status}: ${none.err.trim().split("\n")[0]})`, plain(none) && /EACCES/.test(none.err) && fs.readdirSync(fresh).length === 0);
+    // the first file cannot be created in a new folder's read-only sibling: the folders made for the run go again
+    const half = path.join(dir, "half-made"); fs.mkdirSync(path.join(half, "tokens"), { recursive: true }); fs.chmodSync(path.join(half, "tokens"), 0o555);
+    const undone = run(dir, vars, "half-made");
+    fs.chmodSync(path.join(half, "tokens"), 0o755);
+    ok("a run that fails at its last files leaves none of the first ones", plain(undone) && fs.readdirSync(half).join() === "tokens" && fs.readdirSync(path.join(half, "tokens")).length === 0);
+    ok("…and the same run writes the whole set once it may", run(dir, vars, "half-made").status === 0 && fs.readdirSync(path.join(half, "tokens")).sort().join() === "layout.json,primitives.json,theme.dark.json,theme.json");
+  }
+  // A link at a file's place is written through, as before.
+  let linked = true;
+  fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out);
+  try { fs.symlinkSync(path.join("..", "real.json"), path.join(out, "tokens.dtcg.json")); } catch { linked = false; }
+  if (linked) ok("a link where a file goes is written through, and stays a link", run(dir, vars, "out").status === 0 && fs.lstatSync(path.join(out, "tokens.dtcg.json")).isSymbolicLink() && readOr(path.join(dir, "real.json")).includes('"bg"'));
+  // …through a chain of links too, whose last one names a file that is not there yet: each link stays one.
+  if (linked) {
+    fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out);
+    fs.symlinkSync("hop", path.join(out, "tokens.css")); fs.symlinkSync(path.join("..", "final.css"), path.join(out, "hop"));
+    ok("a chain of links is written through to its end, and every link of it stays", run(dir, vars, "out").status === 0 && fs.lstatSync(path.join(out, "tokens.css")).isSymbolicLink() && fs.lstatSync(path.join(out, "hop")).isSymbolicLink()
+      && fs.lstatSync(path.join(dir, "final.css")).isFile() && readOr(path.join(dir, "final.css")).includes("--bg"));
+    fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out);
+    fs.symlinkSync("b", path.join(out, "tokens.dtcg.json")); fs.symlinkSync("tokens.dtcg.json", path.join(out, "b"));
+    const round = run(dir, vars, "out");
+    ok(`links that lead back to themselves: said in plain words, nothing written (got ${round.status}: ${round.err.trim().split("\n")[0]})`, plain(round) && /cannot write '.*tokens\.dtcg\.json' \(ELOOP/.test(round.err) && fs.readdirSync(out).sort().join() === "b,tokens.dtcg.json");
+  }
+  // What the file at a place has is kept when it is replaced: its permissions, and its other name.
+  fs.rmSync(out, { recursive: true, force: true });
+  fs.writeFileSync(vars, themed());
+  const first = run(dir, vars, "out"), cssFile = path.join(out, "tokens.css"), dtcgFile = path.join(out, "tokens.dtcg.json"), twin = path.join(dir, "second-name.css");
+  const more = themed([{ name: "gap", type: "FLOAT", collection: "Layout", tier: "primitive", values: { "Mode 1": 8 }, key: "k10" }]);
+  if (process.platform !== "win32") {
+    fs.chmodSync(cssFile, 0o600); fs.chmodSync(dtcgFile, 0o664);
+    fs.writeFileSync(vars, more);
+    ok(`a file that is replaced keeps its permissions (${(fs.statSync(cssFile).mode & 0o777).toString(8)})`, first.status === 0 && run(dir, vars, "out").status === 0 && readOr(cssFile).includes("--gap") && (fs.statSync(cssFile).mode & 0o777) === 0o600 && (fs.statSync(dtcgFile).mode & 0o777) === 0o664);
+    if (process.getuid?.() !== 0) {
+      fs.writeFileSync(vars, themed());
+      fs.chmodSync(dtcgFile, 0o444);
+      const before = left(), r = run(dir, vars, "out");
+      ok(`a read-only file where one goes is not replaced: it is named, and nothing is written (got ${r.status}: ${r.err.trim().split("\n")[0]})`, plain(r) && r.err.includes(`cannot write the file '${path.join("out", "tokens.dtcg.json")}': it is read-only.`) && /Make it writable or move it away/.test(r.err) && left() === before && (fs.statSync(dtcgFile).mode & 0o777) === 0o444);
+      fs.chmodSync(dtcgFile, 0o644);
+    }
+  }
+  let named = true;
+  try { fs.linkSync(cssFile, twin); } catch { named = false; }
+  if (named) {
+    fs.writeFileSync(vars, themed([{ name: "inset", type: "FLOAT", collection: "Layout", tier: "primitive", values: { "Mode 1": 4 }, key: "k11" }]));
+    ok("a file with a second name (a hard link) is written in its place: both names have the new content", run(dir, vars, "out").status === 0 && readOr(cssFile).includes("--inset") && readOr(twin) === readOr(cssFile) && fs.statSync(cssFile).nlink === 2);
+    fs.rmSync(twin);
+  }
+  // …and its group, where this user may give it (the owner too, as root); a file made anew has the folder's or the user's
+  if (process.platform !== "win32") {
+    const mine = fs.statSync(cssFile).gid, other = (process.getgroups?.() ?? []).find((g) => g !== mine && g !== process.getegid?.());
+    let given = other !== undefined;
+    try { if (other !== undefined) fs.chownSync(cssFile, fs.statSync(cssFile).uid, other); } catch { given = false; }
+    if (given) {
+      fs.writeFileSync(vars, themed([{ name: "pad", type: "FLOAT", collection: "Layout", tier: "primitive", values: { "Mode 1": 2 }, key: "k12" }]));
+      ok(`a file that is replaced keeps its group (${other}, not the ${mine} a new file has)`, run(dir, vars, "out").status === 0 && readOr(cssFile).includes("--pad") && fs.statSync(cssFile).gid === other);
+    }
+  }
+  // A file with a second name is written in its place, which is no swap: a write there that fails is said as it left the file.
+  {
+    const at = path.join(dir, "in-place"), a = path.join(at, "a.css"), b = path.join(at, "b.json"), second = path.join(at, "a-too.css");
+    fs.mkdirSync(at);
+    const fresh = (): void => { fs.rmSync(at, { recursive: true, force: true }); fs.mkdirSync(at); fs.writeFileSync(a, "old a"); fs.writeFileSync(b, "old b"); fs.linkSync(a, second); };
+    const set = [{ file: a, text: "new a" }, { file: b, text: "new b" }];
+    let links = true;
+    try { fresh(); } catch { links = false; }
+    if (links && process.platform !== "win32" && process.getuid?.() !== 0) {
+      // (it turns read-only once the set is ready: the write is refused before it touches the file)
+      const said = writeTogether(set, () => { fs.chmodSync(a, 0o444); }) ?? "";
+      fs.chmodSync(a, 0o644);
+      ok(`a write in place that is refused leaves the file as it was, and "Nothing was written" is true (${said.split("\n")[1]?.slice(0, 60)})`, /Nothing was written\.$/.test(said) && readOr(a) === "old a" && readOr(second) === "old a" && readOr(b) === "old b" && fs.readdirSync(at).sort().join() === "a-too.css,a.css,b.json");
+    }
+    if (links) {
+      // (what is at its place changes once the set is ready, and cannot be written: neither the new content nor the old goes there)
+      fresh();
+      const said = writeTogether(set, () => { fs.rmSync(a); fs.mkdirSync(a); }) ?? "";
+      ok(`one that leaves the file other than it was, and cannot put back what it had, says so: never "Nothing was written" (${said.split("\n")[1]?.slice(0, 110)})`,
+        /^cannot put '.*a\.css' in place/.test(said) && !/Nothing was written/.test(said) && /has another name too \(a hard link\).*may be cut short\. No other file was written/.test(said) && readOr(b) === "old b" && fs.readdirSync(at).sort().join() === "a-too.css,a.css,b.json");
+      // (the other way round: a file is already in place when the one written in its place fails)
+      fresh();
+      const later = writeTogether([...set].reverse(), () => { fs.rmSync(a); fs.mkdirSync(a); }) ?? "";
+      ok("…and names the file that was already replaced beside it", /may be cut short\. Already replaced: '.*b\.json'/.test(later) && readOr(b) === "new b");
+    }
+  }
+  // What a killed run left on this machine: its temporary files go with a later run, once they are a minute old; nothing else does.
+  {
+    let dead = 0;
+    for (let pid = 4_190_000; pid > 4_189_000 && !dead; pid--) { try { process.kill(pid, 0); } catch (e) { if ((e as { code?: string }).code === "ESRCH") dead = pid; } }
+    const here = crypto.createHash("sha256").update(os.hostname()).digest("hex").slice(0, 8), elsewhere = here === "0123abcd" ? "0123abce" : "0123abcd";
+    const stale = [path.join(out, `tokens.css.tmp-${here}-${dead}-0123abcd`), path.join(out, "tokens", `theme.json.tmp-${here}-${dead}-89abcdef`)];
+    // one of a run on another machine that shares the folder (its process id is no process here), and one just written
+    const shared = path.join(out, `tokens.css.tmp-${elsewhere}-${dead}-0123abcd`), young = path.join(out, `tokens.css.tmp-${here}-${dead}-77777777`);
+    const kept = [shared, young, path.join(out, `tokens.css.tmp-${here}-${process.pid}-0123abcd`), path.join(out, `tokens.css.tmp-${dead}-0123abcd`), path.join(out, "tokens.css.tmp-notes"), path.join(out, `notes.txt.tmp-${here}-${dead}-0123abcd`), path.join(out, `tokens.css.tmp-${here}-${dead}-0123abcd.bak`), path.join(out, `tokens.css.tmp-${here}-${dead}-xyz`)];
+    const longAgo = new Date(Date.now() - 10 * STALE_TMP_MS);
+    for (const f of [...stale, ...kept]) { fs.writeFileSync(f, "left behind"); if (f !== young) fs.utimesSync(f, longAgo, longAgo); }
+    fs.mkdirSync(path.join(out, "tokens", `theme.dark.json.tmp-${here}-${dead}-0123abcd`));
+    const r = run(dir, vars, "out");
+    ok(`the temporary files a killed run left are taken away by a later one (pid ${dead}: ${stale.filter((f) => fs.existsSync(f)).length} left)`, dead > 0 && r.status === 0 && stale.every((f) => !fs.existsSync(f)));
+    ok("…but not one of a run on another machine that shares the folder, whose process id is nobody's here", readOr(shared) === "left behind");
+    ok("…nor one written a moment ago", readOr(young) === "left behind");
+    ok("…and nothing else: one of a run that is still going, one without a machine in its name, a file of another name, a folder", kept.every((f) => readOr(f) === "left behind") && fs.statSync(path.join(out, "tokens", `theme.dark.json.tmp-${here}-${dead}-0123abcd`)).isDirectory());
+  }
+  // A run that is told to stop while its files are ready and not yet in place: they are put in place first.
+  if (process.platform !== "win32") {
+    const at = path.join(dir, "stopped"); fs.mkdirSync(at);
+    fs.writeFileSync(path.join(at, "a.css"), "old a"); fs.writeFileSync(path.join(at, "b.json"), "old b");
+    const script = `import { writeTogether } from ${JSON.stringify(SCRIPT)}; const r = writeTogether([{ file: "a.css", text: "new a" }, { file: "b.json", text: "new b" }], () => { process.kill(process.pid, "SIGTERM"); }); console.log("returned " + r);`;
+    const child = Bun.spawnSync([process.execPath, "-e", script], { cwd: at, stdout: "pipe", stderr: "pipe" });
+    ok(`a run stopped between writing and placing leaves the whole new set and no temporary file (${fs.readdirSync(at).join(", ")}; exit ${child.exitCode}, signal ${child.signalCode})`,
+      fs.readdirSync(at).sort().join() === "a.css,b.json" && readOr(path.join(at, "a.css")) === "new a" && readOr(path.join(at, "b.json")) === "new b" && (child.signalCode === "SIGTERM" || child.exitCode === 143));
+  }
+}
+
+// ---------- arguments that would be dropped (#291) ----------
+console.log("tokens CLI — an argument too many, a flag given twice:");
+{
+  const dir = path.join(tmp, "args"); fs.mkdirSync(dir);
+  const vars = path.join(dir, "variables.json");
+  fs.writeFileSync(vars, catalog(BASE));
+  const made = (): string => fs.readdirSync(dir).sort().join();
+  const refused = (r: { status: number | null; out: string; err: string }, code: number, said: string): boolean => r.status === code && r.out === "" && r.err.startsWith(said + "\nusage: ") && made() === "variables.json";
+  const more = run(dir, vars, "out", "extra", "more");
+  ok(`a third and fourth word are named, exit 1, nothing written (got ${more.status}: ${more.err.split("\n")[0]})`, refused(more, 1, "tokens: unexpected argument extra, more"));
+  ok("…also with a target flag between them", refused(run(dir, vars, "out", "--web", "tailwind", "stray"), 1, "tokens: unexpected argument stray"));
+  ok("…and a path whose space lost its quotes", refused(run(dir, vars, "my", "out", "dir"), 1, "tokens: unexpected argument out, dir"));
+  const check = run(dir, vars, "out", "--check", path.join(dir, "out", "theme.css"));
+  ok(`an output folder beside --check is named, exit 2 (got ${check.status}: ${check.err.split("\n")[0]})`, refused(check, 2, "tokens: unexpected argument out (--check and --lookup write nothing, so they take the catalog alone)"));
+  ok("…and beside --lookup", refused(run(dir, vars, "out", "--lookup", "ffbc1c"), 2, "tokens: unexpected argument out (--check and --lookup write nothing, so they take the catalog alone)"));
+  ok("two different values for --web are named, exit 1", refused(run(dir, vars, "out", "--web", "tailwind", "--web", "web-tailwind"), 1, "tokens: --web takes one value, and it was given 2: tailwind, web-tailwind"));
+  ok("…for --native", refused(run(dir, vars, "out", "--native", "swiftui", "--native=compose"), 1, "tokens: --native takes one value, and it was given 2: swiftui, compose"));
+  ok("…for --check, exit 2", refused(run(dir, vars, "--check", "a.css", "--check", "b.css"), 2, "tokens: --check takes one value, and it was given 2: a.css, b.css"));
+  ok("an empty output folder (an unset variable) is refused, not taken as the current folder", refused(run(dir, vars, ""), 1, 'tokens: the output folder is "" (an unset variable?): leave it out to write into the current folder'));
+  ok("…and so is an empty catalog, alone or before a folder or a flag: it is named, not answered with the usage alone", refused(run(dir, ""), 1, 'tokens: the catalog is "" (an unset variable?): give the tokens.json or variables.json to read')
+    && refused(run(dir, "", "out"), 1, 'tokens: the catalog is "" (an unset variable?): give the tokens.json or variables.json to read') && refused(run(dir, "", "--check", "a.css"), 2, 'tokens: the catalog is "" (an unset variable?): give the tokens.json or variables.json to read'));
+  ok("…while no argument at all is answered with the usage, as before", ((r) => r.status === 1 && r.out === "" && r.err.startsWith("usage: "))(run(dir)));
+  ok("…and so is an empty value of a flag: --package would have taken its default, silently", refused(run(dir, vars, "out", "--native", "compose", "--package", ""), 1, 'tokens: --package is "" (an unset variable?): give it a value, or leave it out')
+    && refused(run(dir, vars, "out", "--native=", "--web", ""), 1, 'tokens: --native, --web are "" (an unset variable?): give each a value, or leave them out'));
+  ok("…for --check and --lookup, exit 2", refused(run(dir, vars, "--check", ""), 2, 'tokens: --check is "" (an unset variable?): give it a value, or leave it out') && refused(run(dir, vars, "--lookup", "ffbc1c", "--lookup="), 2, 'tokens: --lookup is "" (an unset variable?): give it a value, or leave it out'));
+  ok("a flag without its value, and a mistyped flag, are named as before", refused(run(dir, vars, "out", "--native"), 1, "tokens: --native needs a value") && refused(run(dir, vars, "out", "--wbe", "tailwind"), 1, "tokens: unknown flag --wbe"));
+  // what is right today stays right
+  ok("--lookup still takes several colours", run(dir, vars, "--lookup", "ffbc1c", "--lookup", "e0a000").status === 0);
+  ok("the same value twice is one value", run(dir, vars, "out", "--web", "tailwind", "--web", "tailwind").status === 0 && fs.existsSync(path.join(dir, "out", "theme.css")));
+  ok("flags before the paths, and --check with the target's flags", run(dir, "--web", "tailwind", "--also-generic", vars, "out").status === 0 && run(dir, vars, "--web", "tailwind", "--check", path.join(dir, "out", "theme.css")).status === 0);
+  fs.rmSync(path.join(dir, "out"), { recursive: true });
+  const alone = run(dir, vars);
+  ok(`the catalog alone writes into the current folder (got ${alone.status}: ${made()}${alone.err.trim() ? `; ${alone.err.trim().split("\n")[0]}` : ""})`, alone.status === 0 && made() === "tokens,tokens.css,tokens.dtcg.json,tokens.resolver.json,variables.json");
+  // The folder written into is there already: the current one (also spelled `.` and `./`), and one named. No host may
+  // take that for an error — a recursive mkdir of `.` is refused with EEXIST on Windows.
+  const SET = "tokens,tokens.css,tokens.dtcg.json,tokens.resolver.json,variables.json";
+  for (const spelled of new Set([".", "./", "." + path.sep, dir])) {
+    for (const f of ["tokens.css", "tokens.dtcg.json", "tokens.resolver.json"]) fs.rmSync(path.join(dir, f));
+    const r = run(dir, vars, spelled);
+    ok(`…and so does the current folder spelled '${spelled === dir ? "<its full path>" : spelled}' (got ${r.status}: ${made()}${r.err.trim() ? `; ${r.err.trim().split("\n")[0]}` : ""})`, r.status === 0 && made() === SET);
+  }
+  fs.mkdirSync(path.join(dir, "there"));
+  const into = run(dir, vars, "there"), again = run(dir, vars, "there");
+  ok(`a named folder that is there already is written into, a first time and again (got ${into.status}, ${again.status}${again.err.trim() ? `; ${again.err.trim().split("\n")[0]}` : ""})`,
+    into.status === 0 && again.status === 0 && fs.readdirSync(path.join(dir, "there")).sort().join() === "tokens,tokens.css,tokens.dtcg.json,tokens.resolver.json");
+  // The same on a host whose mkdir refuses EVERY folder that is there (stricter than Windows, which refuses `.`): played
+  // here by a mkdir that does so, since this cannot wait for a Windows machine.
+  {
+    const at = path.join(dir, "strict"), was = process.cwd(), real = fs.mkdirSync;
+    fs.mkdirSync(at);
+    const exists = (p: fs.PathLike): Error => Object.assign(new Error(`EEXIST: file already exists, mkdir '${String(p)}'`), { code: "EEXIST", syscall: "mkdir", path: String(p) });
+    let asked: string[] = [], raced = "";
+    const strict = ((p: fs.PathLike, o?: fs.MakeDirectoryOptions | fs.Mode | null) => {
+      asked.push(String(p));
+      if (fs.existsSync(p)) throw exists(p);
+      const first = real(p, o as fs.MakeDirectoryOptions);
+      // (another run made the folder in the same moment: mkdir says EEXIST, and the folder is there)
+      if (String(p) === raced) throw exists(p);
+      return first;
+    }) as typeof fs.mkdirSync;
+    process.chdir(at);
+    fs.mkdirSync = strict;
+    try {
+      const set = [{ file: "a.json", text: "a" }, { file: path.join("sets", "b.json"), text: "b" }];
+      const first = writeTogether(set);
+      ok(`a mkdir that refuses a folder that is there: the current folder is not asked for, a missing one is made (said ${first}; asked for ${asked.join()})`, first === null && asked.join() === "sets" && readOr("a.json") === "a" && readOr(path.join("sets", "b.json")) === "b");
+      asked = [];
+      const second = writeTogether(set.map((f) => ({ ...f, text: f.text + "2" })));
+      ok(`…and a second run, with every folder there, asks for none (said ${second}; asked for ${asked.join() || "none"})`, second === null && asked.length === 0 && readOr("a.json") === "a2" && readOr(path.join("sets", "b.json")) === "b2");
+      raced = "late";
+      const third = writeTogether([{ file: path.join("late", "c.json"), text: "c" }]);
+      ok(`…a folder made by another run in the same moment (EEXIST, and it is there) is written into (said ${third})`, third === null && readOr(path.join("late", "c.json")) === "c");
+      const mixed = writeTogether([{ file: path.join("a.json", "d.json"), text: "d" }]) ?? "";
+      ok(`…while a file where the folder goes is still an error, nothing written (${mixed.split("\n")[0]})`, /^cannot write '.*d\.json' \(/.test(mixed) && /Nothing was written\.$/.test(mixed) && readOr("a.json") === "a2" && fs.readdirSync(".").sort().join() === "a.json,late,sets");
+    } finally { fs.mkdirSync = real; process.chdir(was); }
+  }
+}
+
+// ---------- a font family is quoted, not escaped (#465) ----------
+console.log("tokens CLI — a font family in quotes is not reported as escaped:");
+{
+  const dir = path.join(tmp, "fonts"); fs.mkdirSync(dir);
+  const vars = path.join(dir, "variables.json");
+  const emit = (value: string, scopes: string[] | undefined, more: Record<string, unknown>[] = []): { tokens: string; theme: string; warned: string[] } => {
+    fs.writeFileSync(vars, JSON.stringify({
+      collections: [{ name: "Type", modes: ["Mode 1"], default: "Mode 1", key: "c1" }],
+      variables: [{ name: "f", type: "STRING", collection: "Type", collectionKey: "c1", key: "f1", values: { "Mode 1": value }, ...(scopes ? { scopes } : {}) }, ...more],
+    }));
+    const r = run(dir, vars, "out", "--web", "tailwind", "--also-generic");
+    const line = (file: string, prop: string): string => new RegExp(`^ {2}${prop}: (.*);$`, "m").exec(readOr(path.join(dir, "out", file)))?.[1] ?? "<no line>";
+    return { tokens: line("tokens.css", "--f"), theme: line("theme.css", "--font-figma-f"), warned: [...(r.err + r.out).matchAll(/token '([^']+)' \([^)]*\) contains CSS-structural/g)].map((m) => m[1] ?? "") };
+  };
+  const FONT = ["FONT_FAMILY"];
+  for (const [value, want] of [
+    ["a(b", '"a(b", sans-serif'], ["var(x)", '"var(x)", sans-serif'], ["Open Sans", '"Open Sans", sans-serif'], ["Inter Display 2", '"Inter Display 2", sans-serif'],
+    ["Fira; Code", '"Fira; Code", monospace'], ["a/*b", '"a/*b", sans-serif'], ["[x", '"[x", sans-serif'], ["Inter", "Inter, sans-serif"],
+    ["Inter, sans-serif", "Inter, sans-serif"], ['"Open Sans", serif', '"Open Sans", serif'], ["'Inter'", "'Inter'"], ["monospace", "monospace"], ["inherit", "inherit"],
+  ] as const) {
+    const r = emit(value, FONT);
+    ok(`font family ${JSON.stringify(value)} is written whole in both files, with no warning (got ${r.tokens}; ${r.warned.join()})`, r.tokens === want && r.theme === want && r.warned.length === 0);
+  }
+  // the other risk: what really is rewritten is still said
+  for (const [value, want] of [
+    ["a\\b", '"a\\5c b", sans-serif'], ["Two\nLines", '"Two\\a Lines", sans-serif'], ['"Open Sans', "\\22 Open Sans"], ["Inter, sans-serif;", "Inter, sans-serif\\3b "],
+    ["Save!", "Save\\21 "], ["Inter, var(x)", "Inter, var\\28 x\\29 "], ["'a", "\\27 a"],
+  ] as const) {
+    const r = emit(value, FONT);
+    ok(`font family ${JSON.stringify(value)} is escaped, and the warning says so (got ${r.tokens}; ${r.warned.join()})`, r.tokens === want && r.theme === want && r.warned.join() === "f");
+  }
+  const text = emit("a(b", undefined);
+  ok("the same text in a token that is no font family is escaped and reported, as before", text.tokens === "a\\28 b" && text.warned.join() === "f");
+  // a text a font family aliases is a family too; one that another kind of token also reads keeps its plain value
+  const alias = { name: "heading", type: "STRING", collection: "Type", collectionKey: "c1", key: "h1", scopes: FONT, values: { "Mode 1": { aliasOf: "f" } } };
+  ok("a text a font family aliases is quoted without a warning", (() => { const r = emit("a(b", undefined, [alias]); return r.tokens === '"a(b", sans-serif' && r.warned.length === 0; })());
+  const other = { name: "area", type: "STRING", collection: "Type", collectionKey: "c1", key: "g1", values: { "Mode 1": { aliasOf: "f" } } };
+  ok("…and one another token reads as plain text is escaped, with its warning", (() => { const r = emit("a(b", undefined, [alias, other]); return r.tokens === "a\\28 b" && r.warned.join() === "f"; })());
+  // a brand's own family
+  fs.writeFileSync(vars, JSON.stringify({
+    collections: [{ name: "Type", modes: ["Mode 1"], default: "Mode 1", key: "c1" }, { name: "Acme", modes: ["Mode 1"], default: "Mode 1", extended: true, key: "x1", parent: "Type", parentKey: "c1", parentModes: { "Mode 1": "Mode 1" } }],
+    variables: [{ name: "f", type: "STRING", collection: "Type", collectionKey: "c1", key: "f1", scopes: FONT, values: { "Mode 1": "Inter" }, extensions: [{ collection: "Acme", collectionKey: "x1", values: { "Mode 1": "b(c" }, overrides: ["Mode 1"] }] },
+      { name: "g", type: "STRING", collection: "Type", collectionKey: "c1", key: "g1", scopes: FONT, values: { "Mode 1": "Inter" }, extensions: [{ collection: "Acme", collectionKey: "x1", values: { "Mode 1": "b\\c" }, overrides: ["Mode 1"] }] }],
+  }));
+  const brand = run(dir, vars, "out");
+  ok("a brand's family in quotes is not reported, and its escaped one is, naming the brand",
+    readOr(path.join(dir, "out", "tokens.css")).includes('--f: "b(c", sans-serif;') && [...brand.err.matchAll(/token '(\w)' \((.*?)\) contains CSS-structural/g)].map((m) => `${m[1]}: ${m[2]}`).join("|") === "g: mode Mode 1 of 'Acme'");
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });

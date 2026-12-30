@@ -13,6 +13,8 @@
 //   a rule nested in a rule                               was (a token also set in :root is seeded from there)
 //   @font-face, @keyframes, @property, @page, @import, …  passed over (they hold no tokens)
 // A selector list with :root and a theme selector (`:root, [data-theme="light"]`) names the default mode.
+// A selector in `:is(…)` or `:where(…)` names no mode: alone it is "any other selector", and in a list it is passed over.
+// design-to-code's tokens.css relies on that: it writes there the brand modes that only repeat a block's values (#501).
 //
 // What (cssTokenValue): `var(--x)` is an alias of x (a fallback is not read); hex, rgb(), hsl(), hwb(), oklab(),
 // oklch(), color(srgb …), a named colour and `transparent` are a colour (sRGB hex; an oklab, oklch or color(srgb …)

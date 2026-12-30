@@ -21,7 +21,8 @@
 //   toCSS(ds[, opts])      -> :root + one block per (collection, mode): [data-theme="mode"], or
 //                             [data-theme-<collection>="mode"] when collections share the mode name
 //                             (see planModeScopes) — custom properties, zero-dependency. The attribute works on
-//                             any element: aliases follow the section they are used in (see themeBlocks).
+//                             any element: aliases follow the section they are used in, and a brand mode's attribute
+//                             alone gives the parent mode it belongs to in Figma (see themeBlocks).
 //   lintTokens(ds[, opts]) -> string[] of problems (never-silent guarantee): group/leaf collisions,
 //                             duplicate names, malformed/missing color, missing default-mode value,
 //                             dangling aliases, CSS var-name collisions, empty names.
@@ -39,20 +40,25 @@
 // $extensions["figma.com"].unit: "percent" (same two places).
 //
 // An EXTENDED collection's overrides (Variable.extensions) are a layer over the base tokens. tokens.css/theme.css write
-// them after every base block under `[data-theme-<collection>="<mode>"]`; a value it merely inherits is written only for
-// a variable some brand mode overrides, and as the parent's own blocks have it there (see themeBlocks). DTCG carries them in $extensions["figma.com"].extensionOverrides, the
+// them after every base block under `[data-theme-<collection>="<mode>"]`. Each of its modes belongs to one mode of the
+// collection it extends (the export's `parentModes`), and has that mode's values where it has no override: written as one
+// block per parent mode for the brand modes that belong to it. A mode of the parent set inside a brand mode's section
+// puts the brand aside (the parent's own values, no override), as in Figma. For an export that does not say which, a value it merely
+// inherits is written only for a variable some brand mode overrides, and as the parent's own blocks have it there (see themeBlocks). DTCG carries them in $extensions["figma.com"].extensionOverrides, the
 // resolver in a modifier whose default context is off. tokens-native.ts writes the collection as a full type of its own.
 // Two of them with one name are told apart by key in every file (variable-resolve.ts brandsOf).
 //
 // Defensive by construction: a collision or missing value is skipped + reported, never silently
 // producing an illegal DTCG node or `--x: undefined;`. See docs/design-to-code-spec.md.
+import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type { EffectStyle, TextStyle, TokensDoc, Variable, VariableCollection, VariableExtension, VariableType, VariableValue } from "./types.ts";
 import { readOptionalDoc, readSplitFile, NO_DESIGN_SYSTEM_HINT } from "./catalog-input.ts";
 import { NUMERIC_TEXT, isAlias, isComposed, isEffectStylesDoc, isTextStylesDoc, isTokensDoc } from "./doc-guards.ts";
 import { STYLE_KIND_ROWS } from "../bridge/src/design-system-layout.ts";
-import { cliParse, scriptCmd, shellArg } from "./cli-args.ts";
+import { cliArity, cliNoEmpty, cliOnce, cliParse, scriptCmd, shellArg } from "./cli-args.ts";
 import { parseArgs } from "node:util";
 import { sourcesOf, type SliceSources } from "./slice-sources.ts";
 import { normHex, clampOpacityPct } from "./color.ts";
@@ -63,6 +69,7 @@ import { toNative, platformOf, PLATFORMS } from "./tokens-native.ts";
 import { cssVarName, disambiguated, KEY_TAG_LEN, keyTag, tailwindVarName, type TwKind } from "./token-naming.ts";
 import { errCode, errMsg } from "../bridge/src/errmsg.ts";
 import { sha256Hex } from "../bridge/src/hash.ts";
+import { renameOver } from "../bridge/src/atomic-write.ts";
 import { runCli } from "./proc.ts";
 import { ifDefined, nullProto } from "../bridge/src/json-util.ts";
 import { sharedCollectionName } from "../bridge/src/mode-names.ts";
@@ -845,6 +852,11 @@ interface ModeScopePlan {
    *  from the nearest that overrides `v` on (one that does not passes on what its own parent has). Without those that
    *  inherit through more than MAX_VIA, which a warning names. */
   brandsOver: (v: Variable) => Array<{ group: string; modes: readonly string[]; via: readonly string[] }>;
+  /** the brand modes that are a view of `v`'s collection in Figma: each belongs to one mode of it (see BrandMode). Not
+   *  those of a brand the export does not say this for, which brandsOver has. */
+  brandModesOf: (v: Variable) => readonly BrandMode[];
+  /** how many extended collections `group` has between it and a plain one, when brandModesOf has its modes (else 0): its own block comes after theirs */
+  depthOf: (group: string) => number;
   groupOf: (v: Variable) => string;
   scope: (group: string, mode: string) => ModeScope;
   /** the modes `v`'s collection can be switched to and back: its default, and the others (none: it has one mode) */
@@ -854,6 +866,10 @@ interface ModeScopePlan {
   defaultScopes: (group: string, mode: string) => ModeScope[];
   warnings: string[];
 }
+/** One mode of an extended collection as Figma has it: a view of the collection it extends in ONE of that collection's
+ *  modes (`parentModeId`; the export's `parentModes`), so picking it picks that mode too. `up`: the modes of the
+ *  extended collections it inherits through, nearest first; `rootMode`: the mode of the plain collection at the top. */
+interface BrandMode { group: string; mode: string; up: ReadonlyArray<{ group: string; mode: string }>; rootMode: string }
 // A brand's rules double with each brand it inherits a variable through (themeBlocks' placesOf). Past this many it gets
 // none, and a section in it keeps the value of the section around it.
 const MAX_VIA = 3;
@@ -957,9 +973,6 @@ function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePl
     const attrs = list.map((g) => `${attrOf.get(g) ?? "data-theme"}="${m}"`).join(" / ");
     warnings.push(`default mode '${m}' is also a mode of another collection: to go back to it inside a section in another mode, set ${attrs}, not data-theme="${m}"`);
   }
-  for (const [g, n] of overrideCount) {
-    warnings.push(`extended collection '${nameOf(g) ?? "(no collection)"}' overrides ${n} value(s) under [${attrOf.get(g) ?? "data-theme"}="<mode>"]: set that attribute on the element that picks the collection; inherited values keep following the parent collection's own blocks`);
-  }
   const scope = (g: string, m: string): ModeScope => {
     return { collection: nameOf(g), attribute: isShared(m) || isExtended(g) ? attrOf.get(g) ?? "data-theme" : "data-theme" };
   };
@@ -985,14 +998,76 @@ function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePl
     const [group = "", ...via] = [...chain].map((x) => groupIds.get(x) ?? "");
     return { group, modes: c.modes || [], via, root: up && up.extended !== true ? groupIds.get(up) : undefined };
   });
+  // Which mode of the collection it extends each brand mode belongs to, up to the plain collection: from parentModes.
+  // Null when the export does not say it for every mode on the way (an older export has no parentModes; a parent that
+  // was not read leaves a raw mode id there; a parent that cannot be told from another of its name): never a guess.
+  const viewsOf = new Map<VariableCollection, Map<string, BrandMode> | null>();
+  const viewOf = (c: VariableCollection): Map<string, BrandMode> | null => {
+    const known = viewsOf.get(c);
+    if (known !== undefined) return known;
+    viewsOf.set(c, null); // a brand that is its own ancestor ends here
+    const parent = parentOf(c), group = groupIds.get(c) ?? "", parentGroup = parent ? groupIds.get(parent) ?? "" : "";
+    const above = !parent ? null : parent.extended === true ? viewOf(parent) : undefined; // undefined: the plain collection
+    const view = new Map<string, BrandMode>();
+    for (const mode of c.modes || []) {
+      const to = c.parentModes && Object.hasOwn(c.parentModes, mode) ? c.parentModes[mode] : undefined;
+      if (!parent || above === null || to === undefined || !(parent.modes || []).includes(to)) return null;
+      const up = above?.get(to);
+      if (above !== undefined && !up) return null;
+      view.set(mode, up ? { group, mode, up: [{ group: parentGroup, mode: to }, ...up.up], rootMode: up.rootMode } : { group, mode, up: [], rootMode: to });
+    }
+    viewsOf.set(c, view);
+    return view;
+  };
+  const extendedOnes = collections.filter((c) => c.extended === true);
+  const resolved = new Set(extendedOnes.filter((c) => viewOf(c) !== null).map((c) => groupIds.get(c) ?? ""));
+  const brandModesByRoot = new Map<string, BrandMode[]>();
+  for (const [i, c] of extendedOnes.entries()) {
+    const root = lineages[i]?.root, view = viewOf(c);
+    if (root !== undefined && view) getOrInit(brandModesByRoot, root, () => []).push(...view.values());
+  }
+  const depthOf = (g: string): number => (resolved.has(g) ? lineages.find((l) => l.group === g)?.via.length ?? 0 : 0);
   const heirsOf = (v: Variable): typeof lineages => {
     const g = groupOf(v), views = new Set((v.extensions || []).filter((e) => brands.listed(e)).map((e) => groupOf(extensionRow(v, e))));
     const overriding = new Set(overridesOf(v).map((o) => groupOf(extensionRow(v, o.extension))));
-    return lineages.filter((l) => (l.root === undefined ? views.has(l.group) : l.root === g)).map((l) => {
+    return lineages.filter((l) => !resolved.has(l.group) && (l.root === undefined ? views.has(l.group) : l.root === g)).map((l) => {
       const nearest = l.via.findIndex((b) => overriding.has(b));
       return { ...l, via: nearest < 0 ? [] : l.via.slice(nearest) };
     });
   };
+  // What a brand's attribute does, one line per brand. With the export's parentModes a mode of it is all of the parent mode
+  // it belongs to in Figma, so the attribute alone says the section's colours; without them its inherited values follow
+  // the parent collection's blocks around the section, as they always did, and that is said when it can show.
+  const manyModes = (c: VariableCollection | undefined): boolean => (c?.modes || []).length > 1;
+  // …and has a variable whose value is not the same in all of them: only then can a section show one mode's values where
+  // Figma shows another's (a collection without variables, or with the same values in every mode, gives nothing to differ
+  // by). A brand on the way has its values in its parent's variables: its modes alone say it.
+  const differs = (c: VariableCollection): boolean => {
+    const g = groupIds.get(c), modes = c.modes || [];
+    return modes.length > 1 && (c.extended === true || vars.some((v) => groupOf(v) === g && new Set(modes.map((m) => JSON.stringify(v.values?.[m] ?? null))).size > 1));
+  };
+  const brandLine = (c: VariableCollection | undefined, g: string, n: number): string | null => {
+    const named = `extended collection '${c?.name ?? nameOf(g) ?? "(no collection)"}' overrides ${n} value(s) under [${attrOf.get(g) ?? "data-theme"}="<mode>"]: set that attribute on the element that picks the collection`;
+    const view = c?.extended === true ? viewOf(c) : null;
+    if (c && view) {
+      const root = lineages.find((l) => l.group === g)?.root, rootColl = root === undefined ? undefined : collOfGroup.get(root);
+      if (!n && !manyModes(rootColl)) return null; // nothing of it is in the files
+      const belongs = [...view.values()].map((b) => `${b.mode}: ${b.rootMode}`).join(", ");
+      return `${named}; each mode of it also has the values of the mode of '${rootColl?.name ?? c.parent ?? "its parent"}' it belongs to in Figma (${belongs}), whatever theme is set around the section, so the section needs no other attribute`;
+    }
+    // Its chain as far as the export has it: when a collection on it has several modes (or is not there), which one a brand mode belongs to shows.
+    const chain: VariableCollection[] = [];
+    for (let up = c?.extended === true ? parentOf(c) : undefined; up && !chain.includes(up); up = up.extended === true ? parentOf(up) : undefined) chain.push(up);
+    const shows = c?.extended === true && (!chain.length || chain.at(-1)?.extended === true || chain.some(differs));
+    // One that overrides nothing has nothing in the files, so its attribute does nothing: said where a mode of it would show.
+    if (!n) return shows ? `extended collection '${c?.name ?? nameOf(g) ?? "(no collection)"}' overrides nothing, and this export does not say which mode of the parent each of its modes belongs to (parentModes), so the files have nothing for it: a section that sets [${attrOf.get(g) ?? "data-theme"}="<mode>"] shows the theme set around it where Figma shows that mode's own. Pull again with the current plugin, or set the parent's attribute on the section` : null;
+    return `${named}; inherited values keep following the parent collection's own blocks` + (shows
+      ? `: this export does not say which mode of the parent each of its modes belongs to (parentModes), so a section in one of them shows the theme set around it where Figma shows that mode's own. Pull again with the current plugin, or set the parent's attribute beside it`
+      : "");
+  };
+  // Those with overrides in the order they are first used, as before; then the ones that only pick their parent mode.
+  for (const [g, n] of overrideCount) { const w = brandLine(collOfGroup.get(g), g, n); if (w !== null) warnings.push(w); }
+  for (const c of extendedOnes) { const g = groupIds.get(c) ?? "", w = overrideCount.has(g) ? null : brandLine(c, g, 0); if (w !== null) warnings.push(w); }
   const brandsOver: ModeScopePlan["brandsOver"] = (v) => heirsOf(v).filter((l) => l.via.length <= MAX_VIA);
   const tooDeep = new Map<string, number>(); // such a brand -> how many variables it has no rule for
   for (const v of vars) {
@@ -1003,7 +1078,7 @@ function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePl
   for (const [g, n] of tooDeep) {
     warnings.push(`extended collection '${nameOf(g) ?? "(no collection)"}' ([${attrOf.get(g) ?? "data-theme"}]) inherits ${n} variable(s) through more than ${MAX_VIA} other extended collections: in tokens.css/theme.css, a section in a mode of it that does not override one of them keeps the value of the section around it`);
   }
-  return { groupOf, overridesOf, brandsOver, scope, modesOf: (v) => modesIn(groupOf(v), v), defaultScopes, warnings };
+  return { groupOf, overridesOf, brandsOver, brandModesOf: (v) => brandModesByRoot.get(groupOf(v)) ?? [], depthOf, scope, modesOf: (v) => modesIn(groupOf(v), v), defaultScopes, warnings };
 }
 
 // --- the mode blocks of tokens.css and theme.css -------------------------------------------------
@@ -1018,6 +1093,21 @@ function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePl
 // it extends have there, whatever brand section is around it. `:where([…="<brand mode>"]) { --x: … }` says it, under the
 // same @scope when those collections have several values (which one holds is theirs to say). It lists every mode of the
 // brands, so that all variables share it: `:where` weighs nothing, and a mode's own line wins on the same element.
+// That is for a brand whose export does not say which mode of its parent each of its modes belongs to. When it does
+// (planModeScopes' brandModesOf), a brand mode is what it is in Figma: ALL of that parent mode, with its overrides on top,
+// whatever theme is set around the section (#501). Before, such a section had its overrides over the values of the theme
+// around it, a mix Figma cannot show. So an element in a brand mode sets every variable that has more than one value:
+//   · `:is([…="<brand mode>"], …) { --x: … }`, one block per mode of the plain collection, holds that mode's values for
+//     the brand modes that belong to it. After the modes' own blocks, so a brand mode wins over a theme on one element.
+//   · a brand's own block also lists, in `:is(…)`, the modes of the brands that extend it and belong to that mode. A
+//     brand's blocks come after those of the brand it extends.
+//   · a theme set INSIDE a brand's section puts the brand aside, as a layer that sets the parent collection's mode does
+//     in Figma: it shows the parent's own values, with none of the brand's overrides. A variable that differs by theme
+//     has a line in every theme's block already; one with a single value that a brand overrides gets its base under
+//     `:is([…="<theme>"], …)` of all the collection's modes (`pin`), before the brand modes' blocks, so that a brand mode
+//     still wins over a theme on one element.
+// `:is()` weighs what its selectors weigh, so the order of the blocks alone decides; and it marks a selector that repeats
+// values, which `seedTokens` therefore does not read as a mode's own (bridge/src/css-tokens.ts).
 // And a section can go back to a mode inside another one, so a variable that differs in SOME mode has a line in each,
 // the default's under `:root, […="<default>"]` (what :root says already; first, so every other mode still wins).
 /** One value of a declaration: its CSS, and the properties it reads. */
@@ -1033,13 +1123,23 @@ interface ThemeBlocks {
   root: () => string[];
   render: (selector?: EmitOpts["selector"]) => string;
 }
+/** Above the blocks of the parent modes' values for the brand modes that belong to them. */
+const HEIR_NOTE = "/* A brand mode has the values of the parent mode it belongs to in Figma, whatever theme is set around it. */";
+/** Above the block that puts a brand's overrides aside where a theme is set inside the brand's section. */
+const PIN_NOTE = "/* A theme set inside a brand mode's section has the parent's own values, without the brand's overrides, as in Figma. */";
 /** A mode's selector, and where its block stands in the cascade. */
 interface Sel { css: string; rank: number; group: string | null }
 const ROOT: Sel = { css: ":root", rank: -1, group: null };
 function themeBlocks(scopes: ModeScopePlan): ThemeBlocks {
-  type Block = { group: string; mode: string; kind: "default" | "mode" | "brand"; lines: string[] };
-  // Three layers, in cascade order (the selectors are equally specific): defaults, modes, then brand overrides.
-  const layers = { default: new Map<string, Block>(), mode: new Map<string, Block>(), brand: new Map<string, Block>() };
+  type Block = { group: string; mode: string; kind: "default" | "mode" | "pin" | "heir" | "brand"; lines: string[] };
+  // Five layers, in cascade order (the selectors are equally specific): defaults, modes, the base again in every mode of
+  // a collection for what only its brands change (`pin`), the modes again for the brand modes that belong to them
+  // (`heir`), then brand overrides.
+  const layers = { default: new Map<string, Block>(), mode: new Map<string, Block>(), pin: new Map<string, Block>(), heir: new Map<string, Block>(), brand: new Map<string, Block>() };
+  /** per collection with a `pin` block: its modes, the default first */
+  const pinModes = new Map<string, Set<string>>();
+  /** every brand mode that belongs to a mode of its parent, by key; and, per block, the brand modes that have its lines too */
+  const views = new Map<string, BrandMode>(), heirs = new Map<string, Set<string>>();
   type Decl = { base: DeclValue; states: DeclState[]; brands: DeclBrand[] };
   const decls = new Map<string, Decl>();
   /** every brand mode a declaration has no override in -> its collection and name */
@@ -1068,6 +1168,34 @@ function themeBlocks(scopes: ModeScopePlan): ThemeBlocks {
     }
     for (const { extension, mode, value: raw } of scopes.overridesOf(v)) add("brand", scopes.groupOf(extensionRow(v, extension)), mode, value(raw));
     const own = new Set(states.filter((s) => s.brand).map((s) => s.key));
+    // A brand mode that belongs to a mode of this collection has that mode's value, or the override of the nearest brand
+    // it inherits through: a state of this declaration like any other, whose line is the one of the block it is taken from.
+    if (modes.some(differs) || own.size) {
+      const at = (m: string): DeclValue => { const raw = values[m]; return raw !== undefined && m !== def && differs(m) ? value(raw) : baseValueOf; };
+      const overridden = new Map(states.filter((s) => s.brand).map((s) => [s.key, s.value]));
+      const rootModes = new Set<string>();
+      for (const b of scopes.brandModesOf(v)) {
+        const key = b.group + "\u0000" + b.mode;
+        views.set(key, b);
+        rootModes.add(b.rootMode);
+        const heirKey = group + "\u0000" + b.rootMode;
+        getOrInit(heirs, "heir\u0000" + heirKey, () => new Set()).add(key);
+        if (own.has(key)) continue;
+        const from = b.up.map((u) => u.group + "\u0000" + u.mode).find((k) => overridden.has(k));
+        if (from !== undefined) getOrInit(heirs, "brand\u0000" + from, () => new Set()).add(key);
+        states.push({ key, group: b.group, brand: true, value: (from !== undefined ? overridden.get(from) : undefined) ?? at(b.rootMode) });
+      }
+      for (const m of rootModes) getOrInit(layers.heir, group + "\u0000" + m, (): Block => ({ group, mode: m, kind: "heir", lines: [] })).lines.push(line(prop, at(m)));
+      // One value in every mode, and a brand mode that is a view of this collection overrides it: an element that sets a
+      // mode of this collection inside that brand's section has the base again (the brand is put aside there). Each mode
+      // is a state of the declaration, so an alias of it is declared again there too.
+      const said = new Set(scopes.brandModesOf(v).map((b) => b.group));
+      if (!modes.some(differs) && def !== undefined && modes.length && states.some((s) => s.brand && own.has(s.key) && said.has(s.group))) {
+        getOrInit(layers.pin, group, (): Block => ({ group, mode: def, kind: "pin", lines: [] })).lines.push(line(prop, baseValueOf));
+        const all = getOrInit(pinModes, group, () => new Set([def]));
+        for (const m of [def, ...modes]) { all.add(m); states.push({ key: group + "\u0000" + m, group, brand: false, value: baseValueOf }); }
+      }
+    }
     const brands = !own.size ? [] : scopes.brandsOver(v).map(({ group: g, modes: names, via }): DeclBrand => {
       const all = names.map((mode) => { const key = g + "\u0000" + mode; inheriting.set(key, { group: g, mode }); return key; });
       return { group: g, via, all, keys: all.filter((k) => !own.has(k)) };
@@ -1092,15 +1220,36 @@ function themeBlocks(scopes: ModeScopePlan): ThemeBlocks {
   const render = (selector: EmitOpts["selector"]): string => {
     for (const add of repeats.splice(0)) add();
     const text = (mode: string, sc: ModeScope): string => (selector ? selector(mode, sc) : `[${sc.attribute}="${cssAttrEscape(mode)}"]`);
-    const blocks = [...layers.default.values(), ...layers.mode.values(), ...layers.brand.values()];
+    // A brand's blocks after those of the brand it extends (the sort keeps the order they were first used in otherwise).
+    const brandBlocks = [...layers.brand.values()].map((b) => ({ b, depth: scopes.depthOf(b.group) })).sort((x, y) => x.depth - y.depth).map((x) => x.b);
+    const blocks = [...layers.default.values(), ...layers.mode.values(), ...layers.pin.values(), ...layers.heir.values(), ...brandBlocks];
     const selectors = new Map<string, Sel>();
+    const viewSel = (key: string): string => { const b = views.get(key); return b ? text(b.mode, scopes.scope(b.group, b.mode)) : ""; };
     let out = blocks.length ? "\n" + CSS_MODES_NOTE + "\n" : "";
     blocks.forEach((b, rank) => {
+      if (b.kind === "pin") {
+        // Every mode of the collection, in `:is()` like the other blocks that say a value again (seedTokens reads no mode there).
+        const list = [...(pinModes.get(b.group) ?? [])].map((m) => {
+          const css = (m === b.mode ? scopes.defaultScopes(b.group, m) : [scopes.scope(b.group, m)]).map((sc) => text(m, sc)).join(", ");
+          if (!selectors.has(b.group + "\u0000" + m)) selectors.set(b.group + "\u0000" + m, { css, rank, group: b.group });
+          return css;
+        });
+        out += `${rank ? "\n" : ""}${blocks[rank - 1]?.kind === "pin" ? "" : PIN_NOTE + "\n"}:is(${list.join(", ")}) {\n${b.lines.join("\n")}\n}\n`;
+        return;
+      }
+      const key = b.group + "\u0000" + b.mode;
+      // The brand modes that have these lines too, in `:is()`: it weighs the same, and seedTokens reads no mode in it.
+      const also = [...(heirs.get((b.kind === "heir" ? "heir" : "brand") + "\u0000" + key) ?? [])].map(viewSel);
+      const more = b.kind !== "heir" && b.kind !== "brand" || !also.length ? "" : `:is(${also.join(", ")})`;
+      if (b.kind === "heir") { out += `${rank ? "\n" : ""}${blocks[rank - 1]?.kind === "heir" ? "" : HEIR_NOTE + "\n"}${more} {\n${b.lines.join("\n")}\n}\n`; return; }
       const list = b.kind === "default" ? scopes.defaultScopes(b.group, b.mode) : [scopes.scope(b.group, b.mode)];
       const css = list.map((sc) => text(b.mode, sc)).join(", ");
-      selectors.set(b.group + "\u0000" + b.mode, { css, rank, group: b.group });
-      out += `${rank ? "\n" : ""}${b.kind === "default" ? ":root, " : ""}${css} {\n${b.lines.join("\n")}\n}\n`;
+      selectors.set(key, { css, rank, group: b.group });
+      out += `${rank ? "\n" : ""}${b.kind === "default" ? ":root, " : ""}${css}${more && ", " + more} {\n${b.lines.join("\n")}\n}\n`;
     });
+    for (const [key, b] of views) {
+      if (!selectors.has(key)) selectors.set(key, { css: viewSel(key), rank: selectors.size + blocks.length, group: b.group });
+    }
     for (const [key, { group, mode }] of inheriting) {
       if (!selectors.has(key)) selectors.set(key, { css: text(mode, scopes.scope(group, mode)), rank: selectors.size, group });
     }
@@ -1261,12 +1410,16 @@ function twKind(v: Variable, opts?: EmitOpts): TwKind | null {
 // not loaded the font falls back to the right KIND of face instead of the browser's default serif. Only a
 // LITERAL gets one — an alias stays a bare `var()` — so a chain carries at most one, and it follows the
 // literal's own mode and extension values. `hint` (the variable's name) helps pick it.
-function cssFontFamily(raw: string, hint: string): string {
+// `escaped`: a character of the value was written as a CSS escape. Putting a name in quotes is none: `a(b` is `"a(b"`,
+// the same text. lintNames asks this for a token written here, so its warning says what this function did.
+function fontFamilyValue(raw: string, hint: string): { css: string; escaped: boolean } {
   const s = raw.trim();
-  if (!s || /[,'"!]/.test(s) || GENERIC_FAMILY.test(s) || CSS_WIDE.test(s)) return cssEscapeText(raw);
-  const family = /^[A-Za-z_-][A-Za-z0-9_-]*$/.test(s) ? s : '"' + s.replace(/["\\\n\r\f]/g, hexEsc) + '"';
-  return family + ", " + genericFamily(s, hint);
+  if (!s || /[,'"!]/.test(s) || GENERIC_FAMILY.test(s) || CSS_WIDE.test(s)) { const css = cssEscapeText(raw); return { css, escaped: css !== raw }; }
+  const text = s.replace(/["\\\n\r\f]/g, hexEsc);
+  const family = /^[A-Za-z_-][A-Za-z0-9_-]*$/.test(s) ? s : '"' + text + '"';
+  return { css: family + ", " + genericFamily(s, hint), escaped: text !== s };
 }
+const cssFontFamily = (raw: string, hint: string): string => fontFamilyValue(raw, hint).css;
 // The emitted declarations (plan ids) that hold a font family: every font-family token's, and every STRING
 // along its alias chain (the literal it ends on is the family, in each mode). Per declaration, so two equal
 // rows folded onto one property agree whichever of them is canonical.
@@ -1618,8 +1771,11 @@ function cssFilesOf(opts: EmitOpts | undefined): string[] {
 function lintNames(designSystem: TokensDoc | null | undefined, opts: EmitOpts | undefined, warnings: string[]): string[] {
   const base = (designSystem && designSystem.variables) || [];
   // Each extended collection's overrides are checked like values of their own (only what the emitters write).
-  const vars = base.concat(base.flatMap((v) => (v.extensions || []).map((e) => ({ ...extensionRow(v, e),
-    ...ifDefined("scopes", v.scopes), values: Object.fromEntries(extensionOverrides(v).filter((o) => o.extension === e).map((o) => [o.mode, o.value])) }))));
+  const rows = base.flatMap((v) => (v.extensions || []).map((e) => ({ of: v, row: { ...extensionRow(v, e),
+    ...ifDefined("scopes", v.scopes), values: Object.fromEntries(extensionOverrides(v).filter((o) => o.extension === e).map((o) => [o.mode, o.value])) } })));
+  const vars = base.concat(rows.map((r) => r.row));
+  /** the variable each entry of `vars` is a value of: itself, or the one a brand's row overrides */
+  const origin = base.concat(rows.map((r) => r.of));
   const files = cssFilesOf(opts);
   const inCss = files.join("/") || "the CSS";
   for (const b of brandsOf(designSystem).clashes) {
@@ -1670,11 +1826,17 @@ function lintNames(designSystem: TokensDoc | null | undefined, opts: EmitOpts | 
   // so the author knows the value was rewritten rather than passed through verbatim. cssNeedsEscape
   // runs the escaper itself, so terminators, comment delimiters, unbalanced parens/brackets/quotes, a bare `!` and a malformed call (var(), env() …) are ALL
   // reported by construction — the detector cannot be narrower than the rewrite.
+  // A font family is written by cssFontFamily, which quotes a name and escapes far less: the same question, asked of it.
   // One warning per token, and per brand that overrides it, naming every mode whose value was rewritten.
   const brands = brandsOf(designSystem);
+  const fontPlan = plan ?? cssPlan(designSystem);
+  const fontIds = fontFamilyNames(fontPlan, base, opts).format;
+  const asFont = (i: number): boolean => { const o = origin[i], id = o && fontPlan.id(o); return id !== undefined && fontIds.has(id); };
   for (const [i, v] of vars.entries()) {
     if (v.type !== "STRING") continue;
-    const modes = Object.keys(v.values || {}).filter((m) => cssNeedsEscape(v.values[m]));
+    const font = asFont(i);
+    const rewritten = (raw: VariableValue | undefined): boolean => (font && typeof raw === "string" ? fontFamilyValue(raw, v.name).escaped : cssNeedsEscape(raw));
+    const modes = Object.keys(v.values || {}).filter((m) => rewritten(v.values[m]));
     const of = i < base.length ? "" : ` of '${brands.label(v.collection ?? "", v.collectionKey)}'`; // the rows after `base` are the brands' own
     if (modes.length) warnings.push(`token '${v.name}' (mode ${modes.join(", ")}${of}) contains CSS-structural characters; escaped for safety in ${inCss}`);
   }
@@ -1879,6 +2041,161 @@ function inTheWayOf(dir: string): { at: string; what: string } | null {
   }
 }
 
+// Where a file put at `file` goes: the place itself, or where the links at it lead — a chain of them, whose last one may
+// name a file that is not there yet (it is made there, as a plain write through the links makes it).
+function leadsTo(file: string): string {
+  let p = file;
+  for (let hops = 0; ; hops++) {
+    let link: string;
+    try { link = fs.readlinkSync(p); } catch { return p; /* no link, or nothing there */ }
+    if (hops >= 40) throw Object.assign(new Error(`ELOOP: too many links to follow, '${file}'`), { code: "ELOOP" });
+    p = path.resolve(path.dirname(p), link);
+  }
+}
+
+// A run that is killed between its writes and its renames leaves its temporary files. One that can be told to stop
+// (Ctrl-C, a `kill`, a closed terminal) is not stopped there: the signal waits until the files are in place or taken
+// away again, a few milliseconds, and ends the run then as it would have. Set once a process; a signal that cannot be
+// caught (kill -9, a power cut) leaves them for a later run on this machine to take away (staleBeside).
+let signalsHeld = false;
+function holdSignals(): void {
+  if (signalsHeld) return;
+  signalsHeld = true;
+  for (const sig of process.platform === "win32" ? ["SIGINT", "SIGTERM"] as const : ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    const on = (): void => { process.off(sig, on); process.kill(process.pid, sig); };
+    try { process.on(sig, on); } catch { /* a signal this platform does not have */ }
+  }
+}
+
+// The name a run writes a file under before it is put in place: `<its name>.tmp-<machine>-<pid>-<8 hex digits>` beside
+// it. `<machine>`: 8 hex digits of this machine's host name, hashed — a folder can be shared (a network drive, a volume
+// two containers mount), and a process id says nothing of a run on another machine.
+const HOST_TAG = crypto.createHash("sha256").update(os.hostname()).digest("hex").slice(0, 8);
+const tmpName = (): string => `.tmp-${HOST_TAG}-${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
+/** how old a temporary file is before it is taken for one a killed run left: a run has its own for a few milliseconds */
+export const STALE_TMP_MS = 60_000;
+
+// The temporary files an earlier run left for the file that goes to `to`: of that name (tmpName) beside it, a plain
+// file, written on this machine by a process that is gone, and not touched for a minute. Nothing of another name is ever
+// in it, and no temporary file of a run that is still going: not one on another machine or in another container (its
+// name has another machine in it — and should two have one host name, a run's file is only milliseconds old), not one a
+// run of an earlier version left (no machine in its name: whose it is cannot be said, so it stays).
+function staleBeside(to: string): string[] {
+  const dir = path.dirname(to), name = path.basename(to);
+  let names: string[] = [];
+  try { names = fs.readdirSync(dir); } catch { return []; }
+  return names.flatMap((n) => {
+    const m = n.startsWith(name + ".tmp-") ? /^([0-9a-f]{8})-(\d+)-[0-9a-f]{8}$/.exec(n.slice(name.length + 5)) : null, pid = Number(m?.[2]);
+    if (!m || m[1] !== HOST_TAG || !Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) return [];
+    // (EPERM: it runs, as another user)
+    try { process.kill(pid, 0); return []; } catch (e) { if (errCode(e) !== "ESRCH") return []; }
+    try { const st = fs.lstatSync(path.join(dir, n)); return st.isFile() && Date.now() - st.mtimeMs >= STALE_TMP_MS ? [path.join(dir, n)] : []; } catch { return []; }
+  });
+}
+
+// The owner and group of the file a temporary one is to replace, as far as this user may give them: all of it as root,
+// the group when the user is in it. What cannot be given stays the user's own, as for any file the user makes.
+function keepOwner(tmp: string, was: fs.Stats): void {
+  let now: fs.Stats;
+  try { now = fs.statSync(tmp); } catch { return; }
+  if (now.uid === was.uid && now.gid === was.gid) return;
+  try { fs.chownSync(tmp, was.uid, was.gid); return; } catch { /* not this user's to give away */ }
+  if (now.gid !== was.gid) { try { fs.chownSync(tmp, now.uid, was.gid); } catch { /* a group the user is not in */ } }
+}
+
+// The folder a file goes into, made when it is not there: the first folder made for it, or undefined when it was there.
+// A folder that is there is not asked for again — a recursive mkdir of one is refused on some hosts (EEXIST for `.`, the
+// current folder, on Windows) — and one that another run makes meanwhile is there all the same. What is there and is no
+// folder stays an error.
+function makeFolder(dir: string): string | undefined {
+  const there = (): boolean => { try { return fs.statSync(dir).isDirectory(); } catch { return false; } };
+  if (there()) return undefined;
+  try { return fs.mkdirSync(dir, { recursive: true }); } catch (e) {
+    if (errCode(e) === "EEXIST" && there()) return undefined;
+    throw e;
+  }
+}
+
+// The files of one run, all or none: each is written under a temporary name beside its place, and they are moved into place
+// once every one is written. So a write that fails (a folder nobody may write into, a full disk) leaves an earlier run's
+// set whole, never a new tokens.css beside an old tokens.resolver.json. A file is written where the links at its place
+// lead, and keeps the permissions of the file it replaces, and its owner and group where this user may give them (its
+// access-control list and extended attributes are not kept: the new file has its folder's). A file there that may not
+// be written (read-only) is not replaced: it is named before anything is written. One that has another name too (a hard
+// link) is written in its place once the set is ready, so both names keep one content — the one write here that is not
+// all or none: when it stops part-way the content it had is put back, and where that fails too the file is named as cut
+// short, never passed over as "nothing was written". The folders made for the run go again when it fails.
+// Null, or what went wrong, in words. `staged`: called once every file is ready, before the first is put in place (the tests' seam).
+export function writeTogether(files: ReadonlyArray<{ file: string; text: string }>, staged?: () => void): string | null {
+  const made: string[] = [], ready: Array<{ tmp: string; to: string; file: string; text: string; inPlace: boolean; old: Buffer | null }> = [];
+  const drop = (from: number): void => { for (const s of ready.slice(from)) { try { fs.rmSync(s.tmp, { force: true }); } catch { /* best effort */ } } };
+  // Only folders this run made, and only while they are empty: rmdir refuses one that holds anything.
+  const unmake = (dir: string): void => {
+    let names: string[] = [];
+    try { names = fs.readdirSync(dir); } catch { return; }
+    for (const n of names) unmake(path.join(dir, n));
+    try { fs.rmdirSync(dir); } catch { /* something is in it, or it is not a folder: it stays */ }
+  };
+  // where each goes, and what is there now
+  const places: Array<{ file: string; text: string; to: string; was: fs.Stats | null }> = [];
+  for (const { file, text } of files) {
+    let to: string;
+    try { to = leadsTo(file); } catch (e) { return `cannot write '${file}' (${errMsg(e)}).\nNothing was written.`; }
+    let was: fs.Stats | null = null;
+    try { was = fs.statSync(to); } catch { /* not there yet */ }
+    places.push({ file, text, to, was });
+  }
+  const locked = places.filter((p) => { if (!p.was?.isFile()) return false; try { fs.accessSync(p.to, fs.constants.W_OK); return false; } catch { return true; } });
+  if (locked.length) {
+    return locked.map((p) => `cannot write the file '${p.file}': it is read-only${p.to === p.file ? "" : ` (the link leads to '${p.to}')`}.`).join("\nerror  ") +
+      `\nNothing was written. Make ${locked.length > 1 ? "those files" : "it"} writable or move ${locked.length > 1 ? "them" : "it"} away, and run this again.`;
+  }
+  holdSignals();
+  let at = "";
+  try {
+    for (const { file, text, to, was } of places) {
+      at = file;
+      const first = makeFolder(path.dirname(file));
+      if (first !== undefined) made.push(first);
+      for (const old of staleBeside(to)) { try { fs.rmSync(old, { force: true }); } catch { /* it stays: in nobody's way */ } }
+      const tmp = to + tmpName(), inPlace = was !== null && was.isFile() && was.nlink > 1;
+      // (what a file written in its place has now, to put back should that write stop part-way)
+      let old: Buffer | null = null;
+      if (inPlace) { try { old = fs.readFileSync(to); } catch { /* not readable: nothing to put back */ } }
+      ready.push({ tmp, to, file, text, inPlace, old });
+      fs.writeFileSync(tmp, text, { flag: "wx" });
+      // (the owner first: giving a file away takes its set-id bits with it)
+      if (was?.isFile() && process.platform !== "win32") { keepOwner(tmp, was); fs.chmodSync(tmp, was.mode & 0o7777); }
+    }
+    staged?.();
+  } catch (e) {
+    drop(0);
+    for (const dir of made.reverse()) unmake(dir);
+    return `cannot write '${at}' (${errMsg(e)}).\nNothing was written.`;
+  }
+  for (const [i, s] of ready.entries()) {
+    try {
+      if (s.inPlace) { fs.writeFileSync(s.to, s.text); fs.rmSync(s.tmp, { force: true }); } else renameOver(s.tmp, s.to);
+    } catch (e) {
+      drop(i);
+      const done = ready.slice(0, i).map((x) => `'${x.file}'`);
+      // A file written in its place is not swapped in whole: is it as it was? Else what it had is put back.
+      let cut = false;
+      if (s.inPlace) {
+        let now: Buffer | null = null;
+        try { now = fs.readFileSync(s.to); } catch { /* cannot be read: not known to be as it was */ }
+        if (!s.old || !now || !now.equals(s.old)) { try { if (!s.old) throw e; fs.writeFileSync(s.to, s.old); } catch { cut = true; } }
+      }
+      if (cut) {
+        return `cannot put '${s.file}' in place (${errMsg(e)}).\n'${s.file}' has another name too (a hard link), so it is written in its place and not swapped in whole: that write stopped part-way and what the file had could not be put back, so it may be cut short. ` +
+          `${done.length ? `Already replaced: ${done.join(", ")}; the` : "No other file was written: the"} other files are as they were, so the set is mixed — run this again once that is solved.`;
+      }
+      return `cannot put '${s.file}' in place (${errMsg(e)}).\n${done.length ? `Already replaced: ${done.join(", ")}; the other files are as they were, so the set is mixed — run this again once that is solved.` : "Nothing was written."}`;
+    }
+  }
+  return null;
+}
+
 // `--check`: 0 current, 1 stale, 2 no source line (or unreadable). Writes nothing.
 function checkGenerated(ds: TokensDoc, input: string, generated: string, cmd: string): number {
   let text: string;
@@ -1925,7 +2242,8 @@ export function main(args: string[]): number {
     "       With --web/--native, ONLY the target's file is written to [outDir]; pass --also-generic to\n" +
     "       additionally write the generic set (tokens.dtcg.json, tokens.css, tokens.resolver.json, tokens/).\n" +
     "       A CSS / native file already there with no `designtwin-source:` line (a hand-written one) is never replaced: the run writes nothing and exits 1.\n" +
-    "       So does a run whose [outDir] is a file, or whose tokens/ folder in it is.\n" +
+    "       So does a run whose [outDir] is a file, or whose tokens/ folder in it is, or that finds a folder, or a read-only file, where one of its files goes.\n" +
+    "       The files of a run are put in place together, once all are written: a run that cannot write one of them leaves the folder as it was.\n" +
     "       Without a target flag, only the generic set is written (unchanged).\n" +
     "       --native also reads the style files beside the catalog (styles.text.json, styles.effect.json) into the file's typography and effects;\n" +
     "       one that is there but cannot be read ends the run with exit 2 and nothing written.\n" +
@@ -1942,8 +2260,18 @@ export function main(args: string[]): number {
   const { native, web, package: kotlinPackage } = flags;
   const alsoGeneric = !!flags["also-generic"];
   const input = positionals[0];
-  const outDir = positionals[1] || ".";
+  // (an empty one is an unset shell variable: named, as an empty output folder and an empty value of a flag are)
+  if (input === "") { console.error(`tokens: the catalog is "" (an unset variable?): give the tokens.json or variables.json to read\n${USAGE}`); return usageExit; }
   if (!input) { console.error(USAGE); return usageExit; }
+  // A word too many is a typo, or a path with a space that lost its quotes: named, never dropped. So are two values for
+  // a flag that takes one, an output folder beside --check / --lookup (they write nothing) and an empty one (an unset
+  // shell variable would otherwise write into the current folder).
+  if (!cliOnce("tokens", args, OPTIONS, USAGE)) return usageExit;
+  if (!cliNoEmpty("tokens", flags, USAGE)) return usageExit;
+  if (readOnlyRun && positionals.length > 1) { console.error(`tokens: unexpected argument ${positionals.slice(1).join(", ")} (--check and --lookup write nothing, so they take the catalog alone)\n${USAGE}`); return usageExit; }
+  if (!cliArity("tokens", positionals, 1, 2, USAGE)) return usageExit;
+  if (positionals[1] === "") { console.error(`tokens: the output folder is "" (an unset variable?): leave it out to write into the current folder\n${USAGE}`); return usageExit; }
+  const outDir = positionals[1] ?? ".";
   if (native !== undefined && !platformOf(native)) { console.error(`--native: unknown platform "${native}"\n${USAGE}`); return usageExit; }
   const WEB_TARGETS: Record<string, string> = { tailwind: "theme.css", "web-tailwind": "theme.css" }; // build-screen's profile name works too
   const webFile = web === undefined ? undefined : WEB_TARGETS[web];
@@ -2001,29 +2329,16 @@ export function main(args: string[]): number {
   const styles = native === undefined ? null : stylesBeside(input);
   const nativeOut = styles && toNative(ds, native, { ...ifDefined("package", kotlinPackage || undefined), textStyles: styles.text, effectStyles: styles.effect });
   const nativeText = styles && nativeOut && provenanceLine(input, ds, "line", styles) + nativeOut.text;
-  // Every folder the run writes into, checked before the first write: a file in the place of one leaves nothing half-written.
-  const setDirs = writeGeneric ? Object.keys(resolverFiles).map((rel) => path.join(outDir, path.dirname(rel))) : [];
-  for (const dir of new Set([outDir, ...setDirs])) {
-    const found = inTheWayOf(dir);
-    if (found === null) continue;
-    console.error(`error  cannot write to the folder '${dir}': '${found.at}' is ${found.what}.\nNothing was written. Pass another folder, or move '${found.at}' away and run this again.`);
-    return 1;
-  }
-  // documented usage is `… ./out`; don't die on a raw ENOENT. Normalized, so that `a/../out` is the folder the writes below join onto.
-  fs.mkdirSync(path.normalize(outDir), { recursive: true });
+  // The files of this run, by their place under outDir. The resolver document's $refs are relative to it, and the keys of
+  // resolverFiles ARE those refs: every key is a fileSlug()ed, collision-checked "tokens/<name>.json", split on "/"
+  // so that the layout is the same on Windows.
+  const files: Array<{ file: string; text: string }> = [];
+  const put = (text: string, ...at: string[]): void => { files.push({ file: path.join(outDir, ...at), text }); };
   if (writeGeneric) {
-    fs.writeFileSync(path.join(outDir, "tokens.dtcg.json"), JSON.stringify(dtcg, null, 2));
-    fs.writeFileSync(path.join(outDir, "tokens.css"), provenanceLine(input, ds, "css") + css);
-    // Resolver document + the set files it $refs. The refs are relative to the resolver document, and
-    // the keys of resolverFiles ARE those refs — so join each key onto outDir and the links hold.
-    // Every key is a fileSlug()ed, collision-checked "tokens/<name>.json"; split on "/" rather than
-    // passing the key straight to path.join so the layout is identical on Windows.
-    fs.writeFileSync(path.join(outDir, "tokens.resolver.json"), JSON.stringify(resolver, null, 2));
-    for (const rel of Object.keys(resolverFiles)) {
-      const dest = path.join(outDir, ...rel.split("/"));
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.writeFileSync(dest, JSON.stringify(resolverFiles[rel], null, 2));
-    }
+    put(JSON.stringify(dtcg, null, 2), "tokens.dtcg.json");
+    put(provenanceLine(input, ds, "css") + css, "tokens.css");
+    put(JSON.stringify(resolver, null, 2), "tokens.resolver.json");
+    for (const rel of Object.keys(resolverFiles)) put(JSON.stringify(resolverFiles[rel], null, 2), ...rel.split("/"));
   }
   let canonicalFile: string | null = null;
   // webFile is set whenever web is (unknown targets exit above), and emitTokens built `tailwind` whenever
@@ -2031,18 +2346,36 @@ export function main(args: string[]): number {
   const tw = tailwind;
   if (web !== undefined && webFile !== undefined && tw !== undefined) {
     const file = webFile;
-    fs.writeFileSync(path.join(outDir, file), provenanceLine(input, ds, "css") + tw.text);
+    put(provenanceLine(input, ds, "css") + tw.text, file);
     canonicalFile = file;
     if (tw.tokens && !tw.utilities) warnings.push(`--web ${web}: no variable mapped to a Tailwind namespace, so ${file} generates no utilities — every token is a plain custom property you must reference with var()`);
     else if (tw.tokens > tw.utilities) warnings.push(`--web ${web}: ${tw.tokens - tw.utilities} of ${tw.tokens} token(s) match no Tailwind namespace (unitless FLOATs like opacity/font-weight, booleans, strings a font family aliases) — emitted as plain --figma-* properties, usable via var() but generating no utility`);
   }
   let styleCounts = "";
   if (styles && nativeOut && nativeText !== null) {
-    fs.writeFileSync(path.join(outDir, nativeOut.file), nativeText);
+    put(nativeText, nativeOut.file);
     styleCounts = `, ${styles.text.length} text styles, ${styles.effect.length} effect styles`;
     warnings.push(...nativeOut.warnings);
     canonicalFile = nativeOut.file;
   }
+  // Every folder the run writes into, checked before the first write: a file in the place of one leaves nothing half-written.
+  // documented usage is `… ./out`, so a folder that is not there is made (path.join has normalized `a/../out` already).
+  for (const dir of new Set([outDir, ...files.map((f) => path.dirname(f.file))])) {
+    const found = inTheWayOf(dir);
+    if (found === null) continue;
+    console.error(`error  cannot write to the folder '${dir}': '${found.at}' is ${found.what}.\nNothing was written. Pass another folder, or move '${found.at}' away and run this again.`);
+    return 1;
+  }
+  // …and the other way round: a folder in the place of a file.
+  const isFolder = (p: string): boolean => { try { return fs.statSync(p).isDirectory(); } catch { return false; /* not there, or not ours to look at: the write says why */ } };
+  const folders = files.filter((f) => isFolder(f.file));
+  if (folders.length) {
+    for (const f of folders) console.error(`error  cannot write the file '${f.file}': a folder is there.`);
+    console.error(`Nothing was written. Pass another folder, or move ${folders.length > 1 ? "those folders" : `'${folders[0]?.file}'`} away and run this again.`);
+    return 1;
+  }
+  const failed = writeTogether(files);
+  if (failed !== null) { console.error("error  " + failed); return 1; }
   // a catalog whose variables are ALL library (remote) ones is a consuming file's design-system pull — the
   // library variables something in that file references, not the library's catalog. Mixed → nothing to say.
   // A screen's own slice (<Screen>.vars.json) or the merged variables.json of a consuming file is ALL

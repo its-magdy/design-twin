@@ -1151,7 +1151,13 @@ export function seedFromCss(text: string, opts: { collection?: string | undefine
   const parsed = cssDeclarations(text);
   if ("error" in parsed) return { error: source + " cannot be read as CSS: " + parsed.error };
   const { decls, rootNames } = parsed.read;
-  if (decls.length > MAX_SEED_TOKENS) return { error: tooManyTokens(source, "in the file") };
+  // Our own tokens.css / theme.css says values again for a section in another mode, under @scope, `:where(…)` or `:is(…)`
+  // (see below): those are no tokens of their own, so they do not count as tokens (each is still read once, bounded below).
+  const generated = text.includes(CSS_MODES_NOTE);
+  const isRepeat = (skipped: string | null): boolean => /^(?:@scope\b|':where\(|':is\()/i.test(skipped ?? "");
+  let tokenDecls = decls.length;
+  if (generated) for (const d of decls) if (isRepeat(d.skipped)) tokenDecls--;
+  if (tokenDecls > MAX_SEED_TOKENS) return { error: tooManyTokens(source, "in the file") };
   // What filing the declarations takes, bounded before any is filed: each one once, and once per mode its rule sets.
   let filed = 0;
   for (const d of decls) filed += 1 + (d.target?.modes.length ?? 0);
@@ -1221,12 +1227,13 @@ export function seedFromCss(text: string, opts: { collection?: string | undefine
   //   · an alias declared again as :root has it, since var() is resolved where it is declared;
   //   · :root's value under one set of modes, for a token another set does change;
   //   · a second name for the default mode (`:root, [data-theme="regular"]` after `:root, [data-theme="light"]`).
-  // A repeat under @scope, or in the `:where(…)` of a brand mode without an override, is not read, and nothing is lost by
-  // it: its value is one the token has in a block that is. In a file someone wrote, each is taken as
-  // it stands: there a theme that repeats a value may be one still to be filled in.
-  const generated = text.includes(CSS_MODES_NOTE);
+  // A repeat under @scope, in the `:where(…)` of a brand mode without an override, or in the `:is(…)` of the brand modes
+  // that belong to a parent mode (a block of that mode's values; and in a selector list, the modes of the brands that
+  // extend the list's brand: css-tokens.ts reads no mode in an `:is()`), is not read, and nothing is lost by it: its
+  // value is one the token has in a block that is. So a brand's table holds its overrides alone, as before, and never
+  // the values it inherits. In a file someone wrote, each is taken as it stands: there a theme that repeats a value
+  // may be one still to be filled in.
   const isVar = (value: string): boolean => /^(?:var\(|color-mix\(in srgb, .*\bvar\()/i.test(value); // an alias, or one with an opacity
-  const isRepeat = (skipped: string | null): boolean => /^(?:@scope\b|':where\()/i.test(skipped ?? "");
   const realModes = new Map<string, Set<string>>();
   if (generated) for (const n of byName.values()) {
     const base = pick(n.root);
