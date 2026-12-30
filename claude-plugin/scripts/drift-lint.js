@@ -798,7 +798,7 @@ function cliArity(tool, positionals, min, max, usage) {
     return false;
   }
   if (positionals.length > max) {
-    console.error(`${tool}: unexpected argument ${positionals.slice(max).join(", ")}
+    console.error(`${tool}: unexpected argument ${positionals.slice(max).map((p) => p === "" ? '""' : p).join(", ")}
 ${usage}`);
     return false;
   }

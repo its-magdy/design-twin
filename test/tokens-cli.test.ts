@@ -676,6 +676,9 @@ console.log("tokens CLI — an argument too many, a flag given twice:");
   ok("…for --native", refused(run(dir, vars, "out", "--native", "swiftui", "--native=compose"), 1, "tokens: --native takes one value, and it was given 2: swiftui, compose"));
   ok("…for --check, exit 2", refused(run(dir, vars, "--check", "a.css", "--check", "b.css"), 2, "tokens: --check takes one value, and it was given 2: a.css, b.css"));
   ok("an empty output folder (an unset variable) is refused, not taken as the current folder", refused(run(dir, vars, ""), 1, 'tokens: the output folder is "" (an unset variable?): leave it out to write into the current folder'));
+  ok("…and so is an empty value of a flag: --package would have taken its default, silently", refused(run(dir, vars, "out", "--native", "compose", "--package", ""), 1, 'tokens: --package is "" (an unset variable?): give it a value, or leave it out')
+    && refused(run(dir, vars, "out", "--native=", "--web", ""), 1, 'tokens: --native, --web are "" (an unset variable?): give each a value, or leave them out'));
+  ok("…for --check and --lookup, exit 2", refused(run(dir, vars, "--check", ""), 2, 'tokens: --check is "" (an unset variable?): give it a value, or leave it out') && refused(run(dir, vars, "--lookup", "ffbc1c", "--lookup="), 2, 'tokens: --lookup is "" (an unset variable?): give it a value, or leave it out'));
   ok("a flag without its value, and a mistyped flag, are named as before", refused(run(dir, vars, "out", "--native"), 1, "tokens: --native needs a value") && refused(run(dir, vars, "out", "--wbe", "tailwind"), 1, "tokens: unknown flag --wbe"));
   // what is right today stays right
   ok("--lookup still takes several colours", run(dir, vars, "--lookup", "ffbc1c", "--lookup", "e0a000").status === 0);

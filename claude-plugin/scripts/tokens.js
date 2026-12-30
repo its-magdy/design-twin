@@ -601,7 +601,7 @@ function cliArity(tool, positionals, min, max, usage) {
     return false;
   }
   if (positionals.length > max) {
-    console.error(`${tool}: unexpected argument ${positionals.slice(max).join(", ")}
+    console.error(`${tool}: unexpected argument ${positionals.slice(max).map((p) => p === "" ? '""' : p).join(", ")}
 ${usage}`);
     return false;
   }
@@ -620,6 +620,18 @@ function cliOnce(tool, argv, options, usage) {
   const twice = [...given].filter(([, values]) => values.length > 1);
   if (!twice.length) return true;
   console.error(twice.map(([name, values]) => `${tool}: --${name} takes one value, and it was given ${values.length}: ${values.join(", ")}`).join("\n") + `
+${usage}`);
+  return false;
+}
+function cliNoEmpty(tool, flags, usage, positionals = []) {
+  const empty = Object.entries(flags).filter(([, v]) => v === "" || Array.isArray(v) && v.includes("")).map(([name]) => "--" + name);
+  const blank = positionals.flatMap((p, i) => p === "" ? [i + 1] : []);
+  if (!empty.length && !blank.length) return true;
+  const lines = [
+    ...empty.length ? [`${tool}: ${empty.join(", ")} ${empty.length > 1 ? "are" : "is"} "" (an unset variable?): give ${empty.length > 1 ? "each" : "it"} a value, or leave ${empty.length > 1 ? "them" : "it"} out`] : [],
+    ...blank.length ? [`${tool}: argument ${blank.join(", ")} is "" (an unset variable?): give a file or folder there, or leave it out`] : []
+  ];
+  console.error(lines.join("\n") + `
 ${usage}`);
   return false;
 }
@@ -4068,6 +4080,7 @@ function main(args) {
     return usageExit;
   }
   if (!cliOnce("tokens", args, OPTIONS, USAGE)) return usageExit;
+  if (!cliNoEmpty("tokens", flags, USAGE)) return usageExit;
   if (readOnlyRun && positionals.length > 1) {
     console.error(`tokens: unexpected argument ${positionals.slice(1).join(", ")} (--check and --lookup write nothing, so they take the catalog alone)
 ${USAGE}`);

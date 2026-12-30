@@ -66,7 +66,7 @@ import { anyJson, readJson, readJsonOrNull } from "../bridge/src/read-json.ts";
 import { renameAliases, renamedVariables } from "../bridge/src/variables-merge.ts";
 import { ifDefined, isStringArray } from "../bridge/src/json-util.ts";
 import { getOrInit } from "./map-util.ts";
-import { cliArity, cliOnce, cliParse, scriptCmd } from "./cli-args.ts";
+import { cliArity, cliNoEmpty, cliOnce, cliParse, scriptCmd } from "./cli-args.ts";
 import { parseArgs } from "node:util";
 import { normalizeForCompare, sha1Hex } from "../bridge/src/asset-compare.ts";
 import { isSvgName } from "../bridge/src/svg-normalize.ts";
@@ -782,6 +782,8 @@ export function main(argv: string[]): number {
   // What a run would drop is refused by name (a typo, or a path with a space that lost its quotes): two values for a flag
   // that takes one, a flag of the other kind of run, a second file to diff. Nothing is read or written then.
   if (!cliOnce("design-diff", argv, OPTIONS, USAGE)) return 2;
+  // …and so is an empty value (an unset shell variable): `--against ""` would diff against the snapshot, `--out ""` print the report.
+  if (!cliNoEmpty("design-diff", flags, USAGE, positionals)) return 2;
   const stray = flags.snapshot
     ? [flags.against !== undefined ? "--against" : "", flags.out !== undefined ? "--out" : "", flags.json ? "--json" : ""].filter(Boolean)
     : [flags.force ? "--force" : ""].filter(Boolean);

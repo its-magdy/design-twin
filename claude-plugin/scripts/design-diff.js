@@ -1550,7 +1550,7 @@ function cliArity(tool, positionals, min, max, usage) {
     return false;
   }
   if (positionals.length > max) {
-    console.error(`${tool}: unexpected argument ${positionals.slice(max).join(", ")}
+    console.error(`${tool}: unexpected argument ${positionals.slice(max).map((p) => p === "" ? '""' : p).join(", ")}
 ${usage}`);
     return false;
   }
@@ -1569,6 +1569,18 @@ function cliOnce(tool, argv, options, usage) {
   const twice = [...given].filter(([, values]) => values.length > 1);
   if (!twice.length) return true;
   console.error(twice.map(([name, values]) => `${tool}: --${name} takes one value, and it was given ${values.length}: ${values.join(", ")}`).join("\n") + `
+${usage}`);
+  return false;
+}
+function cliNoEmpty(tool, flags, usage, positionals = []) {
+  const empty = Object.entries(flags).filter(([, v]) => v === "" || Array.isArray(v) && v.includes("")).map(([name]) => "--" + name);
+  const blank = positionals.flatMap((p, i) => p === "" ? [i + 1] : []);
+  if (!empty.length && !blank.length) return true;
+  const lines = [
+    ...empty.length ? [`${tool}: ${empty.join(", ")} ${empty.length > 1 ? "are" : "is"} "" (an unset variable?): give ${empty.length > 1 ? "each" : "it"} a value, or leave ${empty.length > 1 ? "them" : "it"} out`] : [],
+    ...blank.length ? [`${tool}: argument ${blank.join(", ")} is "" (an unset variable?): give a file or folder there, or leave it out`] : []
+  ];
+  console.error(lines.join("\n") + `
 ${usage}`);
   return false;
 }
@@ -2334,6 +2346,7 @@ function main(argv) {
   const OPTIONS = { snapshot: { type: "boolean" }, against: { type: "string" }, out: { type: "string" }, json: { type: "boolean" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" } };
   const { values: flags, positionals } = cliParse("design-diff", argv, OPTIONS, USAGE, 2, (args) => parseArgs2({ args, options: OPTIONS, allowPositionals: true }));
   if (!cliOnce("design-diff", argv, OPTIONS, USAGE)) return 2;
+  if (!cliNoEmpty("design-diff", flags, USAGE, positionals)) return 2;
   const stray = flags.snapshot ? [flags.against !== void 0 ? "--against" : "", flags.out !== void 0 ? "--out" : "", flags.json ? "--json" : ""].filter(Boolean) : [flags.force ? "--force" : ""].filter(Boolean);
   if (stray.length) {
     console.error(`design-diff: ${stray.join(", ")} ${stray.length > 1 ? "do" : "does"} not go with ${flags.snapshot ? "--snapshot, which copies files and writes no report" : "a diff: it is --snapshot's"}

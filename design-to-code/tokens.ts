@@ -55,7 +55,7 @@ import type { EffectStyle, TextStyle, TokensDoc, Variable, VariableCollection, V
 import { readOptionalDoc, readSplitFile, NO_DESIGN_SYSTEM_HINT } from "./catalog-input.ts";
 import { NUMERIC_TEXT, isAlias, isComposed, isEffectStylesDoc, isTextStylesDoc, isTokensDoc } from "./doc-guards.ts";
 import { STYLE_KIND_ROWS } from "../bridge/src/design-system-layout.ts";
-import { cliArity, cliOnce, cliParse, scriptCmd, shellArg } from "./cli-args.ts";
+import { cliArity, cliNoEmpty, cliOnce, cliParse, scriptCmd, shellArg } from "./cli-args.ts";
 import { parseArgs } from "node:util";
 import { sourcesOf, type SliceSources } from "./slice-sources.ts";
 import { normHex, clampOpacityPct } from "./color.ts";
@@ -2175,6 +2175,7 @@ export function main(args: string[]): number {
   // a flag that takes one, an output folder beside --check / --lookup (they write nothing) and an empty one (an unset
   // shell variable would otherwise write into the current folder).
   if (!cliOnce("tokens", args, OPTIONS, USAGE)) return usageExit;
+  if (!cliNoEmpty("tokens", flags, USAGE)) return usageExit;
   if (readOnlyRun && positionals.length > 1) { console.error(`tokens: unexpected argument ${positionals.slice(1).join(", ")} (--check and --lookup write nothing, so they take the catalog alone)\n${USAGE}`); return usageExit; }
   if (!cliArity("tokens", positionals, 1, 2, USAGE)) return usageExit;
   if (positionals[1] === "") { console.error(`tokens: the output folder is "" (an unset variable?): leave it out to write into the current folder\n${USAGE}`); return usageExit; }

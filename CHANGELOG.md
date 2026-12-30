@@ -155,6 +155,10 @@ list of merged PRs.
   `--force` without it, and an empty output folder (`tokens <catalog> ""`, which wrote into the current folder).
   `design-diff` exits 2 and `tokens` exits 1 (2 with `--check` or `--lookup`), as for their other usage mistakes. If a
   script of yours passes such an argument, it now stops there: take the argument out.
+  - An empty value is refused by name too, for a flag and for a file: `--against ""`, `--out ""`, `--package ""`,
+    `design-diff --snapshot ""`. It is what an unset shell variable leaves, and it counted as the flag not being
+    there: the diff ran against the snapshot and not the baseline meant, the report was printed and not written,
+    the Kotlin file got the default package.
 - `design-diff --against <file>` with a file that is missing or not JSON says so in one line. A second line used to
   blame the export for it.
 - `tokens` with a folder where one of its files goes (`tokens.resolver.json/`, `tokens.dtcg.json/`, a set file under
