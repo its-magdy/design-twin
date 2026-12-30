@@ -303,6 +303,83 @@ export const cases: Case[] = [{
     }
   },
 }, {
+  // Decision 27's one exception (#443): the record this plugin keeps on a layer is not a value of the layer.
+  name: "a keyed re-send that sets none of a locked layer's values updates the plugin's record on it without a card (#443)",
+  async run() {
+    type Child = Record<string, unknown>;
+    const tree = (bar: Child, extra: Child[] = []): WriteOp => ({ op: "createTree", tree: { key: "home", name: "Home", children: [bar, { name: "Foot", handle: "foot" }, ...extra] } });
+    const data = (n: FakeNode, k: string): string => (n.getPluginData as (key: string) => string)(k);
+    const stored = (n: FakeNode): Record<string, unknown> => JSON.parse(data(n, "dtwin.spec")) as Record<string, unknown>;
+    const look = (n: FakeNode): string => JSON.stringify([n.id, n.name, n.locked, n.cornerRadius, n.x, n.y, n.width, n.height, n.opacity, n.visible, n.fills, id(n.parent as FakeNode | undefined)]);
+    const start = async (): Promise<{ w: World; root: FakeNode; bar: FakeNode; was: string; spec: string; ids: string }> => {
+      const w = await world();
+      const root = builtRoot(w, await write(w, [tree({ name: "Bar", radius: 2 })]));
+      const bar = byName(root, "Bar") as FakeNode;
+      bar.locked = true;
+      return { w, root, bar, was: look(bar), spec: data(bar, "dtwin.spec"), ids: data(bar, "dtwin.id") + "|" + data(bar, "dtwin.parent") + "|" + data(bar, "dtwin.key") };
+    };
+    const idsOf = (n: FakeNode): string => data(n, "dtwin.id") + "|" + data(n, "dtwin.parent") + "|" + data(n, "dtwin.key");
+
+    // 1. The issue's steps: only a handle gained.
+    const s = await start();
+    const dry = await impact(s.w, [tree({ name: "Bar", handle: "bar", radius: 2 })]);
+    const h = await both(s.w, [tree({ name: "Bar", handle: "bar", radius: 2 })]);
+    ok(`[LOCK-RECORD] a handle gained: applied with no card (got ${h.r.error ?? "ok"}, ${JSON.stringify(h.lines)})`, h.r.ok && !h.card && cards(s.w).length === 0);
+    ok(`[LOCK-RECORD] …the dry run names no locked layer, counts no changed layer and refuses nothing (got ${JSON.stringify(dry)})`, dry.locked === undefined && dry.steps.length === 1 && dry.steps[0]?.changedLayers === 0 && dry.steps[0]?.problem === undefined);
+    ok(`[LOCK-RECORD] …the reply lists no changed layer, and gives the handle's id (got ${JSON.stringify(h.r.applied[0])})`, h.r.applied[0]?.changed === undefined && h.r.applied[0]?.created === undefined && h.r.applied[0]?.removed === undefined && JSON.stringify(h.r.applied[0]?.handles) === JSON.stringify({ bar: id(s.bar) }));
+    ok(`[LOCK-RECORD] …the stored spec gains the handle and nothing else (got ${data(s.bar, "dtwin.spec")}, was ${s.spec})`, stored(s.bar).handle === "bar" && JSON.stringify({ ...stored(s.bar), handle: undefined }) === s.spec && s.spec === JSON.stringify({ name: "Bar", radius: 2 }) && idsOf(s.bar) === s.ids);
+    ok(`[LOCK-RECORD] …nothing Figma shows of the layer changed: its values, name, lock, id and place (got ${look(s.bar)}, was ${s.was})`, look(s.bar) === s.was && s.bar.locked === true && names(s.root) === "Bar,Foot");
+
+    // …and the other fields a spec accepts that set nothing.
+    const q = await start();
+    const quiet = await both(q.w, [tree({ name: "Bar", radius: 2, renderBox: { x: 0, y: 0, w: 10, h: 10 } })]);
+    ok(`[LOCK-RECORD] a field that sets nothing (\`renderBox\`): no card, the record alone (got ${quiet.r.error ?? "ok"}, ${data(q.bar, "dtwin.spec")})`, quiet.r.ok && !quiet.card && quiet.dryLocked === undefined && stored(q.bar).renderBox !== undefined && look(q.bar) === q.was);
+
+    // 2. Control: the same re-send with a value changed waits, and names the layer.
+    const c = await start();
+    const ctl = await both(c.w, [tree({ name: "Bar", handle: "bar", radius: 3 })]);
+    ok(`[LOCK-RECORD] control, a value changes too: waits, named (got ${JSON.stringify(ctl.lines)}, ${ctl.r.error ?? "ok"})`, ctl.r.ok && ctl.lines[0] === "Changes 1 locked layer: 'Bar'" && ctl.dryLocked?.count === 1 && ctl.dryLocked.layers[0]?.id === id(c.bar) && c.bar.cornerRadius === 3 && stored(c.bar).handle === "bar");
+    // …its name is a value: waits too. (A layer with a name of its own pairs by it, so the handle is given first.)
+    const nm = await start();
+    await write(nm.w, [tree({ name: "Bar", handle: "bar", radius: 2 })]);
+    const renamed = await both(nm.w, [tree({ name: "Bar 2", handle: "bar", radius: 2 })]);
+    ok(`[LOCK-RECORD] control, the name changes: waits, named (got ${JSON.stringify(renamed.lines)}, ${renamed.r.error ?? "ok"})`, renamed.r.ok && /^Changes 1 locked layer: /.test(String(renamed.lines[0])) && renamed.dryLocked?.count === 1 && nm.bar.name === "Bar 2");
+    // …and its place among its siblings.
+    const pl = await start();
+    await write(pl.w, [tree({ name: "Bar", handle: "bar", radius: 2 })]);
+    const placed = await both(pl.w, [{ op: "createTree", tree: { key: "home", name: "Home", children: [{ name: "Foot", handle: "foot" }, { name: "Bar", handle: "bar", radius: 2 }] } }]);
+    ok(`[LOCK-RECORD] control, its place changes: waits, named (got ${JSON.stringify(placed.lines)}, ${placed.r.error ?? "ok"})`, placed.r.ok && placed.lines[0] === "Changes 1 locked layer: 'Bar'" && placed.dryLocked?.count === 1 && names(pl.root) === "Foot,Bar");
+
+    // 3. From then on the layer is known by that handle alone: without it, or with another, it counts as dropped.
+    for (const [what, bar] of [["without the handle", { name: "Bar", radius: 2 }], ["with another handle", { name: "Bar", handle: "top", radius: 2 }]] as Array<[string, Child]>) {
+      const t = await start();
+      await write(t.w, [tree({ name: "Bar", handle: "bar", radius: 2 })]);
+      const before = [look(t.bar), data(t.bar, "dtwin.spec"), idsOf(t.bar), names(t.root)].join("|");
+      const x = await both(t.w, [tree(bar)]);
+      ok(`[LOCK-RECORD] a further re-send ${what}: refused as a locked layer dropped, in the dry run too (got ${x.r.error ?? "ok"}; ${x.dryProblem})`,
+        !x.r.ok && !x.card && /'Bar' \([^)]+\) is no longer in the spec, but it is locked/.test(String(x.r.error)) && /'Bar' \([^)]+\) is no longer in the spec, but it is locked/.test(x.dryProblem));
+      ok(`[LOCK-RECORD] …and it changed nothing, the record included`, [look(t.bar), data(t.bar, "dtwin.spec"), idsOf(t.bar), names(t.root)].join("|") === before && x.r.applied.length === 0);
+    }
+    // …a child added inside it is refused as ever, with the record as it was.
+    const inside = await start();
+    const added = await both(inside.w, [tree({ name: "Bar", handle: "bar", radius: 2, children: [{ name: "New" }] })]);
+    ok(`[LOCK-RECORD] a handle and a child added inside: refused, the record as it was (got ${added.r.error ?? "ok"})`, !added.r.ok && !added.card && /the frame 'Bar' \([^)]+\) is locked/.test(String(added.r.error)) && data(inside.bar, "dtwin.spec") === inside.spec && kids(inside.bar).length === 0);
+
+    // 4. A later op of the batch fails: the record goes back with the rest.
+    const f = await start();
+    f.w.hooks.onReactions = async () => { f.w.n.open.locked = true; };
+    const failed = await write(f.w, [tree({ name: "Bar", handle: "bar", radius: 2 }), { op: "setReactions", nodeId: id(f.w.n.free), reactions: ON_CLICK_BACK }]);
+    ok(`[LOCK-RECORD] a later op fails: the stored record is put back (got ${failed.error ?? "ok"}; ${data(f.bar, "dtwin.spec")})`, !failed.ok && failed.failedAt === 1 && failed.applied.length === 0 && data(f.bar, "dtwin.spec") === f.spec && idsOf(f.bar) === f.ids && look(f.bar) === f.was);
+
+    // 5. A layer locked while a card for another layer is up: the record-only update needs no second card.
+    const u = await world("real");
+    const root = builtRoot(u, await write(u, [tree({ name: "Bar", radius: 2 })]));
+    const bar = byName(root, "Bar") as FakeNode;
+    const from = cards(u).length;
+    const late = await whileUp(u, [{ op: "patch", nodeId: id(u.n.pin), set: { opacity: 0.4 } }, tree({ name: "Bar", handle: "bar", radius: 2 })], () => { bar.locked = true; });
+    ok(`[LOCK-RECORD] locked while another layer's card is up: applies on that one card (got ${late.r ? late.r.error ?? "ok" : "a second card"}; ${cards(u).length - from} card(s))`, !!late.r && late.r.ok && !late.again && cards(u).length === from + 1 && stored(bar).handle === "bar" && bar.cornerRadius === 2 && bar.locked === true && u.n.pin.opacity === 0.4);
+  },
+}, {
   name: "a layer locked during the very await that writes it: put back, and nothing passes without a card",
   async run() {
     const PAINT = "S:warm,", GLOW = "S:glow,";

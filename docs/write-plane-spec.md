@@ -1120,6 +1120,17 @@ screens.
     - **Not the layer's change:** a variable or a style carries to locked layers as to any other, and a main component to
       its locked instances (its card line says how many: "12 layers follow, 3 of them locked"). A flow start belongs to the
       page.
+    - **Nor is the plugin's own record on it (#443).** Each layer a keyed spec built carries this plugin's record of it as
+      plugin data (`dtwin.spec`, `dtwin.id`, `dtwin.parent`), which no other plugin reads and Figma shows nowhere. On a
+      locked layer a keyed or component re-send keeps, that record is brought to the new spec without waiting, and the
+      layer is named neither on the card nor in the dry run (`locked`, `changedLayers`, `wouldWait`), when the re-send sets
+      none of the layer's values: it gains a `handle`, or only fields the spec accepts and that set nothing (`renderBox`,
+      `reference`, `fallback`, a box's page coordinates). A card for it would show the same layer before and after, and
+      would come up for every locked layer the first time an agent gives a design handles. The record is in the batch's
+      undo step and goes back with a failed batch. From then on the layer is known by that handle alone. Everything else is
+      as above: a value that changes, the name included, waits and is named; so does its place among its siblings; a handle
+      renamed or taken off again leaves the layer counted as dropped, which is refused, and so is a child added or reordered
+      inside it; a layer locked while the batch runs stops a batch that changes it.
     - **Read again right before each change.** The card's comparison with the file includes each lock, so a layer locked or
       unlocked while the card is up brings it back anew. A rule's matches differ then, so its token refuses the batch. As
       the batch runs, a locked layer that no card named stops it: it is put back, and shown anew when it had a card, or

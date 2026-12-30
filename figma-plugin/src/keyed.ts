@@ -19,7 +19,9 @@
 // holds a layer this key did not build (the designer's own) refuses the batch: a re-send removes only what it built.
 // A lock of the designer's is kept as every other write keeps it (locks.ts): one on a node to be removed, or on a layer in
 // it, refuses the batch, and so does one around a frame that gains or reorders a child (lockProblems); a locked node whose
-// own values change waits for the designer, named (updatedNodes).
+// own values change waits for the designer, named (updatedNodes). The stored spec of step 4 is not one of its values: it is
+// this plugin's record, which Figma shows nowhere, so a re-send that sets nothing else on a locked node (a handle gained)
+// restamps it with no card (decision 27, #443).
 //
 // A component spec (a COMPONENT or COMPONENT_SET root) is keyed by its name (component-build.ts): the one local component
 // of that name a write made is its earlier result. A set's variants pair by handle, name, then order (tree-diff.ts), so a
