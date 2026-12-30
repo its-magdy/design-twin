@@ -55,7 +55,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, Page, Request, Response } from "playwright";
-import { fontNotDrawn, platformFonts, renderedFamilies, drawnWeight, faceStyle, genericPick, ownFaces, ownFamilies, standInOf, standInWeight, type Rendered } from "./probe-fonts.ts";
+import { fontNotDrawn, platformFonts, renderedFamilies, drawnWeight, faceStyle, genericPick, markerFamilies, ownFaces, ownFamilies, standInOf, standInWeight, type Rendered } from "./probe-fonts.ts";
 import { collectCandidates, declaredFonts, focusablePath, focusableWithin, focusInfo, freeHoverPoint, measureElements, rawHoverPoint, readFades } from "./probe-page.ts";
 import { controlsOf, hiddenValues, normalLines, withoutHidden, type Hidden } from "./probe-control.ts";
 import type { ControlRead } from "./probe-control.ts";
@@ -1030,16 +1030,19 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       // (an element all of whose characters are a first letter has none of its own to ask: then the element's, as the capture)
       const around = await renderedFamilies(page.context(), page, [...new Set(partsOf.flatMap((p) => (p.path !== undefined && !own.has(p.path) ? [p.path] : [])))]);
       const drawn = await renderedFamilies(page.context(), page, [...new Set(texts.filter((t) => !t.node.styles?.parts).map((t) => t.path))]);
+      // (a list marker whose item has no words in the item's own font, or one in a font of its own: the marker's font, as the capture)
+      const markerParts = new Set<unknown>(runParts.flatMap((r) => (r.run.marker ? r.parts : [])));
+      const markers = await markerFamilies(page.context(), page, partsOf.flatMap((p) => (markerParts.has(p) && p.path !== undefined && !own.has(p.path) && !around.has(p.path) ? [p.path] : [])));
       // The platform's pick for a generic family that Figma does not offer (Courier for `monospace` on a Mac) is in the file as
       // its stand-in, in a weight that one has: the capture wrote it so, and counted it as approximated (genericPick).
       const controls = [...controlOf.values()].flatMap((c) => (c.drawnWith !== undefined ? [c.drawnWith] : []));
-      const faces = [...own.values(), ...around.values(), ...drawn.values()].map((d) => d.family).concat(controls).some((f) => standInOf(f) !== null) ? await ownFaces(page) : new Set<string>();
+      const faces = [...own.values(), ...around.values(), ...drawn.values(), ...markers.values()].map((d) => d.family).concat(controls).some((f) => standInOf(f) !== null) ? await ownFaces(page) : new Set<string>();
       const pairs = new Set<string>();
       const standIn = (d: Rendered, stack: string): string | null => { const pick = genericPick(d, stack, faces); if (pick && "standIn" in pick) pairs.add(`${pick.standIn} for ${pick.drawn}`); return pick && "standIn" in pick ? pick.standIn : null; };
       let stoodIn = 0;
       const inStandIn = new Set<unknown>();
       for (const p of partsOf) {
-        const d = p.path !== undefined ? own.get(p.path) ?? around.get(p.path) : undefined, face = d && faceStyle(d.face);
+        const d = p.path !== undefined ? own.get(p.path) ?? around.get(p.path) ?? (markerParts.has(p) ? markers.get(p.path) : undefined) : undefined, face = d && faceStyle(d.face);
         if (!d || !face) continue;
         const as = standIn(d, p.family ?? ""), weight = (w: number): number => (as === null ? w : standInWeight(w));
         Object.assign(p, { family: as ?? d.family, ...(p.ruled ? (as !== null && p.weight !== undefined ? { weight: weight(p.weight) } : {}) : { weight: weight(drawnWeight(face.weight, p.weight ?? 400)), italic: p.italic === true || face.italic }) });

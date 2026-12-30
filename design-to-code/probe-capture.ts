@@ -139,7 +139,8 @@ export interface WalkRun {
   /** a first letter that floats (::first-letter), and what it is drawn on: its box and colours, when it has them */
   letter?: { rect: WalkRect; background: string | null; border: { widths: [number, number, number, number]; color: string } | null; radius: number };
   /** a list item's marker, drawn in the item's font (`of`: the item's path) and this colour; placed out of the flow.
-   *  `styled`: the page gives the marker a font of its own, which is not kept (dropped: marker-style) */
+   *  `styled`: the page gives the marker a font of its own, which is not kept (dropped: marker-style) — but where none of
+   *  the item's words are in the item's font, the marker is written in the family and face it is drawn in */
   marker?: { of: string; color: string; styled?: true };
 }
 /** One url() layer of background-image, with its own size and repeat. */

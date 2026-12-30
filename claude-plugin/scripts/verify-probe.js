@@ -497,6 +497,9 @@ async function ownFamilies(context, page, groups) {
   }
   return out;
 }
+async function markerFamilies(context, page, items) {
+  return await ownFamilies(context, page, new Map([...new Set(items)].map((p) => [p, { paths: [p], words: false, marker: true }])));
+}
 async function platformFonts(context, page, paths) {
   const out = /* @__PURE__ */ new Map();
   if (!paths.length) return out;
@@ -14051,8 +14054,10 @@ async function pass(page, log, o) {
       const partsOf2 = texts2.flatMap((t) => t.node.styles?.parts ?? []), own = await ownFamilies(page.context(), page, new Map(partsOf2.flatMap((p) => p.path !== void 0 ? [[p.path, { paths: [p.path], words: true }]] : [])));
       const around = await renderedFamilies(page.context(), page, [...new Set(partsOf2.flatMap((p) => p.path !== void 0 && !own.has(p.path) ? [p.path] : []))]);
       const drawn = await renderedFamilies(page.context(), page, [...new Set(texts2.filter((t) => !t.node.styles?.parts).map((t) => t.path))]);
+      const markerParts = new Set(runParts.flatMap((r) => r.run.marker ? r.parts : []));
+      const markers = await markerFamilies(page.context(), page, partsOf2.flatMap((p) => markerParts.has(p) && p.path !== void 0 && !own.has(p.path) && !around.has(p.path) ? [p.path] : []));
       const controls2 = [...controlOf.values()].flatMap((c) => c.drawnWith !== void 0 ? [c.drawnWith] : []);
-      const faces = [...own.values(), ...around.values(), ...drawn.values()].map((d) => d.family).concat(controls2).some((f) => standInOf(f) !== null) ? await ownFaces(page) : /* @__PURE__ */ new Set();
+      const faces = [...own.values(), ...around.values(), ...drawn.values(), ...markers.values()].map((d) => d.family).concat(controls2).some((f) => standInOf(f) !== null) ? await ownFaces(page) : /* @__PURE__ */ new Set();
       const pairs = /* @__PURE__ */ new Set();
       const standIn = (d, stack) => {
         const pick = genericPick(d, stack, faces);
@@ -14062,7 +14067,7 @@ async function pass(page, log, o) {
       let stoodIn = 0;
       const inStandIn = /* @__PURE__ */ new Set();
       for (const p of partsOf2) {
-        const d = p.path !== void 0 ? own.get(p.path) ?? around.get(p.path) : void 0, face = d && faceStyle(d.face);
+        const d = p.path !== void 0 ? own.get(p.path) ?? around.get(p.path) ?? (markerParts.has(p) ? markers.get(p.path) : void 0) : void 0, face = d && faceStyle(d.face);
         if (!d || !face) continue;
         const as = standIn(d, p.family ?? ""), weight = (w) => as === null ? w : standInWeight(w);
         Object.assign(p, { family: as ?? d.family, ...p.ruled ? as !== null && p.weight !== void 0 ? { weight: weight(p.weight) } : {} : { weight: weight(drawnWeight(face.weight, p.weight ?? 400)), italic: p.italic === true || face.italic } });

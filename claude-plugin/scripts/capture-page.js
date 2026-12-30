@@ -10127,6 +10127,9 @@ async function ownFamilies(context, page, groups) {
   }
   return out;
 }
+async function markerFamilies(context, page, items) {
+  return await ownFamilies(context, page, new Map([...new Set(items)].map((p) => [p, { paths: [p], words: false, marker: true }])));
+}
 async function platformFonts(context, page, paths) {
   const out = /* @__PURE__ */ new Map();
   if (!paths.length) return out;
@@ -10860,9 +10863,7 @@ async function captureWidth(browser, width, o) {
     }
     const ownDrawn = await within(ownFamilies(context, page, groups), deadline, reading);
     const families = await within(renderedFamilies(context, page, [...textPaths].filter((p) => !ownDrawn.has(p))), deadline, reading);
-    const bare = /* @__PURE__ */ new Map();
-    for (const e of els) for (const c of e.children) if (c.kind === "run" && c.marker && !c.marker.styled && !ownDrawn.has(c.marker.of) && !families.has(c.marker.of)) bare.set(c.marker.of, { paths: [c.marker.of], words: false, marker: true });
-    const markers = await within(ownFamilies(context, page, bare), deadline, reading);
+    const markers = await within(markerFamilies(context, page, els.flatMap((e) => e.children.flatMap((c) => c.kind === "run" && c.marker && !ownDrawn.has(c.marker.of) && !families.has(c.marker.of) ? [c.marker.of] : []))), deadline, reading);
     const worded = els.filter((e) => e.control && !e.component).map((e) => e.path);
     const wordsOf = worded.length ? await within(controlWords(context, page, worded), deadline, `reading where the words of the page's controls are (${o.timeout} ms)`) : /* @__PURE__ */ new Map();
     const controls = els.filter((e) => /^(button|input|textarea|select)$/.test(e.tag) && !e.media).map((e) => e.path);

@@ -207,7 +207,9 @@ list of merged PRs.
     marker was written in the code's font, on a Mac in the Courier that Figma refuses, and the notes said the page
     names Courier itself when it names no font. The marker is now in the item's font, as the browser draws it, and
     that note comes only for a text that is written in a Courier the page names. This changes the marker's font on
-    every platform, for such items only.
+    every platform, for such items only. A marker the page gives a font of its own (`li::marker`) is written in that
+    font there, as before. `capture-page --verify` reads the marker's font as the capture does, so such a list
+    passes also where the first font its CSS names is not on the machine.
   - Pages that name fonts the browser has are written exactly as before.
 - The plugin window no longer offers Cancel while an agent's edits are being applied. A write cannot be stopped partway,
   and clicking it made the window say "Export cancelled — nothing was delivered." although the edits were in the file.

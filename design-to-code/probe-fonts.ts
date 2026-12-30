@@ -170,6 +170,16 @@ export async function ownFamilies<K>(context: BrowserContext, page: Page, groups
   return out;
 }
 
+/** The font Chromium drew each of these list items' markers with, read off the marker itself (its ::marker), by item. For
+ *  the items no reading of their words has a font for (ownFamilies, renderedFamilies): an item none of whose words ask for
+ *  its own family (all of it code, or a block in another font) has drawn that family in its marker alone, and a marker the
+ *  page gives a font of its own is drawn in that one. The one reading of it: a capture writes the marker by it, and the
+ *  check of a capture (verify-probe --tags) measures the marker by it, so what one wrote the other finds. An item without a
+ *  marker, or one CDP cannot find, is left out. */
+export async function markerFamilies(context: BrowserContext, page: Page, items: Iterable<string>): Promise<Map<string, Rendered>> {
+  return await ownFamilies(context, page, new Map([...new Set(items)].map((p) => [p, { paths: [p], words: false, marker: true as const }])));
+}
+
 /** One font Chromium drew an element's text with (CDP CSS.PlatformFontUsage); `isCustomFont`: from an @font-face. */
 export interface PlatformFont { familyName: string; postScriptName: string; isCustomFont: boolean; glyphCount: number }
 /** every font each element's text is drawn with, by path (an element CDP cannot find is left out) */

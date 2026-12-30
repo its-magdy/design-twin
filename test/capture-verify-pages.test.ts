@@ -106,6 +106,9 @@ const cases: Record<string, Case> = {
   // (#543) code in the generic monospace family, its lines as high as the font makes them: on a Mac the browser draws it in a
   // font Figma does not offer, and the capture writes its stand-in
   generic: { css: "pre{margin:0 0 12px;line-height:normal;width:max-content}code,kbd{font-size:14px}textarea{display:block;border:1px solid #6b7280;resize:none}", body: `<pre>let total = 1;\nif (total) go();\nend();</pre><p>Type <code>make all</code> here</p><p>Then press <kbd>Esc</kbd> at once</p><p style="font-family:'No Such Mono Face',monospace;font-weight:500">Named before it</p><textarea rows="2">Lines typed\nin a field</textarea><ul><li><code>only code</code></li></ul><p><code>one</code> <code>two</code></p>` },
+  // (#543) an item none of whose words are in its own font draws that font in its marker alone: the capture and the check read
+  // it there, under a family the browser lacks too; a marker the page gives a font of its own is in that one
+  markers: { css: "ul.own li::marker{font-family:Georgia,serif;font-weight:bold}", body: `<ul style="font-family:'No Such Face',Georgia,serif"><li><code>x in code</code></li><li>plain words</li></ul><ul style="font-family:'No Such Face',monospace"><li><code>q code</code></li><li><span style="font-family:Arial">arial words</span></li></ul><ul class="own"><li><code style="font-family:'Courier New',monospace">its own marker</code></li><li>plain item</li></ul>` },
   reveal: { css: ".r{opacity:0;transition:opacity .2s}.r.on{opacity:1}", script: REVEAL, body: `<h1>Top</h1><div style="height:1200px"></div><p class="r">Shown on scroll</p>` },
   swap: { script: SWAP, body: `<h1>Top</h1><div style="height:1200px"></div><div id="slot" style="min-height:40px"><p style="color:#9ca3af">Loading</p></div>` },
 };
@@ -383,6 +386,8 @@ async function e2e(): Promise<void> {
     ["code in the generic family, in another font than the capture wrote", "generic", "generic", (a) => { runOf(text(a, "Type make all here"), "make all").family = "Arial"; }, /^font-family of 'make/, "Type make all here"],
     ["…a block of it", "generic", "generic", (a) => { const n = starts(a, "let total"); if (n.font) n.font.family = "Arial"; }, /^font-family$/],
     ["…bold where the page is not", "generic", "generic", (a) => { const n = starts(a, "let total"); if (n.font) n.font.weight = "Bold"; }, /^font-weight$/],
+    ["the marker of an item that is all code, in another font than the page draws it in", "markers", "markers", (a) => { const n = text(a, "\u2022"); if (n.font) n.font.family = "Courier New"; }, /^font-family$/, "\u2022"],
+    ["…bold where the page is not", "markers", "markers", (a) => { const n = text(a, "\u2022"); if (n.font) n.font.weight = "Bold"; }, /^font-weight$/, "\u2022"],
     ["what shows on scroll, with other words", "reveal", "reveal", (a) => { text(a, "Shown on scroll").text = "Shown at once"; }, /^text$/, "Shown at once"],
     ["what a scroll loads, changed on the page", "swap", "swap-other", undefined, /^text$/, "Loaded now"],
   ];
@@ -428,6 +433,11 @@ async function e2e(): Promise<void> {
   if (process.platform === "darwin") check(`a Mac's Courier is written as Courier New, counted as approximated and named beside the verdict (${stood}; ${JSON.stringify(told543)}; ${JSON.stringify(code?.notes)})`,
     families.includes("Courier New") && stood === 7 && told543.length === 1 && (code?.notes ?? []).some((n) => /drawn in Courier, which Figma does not offer: written in Courier New/.test(n) && /"No Such Mono Face"/.test(n)) && /written in a stand-in/.test(generic?.run.stdout ?? ""));
   else check(`where the browser draws another font, that one is written and nothing is approximated (${stood})`, stood === 0 && told543.length === 0);
+  // (the marker of an item that is all code: of its list's font, as the plain item's beside it; one with a font of its own, in
+  // that — where the item has words of its own the marker is written in the item's font, as it always was)
+  const bullets = walk(readJson("design/capture/markers@1280.json") as IrNode).filter((n) => n.text === "\u2022").map((n) => `${n.font?.family} ${n.font?.weight}`);
+  check(`the marker of an item that is all code is in the font of the plain item's beside it, under a family the browser lacks (${bullets.join(", ")})`, bullets.length === 6 && bullets[0] === bullets[1] && bullets[2] !== undefined && !/^(no such face|monospace|courier) (regular|bold)$/i.test(bullets[2]));
+  check(`a marker the page gives a font of its own, on an item that is all code, is written in the font it is drawn in: not in the item's (${bullets[4]}; the item's: ${bullets[5]})`, bullets[4] !== undefined && bullets[5] !== undefined && bullets[4] !== bullets[5] && !/^courier/i.test(bullets[4]));
   const plain = results[right.indexOf("words")];
   check("…and a page all of which is compared has no such line", plain !== undefined && !/NOT COMPARED/.test(plain.run.stdout) && plain.verdict.notCompared === undefined);
 }

@@ -57,7 +57,7 @@ import { pwErrorKind } from "./pw-errors.ts";
 import { cliParse, scriptCmd } from "./cli-args.ts";
 import { runCli } from "./proc.ts";
 import { controlWords, nativeLabels, type ControlWords } from "./probe-control.ts";
-import { drawnWeight, faceStyle, genericPick, ownFaces, ownFamilies, renderedFamilies, standInOf, standInWeight, type FontGroup, type Rendered } from "./probe-fonts.ts";
+import { drawnWeight, faceStyle, genericPick, markerFamilies, ownFaces, ownFamilies, renderedFamilies, standInOf, standInWeight, type FontGroup, type Rendered } from "./probe-fonts.ts";
 import { PAGE_MAP_SCHEMA, drawnButtons, lostOf, pageMapTree, type PageMap } from "./capture-verify.ts";
 import { verifyCapture } from "./capture-verify-run.ts";
 
@@ -444,10 +444,9 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
     const ownDrawn = await within(ownFamilies(context, page, groups), deadline, reading);
     const families = await within(renderedFamilies(context, page, [...textPaths].filter((p) => !ownDrawn.has(p))), deadline, reading);
     // An item none of whose words ask for its own family (all of it code, or a block in another font) has drawn that family
-    // in its marker alone: the marker's font is read there. (Never the fonts under the item: they are other elements'.)
-    const bare = new Map<string, FontGroup>();
-    for (const e of els) for (const c of e.children) if (c.kind === "run" && c.marker && !c.marker.styled && !ownDrawn.has(c.marker.of) && !families.has(c.marker.of)) bare.set(c.marker.of, { paths: [c.marker.of], words: false, marker: true });
-    const markers = await within(ownFamilies(context, page, bare), deadline, reading);
+    // in its marker alone: the marker's font is read there, as the check of the capture reads it (markerFamilies). (Never
+    // the fonts under the item: they are other elements'.)
+    const markers = await within(markerFamilies(context, page, els.flatMap((e) => e.children.flatMap((c) => (c.kind === "run" && c.marker && !ownDrawn.has(c.marker.of) && !families.has(c.marker.of) ? [c.marker.of] : [])))), deadline, reading);
 
     // where the browser draws the words of each control, and with which font
     const worded = els.filter((e) => e.control && !e.component).map((e) => e.path);
