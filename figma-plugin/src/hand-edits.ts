@@ -11,6 +11,7 @@ import type { HandEdit } from "../../bridge/src/tree-diff.ts";
 import { fontOf, givenSize, nodeKind, placeRuns, runsOf, textOf, type EffectSpec, type NodeKind, type NumberTokenField, type TreeFill, type TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
 import { parseHexColor } from "../../bridge/src/hex-color.ts";
 import { effectOf } from "./effect-of";
+import { gradientIs } from "./gradient-of";
 import { boundId } from "./kept";
 import { leftoverPaint } from "./text-paint";
 import { DECORATION, LETTER_SPACING, LINE_HEIGHT, runFontName, TEXT_CASE } from "./text-runs";
@@ -49,6 +50,7 @@ function paintsEdited(now: ReadonlyArray<Paint>, style: string, s: TreeNodeSpec,
   return want.some((f, i) => {
     const p = now[i];
     if (f.type === "image") return !p || p.type !== "IMAGE";
+    if (f.type === "gradient") return !gradientIs(p, f, near);
     const isBound = !!p && p.type === "SOLID" && !!p.boundVariables && !!p.boundVariables.color;
     if (f.tokens && f.tokens.color !== undefined) return !isBound;
     return isBound || !isSolid(p, f.color === undefined ? "#000000" : f.color, f.opacity);

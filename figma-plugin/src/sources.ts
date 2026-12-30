@@ -28,6 +28,7 @@ import { plannedStyles, plannedVariables, plannedWhere } from "./batch-plan";
 import { registeredLibrary } from "./libraries";
 import { solid } from "./tree";
 import { imagePaint } from "./images";
+import { gradientPaint } from "./gradient-of";
 import { boundEffect, effectOf, effectUses } from "./effect-of";
 import { remoteVariableByKey, resolveRefs, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { leftoverPaint, type TextPaint } from "./text-paint";
@@ -287,7 +288,7 @@ async function stringValues(v: Variable, depth = 0): Promise<string[]> {
  *  Paths start with `at` (`set`, `styles[2].set`). */
 export function styleUses(index: number, op: string, set: StyleSet, at: string): Use[] {
   const out: Use[] = [];
-  (set.paints || []).forEach((p, i) => { if (p.type !== "image" && p.tokens) out.push({ index, op, path: at + ".paints[" + i + "].tokens.color", kind: "variable", ref: p.tokens.color, type: "COLOR" }); });
+  (set.paints || []).forEach((p, i) => { if (p.type === "solid" && p.tokens) out.push({ index, op, path: at + ".paints[" + i + "].tokens.color", kind: "variable", ref: p.tokens.color, type: "COLOR" }); });
   const tok = set.tokens || {};
   for (const k of Object.keys(tok) as TextStyleTokenField[]) {
     const ref = tok[k];
@@ -575,6 +576,7 @@ export async function applyStyle(t: StyleTarget, consent: () => void): Promise<C
     if (st.type === "PAINT" && set.paints) {
       const wanted = set.paints.map((p): Paint => {
         if (p.type === "image") return imagePaint(p);
+        if (p.type === "gradient") return gradientPaint(p);
         const paint = solid(p.color === undefined ? "#000000" : p.color, p.opacity);
         const ref = p.tokens && p.tokens.color;
         if (ref === undefined) return paint;

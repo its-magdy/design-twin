@@ -100,7 +100,7 @@ function usesOf(index: number, s: TreeNodeSpec, at: string, out: Use[], labels: 
   if (kind === "TEXT" && s.runs) out.push(...runUses(index, op, path, s.runs));
   out.push(...paintStyleUses(index, op, path, s.styles));
   out.push(...effectUses(index, op, path, s.effects));
-  (s.fills || []).forEach((f, i) => { if (f.type !== "image" && f.tokens) out.push({ index, op, path: path + ".fills[" + i + "].tokens.color", kind: "variable", ref: f.tokens.color, type: "COLOR" }); });
+  (s.fills || []).forEach((f, i) => { if (f.type === "solid" && f.tokens) out.push({ index, op, path: path + ".fills[" + i + "].tokens.color", kind: "variable", ref: f.tokens.color, type: "COLOR" }); });
   const t = s.tokens || {};
   for (const k of Object.keys(t) as Array<keyof typeof t>) {
     const v = t[k];
@@ -151,7 +151,7 @@ export function runUses(index: number, op: string, path: string, runs: readonly 
 export function patchUses(index: number, set: PatchSet): Use[] {
   const out: Use[] = [];
   const op = "patch";
-  (set.fills || []).forEach((f, i) => { if (f.type !== "image" && f.tokens) out.push({ index, op, path: "set.fills[" + i + "].tokens.color", kind: "variable", ref: f.tokens.color, type: "COLOR" }); });
+  (set.fills || []).forEach((f, i) => { if (f.type === "solid" && f.tokens) out.push({ index, op, path: "set.fills[" + i + "].tokens.color", kind: "variable", ref: f.tokens.color, type: "COLOR" }); });
   const t = set.tokens || {};
   for (const k of Object.keys(t) as Array<keyof typeof t>) {
     const v = t[k];

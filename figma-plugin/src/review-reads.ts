@@ -22,6 +22,7 @@ import type { DeleteTarget, MoveTarget } from "./structure";
 import { createdThisSession } from "./session";
 import { componentHolding, layersDeletedWith, movedComponents } from "./structure";
 import { shownFills } from "./text-paint";
+import { gradientSpecOf, isGradient } from "./gradient-of";
 import { errMsg } from "./util";
 import { updatedSources, type CreateResolution } from "./creates";
 import { defsSaid } from "./component-build";
@@ -93,8 +94,8 @@ function variableNames(): VariableNames {
     return p;
   };
 }
-/** Paints in the spec's vocabulary: a solid as its colour and the variable it is bound to, an image by its hash, any
- *  other kind by its type; each with its opacity. */
+/** Paints in the spec's vocabulary: a solid as its colour and the variable it is bound to, an image by its hash, a
+ *  gradient by its kind, stops and transform, any other kind by its type; each with its opacity. */
 async function paintsOf(p: unknown, nameOf: VariableNames): Promise<unknown> {
   if (!Array.isArray(p)) return "mixed";
   const out: unknown[] = [];
@@ -105,6 +106,7 @@ async function paintsOf(p: unknown, nameOf: VariableNames): Promise<unknown> {
       const bound = x.boundVariables && x.boundVariables.color;
       out.push({ type: "solid", color: hexOf(x.color), ...opacity, ...(bound ? { tokens: { color: await nameOf(bound.id) } } : {}) });
     } else if (x.type === "IMAGE") out.push({ type: "image", ...(x.imageHash ? { hash: x.imageHash } : {}), ...opacity });
+    else if (isGradient(x)) out.push(gradientSpecOf(x));
     else out.push({ type: x.type.toLowerCase(), ...opacity });
   }
   return out;
@@ -163,6 +165,20 @@ async function oldOf(node: SceneNode, field: string, to: unknown, nameOf: Variab
   }
   return withBound(node, field, value, nameOf);
 }
+/** Effects in the spec's vocabulary (the ones that show): a shadow as its colour, offset, radius and spread, a plain
+ *  blur as its radius, any other kind by its type. Undefined when the layer's effects cannot be read as a list. */
+function effectsOf(list: unknown): unknown {
+  if (!Array.isArray(list)) return undefined;
+  const out: unknown[] = [];
+  for (const e of list as Effect[]) {
+    if (e.visible === false) continue;
+    if (e.type === "DROP_SHADOW" || e.type === "INNER_SHADOW") {
+      out.push({ type: e.type === "DROP_SHADOW" ? "drop_shadow" : "inner_shadow", color: hexOf(e.color), offset: { x: e.offset.x, y: e.offset.y }, radius: e.radius, ...(e.spread ? { spread: e.spread } : {}) });
+    } else if ((e.type === "LAYER_BLUR" || e.type === "BACKGROUND_BLUR") && typeof e.radius === "number") out.push({ type: e.type === "LAYER_BLUR" ? "layer_blur" : "background_blur", radius: e.radius });
+    else out.push({ type: String(e.type).toLowerCase() });
+  }
+  return out;
+}
 /** The raw value `node` holds under a patch field that is no paint; undefined when the card cannot say. */
 function rawOf(node: SceneNode, field: string, to: unknown): unknown {
   const r = node as SceneNode & Partial<Record<string, unknown>>;
@@ -170,6 +186,7 @@ function rawOf(node: SceneNode, field: string, to: unknown): unknown {
     case "name": return node.name;
     case "hidden": return !node.visible;
     case "opacity": return isNum(r.opacity) ? r.opacity : undefined;
+    case "effects": return effectsOf(r.effects);
     case "text": case "runs": return node.type === "TEXT" ? node.characters : undefined;
     case "radius": return isNum(r.cornerRadius) ? r.cornerRadius : r.cornerRadius === figma.mixed ? "mixed" : undefined;
     case "box": return { w: Math.round(node.width), h: Math.round(node.height) };

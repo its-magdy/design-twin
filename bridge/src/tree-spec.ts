@@ -32,6 +32,7 @@ import { IMAGE_HASH, IMAGE_ID, IMAGE_BYTES_REASON, inlineImageProblem } from "./
 import { componentRootOf, PROP_REF_FIELDS, PROP_REF_TYPES, propDefComponents, propDefsOf, propDefsProblems, propRefsShape, RESERVED_KEY_PREFIX, variantColumns, type ComponentRootType, type PropDefType, type TreePropDef } from "./component-spec.ts";
 import { describePlace, type Place } from "./place-spec.ts";
 import { svgProblem } from "./svg-spec.ts";
+import { GRADIENT_KINDS, gradientStopsProblem, gradientTransformProblem, isGradientKind, type GradientKind, type GradientStopSpec, type GradientTransform } from "./gradient-spec.ts";
 
 /** A solid paint as the read export writes it (paint.ts): `#rrggbb[aa]`, an optional paint opacity, and the colour
  *  variable it is bound to (`tokens.color`: a variable's name, key or id; the colour may then be left out). */
@@ -51,8 +52,18 @@ export interface TreeImageFill {
   opacity?: number;
   intrinsicSize?: { w: number; h: number };
 }
-/** A paint a write sets: a solid colour, or an image. */
-export type TreeFill = TreeSolidFill | TreeImageFill;
+/** A gradient paint (gradient-spec.ts), in the read's own fields: Figma's gradient type (`kind`), its stops in order
+ *  (`pos` from 0 to 1, `color` a hex whose fourth pair is the stop's alpha), Figma's gradient transform, and a paint
+ *  opacity. A stop cannot be bound to a variable yet. */
+export interface TreeGradientFill {
+  type: "gradient";
+  kind: GradientKind;
+  stops: GradientStopSpec[];
+  transform: GradientTransform;
+  opacity?: number;
+}
+/** A paint a write sets: a solid colour, an image, or a gradient. */
+export type TreeFill = TreeSolidFill | TreeImageFill | TreeGradientFill;
 /** The node fields a number variable can be bound to: Figma's own field names, which the read writes under `tokens`. */
 export const NUMBER_TOKEN_FIELDS = [
   "itemSpacing", "counterAxisSpacing", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
@@ -499,7 +510,7 @@ const RADIUS_RULES: Record<keyof RadiusCorners, Rule> = { tl: nonNeg, tr: nonNeg
 const LIMIT_RULES: Record<keyof SizeLimits, Rule> = { minWidth: positive, maxWidth: positive, minHeight: positive, maxHeight: positive };
 const RENDER_BOX_RULES: Record<keyof RenderBox, Rule> = { x: num, y: num, w: nonNeg, h: nonNeg };
 const FILL_RULES: Readonly<Record<string, Rule>> = {
-  type: (v) => (v === "solid" || v === "image" ? null : typeof v === "string" ? "'" + v + "' cannot be written yet (solid and image can)" : "must be \"solid\" or \"image\""),
+  type: (v) => (v === "solid" || v === "image" || v === "gradient" ? null : typeof v === "string" ? "'" + v + "' cannot be written yet (solid, image and gradient can)" : "must be \"solid\", \"image\" or \"gradient\""),
   color: hex,
   opacity: unit,
   tokens: (v) => {
@@ -543,14 +554,47 @@ function imageFillProblem(p: Record<string, unknown>): string | null {
   if (p.scale !== undefined && p.scaleMode !== "tile") return ".scale: is the tile's scale; give scaleMode \"tile\" with it";
   return null;
 }
+/** A gradient paint's fields (gradient-spec.ts): the read's own. Its blend mode cannot be written yet; a stop's variable
+ *  is refused inside `stops`. */
+const NOT_A_GRADIENTS = "it is an image paint's; a gradient paint has `kind`, `stops`, `transform` and `opacity`";
+const GRADIENT_FILL_RULES: Readonly<Record<string, Rule>> = {
+  type: oneOf("gradient"),
+  kind: (v) => (isGradientKind(v) ? null : "must be one of " + GRADIENT_KINDS.join(" | ")),
+  stops: gradientStopsProblem,
+  transform: gradientTransformProblem,
+  opacity: unit,
+  blend: NOT_YET,
+  visible: refuse("an invisible paint is never written; leave it out"),
+  color: refuse("a gradient's colours are its `stops`; a solid paint has `color`"),
+  tokens: refuse("a gradient cannot be bound to a variable yet; a solid paint's colour can"),
+  file: refuse(NOT_A_GRADIENTS), hash: refuse(NOT_A_GRADIENTS), image: refuse(NOT_A_GRADIENTS), scaleMode: refuse(NOT_A_GRADIENTS), scale: refuse(NOT_A_GRADIENTS),
+};
+const GRADIENT_NEEDS: ReadonlyArray<readonly [string, string]> = [
+  ["kind", GRADIENT_KINDS.join(" | ")],
+  ["stops", "its colours in order: [{pos, color}, …]"],
+  ["transform", "Figma's gradient transform: [[1, 0, 0], [0, 1, 0]] runs left to right"],
+];
+/** The first problem with a gradient paint, or null: a bad field, or one of `kind`, `stops` and `transform` missing. */
+function gradientFillProblem(p: Record<string, unknown>): string | null {
+  const bad = objectProblems(p, GRADIENT_FILL_RULES, "")[0];
+  if (bad) return bad;
+  for (const [k, what] of GRADIENT_NEEDS) if (p[k] === undefined) return "is missing `" + k + "` (" + what + ")";
+  return null;
+}
 const fillsCheck: Check = (v) => {
-  if (!Array.isArray(v)) return "must be a list of paints ({type:\"solid\", color} or {type:\"image\", file | hash})";
+  if (!Array.isArray(v)) return "must be a list of paints ({type:\"solid\", color}, {type:\"image\", file | hash} or {type:\"gradient\", kind, stops, transform})";
   for (const [i, p] of v.entries()) {
     if (!isObj(p)) return "[" + i + "] must be a paint object";
     if (p.type === undefined && (p.file !== undefined || p.hash !== undefined)) return "[" + i + "] is missing type: \"image\"";
+    if (p.type === undefined && (p.stops !== undefined || p.kind !== undefined)) return "[" + i + "] is missing type: \"gradient\"";
     if (p.type === "image") {
       const img = imageFillProblem(p);
       if (img !== null) return "[" + i + "]" + (img.startsWith(".") ? "" : " ") + img;
+      continue;
+    }
+    if (p.type === "gradient") {
+      const g = gradientFillProblem(p);
+      if (g !== null) return "[" + i + "]" + (g.startsWith(".") ? "" : " ") + g;
       continue;
     }
     const bad = objectProblems(p, FILL_RULES, "")[0];
@@ -775,6 +819,9 @@ const CORNERS = [["tl", "topLeftRadius"], ["tr", "topRightRadius"], ["br", "bott
 const STROKE_SIDES = [["top", "strokeTopWeight"], ["right", "strokeRightWeight"], ["bottom", "strokeBottomWeight"], ["left", "strokeLeftWeight"]] as const;
 const nameList = (v: unknown): string[] => (typeof v === "string" ? [v] : Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
+/** A (valid) paint is a raw value where a reference could stand: a solid without a variable. An image has no colour to
+ *  bind, and a gradient's stops cannot be bound yet. */
+const rawPaint = (p: Record<string, unknown>): boolean => p.type !== "image" && p.type !== "gradient" && p.tokens === undefined;
 /** The raw values of one (valid) node where a reference could stand: each colour, spacing, radius and stroke weight
  *  without a variable, and a text without a text style. */
 function unboundOf(n: Record<string, unknown>, kind: NodeKind): number {
@@ -783,7 +830,7 @@ function unboundOf(n: Record<string, unknown>, kind: NodeKind): number {
   // A paint style sets the node's paints (`styles.fill`) or stroke colours (`styles.stroke`): none of them is raw.
   const paintStyled = (k: string): boolean => isObj(n.styles) && n.styles[k] !== undefined;
   let c = 0;
-  if (Array.isArray(n.fills) && !paintStyled("fill")) for (const p of n.fills) if (isObj(p) && p.type !== "image" && p.tokens === undefined) c++;
+  if (Array.isArray(n.fills) && !paintStyled("fill")) for (const p of n.fills) if (isObj(p) && rawPaint(p)) c++;
   // A drawing's colour (its one `color`, or the markup's own) without a variable.
   if (kind === "SVG") return has("color") ? 0 : 1;
   if (kind === "TEXT") {
@@ -842,6 +889,8 @@ function spreadWarning(n: Record<string, unknown>, kind: NodeKind): string | nul
   const visible = (p: unknown): boolean => {
     if (!isObj(p)) return false;
     if (p.opacity === 0) return false;
+    // A gradient shows unless every stop of it is transparent.
+    if (p.type === "gradient") return !(Array.isArray(p.stops) && p.stops.every((s) => { const sc = isObj(s) ? parseHexColor(s.color) : null; return !!sc && sc.a === 0; }));
     const c = typeof p.color === "string" ? parseHexColor(p.color) : null;
     return !(c && c.a === 0);
   };
@@ -1353,4 +1402,4 @@ export function describeTree(spec: TreeNodeSpec, place: Place | undefined, s: Tr
 // A patch (patch-spec.ts) sets the same fields on an existing node: it checks each value with the rule the tree spec
 // uses for that field, so a value one accepts the other accepts too.
 export type { Check, Rule };
-export { LAYOUT_RULES, NODE_RULES, STROKE_RULES, STYLE_RULES, SIDES, effectVariables, effectsCheck, fillsCheck, hex, isObj, isRefuse, nonNeg, objOf, objectProblems, oneOf, propsCheck, rawEffects, ref, refs, refuse, size, str, unit };
+export { LAYOUT_RULES, NODE_RULES, STROKE_RULES, STYLE_RULES, SIDES, effectVariables, effectsCheck, fillsCheck, hex, isObj, isRefuse, nonNeg, objOf, objectProblems, oneOf, propsCheck, rawEffects, rawPaint, ref, refs, refuse, size, str, unit };
