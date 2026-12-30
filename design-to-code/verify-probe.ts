@@ -55,8 +55,9 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, Page, Request, Response } from "playwright";
-import { fontNotDrawn, platformFonts, renderedFamilies, drawnWeight, faceStyle, genericPick, markerFamilies, ownFaces, ownFamilies, standInOf, standInWeight, type Rendered } from "./probe-fonts.ts";
-import { collectCandidates, declaredFonts, focusablePath, focusableWithin, focusInfo, freeHoverPoint, measureElements, rawHoverPoint, readFades } from "./probe-page.ts";
+import { besideSystemCut, fontNotDrawn, onMachine, signFonts, platformFonts, renderedFamilies, drawnWeight, faceStyle, genericPick, markerFamilies, ownFaces, ownFamilies, ownFonts, standInOf, standInWeight, type Rendered } from "./probe-fonts.ts";
+import { signsOf } from "./probe-signs.ts";
+import { collectCandidates, declaredFonts, focusablePath, focusableWithin, focusInfo, freeHoverPoint, installedFonts, measureElements, rawHoverPoint, readFades } from "./probe-page.ts";
 import { controlsOf, hiddenValues, normalLines, withoutHidden, type Hidden } from "./probe-control.ts";
 import type { ControlRead } from "./probe-control.ts";
 import { measureTextLines } from "./probe-lines.ts";
@@ -97,6 +98,7 @@ import { exitFlushed, runCli } from "./proc.ts";
 import { openVerifySet, setFile } from "./verify-sets.ts";
 import { SCREEN_LOOK_CAP_MS, ScreenGate, settleMiss } from "./screen-gate.ts";
 import type { ScreenJudgement, ScreenMiss } from "./screen-gate.ts";
+import { ifDefined } from "../bridge/src/json-util.ts";
 import { INIT_SCRIPT, browserPathError, launch, rendererUnavailable, resolveAxe, resolvePlaywright } from "./probe-browser.ts";
 
 // The project's Playwright, its launch and the init script live in probe-browser.ts (the page capture uses them too);
@@ -893,7 +895,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       spec.type === "TEXT" && typeof spec.text === "string" && spec.width !== undefined && !spec.widthFrom && /[^\S \r\n] *$/m.test(spec.text) ? { tailSpec: "box" } : {};
     const item = (spec: VerifySpec, m: Match): MeasureItem =>
       ({ nodeId: spec.nodeId, path: m.path, isText: spec.type === "TEXT", isPaint: isPaintSpec(spec), isPlaceholder: controlOf.has(spec.nodeId) ? controlOf.get(spec.nodeId)?.placeholder !== undefined : spec.placeholder === true, sharesWith: m.sharesWith ?? null,
-      ...(typeof spec.backgroundColor === "string" || spec.bare?.background ? { backgroundSpec: true } : {}), ...(spec.colorOf !== undefined ? { colourOf: spec.colorOf } : {}), ...(spec.assetIdentity ? { assetSpec: true } : {}), ...(spec.borderWidths ? { sidesSpec: spec.borderWidths } : {}), ...(spec.paintUnder !== undefined ? { layersSpec: true } : {}), ...(spec.positionFrom === "renderBox" || spec.widthFrom ? { inkSpec: true } : {}),
+      ...(typeof spec.backgroundColor === "string" || spec.bare?.background ? { backgroundSpec: true } : {}), ...ifDefined("firstPart", spec.runs?.find((r) => r.text.trim() !== "")?.text), ...(spec.assetIdentity ? { assetSpec: true } : {}), ...(spec.borderWidths ? { sidesSpec: spec.borderWidths } : {}), ...(spec.paintUnder !== undefined ? { layersSpec: true } : {}), ...(spec.positionFrom === "renderBox" || spec.widthFrom || (typeof spec.inkWidth === "number" && !spec.inkLined) ? { inkSpec: true } : {}),
       ...(spec.type === "TEXT" && typeof spec.text === "string" ? { words: spec.text } : {}), ...(o.tags && spec.type !== "TEXT" && spec.type !== "INSTANCE" && m.textOf ? { element: true as const } : {}), ...(o.tags && spec.type === "TEXT" && m.matchedBy === "tag" && !controlOf.has(spec.nodeId) && (m.textOf || m.cand?.dt === spec.nodeId) ? (runOf.has(spec.nodeId) ? { element: true as const } : { whole: true as const }) : {}),
       ...indentOf(spec), ...tailOf(spec) });
     const frameOf = (spec: VerifySpec): ResolvedFrame | null | undefined => frames.get(spec.frameId ?? frameIn[0]?.nodeId ?? "");
@@ -1126,28 +1128,49 @@ async function readLines(page: Page, items: ReadonlyArray<{ spec: VerifySpec; pa
   const frames = new Map<Rect, Array<{ item: LinesItem; styles: MeasuredStyles }>>();
   for (const { spec, path: p, styles, frame } of items) {
     const words = spec.text ?? spec.placeholderText;
-    if (styles && words !== undefined) frames.set(frame, [...(frames.get(frame) ?? []), { item: { path: p, words, ...(spec.align !== undefined && styles.textBox ? { align: spec.align } : {}), ...(spec.lineIndents ? { indents: spec.lineIndents } : {}), ...(spec.placeholder === true ? { hint: true as const } : {}), ...(spec.lineRoom !== undefined ? { room: spec.lineRoom } : {}), ...(spec.wideUnknown ? { odd: true as const } : {}), ...(spec.truncates ? { cut: true as const } : {}), ...(spec.clipped ? { clipped: spec.clipped } : {}), ...(spec.lineHigh ? (spec.lineHigh.includes(null) ? { auto: true as const } : {}) : spec.lineHeight === undefined ? { auto: true as const } : {}) }, styles }]);
+    if (styles && words !== undefined) frames.set(frame, [...(frames.get(frame) ?? []), { item: { path: p, words, ...(spec.align !== undefined && styles.textBox ? { align: spec.align } : {}), ...(spec.lineIndents ? { indents: spec.lineIndents } : {}), ...(spec.placeholder === true ? { hint: true as const } : {}), ...(spec.lineRoom !== undefined ? { room: spec.lineRoom } : {}), ...(spec.wideUnknown ? { odd: true as const } : {}), ...(spec.truncates ? { cut: true as const } : {}), ...(spec.runs ? { runs: true as const } : {}), ...(spec.runs?.some((r) => r.lineHeight !== undefined) || (spec.lineHeight !== undefined && new Set(spec.runs?.map((r) => r.size)).size > 1) ? { heights: true as const } : {}), ...(spec.clipped ? { clipped: spec.clipped } : {}), ...(spec.lineHigh ? (spec.lineHigh.includes(null) ? { auto: true as const } : {}) : spec.lineHeight === undefined ? { auto: true as const } : {}) }, styles }]);
   }
   for (const [frame, list] of frames) {
     const read = await page.evaluate(measureTextLines, { items: list.map((l) => l.item), frame: { x: frame.x, y: frame.y } });
-    for (const [i, l] of list.entries()) { const r = read[i]; if (r?.lines) l.styles.textLines = r.lines; if (r?.text !== undefined) l.styles.text = r.text; if (r?.wordSpacing) l.styles.wordSpacing = r.wordSpacing; if (r?.gaps) l.styles.wordGaps = r.gaps; if (r?.styled) l.styles.styledParts = r.styled; if (r?.unseen || state) l.styles.unseen = r?.unseen ?? null; }
+    for (const [i, l] of list.entries()) { const r = read[i]; if (r?.lines) l.styles.textLines = r.lines; if (r?.text !== undefined) l.styles.text = r.text; if (r?.wordSpacing) l.styles.wordSpacing = r.wordSpacing; if (r?.gaps) l.styles.wordGaps = r.gaps; if (r?.styled) l.styles.styledParts = r.styled; if (r?.rows) l.styles.styledRows = r.rows; if (r?.raised) l.styles.raisedParts = r.raised; else if (state) delete l.styles.raisedParts; if (r?.unseen || state) l.styles.unseen = r?.unseen ?? null; }
   }
 }
 
-/** Say on each text's styles (fontDrawn) when it is not drawn with the design's font although its CSS names that first — null
- *  when it is, so a state's own reading replaces the resting one. */
+/** Say on each text's styles (fontDrawn; partFonts for its parts in other families) when it is not drawn with the design's font although its CSS names
+ *  that first — null when it is, so a state's own reading replaces the resting one. */
 async function readFontsDrawn(page: Page, items: ReadonlyArray<{ spec: VerifySpec; path: string; styles: MeasuredStyles }>): Promise<void> {
-  const texts = items.flatMap(({ spec, path: p, styles }) => (spec.type === "TEXT" && spec.fontFamily !== undefined && typeof styles.fontFamily === "string"
-    && normFamily(styles.fontFamily) === normFamily(spec.fontFamily) ? [{ family: spec.fontFamily, path: p, styles }] : []));
+  const texts = items.flatMap(({ spec, path: p, styles }) => {
+    if (spec.type !== "TEXT") return [];
+    const main = spec.fontFamily !== undefined && typeof styles.fontFamily === "string" && normFamily(styles.fontFamily) === normFamily(spec.fontFamily) ? spec.fontFamily : undefined;
+    const later = [...new Map((spec.runs ?? []).flatMap((r) => (r.family !== undefined && normFamily(r.family) !== normFamily(spec.fontFamily) ? [[normFamily(r.family), r.family] as const] : []))).values()];
+    return main !== undefined || later.length ? [{ spec, main, later, path: p, styles }] : [];
+  });
   if (!texts.length) return;
   const drawn = await platformFonts(page.context(), page, [...new Set(texts.map((t) => t.path))]);
   const { faces, runs } = await page.evaluate(declaredFonts, texts.map((t) => t.path));
+  // a text in several pieces: each is judged by the fonts of its own letters (the element's are those of all its pieces together, so that a web
+  // font in one would hide another font in the next, and a font named would be another piece's); one that has none to read, by the element's
+  // …and so is a text in one piece that the system's own cut of its font draws beside another font: that one may draw its letters, or only its `::before`
+  const asked = new Set(texts.flatMap((t, i) => { const r = runs[i] ?? []; return r.length > 1 || [t.main, ...t.later].some((f) => f !== undefined && besideSystemCut(f, drawn.get(t.path) ?? [])) ? r.map((x) => x.path) : []; }));
+  const pieces = await ownFonts(page.context(), page, [...asked]);
+  // each piece asks for its own weight and slant (an <i> in an upright text); a piece in another family is not this font of the design's
+  const read = texts.map((t, i) => (t.main === undefined ? t.later : [t.main, ...t.later]).map((family) => {
+    const own = (runs[i] ?? []).filter((r) => normFamily(r.family) === normFamily(family)), found = own.flatMap((r) => { const piece = pieces.get(r.path); return fontNotDrawn(family, faces, piece ?? drawn.get(t.path) ?? [], r.text, normWeight(r.weight), r.style, piece === undefined && asked.has(r.path)) ?? []; });
+    return { family, text: own.map((r) => r.text).join(" "), by: found.find((d) => d.why === "failed") ?? found.find((d) => !d.fine) ?? found[0] ?? null };
+  }));
+  const missing = [...new Set(read.flat().flatMap((f) => (f.by?.why === "missing" && !f.by.fine ? [f.family] : [])))], here = new Set(missing.length ? await page.evaluate(installedFonts, missing) : []);
+  const signed: Array<{ spec: VerifySpec; path: string; styles: MeasuredStyles; stack: string; families: string[] }> = [];
   for (const [i, t] of texts.entries()) {
-    // each piece asks for its own weight and slant (an <i> in an upright text); a piece in another family is not the design's font
-    const found = (runs[i] ?? []).filter((r) => normFamily(r.family) === normFamily(t.family))
-      .flatMap((r) => fontNotDrawn(t.family, faces, drawn.get(t.path) ?? [], r.text, normWeight(r.weight), r.style) ?? []);
-    t.styles.fontDrawn = found.find((d) => d.why === "failed") ?? found[0] ?? null;
+    const judged = (read[i] ?? []).map((f) => ({ want: f.family, drawn: f.by?.why === "missing" && !f.by.fine && here.has(f.family) ? onMachine(f.by, f.text) : f.by }));
+    if (t.later.length) t.styles.partFonts = judged.slice(t.main === undefined ? 0 : 1).flatMap((f) => (f.drawn ? [{ want: f.want, drawn: f.drawn }] : []));
+    if (t.main === undefined) continue;
+    const by = judged[0]?.drawn ?? null;
+    t.styles.fontDrawn = by;
+    t.styles.otherFont = null;
+    const families = by ? [] : signFonts(t.main, drawn.get(t.path) ?? [], (runs[i] ?? []).map((r) => r.text).join(" "));
+    if (families.length && t.styles.textBox) signed.push({ spec: t.spec, path: t.path, styles: t.styles, stack: String(t.styles.fontFamily), families });
   }
+  for (const [i, by] of (await signsOf(page, signed)).entries()) { const t = signed[i]; if (t) t.styles.otherFont = by; }
 }
 
 /** hover for a drawn hover state. A spec whose state is its owner's (drawnStateFrom — a control in a row drawn

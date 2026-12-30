@@ -3,7 +3,7 @@
 // waivers/descopes/anchors, and computes the verdict and the report (schema @2) — never asserted, always computed. Also
 // the report's informational blocks copied from the measured file (visual diff, behaviour/a11y). No browser and no
 // file writes; the CLI (reading the inputs, writing the report) is verify-screen.ts.
-import { parseHex } from "./color.ts";
+import { formatHex, parseHex } from "./color.ts";
 import fs from "node:fs";
 import { sha256Hex } from "../bridge/src/hash.ts";
 import {
@@ -28,7 +28,7 @@ import type {
   MeasuredNode, MeasuredStyles, InferredRow, PageOverflowCoverage, PaintedBy, ProbeFrame, ReportBehaviour,
   ReportVisual, VerifyDelta, VerifyCoverageV2, VerifyInteraction, VerifyInteractionResult, VerifyMeasured, VerifyAgainst, VerifyReport, VerifyReportV2,
   VerifyRootFrame, VerifySpec, VerifyVerdict,
-  Fader, Fades, MeasuredControl, MeasuredWrapper, TextPart, VerifyWrapper } from "./types.ts";
+  Fader, Fades, FontDrawn, MeasuredControl, MeasuredWrapper, OtherFont, RaisedPart, StyledRow, TextLook, TextPart, VerifyWrapper } from "./types.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { unjoined } from "./text-spacing.ts";
 import { getOrInit } from "./map-util.ts";
@@ -62,7 +62,9 @@ const KNOWN_STYLE_KEYS = new Set([
   // what fades it from around (an optional key)
   "fades",
   // the family a text is drawn with when it is not the one its stack names first (an optional key)
-  "fontDrawn",
+  "fontDrawn", "partFonts",
+  // …and the one its signs are drawn with, which its own does not hold (an optional key)
+  "otherFont",
   // a captured text's characters by style (an optional key)
   "parts",
   // where a text's lines start, and the white space at its ends (an optional key)
@@ -70,7 +72,7 @@ const KNOWN_STYLE_KEYS = new Set([
   // the CSS word-spacing between its words (an optional key)
   "wordSpacing",
   // the gaps between them that something else makes, the parts of it in another style, and those nobody can see (optional keys)
-  "wordGaps", "styledParts", "unseen",
+  "wordGaps", "styledParts", "styledRows", "raisedParts", "unseen",
   // free text, never read for a judgement — tolerated on either level
   "note", "notes",
 ]);
@@ -359,7 +361,8 @@ const LIMITS = [
     "so is a value CSS cannot produce (a negative gap, padding or size).",
   "Positions are compared only where the export states one (absolute layers, render/ink boxes); auto-layout children are placed by their parent, whose position is compared.",
   "A TEXT node's height is not compared (neither a Range nor its element gives the line box Figma's text box has), and the width of text the design truncates is not either (a Range spans the unclipped string). A " +
-    "fixed- or fill-width text is compared at its ink width within 3px — an empirical bound (field runs: −0.6…+2.4px); heavy italics or overhanging glyphs may exceed it. An x or width the export gives as ink is right anywhere between the build's text box and its own ink (textBox.ink), so a large title's side bearing is no delta.",
+    "fixed- or fill-width text is compared at its ink width within 3px — an empirical bound (field runs: −0.6…+2.4px); heavy italics or overhanging glyphs may exceed it. An x or width the export gives as ink is right anywhere between the build's text box and its own ink (textBox.ink), so a large title's side bearing is no delta. " +
+    "A text that hugs its words is compared with its box within 1px, or with the ink where the box is a pixel wider than the words need. Its width, and the x of a centred or right-aligned one, is listed under unverifiable where it is drawn with another font than the CSS names first and other letters alone can make the difference (not where it wraps in a box that is not as wide as the design's, has other line breaks, a letter or word spacing of its own, or its middle or right end is elsewhere), and where only the whole-pixel letters of a machine's font hinting make the difference.",
   "Where each line of a text starts is compared when the probe reports textLines (the built-in one does, for a text on several lines). It does not for a form control or a placeholder, a list with items of several kinds or levels, a centred or right-aligned one, or one with a paragraph indent (its lines and the room between them are), a text with hanging punctuation, a text turned, skewed or " +
     "written vertically, one in blocks beside words that are not the design's, a centred or right-aligned one the browser hyphenates, or one of more than 50,000 characters (listed under unverifiable): look at those by eye. Its place is worked out from its spaces by what Figma does with them, measured with Latin and Hebrew text in Arial. " +
     "Listed under unverifiable where only that decides: how wide Figma draws an em space or another wide space in another font, and any but an em space, a thin space and U+3000; spaces at the ends of Arabic lines; no-break or wide spaces with no room, or just enough, where a row wraps or a line ends (a run of em spaces with none after one word is known); a line with no room for all the plain spaces before its line break; and a tab the build draws wider or narrower than a space. The report does not say when a line wraps after another word than in the design. The exceptions: spaces the line starts with leave its first row other room, or push its words to the next row, or the build wraps at a wide space where Figma does not. A text in blocks of its own (<p>, <div>, list items) is read as the lines they are drawn on; it is listed under unverifiable when it is turned, written vertically or longer than that. A word-spacing on the page is a low row, except on turned or vertical text, and where no gap between two words shows it.",
@@ -367,7 +370,7 @@ const LIMITS = [
     "a form control's, the lines a line clamp leaves out, and how high the first line is. A line height of its own on part of a text that is one row moves no other line, and gets no row. Where the design leaves the line height to the font and the page sets one, it is listed under unverifiable unless the design's box tells how high a line is.",
   "Words of a text that something inside its element cuts off, hides or makes transparent have a high text row, and words it fades an opacity row. Not seen: words that a box around the text's element cuts off, that something lies over, or that a clip-path of another shape than a rectangle cuts; " +
     "words cut off in a text the design cuts off itself (an ellipsis, a number of lines), or that a layer around it that clips its content cuts off in the design too; and words less than about half cut off.",
-  "Of the parts of a text, only a colour, a size or a weight that the design gives all of it is compared: not another family, slant, letter spacing, case or underline on one part. A text the design itself has in several colours, sizes or weights is compared in its first part's, and the others are listed under not comparable. " +
+  "Of the parts of a text, only a colour, a size or a weight that the design gives all of it is compared: not another family, slant, letter spacing, case or underline on one part. A text the design itself has in several styles is compared part by part (also its family, line height and letter spacing), each at its own letters, when the probe reports styledParts (the built-in one does); else in its first part's, and the others are listed under unverifiable. " +
     "A gap between two words that something else than white space makes is compared with the design's spaces, within half a space or 2px: not on a line that is read in both directions, a line stretched to its box, a text cut off with an ellipsis, a turned one, a form control's, or across an icon.",
   "A transparent element's background is compared through the element that paints it (paintedBy): its only same-box child, else its nearest painting ancestor that holds it. A sibling or an absolutely positioned " +
     "overlay painting over it is not seen — when the ancestor's colour is the designed one the node may PASS although the overlay shows another; a transparent element whose own children paint all of it gets no " +
@@ -604,6 +607,8 @@ interface MeasuredIndex {
  *  only fields written after compareCtx() (`cx.fieldsChecked++`); every collection is filled in place. inputNotes
  *  starts as a copy of the caller's notes, reopened and unused start empty; the passes after the walk add to them. */
 interface CompareCtx extends MeasuredIndex {
+  /** the texts an expectation of an older version cannot judge (outdated), and those it says have several sizes or weights */
+  outdated: Set<string>; oldParts: Set<string>;
   expectation: Expectation; measured: VerifyMeasured; opts: CompareOptions; hiddenSet: Set<string>; legacy: boolean; specs: VerifySpec[];
   specById: ReadonlyMap<string, VerifySpec>; frameOf: (spec: VerifySpec) => Partial<VerifyRootFrame>;
   deltas: VerifyDelta[]; notMeasured: VerifyReportV2["notMeasured"]; fieldsNotMeasured: VerifyReportV2["fieldsNotMeasured"];
@@ -612,7 +617,7 @@ interface CompareCtx extends MeasuredIndex {
   matchedByCensus: Record<string, number>; typographyOn: Map<string, string>; matchKind: Map<string, string>; matchCapOf: Map<string, DeltaSeverity>;
   absentGaps: Set<string>; placementGaps: Map<string, { absent: boolean; why: string }>; undrawnStates: Array<{ spec: VerifySpec; state: string }>;
   /** texts whose first CSS family is not the one drawn, by family (fontAsDrawn) */
-  fontsNotDrawn: Map<string, { spec: VerifySpec; label: string; want: JsonValue; drawn: Set<string>; why: "loading" | "missing"; more: number }>;
+  fontsNotDrawn: Map<string, { spec: VerifySpec; label: string; want: JsonValue; drawn: Set<string>; why: "loading" | "missing"; fine?: "signs" | "system"; more: number }>;
   paintedVia: Array<{ nodeId: string; how: string }>; lineBoxWhyOf: Map<string, string>;
   gap: (spec: Pick<VerifySpec, "nodeId" | "name">, field: string, why: string, absent?: boolean) => number;
   push: (spec: Pick<VerifySpec, "nodeId" | "name" | "path">, field: string, severity: DeltaSeverity, bad: Bad, extra?: Partial<VerifyDelta>) => number;
@@ -632,7 +637,7 @@ interface CompareCtx extends MeasuredIndex {
  *  inline). `firstDelta` = where this node's deltas start in cx.deltas (the caps). */
 interface NodeCtx {
   /** `wideInk`: the design's ink can hold its wide spaces, and it is not known how wide they are in it */
-  spec: VerifySpec; wideInk: boolean; m: MeasuredNode; matchedBy: string | null; rawMatch: string; base: MeasuredStyles; got: MeasuredStyles; measuredIn: string;
+  spec: VerifySpec; wideInk: boolean; looks: Looks | null; m: MeasuredNode; matchedBy: string | null; rawMatch: string; base: MeasuredStyles; got: MeasuredStyles; measuredIn: string;
   state: VerifySpec["drawnState"]; st: NonNullable<MeasuredNode["states"]>[string] | undefined; um: Record<string, string>;
   /** a null value listed as not measured, with the probe's reason under the first of `keys` that has one */
   gapNull: (field: string, keys: readonly string[], fallback?: string) => void; zeroAtRest: boolean; stateWhy: string; isText: boolean; container: boolean;
@@ -861,6 +866,7 @@ function compareCtx(expectation: Expectation, measured: VerifyMeasured, opts: Co
   const reopened: VerifyReportV2["waivers"]["reopened"] = [];
   const unused: VerifyReportV2["waivers"]["unused"] = [];
   return {
+    outdated: new Set(), oldParts: new Set((expectation.notComparable ?? []).filter((g) => /^(font sizes|font-weight|run colours)$/.test(g.field) && /^mixed text/.test(g.why)).map((g) => g.nodeId)),
     expectation, measured, opts, hiddenSet, legacy, specs, specById: new Map(specs.map((s) => [String(s.nodeId), s])), frameOf, byId, duplicateNodeIds, unknownKeys, keysSeen, expectedIds, viaSharedPath, probeWhy, deltas, notMeasured, fieldsNotMeasured, unverifiable, census,
       tally, fieldsChecked, assetsVerified: 0, assetsWrong: 0, assetsUnplaced: 0, nodesMeasured, nodesMatchedByComponentPath, fieldsReportedNull, matchedByCensus, typographyOn, matchKind, matchCapOf, absentGaps, placementGaps, undrawnStates, fontsNotDrawn: new Map(), paintedVia, lineBoxWhyOf, gap,
       push, designOpacity: designOpacities(expectation), faded: [], bareWrappers: bareWrappers(expectation, measured), controls: measuredControls(measured), holding: new Set(), wrappers: new Map(wrappersOf(expectation).map((w) => [w.nodeId, w])), fadeRead: new Set(), plan, folded, probeFrames, multiFrame, frameMeasured, builtTexts, inputNotes, reopened, unused,
@@ -882,6 +888,9 @@ function compareSpec(cx: CompareCtx, spec: VerifySpec): void {
   const n = readNode(cx, spec, hit.m, hit.matchedBy);
   if (!n) return;
   checkProperties(cx, n);
+  if (n.looks) compareLooks(cx, n, n.looks);
+  compareRaised(cx, n);
+  partFonts(cx, n);
   comparePaintless(cx, n);
   compareTop(cx, n);
   checkPlacement(cx, n);
@@ -1002,7 +1011,7 @@ function readNode(cx: CompareCtx, spec: VerifySpec, m: MeasuredNode, matchedBy: 
   const firstDelta = deltas.length; // this node's deltas: deltas.slice(firstDelta) (the caps below)
   // (a design's ink that holds the wide spaces of its lines: where its letters are)
   const letters = isText && cx.expectation.capture !== true && spec.text !== undefined ? lettersOf(spec, designBreaks(String(spec.text)), isTextLines(got.textLines) ? got.textLines : undefined, tb) : spec, wideInk = letters === "unread";
-  return { spec: letters === "unread" ? spec : letters, wideInk, m, matchedBy, rawMatch, base, got, measuredIn, state, st, um, gapNull, zeroAtRest, stateWhy, isText, container, tb, tagLc, table, onLeaf, assetLeaf, leafWhy, rowTag, inline, textDiffers, firstDelta };
+  return { spec: letters === "unread" ? spec : letters, wideInk, looks: isText ? readLooks(cx, spec, got, state !== undefined && measuredIn === "rest") : null, m, matchedBy, rawMatch, base, got, measuredIn, state, st, um, gapNull, zeroAtRest, stateWhy, isText, container, tb, tagLc, table, onLeaf, assetLeaf, leafWhy, rowTag, inline, textDiffers, firstDelta };
 }
 // ---------------------------------------------------------------- the properties (verify-shared.ts PROPERTIES)
 //
@@ -1156,11 +1165,20 @@ function checkProperties(cx: CompareCtx, n: NodeCtx): void {
         why: `${n.um.placeholderColor ?? "this control never shows a placeholder"} — check the hint's colour by eye` });
       continue;
     }
+    // (its parts are not in an expectation of an older version: the verdict's reason)
+    if (cx.outdated.has(n.spec.nodeId) && (p.typography || s.spec === "color" || s.spec === "opacity")) {
+      cx.tally(s.census, n.got[s.measured] !== undefined);
+      cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: s.label, expected: want, why: "the expectation was written by an older version, which has only the first part of a text in several styles \u2014 run verify-screen --expect again" });
+      continue;
+    }
+    if (s.spec === "lineHeight" && n.looks?.letters[0] && num(n.looks.letters[0].have.lineHeight) && linesWrong(n, n.looks).get(n.looks.letters[0]) !== null) { cx.tally(s.census, n.got[s.measured] !== undefined); cx.fieldsChecked++; continue; }
+    // (a text judged letter by letter: compareLooks)
+    if (n.looks && (s.spec === "color" || s.spec === "fontSize" || s.spec === "fontWeight")) { cx.tally(s.census, n.got[s.measured] !== undefined); continue; }
     const a: At = { cx, n, p, s, r: readShape(n, s) };
     cx.tally(s.census, a.r.present);
     if (RULES.some((rule) => p.applies.includes(rule) && RULE[rule](a))) continue;
     const v = admit(a, want);
-    if (v && s.spec === "opacity" && evenedOut) { cx.fieldsChecked++; continue; }
+    if (v && s.spec === "opacity" && (evenedOut || (n.looks !== null && n.looks.kind !== "own"))) { cx.fieldsChecked++; continue; }
     if (v) COMPARE[s.compare](a, want, v);
   }
   // A layer that paints nothing itself states no opacity (the export leaves out 1): built see-through, it fades all it holds.
@@ -1207,8 +1225,9 @@ const measuredControls = (measured: VerifyMeasured): Map<string, MeasuredControl
   new Map((Array.isArray(measured.controls) ? measured.controls : []).filter(isControl).map((x) => [x.nodeId, x]));
 /** A layer's surroundings past every such layer around it, up to one that is judged by itself: its opacity may as well be on a
  *  wrapper around it or on each layer in it. A text written into its element has that element's opacity as its own. */
-function seenThrough(cx: CompareCtx, fades: Fades): Omit<Fades, "by"> & { by: Around[] } {
-  let { in: inside, shared } = fades, by: Around[] = fades.by;
+function seenThrough(cx: CompareCtx, fades: Fades, looks: Looks | null = null): Omit<Fades, "by"> & { by: Around[] } {
+  // (what fades a text inside its element is its letters' to say, where those are judged one by one)
+  let { in: inside, shared } = fades, by: Around[] = looks ? fades.by.filter((f) => !f.inner) : fades.by;
   const passed = new Set<string>(); // (a hand-written file may name them in a ring)
   for (;;) {
     const w = inside === null || passed.has(inside) ? undefined : cx.bareWrappers.get(inside);
@@ -1244,8 +1263,8 @@ function asDrawn(cx: CompareCtx, id: string, state: string): boolean {
 }
 /** Notes a layer's surroundings, the page's against the design's. True: they fade it otherwise than designed, and its own opacity
  *  makes up for it (the design's group is at 50%, the build faded what is in it) — as faded as designed, so neither is a finding. */
-function surroundings(cx: CompareCtx, l: VerifySpec | VerifyWrapper, read: Fades, own: { want: number; got: number } | null, state = "rest"): boolean {
-  const { in: inside, by } = seenThrough(cx, read), chain = designChain(cx, l);
+function surroundings(cx: CompareCtx, l: VerifySpec | VerifyWrapper, read: Fades, own: { want: number; got: number } | null, state = "rest", looks: Looks | null = null): boolean {
+  const { in: inside, by } = seenThrough(cx, read, looks), chain = designChain(cx, l);
   for (const id of [l.nodeId, ...chain]) cx.fadeRead.add(id);
   // what the measured layer it sits in is, or sits in, itself is judged there
   const judged = judgedAround(cx, inside), ids = fadedIds(cx, chain, judged);
@@ -1264,16 +1283,19 @@ function surroundings(cx: CompareCtx, l: VerifySpec | VerifyWrapper, read: Fades
  *  layer's element, which is judged for both) */
 function fadesAround(cx: CompareCtx, n: NodeCtx): boolean {
   const { spec, got } = n;
-  if (cx.expectation.wrappers === undefined || spec.unseen) return false;
+  if (cx.expectation.wrappers === undefined || spec.unseen || cx.outdated.has(spec.nodeId)) return false;
   // (a layer without a row around one drawn in a state is judged with it, in that state: at rest it may be waiting for the hover)
   if (n.state && isFades(n.base.fades)) seenThrough(cx, n.base.fades);
   if (!isFades(got.fades) || (n.state && n.measuredIn === "rest")) return false;
   const control = /^(input|select|textarea)$/.test(n.tagLc), at = cssPx(got.opacity), want = spec.opacity ?? spec.assetOpacity ?? 1;
   if (got.fades.shared && !cx.bareWrappers.has(got.fades.in ?? "")) {
-    surroundings(cx, spec, got.fades, null, n.measuredIn);
+    surroundings(cx, spec, got.fades, null, n.measuredIn, n.looks);
     return want === 1 && !(control && cx.specById.get(got.fades.in ?? "")?.opacity === undefined);
   }
-  return surroundings(cx, spec, got.fades, at === null || at < 0 || (control && spec.opacity === undefined) ? null : { want, got: at }, n.measuredIn);
+  // (a text's colour can be as see-through as what is around it is not: they are judged together)
+  const evened = surroundings(cx, spec, got.fades, at === null || at < 0 || (control && spec.opacity === undefined) ? null : n.looks?.even ?? { want, got: at }, n.measuredIn, n.looks);
+  if (evened && n.looks?.even) n.looks.kind = "right";
+  return evened;
 }
 /** The findings: the layers without a row that are see-through themselves, then what fades the measured layers from around. */
 function fadedRows(cx: CompareCtx): void {
@@ -1332,6 +1354,8 @@ function fadedRows(cx: CompareCtx): void {
   }
 }
 
+/** how much two inks of the same letters in the same font can differ, px */
+const INK_SAME = 0.5;
 /** a finding's matchedBy, when the node was not found by its own id */
 const matchedByOf = (n: NodeCtx): Partial<VerifyDelta> => ifDefined("matchedBy", n.matchedBy !== "id" ? n.matchedBy || undefined : undefined);
 /**
@@ -1386,24 +1410,82 @@ const spannedLine = (cx: CompareCtx, n: NodeCtx, i: number, want: number, tol: n
   cx.expectation.capture === true && n.tagLc === "tr" && isSharedEdges(n.got.sharedEdges) && (n.got.sharedEdges[i] ?? []).some((e) => e.line !== null && Math.abs(e.line - want) <= tol) && (n.got.sharedEdges[i] ?? []).some((e) => e.line === 0);
 /** The stack names the design's family first: is the text drawn with it? A web font that did not load is a delta (every
  *  visitor sees the fallback); one the page does not declare and this machine lacks may be a system font of another
- *  platform, so it is unverifiable — one row per family, however many texts use it. */
+ *  platform, so it is unverifiable — one row per family, however many texts use it — and the verdict is no pass (verdictOf): nothing that depends on
+ *  the letters could be compared. */
 function fontAsDrawn(cx: CompareCtx, n: NodeCtx, s: PropertyShape, want: JsonValue): void {
-  const fd: unknown = n.got.fontDrawn;
-  if (!isJsonObject(fd) || typeof fd.family !== "string") return;
-  if (fd.why === "failed") {
-    cx.push(n.spec, s.label, "medium", { want, got: fd.family, delta: null }, { note: "the CSS names the designed font first, but its @font-face file did not load, so the text is drawn with another", ...matchedByOf(n) });
-    return;
-  }
-  if (fd.why !== "loading" && fd.why !== "missing") return;
-  cx.fieldsChecked--; // the stack is right; what is drawn is not known to be
-  const key = `${normFamily(want)}\u0000${fd.why}`, row = cx.fontsNotDrawn.get(key);
-  if (row) { row.more++; row.drawn.add(fd.family); }
-  else cx.fontsNotDrawn.set(key, { spec: n.spec, label: s.label, want, drawn: new Set([fd.family]), why: fd.why, more: 0 });
+  if (notDrawn(cx, n, s.label, s.label, want, n.got.fontDrawn)) cx.fieldsChecked--; // the stack is right; what is drawn is not known to be
 }
+/** …and are its later parts that the design has in another family drawn with that? */
+function partFonts(cx: CompareCtx, n: NodeCtx): void {
+  const parts: unknown = n.got.partFonts;
+  if (cx.expectation.capture === true || !Array.isArray(parts)) return;
+  for (const p of parts) if (isJsonObject(p) && typeof p.want === "string") {
+    const text = n.spec.runs?.find((r) => normFamily(r.family) === normFamily(p.want))?.text.trim().slice(0, 40) ?? "";
+    notDrawn(cx, n, "font-family", `font-family of '${text}'`, p.want, p.drawn);
+  }
+}
+/** a row, or (true) listed as not drawn with it (`label`) */
+function notDrawn(cx: CompareCtx, n: NodeCtx, label: string, field: string, want: JsonValue, fd: unknown): boolean {
+  if (!isJsonObject(fd) || typeof fd.family !== "string") return false;
+  if (fd.why === "failed") {
+    cx.push(n.spec, field, "medium", { want, got: fd.family, delta: null }, { note: "the CSS names the designed font first, but its @font-face file did not load, so the text is drawn with another", ...matchedByOf(n) });
+    return false;
+  }
+  if (fd.why !== "loading" && fd.why !== "missing") return false;
+  const fine: FontDrawn["fine"] = fd.fine === "signs" || fd.fine === "system" ? fd.fine : undefined, key = `${normFamily(want)}\u0000${fine ?? fd.why}`, row = cx.fontsNotDrawn.get(key), drawn = fd.family.split(", ");
+  if (row) { row.more++; for (const f of drawn) row.drawn.add(f); }
+  else cx.fontsNotDrawn.set(key, { spec: n.spec, label, want, drawn: new Set(drawn), why: fd.why, ...ifDefined("fine", fine), more: 0 });
+  return true;
+}
+/** Can the letters of another font than the design's make this difference in a text's width, or (`across`: how much of the room beside it is on its left)
+ *  in where it starts? They can be wider or narrower, and wrap where the design's do not. They do not move a centred text's middle or a
+ *  right-aligned one's end, do not make the box they wrap in narrower or wider, and neither join lines nor part words. */
+function fontMakes(n: NodeCtx, across: number | null, want: number, have: number, signs = false): boolean {
+  const { spec, got, tb } = n, lines = isTextLines(got.textLines) ? got.textLines : undefined;
+  if (across !== null) {
+    const inked = spec.positionFrom === "renderBox", wide = inked ? spec.widthFrom === "renderBox" ? spec.width : spec.inkWidth : spec.widthFrom ? undefined : spec.width;
+    const at = inked && tb?.ink ? tb.ink : { x: have, w: tb?.w };
+    // The design's middle or end: its letters', and that of the box they are set in, which an effect or a stroke around them does not move
+    const ends = [...(num(wide) ? [{ x: want + wide * across, by: at }] : []), ...(num(spec.lineRoom) && num(spec.lineRoomX) ? [{ x: spec.lineRoomX + spec.lineRoom * across, by: { x: have, w: tb?.w } }] : [])];
+    // (the room beside the outermost letters is each font's own: about a twentieth of their size)
+    const near = (signs ? TOLERANCE.position / 2 : TOLERANCE.position) + (inked ? 0.05 * (spec.fontSize ?? 16) : 0), after = [0, num(tb?.after) ? tb.after * across : 0];
+    return ends.some(({ x, by }) => {
+      if (num(by.w)) { const off = by.x + by.w * across - x; return after.some((more) => Math.abs(off + more) <= near); }
+      // (a hand-written measurement without a width: letters that start there would be so wide, and less than the box has room for)
+      const w = (x - by.x) / across;
+      return w > 0 && !(num(wide) && (w > 3 * wide || wide > 3 * w)) && !(num(spec.lineRoom) && w > spec.lineRoom - near);
+    });
+  }
+  if ((isWordGaps(got.wordGaps) && got.wordGaps.length) || (got.wordSpacing !== undefined && cssPx(got.wordSpacing) !== 0)) return false;
+  // (a letter spacing the design does not state is 0; a text in one style has no letters in another family)
+  const spaced = (n.looks?.letters ?? []).filter((l) => l.have.letterSpacing !== undefined).map((l) => [l.want.letterSpacing ?? spec.letterSpacing ?? 0, l.have.letterSpacing ?? 0] as const), own = cssPx(got.letterSpacing);
+  if ((spaced.length ? spaced : [[spec.letterSpacing ?? 0, own ?? 0] as const]).some(([a, b]) => Math.abs(a - b) > TOLERANCE.letterSpacing) || (!spec.runs && tb?.several && !signs)) return false;
+  const breaks = (t: string): number => t.trim().split("\n").length;
+  if (typeof got.text === "string" && breaks(got.text) !== breaks(designBreaks(String(spec.text)))) return false;
+  const room = spec.lineRoom ?? (spec.widthFrom ? undefined : spec.width), wraps = lines?.last?.some((x) => x !== null) === true;
+  if (num(room) && wraps && num(lines?.wrapIn) && lines.wrapIn < room - TOLERANCE.textInk) return false;
+  if (num(room) && spec.lineRoom !== undefined && (wraps || spec.linesWrap) && have > room + TOLERANCE.textInk) return false;
+  // (no font's letters are three times as wide as another's)
+  return have <= 3 * want && want <= 3 * have;
+}
+/** …and the signs in it that its font does not hold (a star, an arrow), which are drawn with another in both? Only where the page's text is as wide as the
+ *  design's is on this page with those signs: what else makes it wider or narrower (a margin, an icon, a spacing, a size) is a difference. */
+function signsMake(n: NodeCtx, across: number | null, want: number, have: number, tol: number): boolean {
+  const by = n.got.otherFont, w = n.tb?.w;
+  if (!isOtherFont(by) || !num(w) || Math.abs(w - by.as) > SIGNS_SAME) return false;
+  // (how wide the design's is, by where it starts)
+  const wide = across === null ? want : by.as + (have - want) / across, off = tol / (across ?? 1);
+  return wide >= by.from - off && wide <= by.to + off && fontMakes(n, across, want, have, true);
+}
+/** px a text can be off the width it is measured to have as designed: the browser's own rounding of its pieces, and of the export's letter spacing */
+const SIGNS_SAME = 0.5;
+const isOtherFont = (x: unknown): x is OtherFont => isJsonObject(x) && typeof x.family === "string" && [x.signs, x.as, x.from, x.to].every(num);
 /** the fonts not drawn (fontAsDrawn), one unverifiable row per family */
 function fontsNotDrawnRows(cx: CompareCtx): void {
   for (const f of cx.fontsNotDrawn.values()) cx.unverifiable.push({ nodeId: f.spec.nodeId, name: f.spec.name, field: f.label, expected: f.want,
     why: `the CSS names it first, but this text${f.more ? ` and ${f.more} more` : ""} ${f.more ? "are" : "is"} drawn with ${[...f.drawn].join(", ")}: ${f.why === "loading" ? "the web font was still loading when measured — measure again"
+      : f.fine === "signs" ? "the machine that measured has that font, which does not hold these characters or goes by another name there — compare them by eye"
+      : f.fine === "system" ? "the system's own cut of that font, which can be another version of it"
       : "the page declares no @font-face for it (did its font stylesheet load?) and the machine that measured has no such font — load the font, or check on one that has it"}` });
 }
 /** The comparers, one per kind: each counts what it checks and pushes its deltas. */
@@ -1449,8 +1531,31 @@ const COMPARE: Readonly<Record<CompareKind, (a: At, want: JsonValue, v: Admitted
     // a design value read off the glyphs' ink, measured from the text's start: right anywhere between the build's start and its ink
     const ink = n.isText ? n.tb?.ink : undefined, axisInk = s.spec === "x" && spec.positionFrom === "renderBox" ? ink?.x : s.spec === "width" && spec.widthFrom === "renderBox" ? ink?.w : undefined;
     if (bad && num(axisInk) && num(want) && num(have) && want >= Math.min(have, axisInk) - (s.tol ?? 0) && want <= Math.max(have, axisInk) + (s.tol ?? 0)) bad = null;
+    // A box that hugs its words is whole pixels wide, now and then one more than they need: its letters are right where their ink is as wide. (Checked
+    // on real exports: the ink of the same letters in the same font is the same in both to within 0.3px.)
+    const inkRight = (shift: number): boolean => s.spec === "width" && n.isText && num(spec.inkWidth) && num(have) && (spec.inkLined === true || num(ink?.w)) && Math.abs(spec.inkWidth - (spec.inkLined === true ? have : ink?.w ?? 0) - shift) <= INK_SAME;
+    if (bad && inkRight(0)) bad = null;
+    // A browser centres a line, or sets it at the right, with the letter spacing after its last letter, and Figma without: the same letters stand so much further left
+    const across = s.spec === "width" ? 1 : spec.align === "center" ? 0.5 : spec.align === "right" ? 1 : 0, spaced = s.spec === "x" && num(n.tb?.after) ? n.tb.after * across : 0;
+    if (bad && spaced && cx.expectation.capture !== true && num(want) && num(have) && want >= Math.min(have, num(axisInk) ? axisInk : have) + spaced - (s.tol ?? 0) && want <= Math.max(have, num(axisInk) ? axisInk : have) + spaced + (s.tol ?? 0)) bad = null;
     // its box holds the spaces at the ends of its lines, which the page may make another way
     if (bad && n.isText && s.read === "textBox" && (s.spec === "x" || s.spec === "width") && isTextLines(got.textLines) && boxHolds(spec, designBreaks(String(spec.text)), fitBlocks(designBreaks(String(spec.text)), got.textLines, "").lines, { x: got.x, w: got.width, letters: n.tb?.w }, TOLERANCE.position, s.spec)) bad = null;
+    // Widths the page's own font does not make: what is not known to be a difference is said so, and no more than that
+    if (bad && n.isText && s.read === "textBox" && cx.expectation.capture !== true && num(want) && num(have)) {
+      const fd: unknown = got.fontDrawn, more = num(n.tb?.exact) && num(n.tb.w) ? n.tb.exact - n.tb.w : 0;
+      const byOwn = have + (s.spec === "width" ? more : -more * across), inkBy = num(axisInk) ? axisInk + byOwn - have : byOwn;
+      const why = across && isJsonObject(fd) && (fd.why === "missing" || fd.why === "loading") && fontMakes(n, s.spec === "x" ? across : null, want, have) ? `the text is drawn with ${String(fd.family)}, as ${fd.why === "loading" ? "the web font was still loading when measured" : fd.fine === "signs" ? "the font the CSS names does not hold these characters, or goes by another name there" : fd.fine === "system" ? "the system's own cut of the font the CSS names" : "the machine that measured has not the font the CSS names"}`
+        : across && isOtherFont(got.otherFont) && signsMake(n, s.spec === "x" ? across : null, want, have, s.tol ?? 0) ? `the text's font does not hold ${got.otherFont.signs === 1 ? "a sign" : "signs"} in it, drawn with ${got.otherFont.family} here and with a font of its own machine in Figma, which can be as much wider or narrower (the rest of the text is as wide as designed)`
+        : across && more !== 0 && ((want >= Math.min(byOwn, inkBy) - (s.tol ?? 0) && want <= Math.max(byOwn, inkBy) + (s.tol ?? 0)) || inkRight(more)) ? `this browser draws the letters whole pixels wide (the machine's font hinting), and with their own widths it would be about ${r2(byOwn)}px`
+        // (no more than the pixel that Figma's box can have too many)
+        : s.spec === "width" && spec.inkWidth !== undefined && (spec.inkWidth === null || !(spec.inkLined === true || num(ink?.w))) && want - have > 0 && want - have <= 2 * TOLERANCE.size ? `the design's box hugs the words in whole pixels and can be one wider than they need, and ${spec.inkWidth === null ? "the export does not say how wide their ink is" : "the page's ink was not measured"}`
+        : undefined;
+      if (why !== undefined) {
+        cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: s.label, expected: want, why: `measured ${r2(have)}px: ${why} \u2014 check it by eye` });
+        cx.fieldsChecked--;
+        return;
+      }
+    }
     // The box of a hugging text with a line of only white space, which can be the widest, and an ink that holds wide spaces nobody knows the width
     // of, say how wide its letters are at most, and where (letters outside it are wrong whatever is in it)
     if (bad && (spec.blankLine || n.wideInk) && n.isText && num(have) && num(want) && (s.spec === "width" ? have < want : s.spec === "x" && have > want && !(num(n.tb?.w) && num(spec.width) && have + n.tb.w > want + spec.width + (s.tol ?? 0)) && (spec.align !== "left" || !/(^|\n)\S/.test(String(spec.text))))) {
@@ -1688,7 +1793,7 @@ function compareSteps(cx: CompareCtx, n: NodeCtx, designText: string): boolean {
   return true;
 }
 const isWordGaps = (x: unknown): x is NonNullable<MeasuredStyles["wordGaps"]> => Array.isArray(x) && x.every((g) => isJsonObject(g) && typeof g.words === "string" && num(g.off));
-const isStyledParts = (x: unknown): x is NonNullable<MeasuredStyles["styledParts"]> => Array.isArray(x) && x.every((p) => isJsonObject(p) && typeof p.text === "string" && (p.color === null || typeof p.color === "string") && num(p.size) && num(p.weight));
+const isStyledParts = (x: unknown): x is NonNullable<MeasuredStyles["styledParts"]> => Array.isArray(x) && x.every((p) => isJsonObject(p) && typeof p.text === "string" && (p.color === null || typeof p.color === "string") && num(p.size) && num(p.weight) && [p.opacity, p.letterSpacing, p.lineOwn, p.lineHeight ?? undefined].every((v) => v === undefined || num(v)) && (p.family === undefined || typeof p.family === "string"));
 /** Words that a padding, a margin or a `gap` keeps apart: the width tells it of the widest line only */
 function compareWordGaps(cx: CompareCtx, n: NodeCtx): boolean {
   const gaps = n.got.wordGaps;
@@ -1700,51 +1805,306 @@ function compareWordGaps(cx: CompareCtx, n: NodeCtx): boolean {
  *  these is listed as not compared (verify-expect.ts), and the element's own have rows of their own. */
 function compareStyled(cx: CompareCtx, n: NodeCtx): void {
   const { spec, got } = n, parts = got.styledParts;
-  if (cx.expectation.capture === true || !isStyledParts(parts)) return;
+  if (n.looks || cx.expectation.capture === true || cx.outdated.has(n.spec.nodeId) || !isStyledParts(parts)) return;
   const found = new Map<string, Differs>(), own = normColor(got.color), size = cssPx(got.fontSize), weight = Number(got.fontWeight);
   const row = (field: string, p: { text: string }, severity: DeltaSeverity, want: JsonValue, have: JsonValue): void => {
     const key = `${field} ${String(have)}`, known = found.get(key);
     if (known) known.parts++; else found.set(key, { field, text: p.text, severity, want, have, parts: 1 });
   };
   cx.fieldsChecked++;
+  const styled: string[] = [];
   for (const p of parts) {
     const colour = normColor(p.color), signs = !/[\p{L}\p{N}]/u.test(p.text);
-    // (an emoji has its own colours, and a sign is drawn with whichever font has it)
-    if (typeof spec.color === "string" && spec.colorOf === undefined && colour !== null && colour !== spec.color && colour !== own && !(colour === "transparent" && got.unseen) && /[^\p{Extended_Pictographic}\p{M}\u200d]/u.test(p.text)) row("color", p, oneStepColour(spec.color, colour) ? "low" : "high", spec.color, colour);
+    // (an emoji has its own colours, and a sign is drawn with whichever font has it; an emoji in text style is listed: a browser draws that one as a sign)
+    if (typeof spec.color === "string" && !spec.runs && colour !== null && colour !== spec.color && colour !== own && !(colour === "transparent" && got.unseen)) { if (!colourless(p.text)) row("color", p, oneStepColour(spec.color, colour) ? "low" : "high", spec.color, colour); else if (TEXT_STYLE.test(p.text)) styled.push(p.text); }
     if (spec.fontSize !== undefined && !spec.sizes && Math.abs(p.size - spec.fontSize) > TOLERANCE.fontSize && !(num(size) && Math.abs(p.size - size) <= TOLERANCE.fontSize)) row("font-size", p, "medium", spec.fontSize, p.size);
     if (num(spec.fontWeight) && !signs && p.weight !== spec.fontWeight && p.weight !== weight) row("font-weight", p, "medium", spec.fontWeight, p.weight);
   }
+  textStyleSigns(cx, n, styled);
   partRows(cx, n, [...found.values()], (field) => `the design has one ${field} for all of this text`);
 }
 /** a difference that parts of a text have: `text`, the first of its `parts` */
-interface Differs { field: string; text: string; severity: DeltaSeverity; want: JsonValue; have: JsonValue; parts: number }
+interface Differs { field: string; text: string; severity: DeltaSeverity; want: JsonValue; have: JsonValue; parts: number; /** from the text's first letter on: the row is the text's own */ first?: true; /** …what it says, if not what all of its field do */ note?: string }
 /** A row for each, the gravest first. Of more than 5 of one field, the last row is for all that are left, so that none of them goes unsaid. */
 function partRows(cx: CompareCtx, n: NodeCtx, found: readonly Differs[], why: (field: string) => string): void {
   const rank = { high: 0, medium: 1, low: 2 };
   for (const [field, list] of Map.groupBy(found, (d) => d.field)) {
     const all = list.toSorted((a, b) => rank[a.severity] - rank[b.severity]), shown = all.length > 5 ? all.slice(0, 4) : all, rest = all.slice(shown.length), [next] = rest;
-    for (const d of shown) cx.push(n.spec, `${field} of '${d.text.slice(0, 40)}'`, d.severity, { want: d.want, got: d.have, delta: null }, { ...matchedByOf(n), note: `${why(field)}${d.parts > 1 ? `; ${d.parts - 1} more part(s) of it are drawn so` : ""}` });
+    for (const d of shown) cx.push(n.spec, d.first ? field : `${field} of '${d.text.slice(0, 40)}'`, d.severity, { want: d.want, got: d.have, delta: null }, { ...matchedByOf(n), note: `${d.note ?? why(field)}${d.parts > 1 ? `; ${d.parts - 1} more part(s) of it are drawn so` : ""}` });
     if (next) cx.push(n.spec, `${field} of ${rest.reduce((s, d) => s + d.parts, 0)} more parts`, next.severity, { want: next.want, got: `${rest.slice(0, 5).map((d) => String(d.have)).join(", ")}${rest.length > 5 ? ` and ${rest.length - 5} more` : ""}`, delta: null }, { ...matchedByOf(n), note: `${why(field)}; from '${next.text.slice(0, 40)}' on, parts of it are drawn in ${rest.length} more` });
   }
 }
 const isUnseen = (x: unknown): x is NonNullable<MeasuredStyles["unseen"]> => isJsonObject(x) && typeof x.shows === "string" && Array.isArray(x.parts) && x.parts.every((p) => isJsonObject(p) && typeof p.text === "string" && (p.why === "cut" || p.why === "hidden" || (p.why === "faded" && num(p.opacity))));
-/** How see-through the letters of this faded part are by their colour, in the design and on the page, where some of them are so in the design;
- *  null when that does not tell how faint they are: another colour on the page, or one of the design's that is not see-through */
-function runAlphas(spec: VerifySpec, got: MeasuredStyles, part: { text: string; from?: number }): Array<[number, number]> | null {
-  const letters = (t: string): number => t.replace(/[\s\u200b-\u200f\u2060\ufeff\u00ad]+/g, "").length, from = part.from, to = (from ?? 0) + letters(part.text);
-  if (!spec.runColors || !num(from)) return null;
-  const within = (list: ReadonlyArray<[number, string | null]>): Array<{ a: number; z: number; color: string | null }> => {
-    let at = 0;
-    return list.map(([n, color]) => ({ a: at, z: (at += n), color })).filter((x) => x.a < to && x.z > from);
-  };
-  const want = within(spec.runColors), have = within(isStyledParts(got.styledParts) ? got.styledParts.map((p) => [letters(p.text), normColor(p.color)]) : [[Infinity, normColor(got.color)]]), out: Array<[number, number]> = [];
-  for (const w of want) for (const h of have) {
-    if (w.a >= h.z || h.a >= w.z) continue;
-    const a = parseHex(w.color), b = parseHex(h.color);
-    if (!a || !b || a.a >= 1 || w.color?.slice(0, 7) !== h.color?.slice(0, 7)) return null;
-    out.push([a.a, b.a]);
+/** how many letters a text has, as the probe counts them: no white space, nothing without a width */
+const lettersIn = (t: string): string => Array.from(t.replace(/[\s\u200b-\u200f\u2060\ufeff\u00ad]+/g, "").toLowerCase()).join("");
+/** Some letters of a text, in one style in the design and in one on the page. `o`: how see-through they are but for their colour, by the text's own
+ *  opacity and (on the page) by what is between them and its element. */
+interface Letters { text: string; from: number; part: number; want: TextLook & { o: number }; have: { size: number; weight: number; color: string | null; o: number; family?: string; lineHeight?: number | null; lineOwn?: number; letterSpacing?: number; /** nobody can see them, which has a row */ hidden?: true } }
+/** A text judged letter by letter: the design has it in several styles, or something of it is see-through, by its colour or by an opacity, which
+ *  look the same. `kind`: "right", each letter is as see-through as designed, whatever makes it so; "own", it would be, but for the
+ *  opacity of the text's element; "parts", some are not. `even`: all are off by the same, which what is around them may make up for. */
+interface Looks { letters: Letters[]; /** the text has letters or digits, not signs alone */ worded: boolean; kind: "right" | "own" | "parts"; even?: { want: number; got: number };
+  /** whose line height is not right (linesWrong) */ linesWrong?: ReadonlyMap<Letters, LineOff | null> }
+const alphaOf = (c: string | null | undefined): number => (c === "transparent" ? 0 : parseHex(c ?? null)?.a ?? 1);
+const sameHue = (a: string, b: string): boolean => a.slice(0, 7) === b.slice(0, 7);
+/** An emoji, as far as its characters say: one that is drawn so by itself (a bolt, a flag, a party popper), with either selector after it or none, and a
+ *  sign with the emoji selector that another is joined to (by U+200D, which the letters of a part of the text are without: so, one that another follows
+ *  at once). Figma draws the first in their own colours whatever the design's font, and as strong whatever the alpha of the paint (measured in Figma 2026-12,
+ *  in two fonts). NOT a keycap, with the emoji selector or without: Figma draws its digit or `#` as plain text in the paint's colour, as faint as its
+ *  alpha. And not a sign that is an emoji only where a font has no glyph for it (FONT_SIGN). */
+const EMOJI = String.raw`\p{Emoji_Presentation}|\p{Extended_Pictographic}\ufe0f(?=\u200d|\p{Extended_Pictographic})`;
+/** only emoji, which have colours of their own (a star or a heart that is a plain sign has the text's): with what joins them, and the tags of a flag of a region */
+const ONLY_EMOJI = new RegExp(String.raw`(${EMOJI}|\u200d\p{Extended_Pictographic}|[\p{Emoji_Modifier}\p{M}\u200d\u{e0020}-\u{e007f}\s])+`, "gu"), AN_EMOJI = new RegExp(EMOJI, "u"), EACH_EMOJI = new RegExp(String.raw`(${EMOJI})(\u200d\p{Extended_Pictographic})*`, "gu");
+const colourless = (t: string): boolean => t.replace(ONLY_EMOJI, "") === "";
+/** A sign that is an emoji by itself (U+26A1), with the text-style selector U+FE0E after it: Figma draws it as an emoji all the same, in its own colours and as
+ *  strong whatever the alpha of its paint (measured), so it is judged as one. A browser may draw it as a sign in the text's colour, which is said. */
+const TEXT_STYLE = /\p{Emoji_Presentation}\ufe0e/u;
+/** …listed to look at: once for a text */
+function textStyleSigns(cx: CompareCtx, n: NodeCtx, texts: readonly string[]): void {
+  const [first] = texts;
+  if (first === undefined || cx.unverifiable.some((u) => u.nodeId === n.spec.nodeId && u.field === "color (text-style sign)")) return;
+  cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: "color (text-style sign)", expected: n.spec.color ?? null, why: `${texts.slice(0, 3).map((t) => `'${t.slice(0, 40)}'`).join(", ")}${texts.length > 3 ? ` and ${texts.length - 3} more` : ""} ${texts.length > 1 ? "have" : "has"} a sign that is an emoji by itself, with the text-style selector (U+FE0E) after it. Figma draws it as an emoji all the same, in its own colours and as strong whatever the alpha of its colour, and it is judged so: by how faint it is, not by its colour. A browser may draw it as a plain sign in the text's colour \u2014 check by eye that the page draws the emoji (without the selector a browser does)` });
+}
+/** A sign that is an emoji only with the emoji selector or where no other font has it: a heart, a tick, a play sign, with either selector or none (not a
+ *  digit, `#` or `*`, the plain text of a keycap). Figma draws it from the DESIGN'S FONT where that has the glyph, in the paint's colour and as faint as its alpha,
+ *  and else as an emoji, which the paint's alpha does not fade: a heart is the one in one font and the other in another, whatever the selector (measured in
+ *  Figma 2026-12). The export names the text's font and never the one that drew a glyph, so which it is cannot be known. The set is every character
+ *  with an emoji form that is not an emoji by itself (204: hearts, ticks, play signs, card suits, arrows such as U+2194 to U+2199, U+203C, U+2139, the small
+ *  squares U+25AA and U+25AB), of which a heart, a tick and a play sign were measured. NOT the three of them that are in the Windows-1252 set, which every
+ *  Latin text font is made to hold: a copyright, a registered and a trade mark sign (U+00A9, U+00AE, U+2122) are drawn by the design's font, so they are
+ *  letters here, with either selector too. */
+const FONT_SIGN = String.raw`(?![0-9#*\u00a9\u00ae\u2122]|\p{Emoji_Presentation})\p{Emoji}`, A_FONT_SIGN = new RegExp(FONT_SIGN, "u"), ONLY_FONT_SIGNS = new RegExp(String.raw`(${FONT_SIGN}|[\p{M}\s])+`, "gu");
+/** such a sign in a see-through paint, where the two drawings differ (not one that is a piece of an emoji) */
+const signInAlpha = (l: Letters): boolean => typeof l.want.color === "string" && !near(alphaOf(l.want.color), 1) && A_FONT_SIGN.test(l.text.replace(EACH_EMOJI, ""));
+/** …in letters of its own, with no letter or other sign among them: right as faint as its paint, and right not faded by that at all. (Among letters it is
+ *  judged as they are: one colour of the page draws both.) Its hue, an alpha that is neither, and every opacity are compared as a letter's. */
+const eitherWay = (l: Letters): boolean => signInAlpha(l) && l.text.replace(ONLY_FONT_SIGNS, "") === "";
+const EITHER_WAY = "Figma draws this sign from the design's font where the font has it, as faint as the alpha of its colour, and else as an emoji, which that alpha does not fade: it is right as faint as either, and here it is as faint as neither";
+/** …listed to look at: once for a text */
+function fontSigns(cx: CompareCtx, n: NodeCtx, found: readonly Letters[]): void {
+  const [first] = found;
+  if (first === undefined) return;
+  const alone = found.some(eitherWay), among = found.some((l) => !eitherWay(l));
+  cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: "opacity (sign or emoji)", expected: first.want.color ?? null, why: `${found.slice(0, 3).map((l) => `'${l.text.slice(0, 40)}'`).join(", ")}${found.length > 3 ? ` and ${found.length - 3} more` : ""} ${found.length > 1 ? "have" : "has"} a sign in a see-through colour that Figma draws from the design's font if the font has it, as faint as the alpha of that colour, and else as an emoji, which that alpha does not fade (only an opacity does). The export does not say which font drew it${alone ? " \u2014 by itself the sign is right on the page as faint as its colour and also not faded by it; its hue, any other alpha and every opacity are compared" : ""}${among ? " \u2014 in one part with letters it is judged as they are, by the colour the design gives them" : ""}; check by eye that it is as faint as in Figma` });
+}
+/** The letters whose colour can be compared: an emoji has its own, a hidden letter has a row for that, and some parts have no one colour */
+const coloured = (l: Letters): boolean => typeof l.want.color === "string" && l.have.color !== null && !l.have.hidden && !colourless(l.text);
+/** As faint as designed: by the same colour and opacity, or by both together where they are divided another way. A sign that Figma may draw as an emoji
+ *  (eitherWay) is so too where nothing but an opacity of the design fades it. */
+const asFaint = (l: Letters, wantO: number, haveO: number): boolean => {
+  const a = alphaOf(l.want.color), b = alphaOf(l.have.color);
+  if (eitherWay(l) && near(wantO, b * haveO)) return true;
+  return near(wantO, haveO) ? l.want.color === l.have.color : near(a * wantO, b * haveO);
+};
+/** …and so of any letters: of what has no one colour only the opacity tells */
+const asSeen = (l: Letters, wantO: number, haveO: number): boolean => { const t = seenAs(l); return coloured(l) ? asFaint(l, wantO, haveO) : near(t.want * wantO, t.have * haveO); };
+/** how see-through some letters are by their colour. Figma draws an emoji as strong whatever the alpha of its paint, and only a layer's opacity fades it
+ *  (measured in Figma 2026-12); a browser fades it by the alpha of its colour too */
+const seenAs = (l: Letters): { want: number; have: number } => (typeof l.want.color === "string" && l.have.color !== null ? { want: colourless(l.text) ? 1 : alphaOf(l.want.color), have: alphaOf(l.have.color) } : { want: 1, have: 1 });
+/** an emoji among other letters */
+const holdsEmoji = (t: string): boolean => AN_EMOJI.test(t) && !colourless(t);
+/** a colour the design has, on letters the page fills with a gradient or an image: a row of its own */
+const unlike = (l: Letters): boolean => typeof l.want.color === "string" && l.have.color === null;
+function readLooks(cx: CompareCtx, spec: VerifySpec, got: MeasuredStyles, atRest: boolean): Looks | null {
+  if (cx.expectation.capture === true || atRest || outdated(cx, spec, got) || typeof spec.text !== "string" || spec.unseen) return null;
+  // (a text of one style the probe found in one too: its element's)
+  const read = got.styledParts, own = cssPx(got.opacity) ?? 1, size = cssPx(got.fontSize), weight = Number(got.fontWeight), colour = normColor(got.color);
+  const all = isStyledParts(read) ? read.map((p) => ({ ...p, color: normColor(p.color) })) : !spec.runs && size !== null && Number.isFinite(weight) && colour !== null ? [{ text: spec.text, color: colour, size, weight, opacity: undefined }] : null;
+  if (!all) return null;
+  const parts: TextLook[] = spec.runs ?? [{ text: spec.text, ...ifDefined("size", spec.fontSize), ...ifDefined("weight", spec.fontWeight), ...ifDefined("color", spec.color) }];
+  // Where nothing is see-through a text of one style is judged by its element, and by what stands out in it.
+  if (!spec.runs && alphaOf(spec.color) === 1 && (spec.opacity ?? 1) === 1 && all.every((p) => alphaOf(p.color) === 1 && (p.color !== null || spec.color === undefined)) && (!isStyledParts(read) || read.some((p) => normColor(p.color) === colour))) return null;
+  const want = parts.map((p) => lettersIn(p.text)), have = all.map((p) => lettersIn(p.text));
+  if (want.join("") !== have.join("") || want.join("") === "") return null;
+  // (a text written straight into another layer's element: that one's opacity is judged there)
+  const wantO = spec.opacity ?? 1, haveO = isFades(got.fades) && got.fades.shared ? 1 : own, letters: Letters[] = [];
+  const told = isUnseen(got.unseen) && got.unseen.parts.some((p) => p.why === "hidden");
+  for (let at = 0, i = 0, j = 0, a = 0, b = 0; i < want.length && j < have.length;) {
+    const w = want[i] ?? "", h = have[j] ?? "", n = Math.min(w.length - a, h.length - b), p = parts[i], q = all[j];
+    if (n > 0 && p && q) letters.push({ text: n === w.length ? p.text.trim().replace(/\s+/g, " ") : w.slice(a, a + n), from: at, part: i, want: { ...p, o: wantO }, have: { ...q, o: haveO * (q.opacity ?? 1), ...(told && q.color === "transparent" ? { hidden: true as const } : {}) } });
+    at += n; a += n; b += n;
+    if (a >= w.length) { i++; a = 0; }
+    if (b >= h.length) { j++; b = 0; }
   }
-  return out.length ? out : null;
+  // (every letter that can be seen tells how faint it is, also one without a colour to compare)
+  const judged = letters.filter((l) => !l.have.hidden && !unlike(l)), hues = judged.every((l) => !coloured(l) || sameHue(l.want.color ?? "", l.have.color ?? "")), first = judged[0], worded = /[\p{L}\p{N}]/u.test(want.join(""));
+  if (!first) return { letters, worded, kind: "own" };
+  if (hues && judged.every((l) => asSeen(l, l.want.o, l.have.o))) return { letters, worded, kind: "right" };
+  if (hues && haveO > 0 && judged.every((l) => asSeen(l, 1, l.have.o / haveO))) return { letters, worded, kind: "own", even: { want: wantO, got: haveO } };
+  const total = (l: Letters): { want: number; got: number } => ({ want: seenAs(l).want * l.want.o, got: seenAs(l).have * l.have.o }), of = total(first);
+  const even = hues && of.got > 0 && judged.every((l) => { const t = total(l); return near(t.want * of.got, t.got * of.want); }) ? of : undefined;
+  return { letters, worded, kind: "parts", ...ifDefined("even", even) };
+}
+/** the colour of some letters as faint as they look: with what makes them so beside the colour itself */
+const lookOf = (color: string, o: number): string => { const c = parseHex(color); return c && !near(o, 1) ? normColor(formatHex({ ...c, a: c.a * o })) ?? color : color; };
+/** The differences of a text judged letter by letter: the size, the weight and the colour of each part of the design, at that part's letters. */
+function compareLooks(cx: CompareCtx, n: NodeCtx, looks: Looks): void {
+  const found = new Map<string, Differs>(), rank = { high: 0, medium: 1, low: 2 };
+  const row = (field: string, l: Letters, severity: DeltaSeverity, want: JsonValue, have: JsonValue, note?: string): void => {
+    const key = `${field} ${l.part} ${String(have)}`, known = found.get(key);
+    // (the text's first letters are what its element's own row would be about)
+    if (known) { known.parts++; if (rank[severity] < rank[known.severity]) known.severity = severity; } else found.set(key, { field, text: l.text, severity, want, have, parts: 1, ...(l.from === 0 ? { first: true as const } : {}), ...ifDefined("note", note) });
+  };
+  const top = (l: Letters): DeltaSeverity => (l.from === 0 ? "high" : "medium"), bySize = !n.spec.sizes || !!n.spec.runs;
+  cx.fieldsChecked++;
+  const shown = looks.letters.filter((l) => !l.have.hidden && !unlike(l));
+  if (looks.kind === "parts" && looks.even && shown.some((l) => !near(l.want.o, l.have.o))) {
+    const [l] = shown, { want, got } = looks.even;
+    if (l) row("opacity", { ...l, from: 0 }, "medium", r2(want), r2(got));
+  }
+  const evenly = found.size > 0, laid = (key: "family" | "lineHeight" | "letterSpacing", l: Letters): TextLook[typeof key] => ((n.spec.runs ?? []).some((r) => r[key] !== undefined) ? l.want[key] : { family: n.spec.fontFamily, lineHeight: n.spec.lineHeight, letterSpacing: n.spec.letterSpacing }[key]), [head] = looks.letters;
+  /** the rest of the typography, where these letters differ otherwise than the first do, which have the element's own row (checkProperties) */
+  const later = (field: string, l: Letters, want: JsonValue | undefined, have: JsonValue | undefined, want0: JsonValue | undefined, have0: JsonValue | undefined): void => {
+    if (want !== undefined && have !== undefined && have !== null && l !== head && !(want === want0 && have === have0)) row(field, l, "medium", want, have);
+  };
+  const lines = linesWrong(n, looks);
+  let unread = false;
+  for (const l of looks.letters) {
+    const { want, have } = l, signs = !/[\p{L}\p{N}]/u.test(l.text) && looks.worded, family = laid("family", l), spacing = laid("letterSpacing", l);
+    if (typeof have.family === "string" && !/^[^\p{L}\p{N}]*$/u.test(l.text) && family !== undefined && normFamily(family) !== normFamily(have.family)) later("font-family", l, normFamily(family), normFamily(have.family), normFamily(head ? laid("family", head) : null), normFamily(head?.have.family));
+    const line = lines.get(l);
+    if (line) row("line-height", l, "medium", line.want, line.have, line.note);
+    else if (l !== head && have.lineHeight === null && head?.have.lineHeight !== null && !unread && lines.has(l)) { unread = true; cx.gap(n.spec, "line-height", `line-height: normal on '${l.text.slice(0, 40)}' \u2014 its pixel value depends on the font's metrics`); }
+    else if (lines.has(l)) later("line-height", l, laid("lineHeight", l), have.lineHeight, ...(head && lines.has(head) ? [laid("lineHeight", head), head.have.lineHeight] as const : [undefined, undefined] as const));
+    if (num(spacing) && num(have.letterSpacing) && Math.abs(spacing - have.letterSpacing) > TOLERANCE.letterSpacing) later("letter-spacing", l, spacing, have.letterSpacing, head && laid("letterSpacing", head), head?.have.letterSpacing);
+    if (bySize && num(want.size) && Math.abs(want.size - have.size) > TOLERANCE.fontSize) row("font-size", l, top(l), want.size, have.size);
+    if (num(want.weight) && !signs && want.weight !== have.weight) row("font-weight", l, top(l), want.weight, have.weight);
+    if (typeof want.color === "string" && have.color === null) { row("color", l, "high", lookOf(want.color, want.o), "a gradient or an image"); continue; }
+    if (have.hidden) continue;
+    if (!coloured(l) || typeof want.color !== "string" || have.color === null) {
+      if (looks.kind === "parts" && !evenly && !asSeen(l, want.o, have.o)) { const t = seenAs(l); row("opacity", l, "medium", r2(t.want * want.o), r2(t.have * have.o), colourless(l.text) && alphaOf(want.color) !== 1 ? "Figma draws an emoji as strong whatever the alpha of its colour in the export, and a browser fades it by that: on the page, give it a colour without alpha (only an opacity of a layer fades it in Figma)" : undefined); }
+      continue;
+    }
+    if (!sameHue(want.color, have.color)) { const w = lookOf(want.color, want.o), h = lookOf(have.color, have.o); row("color", l, oneStepColour(w, h) ? "low" : "high", w, h); }
+    else if (looks.kind === "parts" && !evenly && !asFaint(l, want.o, have.o)) {
+      const note = eitherWay(l) ? EITHER_WAY : undefined;
+      if (near(want.o, have.o)) row("color", l, oneStepColour(want.color, have.color) ? "low" : "high", want.color, have.color, note);
+      else row("opacity", l, "medium", r2(alphaOf(want.color) * want.o), r2(alphaOf(have.color) * have.o), note);
+    }
+  }
+  // (an emoji in one part with letters, which are as faint as designed: Figma fades those by their colour and not the emoji)
+  const strong = looks.letters.filter((l) => !l.have.hidden && coloured(l) && holdsEmoji(l.text) && asSeen(l, l.want.o, l.have.o) && !near(l.want.o, seenAs(l).have * l.have.o));
+  textStyleSigns(cx, n, looks.letters.filter((l) => !l.have.hidden && TEXT_STYLE.test(l.text)).map((l) => l.text));
+  fontSigns(cx, n, shown.filter(signInAlpha));
+  if (strong.length) cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: "opacity (emoji)", expected: r2(strong[0]?.want.o ?? 1), why: `the emoji in ${strong.slice(0, 3).map((l) => `'${l.text.slice(0, 40)}'`).join(", ")}${strong.length > 3 ? ` and ${strong.length - 3} more` : ""} is as see-through on the page as the letters beside it, and Figma does not fade an emoji by the alpha of its colour \u2014 check by eye how faint it is (an element of its own, with a colour without alpha, draws it as Figma does)` });
+  partRows(cx, n, [...found.values()], (field) => (field === "opacity" ? "how see-through these letters look, by their colour and by the opacity on them, on the text and in it" : n.spec.runs ? `the design's own ${field} of this part` : `the design has one ${field} for all of this text`));
+}
+/** A row of the page: its letters, how far down their middle is, and from where to where its line is: drawn, and with the design's own line heights */
+interface DrawnRow { on: Array<{ l: Letters; mid: number; /** by a vertical-align, which can make the line higher */ raised?: number }>; /** null: its own height, or a part's in the design, is not known */ line: DrawnLine | null }
+/** `least`: how high it can be too, as Figma draws it: where all parts of the text have one line height, a browser makes the line of letters of several sizes higher than that */
+interface DrawnLine { want: readonly [number, number]; high: readonly [number, number]; least?: number }
+/** the line height the design has for a part: its own, or the text's where it says one for all */
+const highIn = (n: NodeCtx, l: Letters): number | undefined => (severalHigh(n) ? l.want.lineHeight : n.spec.lineHeight);
+const severalHigh = (n: NodeCtx): boolean => (n.spec.runs ?? []).some((r) => r.lineHeight !== undefined);
+/** null: not known */
+function drawnRows(n: NodeCtx, looks: Looks): DrawnRow[] | null {
+  const rows = n.got.styledRows, raised = isRaisedParts(n.got.raisedParts) ? n.got.raisedParts.filter((p) => p.line) : [], ends: Array<{ l: Letters; end: number }> = looks.letters.map((l) => ({ l, end: l.from + lettersIn(l.text).length }));
+  if (!isStyledRows(rows) || rows.reduce((s, r) => s + r.at.reduce((k, [m]) => k + m, 0), 0) !== ends.reduce((s, x) => s + x.end - x.l.from, 0)) return null;
+  let at = 0;
+  return rows.map((r) => {
+    const on: DrawnRow["on"] = [];
+    for (const [m, mid] of r.at) { for (const { l, end } of ends) if (l.from < at + m && end > at) on.push({ l, mid, ...ifDefined("raised", raised.find((p) => p.from < Math.min(at + m, end) && p.from + lettersIn(p.text).length > Math.max(at, l.from))?.up) }); at += m; }
+    const reach = on.flatMap(({ l, mid }) => { const high = highIn(n, l); return num(high) ? [{ mid, half: high / 2 }] : []; });
+    return { on, line: r.high && reach.length === on.length ? { high: r.high, want: [Math.min(...reach.map((x) => x.mid - x.half)), Math.max(...reach.map((x) => x.mid + x.half))], ...(severalHigh(n) ? {} : ifDefined("least", n.spec.lineHeight)) } : null };
+  });
+}
+/** Is it a raised or lowered part whose line nobody knows the height of (compareRaised says so)? Its line height alone does not tell that. */
+const lineUnknown = (l: Letters, rows: readonly DrawnRow[] | null): boolean => rows?.some(({ on, line }) => !line && on.some((x) => x.l === l && x.raised !== undefined)) ?? false;
+/** Is a row as high as designed, and the letters as far down in it? `up`, `down`: px its line can start and end elsewhere */
+const rowRight = ({ high, want, least }: DrawnLine, up: number, down: number): boolean => {
+  const top = want[0] - high[0], bottom = high[1] - want[1], whole = TOLERANCE.lineHeight;
+  return top <= up && bottom <= down && top + bottom <= whole && ((top >= -up && bottom >= -down && top + bottom >= -whole) || (least !== undefined && high[1] - high[0] >= least - whole));
+};
+/** px that a line height makes a row reach further than designed, above it and below */
+const reachOver = (high: number, mid: number, [top, bottom]: DrawnLine["want"]): number => Math.max(0, top - mid + high / 2) + Math.max(0, mid + high / 2 - bottom);
+/** Are all rows with these letters drawn as if each part had the design's own line height, or is what is off the other letters' doing? null: not known */
+function rowsRight(l: Letters, half: number, rows: readonly DrawnRow[]): boolean | null {
+  let unknown = false;
+  const whole = TOLERANCE.lineHeight, { lineHeight: high } = l.have;
+  for (const { on, line } of rows) {
+    const mine = on.filter((x) => x.l === l).map((x) => x.mid);
+    if (!mine.length) continue;
+    if (!line) { unknown = true; continue; }
+    // (a line height is half above its letters' middle and half below: one that is off by more than its tolerance moves the edge of the row
+    // that it sets by more than half of that)
+    const up = mine.some((mid) => mid - half <= line.want[0]) ? whole / 2 : whole, down = mine.some((mid) => mid + half >= line.want[1]) ? whole / 2 : whole;
+    // (a row that only its other letters make too high is no difference of these)
+    if (!rowRight(line, up, down) && !(num(high) && high > 2 * half && Math.max(...mine.map((mid) => reachOver(high, mid, line.want))) <= Math.min(up, down))) return false;
+  }
+  return unknown ? null : true;
+}
+/** what a part's line-height row says that is there for the line it is on */
+interface LineOff { want: number; have: number; note: string }
+/** The parts of a text that have a line-height row: those whose own is not right (lineRight; null), and for each line that is drawn otherwise than designed
+ *  and has none of these on it, the part that does the most of it. Each part alone can be off by less than counts, or be excused by the higher ones
+ *  beside it, and what is around them can make the line higher (then the row is about the line's own height). */
+function linesWrong(n: NodeCtx, looks: Looks): ReadonlyMap<Letters, LineOff | null> {
+  if (looks.linesWrong) return looks.linesWrong;
+  const rows = drawnRows(n, looks), whole = TOLERANCE.lineHeight;
+  const wrong = new Map<Letters, LineOff | null>(looks.letters.filter((l) => !lineRight(n, l, looks, rows) && !lineUnknown(l, rows)).map((l) => [l, null]));
+  for (const { on, line } of rows ?? []) {
+    const [first] = on;
+    if (!line || !first || rowRight(line, whole, whole) || on.some(({ l }) => wrong.has(l))) continue;
+    const { high, want } = line, by = on.flatMap(({ l, mid }) => {
+      const a = highIn(n, l), b = l.have.lineHeight;
+      return num(a) && num(b) && Math.abs(a - b) > whole ? [{ l, want: a, have: b, by: b > a ? reachOver(b, mid, want) : reachOver(a, mid, high) }] : [];
+    });
+    // (nothing but how far up or down the page has some of them makes it so)
+    const up = by.length ? undefined : on.find((x) => x.raised !== undefined);
+    if (up?.raised !== undefined) {
+      wrong.set(up.l, { want: r2(want[1] - want[0]), have: r2(high[1] - high[0]), note: `the line with these words is ${r2(high[1] - high[0])}px high on the page and ${r2(want[1] - want[0])}px in the design: its vertical-align has '${up.l.text.slice(0, 40)}' ${Math.abs(up.raised)}px ${up.raised > 0 ? "higher" : "lower"} than the words beside it, and its line height goes along (line-height: 0 on it keeps the line as it is)` });
+      continue;
+    }
+    // (letters of another size than designed, which has its row, move what is around them in the line)
+    if (!by.length && on.some(({ l }) => num(l.want.size) && Math.abs(l.want.size - l.have.size) > TOLERANCE.fontSize)) continue;
+    const most = by.reduce((a, x) => (a.by >= x.by ? a : x), by[0] ?? { l: first.l, want: r2(want[1] - want[0]), have: r2(high[1] - high[0]), by: 0 }), lower = r2(want[0] - high[0]);
+    wrong.set(most.l, { want: most.want, have: most.have, note: `the line with these words is ${r2(high[1] - high[0])}px high on the page and ${r2(want[1] - want[0])}px in the design${lower ? `, and they are ${Math.abs(lower)}px ${lower > 0 ? "further down" : "higher up"} in it` : ""}: the line heights of all its parts, and that of the element around them, make it so together` });
+  }
+  return (looks.linesWrong = wrong);
+}
+const isRaisedParts = (x: unknown): x is RaisedPart[] => Array.isArray(x) && x.every((p) => isJsonObject(p) && typeof p.text === "string" && num(p.from) && num(p.up));
+/** Letters the page draws higher or lower than the words beside them: the design has them all on one baseline, or raises them with a font feature
+ *  (then the page is to). No other value says how far. */
+function compareRaised(cx: CompareCtx, n: NodeCtx): void {
+  const { spec, got } = n, parts = got.raisedParts;
+  if (cx.expectation.capture === true || cx.outdated.has(spec.nodeId) || !isRaisedParts(parts) || (spec.sizes && !spec.runs)) return;
+  const found = parts.filter((p) => !n.looks?.letters.some((l) => spec.runs && l.want.size === undefined && l.from < p.from + lettersIn(p.text).length && l.from + lettersIn(l.text).length > p.from));
+  const unknown = n.looks && drawnRows(n, n.looks)?.some(({ on, line }) => !line && on.some((x) => x.raised !== undefined));
+  if (found.length) cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: "raised or lowered letters", expected: 0, why: `the page draws ${found.slice(0, 5).map((p) => `'${p.text.slice(0, 40)}' ${Math.abs(p.up)}px ${p.up > 0 ? "higher" : "lower"}`).join(", ")}${found.length > 5 ? ` and ${found.length - 5} more` : ""} than the baseline of its text (a vertical-align, a position or a translate), and the design's text has one baseline \u2014 check by eye how high these letters are${unknown ? ", and whether their line is as high as designed, which was not measured (line-height: normal, or a box of its own)" : ""}` });
+}
+const isStyledRows = (x: unknown): x is StyledRow[] => Array.isArray(x) && x.every((r) => isJsonObject(r) && Array.isArray(r.at) && r.at.every((a) => Array.isArray(a) && a.length === 2 && a.every(num)) && (r.high === null || (Array.isArray(r.high) && r.high.length === 2 && r.high.every(num))));
+/** Are these letters' lines as high as designed? Beside higher letters a line is as high as those, which are judged for it, where the page wraps none
+ *  of its lines. So is a part with a lower line height in the design, where every row it is on is as high as the design's
+ *  parts make it, or where it has that line height on the page too. A line that is drawn otherwise all the same has its row by linesWrong. */
+function lineRight(n: NodeCtx, l: Letters, looks: Looks, rows: readonly DrawnRow[] | null): boolean {
+  const several = severalHigh(n), want = highIn(n, l), { lineOwn } = l.have, high = l.have.lineHeight === null ? 0 : l.have.lineHeight, same = (a: number, b: number): boolean => Math.abs(a - b) <= TOLERANCE.lineHeight;
+  if (!num(want) || !num(high) || same(want, high)) return true;
+  if (rows && rowsRight(l, want / 2, rows)) return true;
+  const lines = isTextLines(n.got.textLines) ? n.got.textLines : undefined, end = (x: Letters): number => x.from + lettersIn(x.text).length;
+  if (high < want && !lines?.last?.some((x) => x !== null)) {
+    let at = 0;
+    const on = designBreaks(String(n.spec.text)).split("\n").map((t) => ({ a: at, z: (at += lettersIn(t).length) })).filter((r) => r.a < end(l) && r.z > l.from);
+    if (on.every((r) => looks.letters.some((o) => o.from < r.z && end(o) > r.a && num(o.have.lineHeight) && o.have.lineHeight > high + TOLERANCE.lineHeight))) return true;
+  }
+  return several && num(lineOwn) && same(want, lineOwn) && looks.letters.some((o) => num(o.want.lineHeight) && same(o.want.lineHeight, high));
+}
+/** An expectation of before `runs` has only the first part of a text in several styles, and does not say that it has more: such a text is not judged
+ *  by it (the verdict says to write it again). */
+function outdated(cx: CompareCtx, spec: VerifySpec, got: MeasuredStyles): boolean {
+  if (cx.expectation.textRuns === true || cx.expectation.capture === true || spec.type !== "TEXT" || spec.runs) return false;
+  const old = "colorOf" in spec || cx.oldParts.has(spec.nodeId) || (isStyledParts(got.styledParts) && got.styledParts.length > 1);
+  if (old) cx.outdated.add(spec.nodeId);
+  return old;
+}
+/** the parts of a design's text in several styles that nobody could lay on the page's letters */
+function looksUnread(cx: CompareCtx, n: NodeCtx): void {
+  const runs = n.spec.runs?.filter((r) => r.text.trim() !== "") ?? [];
+  const byEye = (field: string, key: "size" | "weight" | "color" | "family" | "lineHeight" | "letterSpacing"): void => {
+    if (["family", "lineHeight", "letterSpacing"].includes(key) && runs.every((r) => r[key] === undefined)) return;
+    const all = [...new Set(runs.map((r) => r[key] ?? null))];
+    if (all.length > 1) cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field, expected: all, why: `the design has this text in several parts (${all.map(String).join(" / ")}), and the probe did not read the style of each of the page's letters${key === "weight" ? "" : " \u2014 only the first part's is compared"}: check them by eye` });
+  };
+  byEye("font sizes", "size"); byEye("font weights", "weight"); byEye("text colours", "color"); byEye("font families", "family"); byEye("line heights", "lineHeight"); byEye("letter spacings", "letterSpacing");
 }
 /** The words of a text that nobody can see on the page, or only faintly, though they are in it. */
 function compareUnseen(cx: CompareCtx, n: NodeCtx): void {
@@ -1756,25 +2116,14 @@ function compareUnseen(cx: CompareCtx, n: NodeCtx): void {
   if (cut.length || hidden.length) cx.push(spec, "text", "high", { want: String(spec.text), got: unseen.shows, delta: null }, { ...matchedByOf(n), note: `the words are in the page, but part of them cannot be seen: ${[
     cut.length ? `${quote(cut)} is cut off (a height, a width or a clip-path with overflow hidden, or a visually hidden class)` : "", hidden.length ? `${quote(hidden)} is not drawn (visibility, opacity 0, display none, a transparent colour or no size)` : ""].filter(Boolean).join("; ")}` });
   const want = spec.opacity ?? 1, own = cssPx(got.opacity) ?? 1, found = new Map<number, Differs>();
-  const seeThrough = new Map<string, Differs>();
-  for (const p of faded) {
-    // (a part the design gives a see-through colour, and the page the same colour and an opacity)
-    const both = runAlphas(spec, got, p);
-    if (both) {
-      for (const [a, b] of both) {
-        const want1 = r2(want * a), have1 = r2(own * (p.opacity ?? 1) * b), key = `${want1} ${have1}`, twin = seeThrough.get(key);
-        if (Math.abs(have1 - want1) <= TOLERANCE.opacity) continue;
-        if (twin) twin.parts++; else seeThrough.set(key, { field: "opacity", text: p.text, severity: "medium", want: want1, have: have1, parts: 1 });
-      }
-      continue;
-    }
+  // (letters judged one by one are as faint as compareLooks says)
+  for (const p of n.looks || cx.outdated.has(spec.nodeId) ? [] : faded) {
     const have = r2(own * (p.opacity ?? 1)), known = found.get(have);
     if (Math.abs(have - want) <= TOLERANCE.opacity) continue;
     if (known) known.parts++; else found.set(have, { field: "opacity", text: p.text, severity: "medium", want, have, parts: 1 });
   }
-  // (a design with a colour for each part can have it as see-through as that, and only the first part's is compared)
-  partRows(cx, n, [...seeThrough.values()], () => "the design's colour of this part is see-through, and the page draws it with the same colour, as faint as its opacity makes it");
-  if (found.size && spec.colorOf !== undefined) cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: "opacity (parts)", expected: want, why: `the page fades ${quote(faded)}, and the design has several colours in this text, of which only the first part's is compared \u2014 check by eye that the parts are as faint as designed` });
+  // (a design with a colour for each part can have it as see-through as that)
+  if (found.size && spec.runs) cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: "opacity (parts)", expected: want, why: `the page fades ${quote(faded)}, and the design has several colours in this text, of which only the first part's is compared \u2014 check by eye that the parts are as faint as designed` });
   else partRows(cx, n, [...found.values()], () => "something inside this text fades this part of it, and the design has one opacity for all of it");
 }
 /** Figma has no word spacing, so any is a difference; a line that is not the widest does not show it in the width. */
@@ -1867,6 +2216,7 @@ function compareCopy(cx: CompareCtx, n: NodeCtx): void {
   }
   if (same || wsOnly || spaceKind || noWidth) { const line = same && compareSteps(cx, n, designText), apart = same && compareWordGaps(cx, n); ends.rows(!same || line || apart); }
   if (same || wsOnly || spaceKind || noWidth) { compareStyled(cx, n); compareUnseen(cx, n); }
+  if (cx.expectation.capture !== true && spec.runs && !n.looks) looksUnread(cx, n);
   if (spec.parts) compareParts(cx, n, spec.parts, same);
   // (a captured text has the page's own non-breaking spaces)
   // The same characters are no difference (#517); its `text` has none at its ends, what the page shows does.
@@ -2759,6 +3109,9 @@ function verdictOf(
   // a section of the plan that bound the expectation drifted since --expect (plan-binding.ts)
   reasons.push(...plan.reasons);
   if (legacy) reasons.push(`the expectation is ${expectation.schema || "unversioned"}, which predates hidden-layer filtering — regenerate it with --expect before trusting any number here`);
+  if (cx.outdated.size) reasons.push(`${cx.outdated.size} text(s) in several styles were not judged: the expectation was written by an older version, which has only the first part's style \u2014 run verify-screen --expect again`);
+  if (expectation.capture !== true) for (const f of cx.fontsNotDrawn.values()) if (!f.fine) reasons.push(`${f.more + 1} text(s) are not drawn with the design's font ${String(f.want)} but with ${[...f.drawn].join(", ")}: ${f.why === "loading" ? "the web font was still loading \u2014 measure again"
+    : "the page declares no @font-face for it and the machine that measured has no such font \u2014 load it on the page, or measure on a machine that has it"}`);
   if (staticOnly) reasons.push(`not rendered — the probe reported static-only${measured.reason ? ` (${measured.reason})` : ""}`);
   if (noRender) reasons.push("no screenshot of this render exists on disk — nothing ties these numbers to a picture (write design/verify/<Layer>__<id>.png and list it in artifacts)");
   for (const f of fieldsNeverMeasured) reasons.push(`field '${f.field}' was present on 0 of the ${f.expectedOn} measured node(s) whose spec states ` +

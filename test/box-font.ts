@@ -2,7 +2,7 @@
 // browser really loads (its sanitizer refuses a file with a missing or malformed table), with a name of the test's choosing.
 // `glyphs`: other characters, or other widths: [advance, left, right] in thousandths of the size, nothing drawn when left is right. What the
 // font does not hold is drawn with a font of the machine, as wide as that one has it. Linux draws a web font with whole-pixel letters
-// unless the page asks for `text-rendering:geometricPrecision`, so a page with such widths has to.
+// unless the page asks for `text-rendering:geometricPrecision`, or the browser is started as the probe starts it (LAUNCH_ARGS).
 const u16 = (...v: number[]): Buffer => { const b = Buffer.alloc(v.length * 2); v.forEach((x, i) => b.writeUInt16BE(x & 0xffff, i * 2)); return b; };
 const u32 = (...v: number[]): Buffer => { const b = Buffer.alloc(v.length * 4); v.forEach((x, i) => b.writeUInt32BE(x >>> 0, i * 4)); return b; };
 const sum = (b: Buffer): number => { const p = Buffer.concat([b, Buffer.alloc((4 - (b.length % 4)) % 4)]); let s = 0; for (let i = 0; i < p.length; i += 4) s = (s + p.readUInt32BE(i)) >>> 0; return s; };
