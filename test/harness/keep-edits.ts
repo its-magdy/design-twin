@@ -2433,6 +2433,17 @@ export const cases: Case[] = [{
       const want = lost ? "'Total' is built anew, and what was set by hand on it (" + lost + ") is lost" : "";
       ok(`[CARD-LOSS] ${what}: ${lost ? "the card says it is lost" : "no warning"} (${JSON.stringify(x.lines)}; ${String(first.r.error ?? x.r.error ?? "")})`, first.r.ok && x.r.ok && named(w, "Total") !== t && lossOf(x.lines) === want);
     }
+    // Many texts built anew at once: the card names the first five and counts the rest; the reply names each.
+    {
+      const w = await world();
+      const rows = (more: Spec): Spec => ({ key: "k", name: "S", children: Array.from({ length: 7 }, (_, i) => ({ text: "Row " + i, name: "Row " + i, handle: "r" + i, box: { w: 100, h: 20 }, font: { size: 14 }, ...more })) });
+      await approved(w, [{ op: "createTree", tree: rows({}) }]);
+      for (const t of kids(named(w, "S"))) t.fontSize = 20;
+      const x = await approved(w, [{ op: "createTree", tree: rows(again) }]);
+      const line = x.lines.find((l) => /is built anew/.test(l)) ?? "";
+      ok(`[CARD-LOSS] seven texts built anew: five named, two counted (${line})`, x.r.ok && (line.match(/' is built anew, and what was set by hand on it \(font size\) is lost/g) ?? []).length === 5 && /; 2 more layers built anew lose what was set on them by hand/.test(line));
+      ok(`[CARD-LOSS] …and the reply names all seven (${(x.r.warnings ?? []).length})`, (x.r.warnings ?? []).filter((m) => /what they had set by hand is not on it: font size/.test(m)).length === 7);
+    }
     // An instance built anew (another component): what the designer set on it and inside it goes with the old one.
     for (const [what, edit, lost] of [
       ["untouched", () => {}, ""],

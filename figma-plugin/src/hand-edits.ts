@@ -218,7 +218,10 @@ export function typeEdits(n: TextNode, s: TreeNodeSpec, styleOf: StyleOf): strin
 export function editsSaid(n: SceneNode, s: TreeNodeSpec, styleOf: StyleOf): string[] {
   const edits = handEdits(n, s);
   const has = (e: HandEdit): boolean => edits.indexOf(e) >= 0;
-  return [...(has("words") ? ["words"] : []), ...(has("colour") ? ["colour"] : []), ...(n.type === "TEXT" ? typeEdits(n, s, styleOf) : []), ...(has("name") ? ["name"] : []), ...(has("hidden") ? ["visibility"] : []), ...(has("opacity") ? ["opacity"] : [])];
+  // What is said of a layer never stops the write that asks: a text Figma will not read part by part says nothing of its type.
+  let type: string[] = [];
+  if (n.type === "TEXT") { try { type = typeEdits(n, s, styleOf); } catch { type = []; } }
+  return [...(has("words") ? ["words"] : []), ...(has("colour") ? ["colour"] : []), ...type, ...(has("name") ? ["name"] : []), ...(has("hidden") ? ["visibility"] : []), ...(has("opacity") ? ["opacity"] : [])];
 }
 
 /** What the designer changed by hand inside an instance, as Figma lists it (`overrides`), by their name for it. The

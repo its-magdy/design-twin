@@ -94,6 +94,8 @@ const listed = (xs: readonly string[]): string => (xs.length > 1 ? xs.slice(0, -
 /** "on it (font size and line height) and on 2 layers inside it": where a loss is. */
 const lossWhere = (l: Loss): string => [...(l.lost.length ? ["on it (" + listed(l.lost) + ")"] : []), ...(l.inside ? ["on " + l.inside + (l.inside === 1 ? " layer" : " layers") + " inside it"] : [])].join(" and ");
 
+/** The most layers a card names for what they lose. */
+const LOSSES_SAID = 5;
 /** For the review card (#320): each layer the update builds anew whose hand edits the new one will not have, a sentence
  *  each, in plain words and by the layer's name. The designer approves the update on the card, so what it costs them is
  *  said there, not only in the agent's reply. */
@@ -106,6 +108,8 @@ export function lossesOf(u: KeyedUpdate): string[] {
     const name = from.name.length > 40 ? from.name.slice(0, 39) + "…" : from.name;
     out.push("'" + name + "' is built anew, and what was set by hand " + lossWhere(l) + " is lost");
   }
+  // A card's line stays readable: the first few by name, the rest counted (the reply's warnings name each).
+  if (out.length > LOSSES_SAID) return [...out.slice(0, LOSSES_SAID), (out.length - LOSSES_SAID) + " more layer" + (out.length - LOSSES_SAID === 1 ? "" : "s") + " built anew lose what was set on them by hand"];
   return out;
 }
 /** Every node of an earlier result, by the file's node. */

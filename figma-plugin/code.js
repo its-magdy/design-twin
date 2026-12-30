@@ -10610,7 +10610,15 @@
   function editsSaid(n, s, styleOf2) {
     const edits = handEdits(n, s);
     const has3 = (e) => edits.indexOf(e) >= 0;
-    return [...has3("words") ? ["words"] : [], ...has3("colour") ? ["colour"] : [], ...n.type === "TEXT" ? typeEdits(n, s, styleOf2) : [], ...has3("name") ? ["name"] : [], ...has3("hidden") ? ["visibility"] : [], ...has3("opacity") ? ["opacity"] : []];
+    let type = [];
+    if (n.type === "TEXT") {
+      try {
+        type = typeEdits(n, s, styleOf2);
+      } catch {
+        type = [];
+      }
+    }
+    return [...has3("words") ? ["words"] : [], ...has3("colour") ? ["colour"] : [], ...type, ...has3("name") ? ["name"] : [], ...has3("hidden") ? ["visibility"] : [], ...has3("opacity") ? ["opacity"] : []];
   }
   function insideEdits(n, s) {
     let list;
@@ -17879,6 +17887,7 @@
   var label8 = (n) => "'" + n.name + "' (" + n.id + ")";
   var listed3 = (xs) => xs.length > 1 ? xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1] : xs.join("");
   var lossWhere = (l) => [...l.lost.length ? ["on it (" + listed3(l.lost) + ")"] : [], ...l.inside ? ["on " + l.inside + (l.inside === 1 ? " layer" : " layers") + " inside it"] : []].join(" and ");
+  var LOSSES_SAID = 5;
   function lossesOf(u) {
     const out = [];
     for (const [i, l] of u.loses) {
@@ -17888,6 +17897,7 @@
       const name = from.name.length > 40 ? from.name.slice(0, 39) + "\u2026" : from.name;
       out.push("'" + name + "' is built anew, and what was set by hand " + lossWhere(l) + " is lost");
     }
+    if (out.length > LOSSES_SAID) return [...out.slice(0, LOSSES_SAID), out.length - LOSSES_SAID + " more layer" + (out.length - LOSSES_SAID === 1 ? "" : "s") + " built anew lose what was set on them by hand"];
     return out;
   }
   function oldNodes(old, out = /* @__PURE__ */ new Map()) {
