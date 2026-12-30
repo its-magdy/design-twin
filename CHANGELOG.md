@@ -978,8 +978,9 @@ list of merged PRs.
   describes it. Both lists had left it out, though the server took it. (#411)
 - For those who work on Design Twin itself: `bun test/harness.ts` no longer waits for the 30-minute limit when one of
   its cases never ends. The case fails by name after 60 s and the rest still run. The checks that failed on a busy
-  machine (a write's hold, the review picture's time limits, a file that reconnects) no longer depend on the machine's
-  speed. (#297)
+  machine (a write's hold, the review picture's time limits, a file that reconnects, the probe's drive running out of
+  time in a real browser) no longer depend on the machine's speed. A `consent()` call taken out of a single write
+  now fails a check that names its file. (#297)
 
 ## [0.3.1] - 2026-12-22
 

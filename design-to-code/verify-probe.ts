@@ -1328,6 +1328,11 @@ export function behaviourLine(b: MeasuredBehaviour): string {
 // ---------------------------------------------------------------- CLI
 /** The test-only switch that lets --behaviour off through: a run without the behaviour checks is no verification. */
 export const BEHAVIOUR_OFF_ENV = "DESIGNTWIN_TEST_BEHAVIOUR_OFF";
+/** The test-only clock of the browser phases' time plan (probe-session.ts): with it set to N, the drive, the visual
+ *  capture and the behaviour checks take their share of --max-time as if N ms more of it were already spent. The run's own
+ *  clock (the --max-time watchdog) is not moved. So a test of a share that has run out says how much is left, whatever
+ *  time the machine took to launch and measure; the measured file's notes say the switch was on. */
+export const PLAN_AHEAD_ENV = "DESIGNTWIN_TEST_PLAN_AHEAD_MS";
 const USAGE =
   "usage:\n" +
   `  ${scriptCmd("verify-probe")} --expected design/verify/<Layer>__<id>.expected.json --url <url> [--out design/verify]\n` +
@@ -1489,6 +1494,9 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
     console.error(`verify-probe: --behaviour off is for the probe's own tests only — a run without the behaviour checks is not a verification\n${USAGE}`); return 2;
   }
   if (f.ready !== undefined && f.ready.trim() === "") { console.error(`verify-probe: --ready must be a selector or none, got '${f.ready}'\n${USAGE}`); return 2; }
+  const aheadText = process.env[PLAN_AHEAD_ENV];
+  const planAhead = aheadText === undefined || aheadText === "" ? 0 : Number(aheadText);
+  if (!Number.isFinite(planAhead) || planAhead < 0) { console.error(`verify-probe: ${PLAN_AHEAD_ENV} (for the probe's own tests only) must be a number of milliseconds, 0 or more, got '${aheadText ?? ""}'`); return 2; }
   const behaviourOn = f.behaviour !== "off";
   if (f.run !== undefined && (f.check || !/^[\w.:-]+$/.test(f.run))) {
     console.error(`verify-probe: ${f.check ? "--run does not apply to --check" : `--run must be a run id (letters, digits, . : _ -), got '${f.run}'`}\n${USAGE}`); return 2;
@@ -1656,7 +1664,8 @@ async function probeMain(argv: string[], own: OwnRunGuard): Promise<number> {
         (tagged.missing.length ? ` — ${tagged.missing.length} path(s) name no element on the page now, those layers not measured (first: ${tagged.missing.slice(0, 3).map((t) => t.path).join(", ")})` : ""));
     }
     // the browser phases share one session: each unit reached like the measurement pass, each phase its share of --max-time
-    const session = openSession(browser, { viewport, timeout, initScript: INIT_SCRIPT, deadline: runDeadline,
+    if (planAhead > 0) notes.push(`${PLAN_AHEAD_ENV}: the drive, the visual capture and the behaviour checks planned their time as if ${planAhead} ms more of --max-time were spent (a switch for the probe's own tests)`);
+    const session = openSession(browser, { viewport, timeout, initScript: INIT_SCRIPT, deadline: runDeadline, ...(planAhead > 0 ? { now: () => Date.now() + planAhead } : {}),
       reach: async (page) => { await reachPage(page, attachNavLog(page), probeOpts); } });
     // drive the overlay interactions, each on a fresh page, after the measurement pass and before the
     // browser closes — within min(60 s, what --max-time leaves less 15 s). Never blocks the measured file, never exit 4.

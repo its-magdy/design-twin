@@ -14716,6 +14716,7 @@ function behaviourLine(b) {
   return `behaviour (not the fidelity verdict) ${n("fail")} fail \xB7 ${n("warn")} warn \xB7 ${n("pass")} pass \xB7 ${n("not-run")} not run${n("unsupported") ? ` \xB7 ${n("unsupported")} unsupported` : ""} \xB7 axe ${b.axe.ran ? `axe-core ${b.axe.version}` : `not run (${b.axe.why})`} \xB7 ${Math.round(b.elapsedMs / 1e3)}s of ${Math.round(b.budgetMs / 1e3)}s${b.cut ? " \u2014 CUT by the time budget" : ""}` + (b.artifacts.length ? ` \xB7 ${b.artifacts.join(", ")}` : "");
 }
 var BEHAVIOUR_OFF_ENV = "DESIGNTWIN_TEST_BEHAVIOUR_OFF";
+var PLAN_AHEAD_ENV = "DESIGNTWIN_TEST_PLAN_AHEAD_MS";
 var USAGE = `usage:
   ${scriptCmd("verify-probe")} --expected design/verify/<Layer>__<id>.expected.json --url <url> [--out design/verify]
       [--ready <selector> | none] [--viewport WxH] [--project <dir>] [--position] [--timeout <ms>] [--run <id>] [--max-time <ms>]
@@ -14893,6 +14894,12 @@ ${USAGE}`);
   if (f.ready !== void 0 && f.ready.trim() === "") {
     console.error(`verify-probe: --ready must be a selector or none, got '${f.ready}'
 ${USAGE}`);
+    return 2;
+  }
+  const aheadText = process.env[PLAN_AHEAD_ENV];
+  const planAhead = aheadText === void 0 || aheadText === "" ? 0 : Number(aheadText);
+  if (!Number.isFinite(planAhead) || planAhead < 0) {
+    console.error(`verify-probe: ${PLAN_AHEAD_ENV} (for the probe's own tests only) must be a number of milliseconds, 0 or more, got '${aheadText ?? ""}'`);
     return 2;
   }
   const behaviourOn = f.behaviour !== "off";
@@ -15082,11 +15089,13 @@ ${USAGE}`);
     if (tags !== null && tagged) {
       notes.push(`--tags ${(path17.relative(process.cwd(), path17.resolve(f.tags ?? "")) || f.tags || "").split(path17.sep).join("/")}: ${tagged.found} of ${tags.list.length} element(s) paired by the capture's page map, not tagged by the code (nothing is set on the page)` + (tagged.missing.length ? ` \u2014 ${tagged.missing.length} path(s) name no element on the page now, those layers not measured (first: ${tagged.missing.slice(0, 3).map((t) => t.path).join(", ")})` : ""));
     }
+    if (planAhead > 0) notes.push(`${PLAN_AHEAD_ENV}: the drive, the visual capture and the behaviour checks planned their time as if ${planAhead} ms more of --max-time were spent (a switch for the probe's own tests)`);
     const session = openSession(browser, {
       viewport,
       timeout,
       initScript: INIT_SCRIPT,
       deadline: runDeadline,
+      ...planAhead > 0 ? { now: () => Date.now() + planAhead } : {},
       reach: async (page) => {
         await reachPage(page, attachNavLog(page), probeOpts);
       }
@@ -15292,6 +15301,7 @@ export {
   BODY_WAIT_MS,
   INIT_SCRIPT,
   LAUNCH_ARGS,
+  PLAN_AHEAD_ENV,
   PLAYWRIGHT_PACKAGES,
   behaviourLine,
   browserPathError,

@@ -915,6 +915,12 @@ module.exports = { chromium: { async launch() { return { version: () => "1.0", c
     && !/^run {4}/m.test(offRefused.stderr) && !offRefused.stderr.includes(VP.BEHAVIOUR_OFF_ENV));
   const offOk = runSync(process.execPath, [PROBE_CLI, "--expected", goneExp, "--url", "http://127.0.0.1:1/", "--project", goneProj, "--behaviour", "off"], { env: { ...envNoOff, [VP.BEHAVIOUR_OFF_ENV]: "1" } });
   t("[behaviour] …with DESIGNTWIN_TEST_BEHAVIOUR_OFF=1 it is accepted (the probe goes on: exit 4 from the stub)", () => offOk.status === 4 && !/--behaviour off is for/.test(offOk.stderr));
+  // the test-only clock of the time plan (#297): a number of milliseconds, refused before any run or browser otherwise
+  const aheadBad = ["soon", "-1"].map((v) => runSync(process.execPath, [PROBE_CLI, "--expected", goneExp, "--url", "http://127.0.0.1:1/", "--project", goneProj], { env: { ...process.env, [VP.PLAN_AHEAD_ENV]: v } }));
+  t("[plan clock] DESIGNTWIN_TEST_PLAN_AHEAD_MS that is no number of milliseconds, 0 or more → exit 2 naming it, before any run or browser", () =>
+    aheadBad.every((r) => r.status === 2 && r.stderr.startsWith(`verify-probe: ${VP.PLAN_AHEAD_ENV} (for the probe's own tests only) must be a number of milliseconds, 0 or more, got '`) && !/^run {4}/m.test(r.stderr)));
+  const aheadOk = runSync(process.execPath, [PROBE_CLI, "--expected", goneExp, "--url", "http://127.0.0.1:1/", "--project", goneProj], { env: { ...process.env, [VP.PLAN_AHEAD_ENV]: "5000" } });
+  t("[plan clock] …a number is accepted (the probe goes on: exit 4 from the stub)", () => aheadOk.status === 4 && !aheadOk.stderr.includes(VP.PLAN_AHEAD_ENV));
   const helpText = runSync(process.execPath, [PROBE_CLI, "--help"]);
   t("[help] --help names --ready <selector> | none and its default, the plan with no navigate, the counted --run failures, and that --behaviour off is refused outside the probe's tests (the env var unnamed)", () =>
     helpText.status === 0 && helpText.stdout.includes("[--ready <selector> | none]") && helpText.stdout.includes("by default the frame's tag [data-dt-node=\"<frame id>\"]")
