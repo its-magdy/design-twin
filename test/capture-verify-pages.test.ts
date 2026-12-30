@@ -105,7 +105,7 @@ const cases: Record<string, Case> = {
   gradient: { css: "body{background:linear-gradient(#dbeafe,#ffffff)}", body: "<p>On a gradient</p>" },
   // (#543) code in the generic monospace family, its lines as high as the font makes them: on a Mac the browser draws it in a
   // font Figma does not offer, and the capture writes its stand-in
-  generic: { css: "pre{margin:0 0 12px;line-height:normal;width:max-content}code,kbd{font-size:14px}textarea{display:block;border:1px solid #6b7280;resize:none}", body: `<pre>let total = 1;\nif (total) go();\nend();</pre><p>Type <code>make all</code> here</p><p>Then press <kbd>Esc</kbd> at once</p><p style="font-family:'No Such Mono Face',monospace;font-weight:500">Named before it</p><textarea rows="2">Lines typed\nin a field</textarea>` },
+  generic: { css: "pre{margin:0 0 12px;line-height:normal;width:max-content}code,kbd{font-size:14px}textarea{display:block;border:1px solid #6b7280;resize:none}", body: `<pre>let total = 1;\nif (total) go();\nend();</pre><p>Type <code>make all</code> here</p><p>Then press <kbd>Esc</kbd> at once</p><p style="font-family:'No Such Mono Face',monospace;font-weight:500">Named before it</p><textarea rows="2">Lines typed\nin a field</textarea><ul><li><code>only code</code></li></ul><p><code>one</code> <code>two</code></p>` },
   reveal: { css: ".r{opacity:0;transition:opacity .2s}.r.on{opacity:1}", script: REVEAL, body: `<h1>Top</h1><div style="height:1200px"></div><p class="r">Shown on scroll</p>` },
   swap: { script: SWAP, body: `<h1>Top</h1><div style="height:1200px"></div><div id="slot" style="min-height:40px"><p style="color:#9ca3af">Loading</p></div>` },
 };
@@ -426,7 +426,7 @@ async function e2e(): Promise<void> {
   const families = (code?.fonts ?? []).map((f) => f.family), stood = code?.approximated["generic-font"]?.count ?? 0, told543 = (generic?.verdict.notCompared ?? []).filter((w) => /generic font family/.test(w));
   check(`no text of the capture asks the file for Courier, or for a font called monospace (${families.join(", ")})`, families.length > 0 && !families.some((f) => /^(courier|monospace)$/i.test(f)));
   if (process.platform === "darwin") check(`a Mac's Courier is written as Courier New, counted as approximated and named beside the verdict (${stood}; ${JSON.stringify(told543)}; ${JSON.stringify(code?.notes)})`,
-    families.includes("Courier New") && stood === 5 && told543.length === 1 && (code?.notes ?? []).some((n) => /drawn in Courier, which Figma does not offer: written in Courier New/.test(n) && /"No Such Mono Face"/.test(n)) && /written in a stand-in/.test(generic?.run.stdout ?? ""));
+    families.includes("Courier New") && stood === 7 && told543.length === 1 && (code?.notes ?? []).some((n) => /drawn in Courier, which Figma does not offer: written in Courier New/.test(n) && /"No Such Mono Face"/.test(n)) && /written in a stand-in/.test(generic?.run.stdout ?? ""));
   else check(`where the browser draws another font, that one is written and nothing is approximated (${stood})`, stood === 0 && told543.length === 0);
   const plain = results[right.indexOf("words")];
   check("…and a page all of which is compared has no such line", plain !== undefined && !/NOT COMPARED/.test(plain.run.stdout) && plain.verdict.notCompared === undefined);

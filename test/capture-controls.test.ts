@@ -13,6 +13,7 @@ import { shadeOf } from "../design-to-code/capture-button.ts";
 import { arrowPng, handleIn } from "../design-to-code/capture-control.ts";
 import { ImageBudget, captureWidth, type WidthResult } from "../design-to-code/capture-page.ts";
 import { launch, resolvePlaywright } from "../design-to-code/probe-browser.ts";
+import { askingAlike } from "../design-to-code/probe-fonts.ts";
 import { withoutHidden } from "../design-to-code/probe-control.ts";
 
 const ROOT = path.join(import.meta.dirname, "..");
@@ -147,6 +148,29 @@ async function cases(browser: Browser): Promise<void> {
       // a page whose fonts are all named: the same spec as ever, with no line height the page does not set
       const plain = await capture([`<pre style="${N};font-family:Arial">let a = 1;\nif (a) go();</pre>`, `<p style="margin:0;line-height:normal">Run <code style="font-family:Arial;font-style:italic">make</code> first</p>`, '<textarea style="font-family:Arial">Typed</textarea>']);
       check(`a page that names its fonts is written as it was: no line height of the capture's, nothing counted, nothing said (${JSON.stringify(plain.stats.fonts)})`, plain.stats.approximated["generic-font"] === undefined && plain.notes.length === 0 && all(plain.spec).filter((n) => n.text !== undefined).every((n) => n.font?.lineHeight === undefined && (n.runs ?? []).every((x) => x.font?.lineHeight === undefined)));
+    }
+
+    console.log("an element's font is read from its own characters, never from the code under it (#543):");
+    {
+      const rows = ["<ul style='margin:0'><li><code>only code</code></li><li>plain words</li></ul>", "<ul style='margin:0'><li><p style='margin:0;font-family:monospace'>a block</p></li></ul>", "<p style='margin:0'><code>foo</code> <code>bar</code></p>", "<kbd>K</kbd> <samp>sample</samp>", "<ul style='margin:0;font-family:monospace'><li>code item</li></ul>"];
+      const r = await capture(rows), nodes = all(r.spec), notes = r.notes.join(" | ");
+      const family = (text: string): string | undefined => nodes.find((n) => n.text === text)?.font?.family, markers = nodes.filter((n) => n.text === "\u2022").map((n) => n.font?.family), plain = family("plain words");
+      check(`the marker of an item that holds only code is in the item's font, as the marker of a plain item is: not in the code's (${markers.join(", ")}; code: ${family("only code")})`, markers.length === 4 && plain !== undefined && markers[0] === plain && markers[1] === plain && family("only code") !== plain);
+      check(`…and so is the marker of an item that holds a block in another font (${markers[2]}; block: ${family("a block")})`, markers[2] === plain && family("a block") !== plain);
+      check(`an item in the code font itself has its marker in the font its words are written in (${markers[3]})`, markers[3] !== undefined && markers[3] === family("code item"));
+      check(`a page of code that names no font is not told that it names one (${notes.slice(0, 160)})`, !/names itself/.test(notes));
+      // the elements under which words ask for another family, and those of them whose words ask for the element's own
+      const probe = await context.newPage();
+      const alike = await (async () => { try { await probe.setContent(`<p id="a"><code>x</code> <code>y</code></p><p id="b">Run <code>x</code></p><p id="c"><span style="color:red">x</span> <b>y</b></p><div id="d"><p>one</p><pre>two</pre></div>`); return [...await askingAlike(probe, ["#a", "#b", "#c", "#d", "#none", "::"])]; } finally { await probe.close(); } })();
+      check(`an element is read by the words that ask for its family where others under it ask for another; one all in its family is read whole (${JSON.stringify(alike)})`, same(alike, [["#a", []], ["#b", ["#b"]], ["#d", ["#d > p:nth-child(1)"]]]));
+      const named = await capture(["<p style='margin:0'><span style='font-family:Courier'>named</span> <span style='font-family:Courier'>twice</span></p>", "<ul style='margin:0'><li style='font-family:Courier'><code>x</code></li></ul>", "<p style='margin:0;font-family:Courier'><code>a</code> <code>b</code></p>"]), told = named.notes.join(" | ");
+      if (process.platform === "darwin") {
+        check(`the file is asked for no Courier, and each text of code is in Courier New (${JSON.stringify(r.stats.fonts)})`, r.stats.fonts.every((f) => f.family !== "Courier") && ["only code", "a block", "foo bar", "K sample", "code item"].every((t) => family(t) === "Courier New") && r.stats.approximated["generic-font"]?.count === 6);
+        // (the words of the first, the marker of the second; the third names Courier for a paragraph none of whose words are in it)
+        check(`a page that names Courier is still told so, for the texts written in it and no other (${told.slice(0, 400)})`, /\| 2 text\(s\) are in Courier, a font the page names itself/.test(" | " + told) && named.stats.fonts.some((f) => f.family === "Courier") && all(named.spec).find((n) => n.text === "a b")?.font?.family === "Courier New");
+      } else {
+        check(`where the browser draws the generic family in a font of its own, nothing is said (${notes}; ${told})`, !/generic font family|names itself/.test(notes + told));
+      }
     }
 
     console.log("a control has the border the browser draws:");

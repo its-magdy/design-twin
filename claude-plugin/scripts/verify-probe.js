@@ -364,10 +364,49 @@ var pctText = (n) => n > 0 && n < 0.05 ? "<0.1" : (Math.round(n * 10) / 10).toFi
 // design-to-code/probe-fonts.ts
 async function renderedFamilies(context, page, paths) {
   const out = /* @__PURE__ */ new Map();
-  for (const [p, fonts] of await platformFonts(context, page, paths)) {
+  const alike = await askingAlike(page, paths);
+  for (const [p, fonts] of await platformFonts(context, page, paths.filter((q) => !alike.has(q)))) {
     const best = [...fonts].sort((a, b) => b.glyphCount - a.glyphCount)[0];
     if (best && best.familyName) out.set(p, { family: best.familyName, face: best.postScriptName, ...best.isCustomFont ? { custom: true } : {} });
   }
+  for (const [p, d] of await ownFamilies(context, page, new Map([...alike].flatMap(([q, own]) => own.length ? [[q, { paths: own, words: true }]] : [])))) out.set(p, d);
+  return out;
+}
+async function askingAlike(page, paths) {
+  if (!paths.length) return /* @__PURE__ */ new Map();
+  const read2 = `(paths) => paths.map((p) => {
+    let e = null;
+    try { e = document.querySelector(p); } catch (err) { return null; }
+    if (!e) return null;
+    const family = getComputedStyle(e).fontFamily, own = [], known = new Map();
+    const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+    let other = false, read = 0;
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (!(n.nodeValue || "").trim()) continue;
+      if (++read > 4000) return null;
+      const d = n.parentElement;
+      if (!d) continue;
+      let same = known.get(d);
+      if (same === undefined) {
+        same = d === e || getComputedStyle(d).fontFamily === family;
+        known.set(d, same);
+        if (same && own.length < 8) {
+          const steps = [];
+          for (let x = d; x !== e; x = x.parentElement) steps.unshift(CSS.escape(x.localName) + ":nth-child(" + (Array.prototype.indexOf.call(x.parentElement.children, x) + 1) + ")");
+          own.push([p, ...steps].join(" > "));
+        }
+      }
+      if (!same) other = true;
+      if (other && own.length >= 8) break;
+    }
+    return other ? own : null;
+  })`;
+  const got = await page.evaluate(`(${read2})(${JSON.stringify(paths)})`).catch(() => null);
+  const out = /* @__PURE__ */ new Map();
+  if (Array.isArray(got)) paths.forEach((p, i) => {
+    const own = got[i];
+    if (Array.isArray(own)) out.set(p, own.filter((q) => typeof q === "string"));
+  });
   return out;
 }
 var GENERIC_PICKS = { courier: { generic: "monospace", family: "Courier New" } };
@@ -425,9 +464,19 @@ async function ownFamilies(context, page, groups) {
       const { nodeIds } = await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: texts.map((n) => n.backendNodeId) });
       return nodeIds.map((id, i) => ({ nodeId: id, text: texts[i]?.nodeValue ?? "" }));
     };
+    const markerOf = async (p) => {
+      const { nodeId } = await s.send("DOM.querySelector", { nodeId: root.nodeId, selector: p });
+      if (!nodeId) return [];
+      const { node } = await s.send("DOM.describeNode", { nodeId, depth: 1 });
+      const marker = (node.pseudoElements ?? []).find((n) => n.pseudoType === "marker");
+      if (!marker) return [];
+      const { nodeIds } = await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: [marker.backendNodeId] });
+      return nodeIds.map((id) => ({ nodeId: id, text: "" }));
+    };
     const known = /* @__PURE__ */ new Map();
-    await Promise.all([...groups].map(async ([key, { paths, words }]) => {
+    await Promise.all([...groups].map(async ([key, { paths, words, marker }]) => {
       const all = (await Promise.all([...new Set(paths)].map(async (p) => {
+        if (marker) return await markerOf(p).catch(() => []);
         const had = known.get(p) ?? textsOf(p).catch(() => []);
         known.set(p, had);
         return await had;
@@ -5051,7 +5100,8 @@ function walkCapture(input) {
       return;
     }
     const ms = getComputedStyle2(e, "::marker");
-    if (["font-size", "font-weight", "font-style", "font-family"].some((p) => ms.getPropertyValue(p).trim() !== "" && ms.getPropertyValue(p) !== cs.getPropertyValue(p))) el.dropped.push("marker-style");
+    const styled = ["font-size", "font-weight", "font-style", "font-family"].some((p) => ms.getPropertyValue(p).trim() !== "" && ms.getPropertyValue(p) !== cs.getPropertyValue(p));
+    if (styled) el.dropped.push("marker-style");
     const size = px(cs, "font-size");
     ctx.font = ["font-style", "font-weight", "font-size", "font-family"].map((p) => cs.getPropertyValue(p)).join(" ");
     const w = ctx.measureText(m.text).width, glyphs = ctx.measureText(m.text.trim()).width;
@@ -5096,7 +5146,7 @@ function walkCapture(input) {
     const y = line ? line.top : r.top + px(cs, "border-top-width") + px(cs, "padding-top");
     count++;
     if (count > input.maxElements) return;
-    into.push({ kind: "run", text: m.text.trim(), rect: { x: r22(x + scrollX), y: r22(y + scrollY), w: r22(Math.max(1, glyphs)), h: r22(h) }, lines: 1, marker: { of: el.path, color: ms.getPropertyValue("color").trim() } });
+    into.push({ kind: "run", text: m.text.trim(), rect: { x: r22(x + scrollX), y: r22(y + scrollY), w: r22(Math.max(1, glyphs)), h: r22(h) }, lines: 1, marker: { of: el.path, color: ms.getPropertyValue("color").trim(), ...styled ? { styled: true } : {} } });
   };
   const visit = (e, into) => {
     const tag = e.tagName.toLowerCase();

@@ -443,6 +443,11 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
     }
     const ownDrawn = await within(ownFamilies(context, page, groups), deadline, reading);
     const families = await within(renderedFamilies(context, page, [...textPaths].filter((p) => !ownDrawn.has(p))), deadline, reading);
+    // An item none of whose words ask for its own family (all of it code, or a block in another font) has drawn that family
+    // in its marker alone: the marker's font is read there. (Never the fonts under the item: they are other elements'.)
+    const bare = new Map<string, FontGroup>();
+    for (const e of els) for (const c of e.children) if (c.kind === "run" && c.marker && !c.marker.styled && !ownDrawn.has(c.marker.of) && !families.has(c.marker.of)) bare.set(c.marker.of, { paths: [c.marker.of], words: false, marker: true });
+    const markers = await within(ownFamilies(context, page, bare), deadline, reading);
 
     // where the browser draws the words of each control, and with which font
     const worded = els.filter((e) => e.control && !e.component).map((e) => e.path);
@@ -468,7 +473,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
     const images = new Images(page, loaded, o.outRel, o.timeout, o.budget, deadline);
     const styleOf = (e: WalkEl): Record<string, PValue> => byPathM.get(e.path)?.styles ?? {};
     // the page's own fonts, read only when a text is drawn with a font that a stand-in is written for
-    const pageFaces = [...ownDrawn.values(), ...families.values(), ...[...wordsOf.values()].flatMap((w) => (w.font ? [w.font] : []))].some((d) => standInOf(d.family) !== null) ? await within(ownFaces(page), deadline, reading) : new Set<string>();
+    const pageFaces = [...ownDrawn.values(), ...families.values(), ...markers.values(), ...[...wordsOf.values()].flatMap((w) => (w.font ? [w.font] : []))].some((d) => standInOf(d.family) !== null) ? await within(ownFaces(page), deadline, reading) : new Set<string>();
     // the fonts a page names before a generic family that the browser did not draw, where a stand-in is written
     const passedOver = new Set<string>();
     /** the family a text drawn with `drawn` is written in. A platform's pick for a generic family that Figma does not offer
@@ -499,11 +504,11 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
         italic: face.italic || slanted,
       };
     };
-    const fontOf = (e: WalkEl, placeholder = false): CapFont => {
+    const fontOf = (e: WalkEl, placeholder = false, marker = false): CapFont => {
       const s = styleOf(e), hint = placeholder ? e.control?.hint : undefined;
       return {
         // (a placeholder's words ask for the ::placeholder's own family)
-        ...faceOf(wordsOf.get(e.path)?.font ?? ownDrawn.get(e.path) ?? families.get(e.path), (hint?.family ?? "") || str(s.fontFamily), num(s.fontWeight, 400), /italic|oblique/.test(str(s.fontStyle) || e.fontStyle)),
+        ...faceOf(wordsOf.get(e.path)?.font ?? ownDrawn.get(e.path) ?? families.get(e.path) ?? (marker ? markers.get(e.path) : undefined), (hint?.family ?? "") || str(s.fontFamily), num(s.fontWeight, 400), /italic|oblique/.test(str(s.fontStyle) || e.fontStyle)),
         size: num(s.fontSize, 16),
         lineHeight: typeof s.lineHeight === "number" ? s.lineHeight : null, letterSpacing: num(s.letterSpacing),
         color: (placeholder ? str(s.placeholderColor) : "") || str(s.color) || "rgb(0, 0, 0)",
@@ -581,7 +586,8 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
      *  `normal`: that of the stand-in is another (Courier New's lines are higher than Courier's), and its lines would end
      *  lower down. A control's: that of its words. */
     const handed = (t: CapText): CapText => {
-      const fonts = [t.font, ...(t.runs ?? []).flatMap((r) => (r.font ? [r.font] : []))];
+      // the fonts its characters are written in (capture-spec.ts runsOver): the text's own only where a part that shows is in it
+      const inked = (t.runs ?? []).filter((r) => r.text.trim() !== ""), fonts = inked.length ? [...new Set(inked.map((r) => r.font ?? t.font))] : [t.font];
       for (const family of new Set(fonts.filter((f) => f.standsFor === undefined).map((f) => f.family))) {
         const like = standInOf(family), had = namedPicks.get(family);
         if (like === null) continue;
@@ -593,7 +599,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       }
       const line = t.control ? (t.words && t.words.lines > 0 ? t.words.h / t.words.lines : 0) : t.rect.h / Math.max(1, t.lines);
       const drawn = (f: CapFont): CapFont => (f.standsFor !== undefined && f.lineHeight === null && line > 0 ? { ...f, lineHeight: line } : f);
-      if (!fonts.some((f) => drawn(f) !== f)) return t;
+      if (drawn(t.font) === t.font && !(t.runs ?? []).some((r) => r.font && drawn(r.font) !== r.font)) return t;
       return { ...t, font: drawn(t.font), ...(t.runs ? { runs: t.runs.map((r) => (r.font ? { ...r, font: drawn(r.font) } : r)) } : {}) };
     };
     const runText = (r: WalkRun, parent: WalkEl): CapText => {
@@ -602,7 +608,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       const item = m ? parent.children.find((c): c is WalkEl => c.kind === "el" && c.path === m.of) : undefined;
       if (!m || !item) return handed(t);
       // a list marker: its item's font, its own colour, never the item's alignment or decoration
-      return handed({ ...t, marker: true, font: { ...fontOf(item), color: m.color || str(styleOf(item).color) || t.font.color, textAlign: "start", textTransform: "none", textDecoration: "none" } });
+      return handed({ ...t, marker: true, font: { ...fontOf(item, false, true), color: m.color || str(styleOf(item).color) || t.font.color, textAlign: "start", textTransform: "none", textDecoration: "none" } });
     };
     // the instances: the component map read in the write direction (code-usage.ts figmaUsageOf)
     // counts by user names: prototype-free records (a component called `constructor` counts from zero)

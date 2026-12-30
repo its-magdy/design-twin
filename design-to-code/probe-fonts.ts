@@ -10,13 +10,57 @@ import { normFamily } from "./verify-shared.ts";
 export interface Rendered { family: string; face: string; custom?: true }
 
 /** The family Chromium drew each element's text with (the face with the most glyphs), by path; an element CDP cannot
- *  find (inside a shadow root) is left out — its caller keeps the computed stack's first family. */
+ *  find (inside a shadow root) is left out — its caller keeps the computed stack's first family.
+ *  The element's own text, that is: Chromium counts every glyph under an element, so where words under it ask for another
+ *  font family (code in a paragraph, in a list item) the face with the most glyphs can be theirs, which the element's own
+ *  family never drew. Such an element is read by the characters that ask for its family only (askingAlike), and is left
+ *  out when there are none. */
 export async function renderedFamilies(context: BrowserContext, page: Page, paths: readonly string[]): Promise<Map<string, Rendered>> {
   const out = new Map<string, Rendered>();
-  for (const [p, fonts] of await platformFonts(context, page, paths)) {
+  const alike = await askingAlike(page, paths);
+  for (const [p, fonts] of await platformFonts(context, page, paths.filter((q) => !alike.has(q)))) {
     const best = [...fonts].sort((a, b) => b.glyphCount - a.glyphCount)[0];
     if (best && best.familyName) out.set(p, { family: best.familyName, face: best.postScriptName, ...(best.isCustomFont ? { custom: true as const } : {}) });
   }
+  for (const [p, d] of await ownFamilies(context, page, new Map([...alike].flatMap(([q, own]) => (own.length ? [[q, { paths: own, words: true }] as const] : []))))) out.set(p, d);
+  return out;
+}
+/** Of these elements, those under which some text asks for another font-family than the element's own: each with the elements
+ *  (itself, and the first few under it) whose own text asks for its family. The others — all of one family, not found, or too
+ *  large to say — are not in it. Open trees only: what is in a shadow root is not looked at. */
+export async function askingAlike(page: Page, paths: readonly string[]): Promise<Map<string, string[]>> {
+  if (!paths.length) return new Map();
+  // SELF-CONTAINED: runs in the page
+  const read = `(paths) => paths.map((p) => {
+    let e = null;
+    try { e = document.querySelector(p); } catch (err) { return null; }
+    if (!e) return null;
+    const family = getComputedStyle(e).fontFamily, own = [], known = new Map();
+    const walker = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+    let other = false, read = 0;
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (!(n.nodeValue || "").trim()) continue;
+      if (++read > 4000) return null;
+      const d = n.parentElement;
+      if (!d) continue;
+      let same = known.get(d);
+      if (same === undefined) {
+        same = d === e || getComputedStyle(d).fontFamily === family;
+        known.set(d, same);
+        if (same && own.length < 8) {
+          const steps = [];
+          for (let x = d; x !== e; x = x.parentElement) steps.unshift(CSS.escape(x.localName) + ":nth-child(" + (Array.prototype.indexOf.call(x.parentElement.children, x) + 1) + ")");
+          own.push([p, ...steps].join(" > "));
+        }
+      }
+      if (!same) other = true;
+      if (other && own.length >= 8) break;
+    }
+    return other ? own : null;
+  })`;
+  const got: unknown = await page.evaluate(`(${read})(${JSON.stringify(paths)})`).catch(() => null);
+  const out = new Map<string, string[]>();
+  if (Array.isArray(got)) paths.forEach((p, i) => { const own: unknown = got[i]; if (Array.isArray(own)) out.set(p, own.filter((q): q is string => typeof q === "string")); });
   return out;
 }
 
@@ -68,8 +112,9 @@ export function faceStyle(face: string): { weight: number | null; italic: boolea
 export const drawnWeight = (face: number | null, asked: number): number => (face !== null && face >= Math.round(asked / 100) * 100 ? face : asked);
 
 /** Characters read to say the font of: `paths`, the elements whose own text they are; `words`: its text nodes with a
- *  letter or a digit say it, the others only when there are none, and an emoji's font never does. */
-export interface FontGroup { paths: readonly string[]; words: boolean }
+ *  letter or a digit say it, the others only when there are none, and an emoji's font never does. `marker`: not their text
+ *  but the list marker the browser draws for each (its ::marker), which is no text node of the page. */
+export interface FontGroup { paths: readonly string[]; words: boolean; marker?: true }
 /** The family Chromium drew the characters of a group of elements with (the face with the most glyphs), by group: their own
  *  text only, not their children's, read from the first few text nodes of each. A group none is read for (no such text, an
  *  element inside a shadow root) is left out. The calls are sent together, not one after another: a page can need thousands.
@@ -91,9 +136,19 @@ export async function ownFamilies<K>(context: BrowserContext, page: Page, groups
       const { nodeIds } = await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: texts.map((n) => n.backendNodeId) });
       return nodeIds.map((id, i) => ({ nodeId: id, text: texts[i]?.nodeValue ?? "" }));
     };
+    const markerOf = async (p: string): Promise<Array<{ nodeId: number; text: string }>> => {
+      const { nodeId } = await s.send("DOM.querySelector", { nodeId: root.nodeId, selector: p });
+      if (!nodeId) return [];
+      const { node } = await s.send("DOM.describeNode", { nodeId, depth: 1 });
+      const marker = (node.pseudoElements ?? []).find((n) => n.pseudoType === "marker");
+      if (!marker) return [];
+      const { nodeIds } = await s.send("DOM.pushNodesByBackendIdsToFrontend", { backendNodeIds: [marker.backendNodeId] });
+      return nodeIds.map((id) => ({ nodeId: id, text: "" }));
+    };
     const known = new Map<string, ReturnType<typeof textsOf>>();
-    await Promise.all([...groups].map(async ([key, { paths, words }]) => {
+    await Promise.all([...groups].map(async ([key, { paths, words, marker }]) => {
       const all = (await Promise.all([...new Set(paths)].map(async (p) => {
+        if (marker) return await markerOf(p).catch(() => []);
         // not a CSS selector CDP resolves (a shadow root path), or gone: the computed stack is used
         const had = known.get(p) ?? textsOf(p).catch(() => []);
         known.set(p, had);

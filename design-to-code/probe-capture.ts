@@ -138,8 +138,9 @@ export interface WalkRun {
   hyphen?: true;
   /** a first letter that floats (::first-letter), and what it is drawn on: its box and colours, when it has them */
   letter?: { rect: WalkRect; background: string | null; border: { widths: [number, number, number, number]; color: string } | null; radius: number };
-  /** a list item's marker, drawn in the item's font (`of`: the item's path) and this colour; placed out of the flow */
-  marker?: { of: string; color: string };
+  /** a list item's marker, drawn in the item's font (`of`: the item's path) and this colour; placed out of the flow.
+   *  `styled`: the page gives the marker a font of its own, which is not kept (dropped: marker-style) */
+  marker?: { of: string; color: string; styled?: true };
 }
 /** One url() layer of background-image, with its own size and repeat. */
 export interface WalkBackground { url: string; size: string; repeat: string }
@@ -1472,7 +1473,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
     if (m === "unknown" || !ctx) { el.dropped.push("list-marker"); return; }
     const ms = getComputedStyle(e, "::marker");
     // (it is written in its item's font)
-    if (["font-size", "font-weight", "font-style", "font-family"].some((p) => ms.getPropertyValue(p).trim() !== "" && ms.getPropertyValue(p) !== cs.getPropertyValue(p))) el.dropped.push("marker-style");
+    const styled = ["font-size", "font-weight", "font-style", "font-family"].some((p) => ms.getPropertyValue(p).trim() !== "" && ms.getPropertyValue(p) !== cs.getPropertyValue(p));
+    if (styled) el.dropped.push("marker-style");
     const size = px(cs, "font-size");
     ctx.font = ["font-style", "font-weight", "font-size", "font-family"].map((p) => cs.getPropertyValue(p)).join(" ");
     const w = ctx.measureText(m.text).width, glyphs = ctx.measureText(m.text.trim()).width;
@@ -1517,7 +1519,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const y = line ? line.top : r.top + px(cs, "border-top-width") + px(cs, "padding-top");
     count++;
     if (count > input.maxElements) return;
-    into.push({ kind: "run", text: m.text.trim(), rect: { x: r2(x + scrollX), y: r2(y + scrollY), w: r2(Math.max(1, glyphs)), h: r2(h) }, lines: 1, marker: { of: el.path, color: ms.getPropertyValue("color").trim() } });
+    into.push({ kind: "run", text: m.text.trim(), rect: { x: r2(x + scrollX), y: r2(y + scrollY), w: r2(Math.max(1, glyphs)), h: r2(h) }, lines: 1, marker: { of: el.path, color: ms.getPropertyValue("color").trim(), ...(styled ? { styled: true as const } : {}) } });
   };
 
   /** The element (or, for display: contents and a zero-size box, its children) as nodes of its parent. */
