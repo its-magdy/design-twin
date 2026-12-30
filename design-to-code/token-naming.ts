@@ -52,6 +52,22 @@ function twSlug(name: string): string {
 /** The theme.css variable of a token name filed under `kind`: `--<namespace>-figma-<slug>`, or `--figma-<slug>` for none. */
 export const tailwindVarName = (tokenName: string, kind: TwKind | null): string => "--" + (kind ? TW_NAMESPACE[kind] + "-" : "") + TW_PREFIX + twSlug(tokenName);
 
+// --- Figma STYLES on the web (tokens-web-styles.ts). A text or effect style is several custom properties under one
+// name part, the `stem`: the style's name through the SAME fold a variable's name gets in that file (cssVarName for
+// tokens.css, twSlug for theme.css), so a change to how names are made changes both. A colliding style's stem carries
+// its key tag (disambiguated), as a colliding variable's identifier does.
+/** What a style property is filed under: Tailwind v4's namespaces for a text size, a family, a shadow and the blurs. */
+export type StyleNamespace = "text" | "font" | "shadow" | "blur" | "backdrop-blur";
+/** A style's name part in tokens.css (case kept) or theme.css (kebab-case, lowercased). */
+export const styleStem = (styleName: string, file: "tokens.css" | "theme.css"): string => (file === "tokens.css" ? cssVarName(styleName).slice(2) : twSlug(styleName));
+/** Does the name reach its stem without a character being folded away (the test each file's variables get)? */
+export const styleStemExact = (styleName: string, file: "tokens.css" | "theme.css"): boolean =>
+  (file === "tokens.css" ? cssVarName(styleName) === "--" + segs(styleName).join("-") : /^[A-Za-z0-9-]+$/.test(segs(styleName).join("-")));
+/** tokens.css: `--<namespace>-<stem>`, and `--<namespace>-<stem>-<part>` for one value of a text style (`font-size`). */
+export const cssStyleVarName = (ns: StyleNamespace, stem: string, part?: string): string => `--${ns}-${stem}${part ? "-" + part : ""}`;
+/** theme.css: `--<namespace>-figma-<stem>`, and Tailwind's `--text-<name>--<part>` for what a text size carries with it. */
+export const tailwindStyleVarName = (ns: StyleNamespace, stem: string, part?: string): string => `--${ns}-${TW_PREFIX}${stem}${part ? "--" + part : ""}`;
+
 // --- native. Union of the four languages' reserved words that a token path can realistically spell, and the members a
 // generated type inherits (Dart's Object and ThemeExtension: a field cannot be named like one). `typeof` is a Kotlin hard
 // keyword; `assert`, `extends`, `finally` and `rethrow` are Dart reserved words (kotlinc and dart analyze reject each as a
