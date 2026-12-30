@@ -5,7 +5,8 @@
 // test/mcp-lifecycle.test.ts and test/mcp-share.test.ts still boot the real MCP server for what only a process shows.
 //   bun test/bridge-holder.test.ts
 import { check, report } from "./assert.ts";
-import { bridgeHolder, openBridge } from "../bridge/src/bridge-holder.ts";
+import { bridgeHolder, openBridge, OtherVersionError } from "../bridge/src/bridge-holder.ts";
+import { BRIDGE_VERSION } from "../bridge/src/staleness.ts";
 import type { BridgeFactory, DaemonSide, Lifetime, OwnBridge } from "../bridge/src/bridge-holder.ts";
 import type { BridgeSettings } from "../bridge/src/settings.ts";
 import type { DaemonActivity, DaemonBridge, DaemonConnection, ServeHandle } from "../bridge/src/daemon.ts";
@@ -79,12 +80,13 @@ interface Served { bridge: DaemonBridge; idleMs: number; shutdowns: number; idle
 
 /** The daemon side: `live` makes connect() find a daemon; serve() records what it was given, and its shutdown closes
  *  the served bridge, as daemon.ts does. */
-function daemonSide({ live = false, assert = null, serveMs = 0, serveFails = null, assertMs = 0 }: { live?: boolean; assert?: string | null; serveMs?: number; serveFails?: string | null; assertMs?: number } = {}) {
+function daemonSide({ live = false, assert = null, serveMs = 0, serveFails = null, assertMs = 0, version = BRIDGE_VERSION }: { live?: boolean; assert?: string | null; serveMs?: number; serveFails?: string | null; assertMs?: number; version?: string | null } = {}) {
   const served: Served[] = [];
   const keyedOn: BridgeSettings[] = [];
   let connects = 0;
   const conn: DaemonConnection = {
     sock: "/tmp/fake-daemon.sock",
+    version, pid: 4242,
     request: () => Promise.reject(new Error("unused")),
   };
   const side: DaemonSide = {
@@ -780,6 +782,55 @@ console.log("\nserve:");
   await openBridge(plain, SETTINGS, false);
   check("openBridge not surviving passes no onListenError (server-core prints the fix and exits, as a one-shot wants)",
     given !== null && (given as BridgeOptions).onListenError === undefined);
+}
+
+// A dtwin of another version holds the bridge — the daemon, or the MCP server, that was running when dtwin was updated
+// (the 0.3.1 → 0.4.0 upgrade test: every command ran through the old one, and nothing said so). A 0.3.1 holder's __ping
+// carries no version at all (asked of the real one), which is `version: null` here.
+console.log("\nanother version holds the bridge:");
+{
+  const next = (BRIDGE_VERSION ?? "0.0.0").replace(/^(\d+)\./, (_m, major: string) => `${Number(major) + 1}.`);
+  for (const lifetime of ["one-shot", "session"] as const) {
+    for (const [what, version, names] of [["one older than 0.4.0, which reports no version", null, "an older dtwin (from before 0.4.0, pid 4242)"], ["an older one", "0.0.1", "an older dtwin (v0.0.1, pid 4242)"], ["a newer one", next, `a newer dtwin (v${next}, pid 4242)`]] as const) {
+      const b = bridges();
+      const d = daemonSide({ live: true, version });
+      const { h, released } = holder(lifetime, b, d);
+      let thrown: unknown = null;
+      try { await h.upstream(); } catch (e) { thrown = e; }
+      const msg = thrown instanceof Error ? thrown.message : "";
+      check(`${lifetime}: ${what} is refused, by name, with the stop command and the Claude Code restart (${JSON.stringify(msg)})`,
+        thrown instanceof OtherVersionError && msg.startsWith(names) && msg.includes("holds the bridge on port 8787") && msg.includes(`this one is v${BRIDGE_VERSION}`)
+        && msg.includes("`dtwin --stop`") && msg.includes("quit and reopen it too") && (version === next) === msg.includes("Update this one (bun add -g @design-twin/dtwin@latest, or brew upgrade dtwin)"));
+      check(`${lifetime}: …nothing is routed through it, no second bridge is opened, nothing is stopped or released`,
+        h.held().kind === "none" && b.made.length === 0 && d.served.length === 0 && released() === null);
+      // Stopped by the user: the next call goes on by itself.
+      d.setLive(false);
+      const up = await h.upstream();
+      check(`${lifetime}: …and once it is gone, the next call takes the bridge itself`, up.kind === "own" && b.made.length === 1);
+      h.release();
+    }
+  }
+  // The same version is used as it always was (the session cases above); so is any holder when this package's own
+  // version cannot be read, which is not this build.
+  check("this build knows its own version (else nothing above was compared)", typeof BRIDGE_VERSION === "string" && /^\d+\.\d+\.\d+/.test(BRIDGE_VERSION));
+}
+// …and on another port: its files are there, and nothing is sent through it.
+{
+  const b = bridges();
+  const here = daemonSide();
+  const there = daemonSide({ live: true });
+  const row = { connId: "c1", file: "Beta", identified: true, uptimeMs: 60_000 };
+  const status = { daemon: true as const, pid: 77, port: 8788, pluginConnected: true, clients: [row], run: "r1", settleLeftMs: 0, version: "0.0.1" };
+  const h = bridgeHolder("one-shot", {
+    settings: { ...SETTINGS, peers: [8788] }, createBridge: b.factory, log: () => {},
+    daemon: (s) => (s.port === 8788 ? { ...there.side, status: async () => status as never, sameToken: async () => true } : here.side),
+  });
+  const up = await h.upstream();
+  const listing = await up.listing?.();
+  check(`a bridge of an older version on another port is not joined, and the listing says why and how to stop it (${JSON.stringify(listing?.notes)})`,
+    up.kind === "own" && there.connects() === 0 && listing?.clients.length === 0
+    && !!listing.notes.some((n) => n.startsWith("An older dtwin (v0.0.1, pid 77) is still running and holds the bridge on port 8788") && n.includes("`FIGMA_BRIDGE_PORT=8788 dtwin --stop`") && n.includes("its files are not used from here")));
+  h.release();
 }
 
 fs.rmSync(configDir, { recursive: true, force: true });

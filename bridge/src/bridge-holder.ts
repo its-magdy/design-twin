@@ -64,6 +64,7 @@ import type { PortHolder } from "./port-probe.ts";
 import { ALLOWED_PORTS } from "./ports.ts";
 import { SHARE_POLL_MS, SHARE_WAIT_MS, SILENT_ASK_MS, TIMEOUTS, TOKEN_RECHECK_MS } from "./timeouts.ts";
 import { refreshInstalledPlugin } from "./plugin-install.ts";
+import { holderVersionProblem } from "./staleness.ts";
 
 export type Lifetime = "one-shot" | "serve" | "session";
 
@@ -92,7 +93,7 @@ export interface DaemonSide {
   sameToken(token: string): Promise<boolean | null>;
   /** throws when a live daemon (or a foreign holder) already has the socket */
   assertNoDaemon(): Promise<string>;
-  serve(bridge: DaemonBridge, o: { idleMs: number; signals: boolean; log: (m: string) => void; about?: About; proofKey?: Buffer }): Promise<ServeHandle>;
+  serve(bridge: DaemonBridge, o: { idleMs: number; signals: boolean; log: (m: string) => void; about?: About; proofKey?: Buffer; version?: string | null }): Promise<ServeHandle>;
   /** stops the live daemon: what it was and what was cut off; false when none is running (daemon.ts stop) */
   stop(): Promise<daemon.Stopped | false>;
 }
@@ -198,6 +199,15 @@ export interface Holder {
 }
 
 const RELEASED = "the bridge has been released";
+
+/** The bridge is held by a dtwin of another version than this one (staleness.ts holderVersionProblem, whose text it
+ *  carries): nothing was sent through it, and nothing was stopped. */
+export class OtherVersionError extends Error {
+  constructor(why: string) {
+    super(why);
+    this.name = "OtherVersionError";
+  }
+}
 
 /** Open a bridge of this process's own on the settings' port, settled once it holds the port. The one bind there is:
  *  the holder's (bind, below — after committing the token and refreshing the plugin copy) and `dtwin doctor`'s probe
@@ -422,7 +432,11 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
     const same = port === settings.port || await sameTokenAt(d, port, view.run);
     // The files behind another token never were within reach, so they are not missed when that bridge ends.
     memory.saw(port, runOf(view), view.pid ?? null, same === false ? [] : view.clients, asked);
-    if (same !== true) return { port, pid: view.pid ?? null, why: same === false ? "token" : view.run === undefined ? "older" : "silent", rows: view.clients };
+    if (same === false) return { port, pid: view.pid ?? null, why: "token", rows: view.clients };
+    // Another dtwin version: its files are there, and nothing is sent through it (staleness.ts holderVersionProblem).
+    // One from before 0.4.0 says no version, and cannot show its token either: this is what there is to do about it.
+    if (holderVersionProblem({ version: status.version, port })) return { port, pid: view.pid ?? null, why: "version", rows: view.clients, version: status.version ?? null };
+    if (same !== true) return { port, pid: view.pid ?? null, why: view.run === undefined ? "older" : "silent", rows: view.clients };
     return { port, up: peerUpstream(d, port), view };
   }
   /** The bridges on every port but `port`, in the order of the ports. */
@@ -500,6 +514,11 @@ export function bridgeHolder(lifetime: Lifetime, deps: HolderDeps): Holder {
     const via = await d.connect();
     if (done) throw new Error(RELEASED);
     if (!via) { viaDaemon = null; return null; }
+    // A dtwin of another version holds it — the daemon, or the MCP server, that was running when dtwin was updated.
+    // Refused, with what to do: this command would run through that one's code, and nothing would say so. Never
+    // stopped from here: a session may be at work through it.
+    const other = holderVersionProblem({ version: via.version, pid: via.pid, port: settings.port });
+    if (other) { viaDaemon = null; throw new OtherVersionError(other); }
     viaDaemon = via.sock;
     portIsOurs();
     return { up: daemonUpstream(via, () => d.status()), port: settings.port };
@@ -734,6 +753,8 @@ export async function bridgesElsewhere(settings: BridgeSettings): Promise<Elsewh
 }
 /** What there is to say of one whose files are not used, or null. */
 export function elsewhereNote({ port, status, same }: Elsewhere): string | null {
+  const other = !!status && same !== false && holderVersionProblem({ version: status.version, port }) !== null;
+  if (other) return hiddenNote({ port, pid: status.pid ?? null, why: "version", rows: null, version: status.version ?? null }, false);
   if (same === true) return null;
   return hiddenNote({ port, pid: status?.pid ?? null, why: !status ? "silent" : same === false ? "token" : "older", rows: null }, false);
 }
