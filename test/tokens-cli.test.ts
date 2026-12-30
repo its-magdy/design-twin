@@ -733,6 +733,49 @@ console.log("tokens CLI — an argument too many, a flag given twice:");
   fs.rmSync(path.join(dir, "out"), { recursive: true });
   const alone = run(dir, vars);
   ok(`the catalog alone writes into the current folder (got ${alone.status}: ${made()}${alone.err.trim() ? `; ${alone.err.trim().split("\n")[0]}` : ""})`, alone.status === 0 && made() === "tokens,tokens.css,tokens.dtcg.json,tokens.resolver.json,variables.json");
+  // The folder written into is there already: the current one (also spelled `.` and `./`), and one named. No host may
+  // take that for an error — a recursive mkdir of `.` is refused with EEXIST on Windows.
+  const SET = "tokens,tokens.css,tokens.dtcg.json,tokens.resolver.json,variables.json";
+  for (const spelled of new Set([".", "./", "." + path.sep, dir])) {
+    for (const f of ["tokens.css", "tokens.dtcg.json", "tokens.resolver.json"]) fs.rmSync(path.join(dir, f));
+    const r = run(dir, vars, spelled);
+    ok(`…and so does the current folder spelled '${spelled === dir ? "<its full path>" : spelled}' (got ${r.status}: ${made()}${r.err.trim() ? `; ${r.err.trim().split("\n")[0]}` : ""})`, r.status === 0 && made() === SET);
+  }
+  fs.mkdirSync(path.join(dir, "there"));
+  const into = run(dir, vars, "there"), again = run(dir, vars, "there");
+  ok(`a named folder that is there already is written into, a first time and again (got ${into.status}, ${again.status}${again.err.trim() ? `; ${again.err.trim().split("\n")[0]}` : ""})`,
+    into.status === 0 && again.status === 0 && fs.readdirSync(path.join(dir, "there")).sort().join() === "tokens,tokens.css,tokens.dtcg.json,tokens.resolver.json");
+  // The same on a host whose mkdir refuses EVERY folder that is there (stricter than Windows, which refuses `.`): played
+  // here by a mkdir that does so, since this cannot wait for a Windows machine.
+  {
+    const at = path.join(dir, "strict"), was = process.cwd(), real = fs.mkdirSync;
+    fs.mkdirSync(at);
+    const exists = (p: fs.PathLike): Error => Object.assign(new Error(`EEXIST: file already exists, mkdir '${String(p)}'`), { code: "EEXIST", syscall: "mkdir", path: String(p) });
+    let asked: string[] = [], raced = "";
+    const strict = ((p: fs.PathLike, o?: fs.MakeDirectoryOptions | fs.Mode | null) => {
+      asked.push(String(p));
+      if (fs.existsSync(p)) throw exists(p);
+      const first = real(p, o as fs.MakeDirectoryOptions);
+      // (another run made the folder in the same moment: mkdir says EEXIST, and the folder is there)
+      if (String(p) === raced) throw exists(p);
+      return first;
+    }) as typeof fs.mkdirSync;
+    process.chdir(at);
+    fs.mkdirSync = strict;
+    try {
+      const set = [{ file: "a.json", text: "a" }, { file: path.join("sets", "b.json"), text: "b" }];
+      const first = writeTogether(set);
+      ok(`a mkdir that refuses a folder that is there: the current folder is not asked for, a missing one is made (said ${first}; asked for ${asked.join()})`, first === null && asked.join() === "sets" && readOr("a.json") === "a" && readOr(path.join("sets", "b.json")) === "b");
+      asked = [];
+      const second = writeTogether(set.map((f) => ({ ...f, text: f.text + "2" })));
+      ok(`…and a second run, with every folder there, asks for none (said ${second}; asked for ${asked.join() || "none"})`, second === null && asked.length === 0 && readOr("a.json") === "a2" && readOr(path.join("sets", "b.json")) === "b2");
+      raced = "late";
+      const third = writeTogether([{ file: path.join("late", "c.json"), text: "c" }]);
+      ok(`…a folder made by another run in the same moment (EEXIST, and it is there) is written into (said ${third})`, third === null && readOr(path.join("late", "c.json")) === "c");
+      const mixed = writeTogether([{ file: path.join("a.json", "d.json"), text: "d" }]) ?? "";
+      ok(`…while a file where the folder goes is still an error, nothing written (${mixed.split("\n")[0]})`, /^cannot write '.*d\.json' \(/.test(mixed) && /Nothing was written\.$/.test(mixed) && readOr("a.json") === "a2" && fs.readdirSync(".").sort().join() === "a.json,late,sets");
+    } finally { fs.mkdirSync = real; process.chdir(was); }
+  }
 }
 
 // ---------- a font family is quoted, not escaped (#465) ----------

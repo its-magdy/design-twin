@@ -2103,6 +2103,19 @@ function keepOwner(tmp: string, was: fs.Stats): void {
   if (now.gid !== was.gid) { try { fs.chownSync(tmp, now.uid, was.gid); } catch { /* a group the user is not in */ } }
 }
 
+// The folder a file goes into, made when it is not there: the first folder made for it, or undefined when it was there.
+// A folder that is there is not asked for again — a recursive mkdir of one is refused on some hosts (EEXIST for `.`, the
+// current folder, on Windows) — and one that another run makes meanwhile is there all the same. What is there and is no
+// folder stays an error.
+function makeFolder(dir: string): string | undefined {
+  const there = (): boolean => { try { return fs.statSync(dir).isDirectory(); } catch { return false; } };
+  if (there()) return undefined;
+  try { return fs.mkdirSync(dir, { recursive: true }); } catch (e) {
+    if (errCode(e) === "EEXIST" && there()) return undefined;
+    throw e;
+  }
+}
+
 // The files of one run, all or none: each is written under a temporary name beside its place, and they are moved into place
 // once every one is written. So a write that fails (a folder nobody may write into, a full disk) leaves an earlier run's
 // set whole, never a new tokens.css beside an old tokens.resolver.json. A file is written where the links at its place
@@ -2142,7 +2155,7 @@ export function writeTogether(files: ReadonlyArray<{ file: string; text: string 
   try {
     for (const { file, text, to, was } of places) {
       at = file;
-      const first = fs.mkdirSync(path.dirname(file), { recursive: true });
+      const first = makeFolder(path.dirname(file));
       if (first !== undefined) made.push(first);
       for (const old of staleBeside(to)) { try { fs.rmSync(old, { force: true }); } catch { /* it stays: in nobody's way */ } }
       const tmp = to + tmpName(), inPlace = was !== null && was.isFile() && was.nlink > 1;

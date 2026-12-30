@@ -3976,6 +3976,22 @@ function keepOwner(tmp, was) {
     }
   }
 }
+function makeFolder(dir) {
+  const there = () => {
+    try {
+      return fs4.statSync(dir).isDirectory();
+    } catch {
+      return false;
+    }
+  };
+  if (there()) return void 0;
+  try {
+    return fs4.mkdirSync(dir, { recursive: true });
+  } catch (e) {
+    if (errCode(e) === "EEXIST" && there()) return void 0;
+    throw e;
+  }
+}
 function writeTogether(files, staged) {
   const made = [], ready = [];
   const drop = (from) => {
@@ -4033,7 +4049,7 @@ Nothing was written. Make ${locked.length > 1 ? "those files" : "it"} writable o
   try {
     for (const { file, text, to, was } of places) {
       at = file;
-      const first = fs4.mkdirSync(path4.dirname(file), { recursive: true });
+      const first = makeFolder(path4.dirname(file));
       if (first !== void 0) made.push(first);
       for (const old2 of staleBeside(to)) {
         try {
