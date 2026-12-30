@@ -34,7 +34,7 @@ export const UNREADABLE = "?";
  *  its main gained) has another id each run: it is named by the layer it is new in. */
 function nameOf(e: Held, field: string, now: Reading): string {
   if (e.card.has(field) || !e.ids) return e.key + "\n" + field;
-  let id = field.replace(/^(order|props|definitions) /, "");
+  let id = field.replace(/^(order|props|definitions|layers) /, "");
   for (let n = 0; n < 100 && !e.card.has(id); n++) {
     const parent = /^\["([^"]*)"/.exec(now[id] || ""); // review-compare.ts whole: a layer's parent first
     if (!parent || parent[1] === undefined) return e.key + "\n+";
@@ -106,22 +106,25 @@ function beside(on: object): Held[] {
   return [...out].filter(open);
 }
 
-/** The fields of `e` that read other than expected, but for the ones in `moved` (and, with "+", ones it did not have). */
-function differs(e: Held, moved: readonly string[] = []): string[] {
+/** What an instance shows of its main component (review-compare.ts shownBy), as a field of a layer that goes. */
+const SHOWN = "layers ";
+/** The fields of `e` that read other than expected, but for the ones in `moved` (and, with "+", ones it did not have).
+ *  `follows`: the await was in a change of a main component, whose instances show its layers wherever they are. */
+function differs(e: Held, moved: readonly string[] = [], follows = false): string[] {
   if (e.gone()) return []; // the op refuses it as missing
   const now = e.now();
   if (now[UNREADABLE] !== undefined) return e.card.has(UNREADABLE) ? [] : [UNREADABLE];
   const all = Object.keys(now).concat(Object.keys(e.value).filter((k) => now[k] === undefined));
-  return all.filter((k) => now[k] !== e.value[k] && moved.indexOf(k) < 0 && !(e.value[k] === undefined && moved.indexOf("+") >= 0) && !(loose.size && loose.has(nameOf(e, k, now))));
+  return all.filter((k) => now[k] !== e.value[k] && moved.indexOf(k) < 0 && !(follows && k.indexOf(SHOWN) === 0) && !(e.value[k] === undefined && moved.indexOf("+") >= 0) && !(loose.size && loose.has(nameOf(e, k, now))));
 }
 /** Throws when one of `list` reads other than expected (`moved`: fields that may, on the entries `near`), naming every
  *  field of the batch that does. */
-function checkAll(list: readonly Held[], moved: readonly string[] = [], near0: ReadonlySet<Held> = new Set<Held>()): void {
+function checkAll(list: readonly Held[], moved: readonly string[] = [], near0: ReadonlySet<Held> = new Set<Held>(), follows = false): void {
   const may = (e: Held): readonly string[] => (near0.has(e) ? moved : []);
-  const bad = list.filter((e) => differs(e, may(e)).length)[0];
+  const bad = list.filter((e) => differs(e, may(e), follows).length)[0];
   if (!bad) return;
   const fields: string[] = [];
-  for (const e of (held || []).filter(open)) { const now = e.gone() ? {} : e.now(); for (const k of differs(e, may(e))) fields.push(nameOf(e, k, now)); }
+  for (const e of (held || []).filter(open)) { const now = e.gone() ? {} : e.now(); for (const k of differs(e, may(e), follows)) fields.push(nameOf(e, k, now)); }
   throw new ShownChanged(bad.who + " changed while the write was being applied", fields);
 }
 const expectNow = (e: Held): void => { if (e.gone()) return; const now = e.now(); if (now[UNREADABLE] === undefined) e.value = now; };
@@ -149,7 +152,10 @@ export function backFrom(on: object, moved: readonly string[] = []): void {
   // below `on` may have moved with them: the same field of another layer is the designer's.
   const fields = moved.length ? moved.concat(idOf(on)) : moved;
   const all = around(on);
-  checkAll(all, fields, new Set(beside(on)));
+  // A layer the op put into a main component before this await is in every instance of it by now: which layers an
+  // instance shows moved with the op, wherever the instance is. (A swap made meanwhile is still seen: the main component
+  // of each instance that goes is read once more before the removals, stillMains.)
+  checkAll(all, fields, new Set(beside(on)), moved.length > 0 && isSource(on));
   for (const e of all) expectNow(e);
 }
 /** Right before op `op` removes its layers: each still holds what the card showed below it. */
@@ -158,7 +164,8 @@ export function stillGoing(op: number): void { checkAll((held || []).filter((e) 
 export function swapped(then: Reading | undefined, now: Reading | undefined): string[] {
   return then && now ? Object.keys(then).filter((k) => now[k] !== undefined && now[k] !== then[k]) : [];
 }
-/** Before the batch removes any layer: no instance in one was swapped since the card. Awaits, so stillGoing follows it. */
+/** Before the batch removes any layer: no instance in one was swapped since the card. Awaits, so stillGoing follows it:
+ *  a swap made while these reads are out is seen there, by the layers the instance shows (review-compare.ts shownBy, #321). */
 export async function stillMains(): Promise<void> {
   // All read together: one wait, however many layers go, and every swap named at once (a rerun then leaves out all of them).
   const going = (held || []).filter((e) => !!e.ids && !!e.readMains && !e.gone());

@@ -61,6 +61,37 @@ the case's own scene, assert the output key). A case says what its file contains
 overrides)`: the scene for what is in the file (its tables add to the base file's), overrides for a call
 that throws, counts or changes its answer, or a lookup that must not see the base file's entries. Keep both `typecheck` and the harness green.
 
+A case never holds the harness up. Each one gets 60 s (`DT_CASE_TIMEOUT_MS`; the slowest takes about 4 s): a case still
+waiting then (a fake that answers one call when a broken plugin makes two, a card nobody answers) fails by name as
+`[area] <case>: ran to the end (still waiting after 60 s …)`, the cases after it still run, and at the third the run
+stops and says which cases it did not reach. So breaking the plugin (`consent()` made a no-op, say) fails named checks
+in about a minute, where it used to sit until the runner's 30-minute cap. A single `consent()` call taken out of one
+write fails too: the harness counts the calls in each source file (`[EDITS] every consent() call … is still there`,
+`test/harness/writes.ts`). When you add or move one on purpose, update the number there and test the write it guards.
+
+A check must not depend on how busy the machine is. What the plugin times itself (a write's hold from its arrival, the
+review picture's 4 s and 8 s limits) runs on a fake clock: `clockRealm(fakeClock())` (`test/fake-figma.ts`,
+`test/fake-clock.ts`) gives the plugin's VM its timers and its `Date`, and `passUntil` (`test/harness/helpers.ts`) moves
+that clock until something holds and returns the clock time it took, so a limit is met or missed exactly. A check that
+work is not slow by its shape (a pattern that backtracks) uses `within(ms, work)`, the best of three goes. With real
+sockets (`bridge-route`), wait for the event (ask the bridge whether the file has left) instead of sleeping for it. "At
+once" is not a number of milliseconds there: count the turns of the event loop (`setImmediate`) until the answer, and
+check what the bridge was asked (which wait, how often). An answer that waits on no timer comes within a few turns on a
+machine of any speed, and a wait on a timer, even a short one, takes many thousands.
+
+With a real browser (`verify-probe-drive-e2e`), a run that must finish gets a `--max-time` far past what it needs (5
+minutes), so the watchdog only ends a run that hangs. A run that must run out of time does not get there by a small
+`--max-time`, which a busy machine has spent before the phase under test starts. It runs under the probe's test clock
+(`ProbeTestSeam.planAheadMs`, `design-to-code/verify-probe.ts`): the drive, the visual capture and the behaviour checks
+then take their share of `--max-time` as if that many ms more were spent, the watchdog is not moved, and the measured
+file's notes say the clock was on. With it 15 s short of `--max-time` the drive's share is exactly 0. The clock is not
+a flag and not an environment variable: `bun test/probe-plan-ahead.ts <script> <ms> <args>` imports the script (the
+built bundle or the source) and hands the clock to its `cli()` in code, so the script run as a command, the way a
+consumer runs it, cannot be put under it. Both suites check that the old variable `DESIGNTWIN_TEST_PLAN_AHEAD_MS`
+changes nothing. The share's arithmetic is tested on a fake clock in `test/probe-session.test.ts`. `DT_E2E_TIMES=1` prints how
+long each run of that suite took. The cases of `verify-probe-drive-tail-e2e` test a few seconds of real time on purpose
+(a cut in the middle of a drive), which is why they run one at a time.
+
 ### `design-to-code/` — design-to-code layer (agent-runnable, no Figma)
 
 The `design-to-code/` scripts (DTCG token emitter, map validator, drift-lint, bootstrap — see

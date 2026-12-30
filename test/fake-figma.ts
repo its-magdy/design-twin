@@ -257,8 +257,8 @@ export interface Scene {
   /** the most modes a collection may have (the file plan's limit): addMode past it throws as Figma's does */
   modeLimit?: number;
 }
-/** The timer pair the plugin's main thread has (review.ts waits on one). */
-export interface PluginTimers { setTimeout(fn: () => void, ms: number): unknown; clearTimeout(handle: unknown): void }
+/** The timer pair the plugin's main thread has (review.ts waits on one), and with `now` the time its `Date` tells. */
+export interface PluginTimers { setTimeout(fn: () => void, ms: number): unknown; clearTimeout(handle: unknown): void; now?: () => number }
 /** A fake clock (fake-clock.ts) as the plugin realm's timers: time moves only when the case advances it. */
 export function clockTimers(clock: { after(ms: number, fn: () => void): () => void }): PluginTimers {
   // A handle is the clock's own cancel function, kept here by id so clearTimeout needs no cast.
@@ -267,6 +267,19 @@ export function clockTimers(clock: { after(ms: number, fn: () => void): () => vo
   return {
     setTimeout: (fn, ms) => { const id = ++seq; cancels.set(id, clock.after(ms, () => { cancels.delete(id); fn(); })); return id; },
     clearTimeout: (h) => { const id = typeof h === "number" ? h : -1; const c = cancels.get(id); cancels.delete(id); if (c) c(); },
+  };
+}
+/** A fake clock as the plugin realm's timers AND its `Date` (`Date.now()`, `new Date()`): what the plugin measures
+ *  with the clock (a hold from a write's arrival, the picture's time limits) then depends on `advance` alone, never on
+ *  how busy the machine is. */
+export function clockRealm(clock: { after(ms: number, fn: () => void): () => void; now(): number }): PluginTimers {
+  return { ...clockTimers(clock), now: () => clock.now() };
+}
+/** `Date` telling `now()`'s time when asked for the present; a date built from a value is as ever. */
+function dateAt(now: () => number): object {
+  return class extends Date {
+    constructor(v?: number | string) { super(v === undefined ? now() : v); }
+    static override now(): number { return now(); }
   };
 }
 /** A scene with every table present: what a world's lookups read, live. */
@@ -676,7 +689,7 @@ export function fakeWorld(base: Scene, delta: Scene = {}, overrides: FakeOverrid
 
   const timers = delta.timers ?? base.timers;
   const context: Record<string, unknown> = {
-    figma, __html__: "<ui/>", Promise, JSON, Math, Array, Object, Symbol, Map, Set, Date, console: pluginConsole,
+    figma, __html__: "<ui/>", Promise, JSON, Math, Array, Object, Symbol, Map, Set, Date: timers?.now ? dateAt(timers.now) : Date, console: pluginConsole,
     parseInt, Number, String, Boolean, isNaN, undefined,
     setTimeout: timers ? timers.setTimeout : setTimeout,
     clearTimeout: timers ? timers.clearTimeout : clearTimeout,

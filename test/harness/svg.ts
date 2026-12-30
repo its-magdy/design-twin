@@ -10,7 +10,7 @@ import { svgDigest, svgProblem, svgSize, MAX_SVG_CHARS, MAX_SVG_ELEMENTS } from 
 import { ownSpec } from "../../bridge/src/tree-diff.ts";
 import { ok } from "../assert.ts";
 import type { FakeNode } from "../fake-figma.ts";
-import type { Case } from "./helpers.ts";
+import { within, type Case } from "./helpers.ts";
 import { treeWorld } from "./writes.ts";
 
 type World = Awaited<ReturnType<typeof treeWorld>>;
@@ -83,9 +83,9 @@ export const cases: Case[] = [{
     }
     ok("[SVG-CHECK] a trailing comment, a title that reads like a link, white space around: accepted",
       svgProblem('\n<svg viewBox="0 0 2 2"><title>JavaScript: logo</title><desc>see url(http://example.com)</desc></svg>\n<!-- export metadata -->\n') === null && svgProblem("<svg/><!-- x -->") === null);
-    const t0 = Date.now();
-    const slow = svgProblem("<!---->".repeat(30) + "<div/>" + "<!-- a -->".repeat(2000));
-    ok("[SVG-CHECK] many comments before a wrong root: refused at once (no backtracking pattern)", slow !== null && slow.includes("does not start") && Date.now() - t0 < 200);
+    const manyComments = "<!---->".repeat(30) + "<div/>" + "<!-- a -->".repeat(2000);
+    const slow = svgProblem(manyComments);
+    ok("[SVG-CHECK] many comments before a wrong root: refused at once (no backtracking pattern)", slow !== null && slow.includes("does not start") && within(200, () => svgProblem(manyComments)));
     ok("[SVG-CHECK] too long: refused with the cap", (svgProblem("<svg>" + " ".repeat(MAX_SVG_CHARS) + "</svg>") ?? "").includes(String(MAX_SVG_CHARS)));
     ok("[SVG-CHECK] too many elements: refused with the cap", (svgProblem("<svg>" + "<path/>".repeat(MAX_SVG_ELEMENTS) + "</svg>") ?? "").includes(String(MAX_SVG_ELEMENTS)));
     ok("[SVG-CHECK] not a string, empty", svgProblem(42) !== null && svgProblem("  ") === "is empty");
@@ -106,10 +106,8 @@ export const cases: Case[] = [{
     };
     const use = (id: string): string => '<use href="#' + id + '"/>';
     const refuse = (what: string, svg: string, want: string): void => {
-      const t = Date.now();
       const p = svgProblem(svg);
-      const ms = Date.now() - t;
-      ok("[SVG-EXPAND] refused, at once: " + what + " (" + String(p).slice(0, 90) + ", " + ms + " ms)", p !== null && p.includes(want) && ms < 1000);
+      ok("[SVG-EXPAND] refused, at once: " + what + " (" + String(p).slice(0, 90) + ")", p !== null && p.includes(want) && within(1000, () => svgProblem(svg)));
     };
     const take = (what: string, svg: string): void => { const p = svgProblem(svg); ok("[SVG-EXPAND] accepted: " + what + (p === null ? "" : " (" + p + ")"), p === null); };
     const TOO_MANY = "more than " + MAX_SVG_ELEMENTS + " elements once every `<use>` is expanded";
@@ -123,8 +121,8 @@ export const cases: Case[] = [{
     refuse("an id given twice: the bigger holder counts", doc('<defs><path id="b"/>' + nest(4, use) + '<g id="b">' + use("a4") + "</g></defs>" + use("b")), TOO_MANY);
     refuse("copies nothing draws", doc("<defs>" + nest(9, use) + "</defs>"), "once every reference is followed");
     refuse("a long chain, each doubling the last", doc(Array.from({ length: 1500 }, (_, i) => '<g id="c' + i + '">' + (i ? use("c" + (i - 1)).repeat(2) : "<path/>") + "</g>").join("")), TOO_MANY);
-    ok("[SVG-EXPAND] very many links on one element are read at once", (() => { const t = Date.now(); svgProblem(doc("<use " + Array.from({ length: 9000 }, (_, i) => "x" + i + ':href="#a' + i + '"').join(" ") + "/>")); return Date.now() - t < 300; })());
-    ok("[SVG-EXPAND] very many open rules are read at once", (() => { const t = Date.now(); svgProblem("<svg><style>" + "a{".repeat(120000) + "</style></svg>"); return Date.now() - t < 500; })());
+    ok("[SVG-EXPAND] very many links on one element are read at once", ((svg) => within(300, () => svgProblem(svg)))(doc("<use " + Array.from({ length: 9000 }, (_, i) => "x" + i + ':href="#a' + i + '"').join(" ") + "/>")));
+    ok("[SVG-EXPAND] very many open rules are read at once", ((svg) => within(500, () => svgProblem(svg)))("<svg><style>" + "a{".repeat(120000) + "</style></svg>"));
     const under = doc('<g id="g">' + "<path/>".repeat(99) + "</g>" + use("g").repeat(48));
     take("4,949 elements after expansion", under);
     refuse("5,151 elements after expansion", under.replace("</svg>", use("g").repeat(2) + "</svg>"), TOO_MANY);
@@ -184,9 +182,9 @@ export const cases: Case[] = [{
     // 14 classes on each of 3,000 elements, and thousands of rules of two and three of them: matched by first name alone.
     const abc = "abcdefghijklmn".split("");
     const rules = abc.flatMap((x) => abc.flatMap((y) => abc.map((z) => "." + x + "." + y + "." + z + "{fill:url(#p)}")));
-    const t1 = Date.now();
-    const crowded = svgProblem("<svg><style>" + rules.join("") + '</style><pattern id="p"><path class="a"/></pattern>' + ('<g class="' + abc.join(" ") + '"/>').repeat(3000) + "</svg>");
-    ok("[SVG-EXPAND] thousands of compound rules on thousands of elements: counted high, at once (" + String(crowded).slice(0, 60) + ")", crowded !== null && crowded.includes(CYCLE) && Date.now() - t1 < 1000);
+    const crowdedSvg = "<svg><style>" + rules.join("") + '</style><pattern id="p"><path class="a"/></pattern>' + ('<g class="' + abc.join(" ") + '"/>').repeat(3000) + "</svg>";
+    const crowded = svgProblem(crowdedSvg);
+    ok("[SVG-EXPAND] thousands of compound rules on thousands of elements: counted high, at once (" + String(crowded).slice(0, 60) + ")", crowded !== null && crowded.includes(CYCLE) && within(1000, () => svgProblem(crowdedSvg)));
     take("arrowheads on 1,000 edges", doc('<marker id="m"><path/></marker>' + '<path d="M0 0C1 1 2 2 3 3" marker-end="url(#m)"/>'.repeat(1000)));
     take("a pattern whose own shapes are plain, under a root filled with it", '<svg fill="url(#p)"><pattern id="p"><rect fill="#fff"/></pattern><path/></svg>');
   },

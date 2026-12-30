@@ -219,7 +219,8 @@ except a capped text walk of same-name, same-size frames; prints JSON to stdout)
                                     # changed with the properties) and the records, as JSON. Keep
                                     # \`cursor\` and pass it as --since next time; re-pull what changed with
                                     # --node / --page. dropped:true = some were missed, re-pull. Only pages
-                                    # that have been the current page since the plugin started are watched.
+                                    # that have been the current page since the plugin started are watched,
+                                    # and one a review card that removes a layer there has waited on.
   --json               # machine output for the two that print a TABLE (--list-clients, --list-libraries).
                        # The others above already print JSON; there it is accepted as a no-op.
   These take NO read options (--css/--measurements/--plugin-data/--motion/--shared-data/

@@ -14834,6 +14834,7 @@ function behaviourLine(b) {
   return `behaviour (not the fidelity verdict) ${n("fail")} fail \xB7 ${n("warn")} warn \xB7 ${n("pass")} pass \xB7 ${n("not-run")} not run${n("unsupported") ? ` \xB7 ${n("unsupported")} unsupported` : ""} \xB7 axe ${b.axe.ran ? `axe-core ${b.axe.version}` : `not run (${b.axe.why})`} \xB7 ${Math.round(b.elapsedMs / 1e3)}s of ${Math.round(b.budgetMs / 1e3)}s${b.cut ? " \u2014 CUT by the time budget" : ""}` + (b.artifacts.length ? ` \xB7 ${b.artifacts.join(", ")}` : "");
 }
 var BEHAVIOUR_OFF_ENV = "DESIGNTWIN_TEST_BEHAVIOUR_OFF";
+var PLAN_AHEAD_NOTE = "test plan clock";
 var USAGE = `usage:
   ${scriptCmd("verify-probe")} --expected design/verify/<Layer>__<id>.expected.json --url <url> [--out design/verify]
       [--ready <selector> | none] [--viewport WxH] [--project <dir>] [--position] [--timeout <ms>] [--run <id>] [--max-time <ms>]
@@ -14920,7 +14921,7 @@ function planTaggingOff(doc) {
   return off === true && typeof reason === "string" && reason.trim() !== "";
 }
 var STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
-async function main(argv) {
+async function main(argv, seam) {
   const armed = { end: null };
   const onSignal = (sig) => {
     const end = armed.end;
@@ -14941,7 +14942,7 @@ async function main(argv) {
   };
   let code = 1;
   try {
-    code = await probeMain(argv, own);
+    code = await probeMain(argv, own, seam);
     return code;
   } catch (e) {
     armed.end?.(`probe error: ${firstLine(e)} \u2014 nothing written`);
@@ -14952,7 +14953,7 @@ async function main(argv) {
     own.disarm();
   }
 }
-async function probeMain(argv, own) {
+async function probeMain(argv, own, seam) {
   if (argv.includes("--help") || argv.includes("-h")) {
     console.log(USAGE);
     return 0;
@@ -15011,6 +15012,11 @@ ${USAGE}`);
   if (f.ready !== void 0 && f.ready.trim() === "") {
     console.error(`verify-probe: --ready must be a selector or none, got '${f.ready}'
 ${USAGE}`);
+    return 2;
+  }
+  const planAhead = seam?.planAheadMs ?? 0;
+  if (!Number.isFinite(planAhead) || planAhead < 0) {
+    console.error(`verify-probe: the ${PLAN_AHEAD_NOTE} (for the probe's own tests only) must be a number of milliseconds, 0 or more, got '${String(planAhead)}'`);
     return 2;
   }
   const behaviourOn = f.behaviour !== "off";
@@ -15200,11 +15206,13 @@ ${USAGE}`);
     if (tags !== null && tagged) {
       notes.push(`--tags ${(path17.relative(process.cwd(), path17.resolve(f.tags ?? "")) || f.tags || "").split(path17.sep).join("/")}: ${tagged.found} of ${tags.list.length} element(s) paired by the capture's page map, not tagged by the code (nothing is set on the page)` + (tagged.missing.length ? ` \u2014 ${tagged.missing.length} path(s) name no element on the page now, those layers not measured (first: ${tagged.missing.slice(0, 3).map((t) => t.path).join(", ")})` : ""));
     }
+    if (planAhead > 0) notes.push(`${PLAN_AHEAD_NOTE}: the drive, the visual capture and the behaviour checks planned their time as if ${planAhead} ms more of --max-time were spent (a switch for the probe's own tests)`);
     const session = openSession(browser, {
       viewport,
       timeout,
       initScript: INIT_SCRIPT,
       deadline: runDeadline,
+      ...planAhead > 0 ? { now: () => Date.now() + planAhead } : {},
       reach: async (page) => {
         await reachPage(page, attachNavLog(page), probeOpts);
       }
@@ -15404,16 +15412,21 @@ function exitWhenDone(code) {
   process.exitCode = code;
   setTimeout(() => exitFlushed(code), EXIT_GRACE_MS).unref();
 }
-if (import.meta.main) runCli(main, { name: "verify-probe", errorLine: (e) => `verify-probe: ${errMsg(e)}`, done: exitWhenDone });
+function cli(seam, argv = process.argv.slice(2)) {
+  runCli((args) => main(args, seam), { name: "verify-probe", errorLine: (e) => `verify-probe: ${errMsg(e)}`, done: exitWhenDone }, argv);
+}
+if (import.meta.main) cli();
 export {
   BEHAVIOUR_OFF_ENV,
   BODY_WAIT_MS,
   INIT_SCRIPT,
   LAUNCH_ARGS,
+  PLAN_AHEAD_NOTE,
   PLAYWRIGHT_PACKAGES,
   behaviourLine,
   browserPathError,
   buildFrom,
+  cli,
   docTokenWithin,
   driveOutcome,
   errorKind,

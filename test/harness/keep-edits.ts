@@ -1565,6 +1565,108 @@ export const cases: Case[] = [{
     }
   },
 }, {
+  // #321: an instance's main component is read with an await, so the reads before a delete are a few milliseconds in
+  // which the designer can still act. Whatever they do there is seen in the same turn as the delete.
+  name: "Apply: a layer about to go changed during the very reads before the delete is not deleted: the card is shown anew (#321)",
+  async run() {
+    const other = { id: "other:1", type: "COMPONENT", name: "Other" };
+    const shape = (inst: FakeNode, main: string): FakeNode => ({ id: "I" + String(inst.id) + ";" + main, type: "RECTANGLE", name: "Shape", visible: true, opacity: 1, width: 10, height: 10, removed: false, parent: inst });
+    type Edit = (a: FakeNode, w: World) => void;
+    const edits: Record<string, Edit> = {
+      // A swap gives the instance the other component's layers, whose ids say which component they are of.
+      "swapped for another component": (a) => { a.getMainComponentAsync = async () => other; a.children = [shape(a, "7:7")]; },
+      "swapped, an instance named by hand whose components have no layers": (a) => { a.getMainComponentAsync = async () => other; a.fills = solid("#00ff00"); },
+      "moved out of the frame": (a, w) => { call(w.figma.currentPage, "appendChild", a); },
+      "locked": (a) => { a.locked = true; },
+      "edited by hand": (a) => { a.opacity = 0.3; },
+      "a text beside it retyped": (_a, w) => { named(w, "Note").characters = "Keep me"; },
+      "nothing": () => {},
+    };
+    for (const [what, edit] of Object.entries(edits)) for (const how of ["a delete", "a re-send that drops it"]) {
+      const w = await reviewed();
+      const old = { name: "Old", handle: "old", children: [{ component: "Badge", name: "First" }, { component: "Badge", name: "Second" }, { text: "Note", name: "Note" }] };
+      const seed = await send(w, [{ op: "createTree", tree: { key: "k", name: "K", children: [{ name: "Keep", handle: "keep" }, old] } }]);
+      const [a, b] = kids(named(w, "Old"));
+      if (!a || !b || !seed.ok) throw new Error("no instances: " + String(seed.error));
+      a.overrides = [];
+      b.overrides = [];
+      a.children = what.includes("no layers") ? [] : [shape(a, "9:9")];
+      b.children = [shape(b, "9:9")];
+      const main = b.mainComponent;
+      let armed = false, hit = 0;
+      // The second instance's read, in the reads right before the removals, takes a moment: the first one's is done by then.
+      b.getMainComponentAsync = async () => {
+        if (armed && /stillMains/.test(new Error().stack ?? "")) { armed = false; hit++; await new Promise((r) => setTimeout(r, 0)); edit(a, w); }
+        return main;
+      };
+      await w.send({ type: "set-review-writes", on: true });
+      const ops: WriteOp[] = how === "a delete" ? [{ op: "delete", nodeId: String(seed.applied[0]?.handles?.old) }] : [{ op: "createTree", tree: { key: "k", name: "K", children: [{ name: "Keep", handle: "keep" }] } }];
+      const { reply, card, from } = await carded(w, ops);
+      armed = true;
+      await press(w, card, "apply");
+      // The run is done once it answered, or the card is back anew and waiting.
+      let done: WriteResult | undefined;
+      void reply.then((x) => { done = x; });
+      await tick(() => done !== undefined || (w.posted.slice(from).filter((m) => m.type === "review").length === 2 && stateOf(w)?.state === "waiting"));
+      const cards = w.posted.slice(from).filter((m) => m.type === "review").length;
+      if (what === "nothing") {
+        const r = await reply;
+        ok(`[SWAP-WINDOW] ${how}, nothing done meanwhile: it goes, on the one card (${String(r.error)}; ${cards} card(s), ${hit} read(s))`, r.ok && hit === 1 && cards === 1 && !w.alive().some((n) => n.name === "Old"));
+        continue;
+      }
+      // A lock is never written through: the removal is refused (decisions 24 and 27), the layer stays.
+      if (what === "locked") ok(`[SWAP-WINDOW] ${how}, locked during the reads before it: refused, nothing removed (${String(done?.error)})`, hit === 1 && done?.ok === false && /locked/.test(done.error ?? "") && done.applied.length === 0 && kids(named(w, "Old")).length === 3);
+      else ok(`[SWAP-WINDOW] ${how}, ${what} during the reads before it: not removed, the card shown anew (${String(stateOf(w)?.note)}; ${cards} card(s), ${hit} read(s))`,
+        hit === 1 && done === undefined && w.alive().some((n) => n.name === "Old") && stateOf(w)?.state === "waiting" && cards === 2);
+      if (done === undefined) await press(w, card, "reject");
+      await reply;
+    }
+    // A delete nobody touches is not refused, and what it reads of each instance does not grow with how many go.
+    const cost = async (n: number): Promise<{ ok: boolean; gone: boolean; cards: number; reads: number; error?: string | undefined }> => {
+      const w = await reviewed();
+      const seed = await send(w, [{ op: "createTree", tree: { name: "Old", handle: "old", children: Array.from({ length: n }, (_, i) => ({ component: "Badge", name: "Icon " + i })) } }]);
+      if (!seed.ok) throw new Error("not built: " + String(seed.error));
+      let reads = 0;
+      for (const inst of kids(named(w, "Old"))) {
+        inst.overrides = [];
+        const layers = [shape(inst, "9:9")];
+        Object.defineProperty(inst, "children", { configurable: true, enumerable: true, get: () => { reads++; return layers; } });
+      }
+      await w.send({ type: "set-review-writes", on: true });
+      const { reply, card, from } = await carded(w, [{ op: "delete", nodeId: String(seed.applied[0]?.id) }]);
+      await press(w, card, "apply");
+      const r = await reply;
+      return { ok: r.ok, gone: !w.alive().some((x) => x.name === "Old"), cards: w.posted.slice(from).filter((m) => m.type === "review").length, reads: reads / n, error: r.error };
+    };
+    const few = await cost(40), many = await cost(160);
+    ok(`[SWAP-WINDOW] a frame of 160 instances nobody touched: deleted on its one card (${String(many.error ?? "ok")}; ${many.cards} card)`, few.ok && few.gone && many.ok && many.gone && many.cards === 1);
+    ok(`[SWAP-WINDOW] …and each instance's layers are read as often at 160 as at 40 (${few.reads} and ${many.reads} reads an instance)`, few.reads === many.reads && many.reads > 0 && many.reads <= 40);
+  },
+}, {
+  // #321: Figma makes a new frame or text on the current page, and the op then moves it into its parent. A later op of the
+  // batch that names a place among that page's layers saw one layer more there for a moment, took it for the designer's,
+  // and the whole batch was put back and run again.
+  name: "Apply: a new frame or text beside a move to a place on the page it was made on: the batch runs once (#321)",
+  async run() {
+    for (const kind of ["createFrame", "createText"] as const) for (const into of ["a frame on the page", "the page itself"]) {
+      const w = await reviewed();
+      const seed = await send(w, [{ op: "createTree", tree: { name: "Box" } }, { op: "createTree", tree: { name: "Mover" } }, { op: "createTree", tree: { name: "Last" } }]);
+      if (!seed.ok) throw new Error("not built: " + String(seed.error));
+      const page = w.figma.currentPage as FakeNode;
+      const parentId = into === "the page itself" ? String(page.id) : String(seed.applied[0]?.id);
+      await w.send({ type: "set-review-writes", on: true });
+      const made = w.made.length;
+      const create: WriteOp = kind === "createFrame" ? { op: "createFrame", parentId, name: "New", width: 10, height: 10 } : { op: "createText", parentId, text: "New" };
+      const { reply, card, from } = await carded(w, [create, { op: "move", nodeId: String(seed.applied[2]?.id), parentId: String(page.id), index: 0 }]);
+      await press(w, card, "apply");
+      const r = await reply;
+      const built = w.made.slice(made).filter((n) => n.type === (kind === "createFrame" ? "FRAME" : "TEXT")).length;
+      const order = kids(page).map((n) => (w.made.slice(made).includes(n) ? "New" : String(n.name))).filter((n) => ["Box", "Mover", "Last", "New"].includes(n)).join(",");
+      ok(`[RUN-ONCE] ${kind} into ${into}, then a move to the top of that page: applied, the layer made once (${String(r.error ?? "ok")}; made ${built}; ${order}; ${w.posted.slice(from).filter((m) => m.type === "review").length} card)`,
+        r.ok && built === 1 && order === (into === "the page itself" ? "Last,Box,Mover,New" : "Last,Box,Mover") && w.posted.slice(from).filter((m) => m.type === "review").length === 1);
+    }
+  },
+}, {
   name: "Apply: a main component's change that swaps an instance nested in many frames about to go: one more run, not one each (#285)",
   async run() {
     {
@@ -1621,6 +1723,16 @@ export const cases: Case[] = [{
         await send(w, [component("Initial")]);
         const c = named(w, "Pill"), key = Object.keys(defs(c))[0] ?? "";
         return { ops: [component("Proposed")], edit: () => { call(c, "editComponentProperty", key, { defaultValue: "Designer" }); }, kept: () => defs(c)[key]?.defaultValue === "Designer" };
+      },
+      // A slot is the designer's (a write cannot make one yet), and so is what they wrote about it (#321).
+      "a slot's description changed on a component sent again": async (w) => {
+        await send(w, [component("Initial")]);
+        const c = named(w, "Pill"), key = Object.keys(defs(c))[0] ?? "";
+        const slot = { type: "SLOT", description: "Takes a row" };
+        const real = Object.getOwnPropertyDescriptor(c, "componentPropertyDefinitions");
+        const own = (): Record<string, unknown> => (real && real.get ? (real.get.call(c) as Record<string, unknown>) : {});
+        Object.defineProperty(c, "componentPropertyDefinitions", { configurable: true, enumerable: true, get: () => ({ ...own(), "Body#9:1": { ...slot } }) });
+        return { ops: [component("Proposed")], edit: () => { slot.description = "Rows only, at most three"; }, kept: () => slot.description === "Rows only, at most three" && defs(c)[key]?.defaultValue === "Initial" };
       },
       "a property added by hand to a component sent again": async (w) => {
         await send(w, [component("Initial")]);
@@ -1754,6 +1866,27 @@ export const cases: Case[] = [{
     say(other);
     await press(w, second.card, "apply");
     ok("[COMPARE] an event right as the card goes up, or of another layer, asks nothing", (await second.reply).ok && other.removed === true);
+  },
+}, {
+  // #321: the plugin keeps the last 1,000 changes Figma tells it of. Past that it cannot say whether a layer about to go
+  // was among them, so it asks again; the card says that this is why, and that the same answer then goes through.
+  name: "Apply: more changes than the plugin keeps while a delete card waits: it asks again, saying it lost track, and the next Apply goes through (#321)",
+  async run() {
+    const w = await reviewed();
+    const seed = await send(w, [{ op: "createTree", tree: { name: "Old", children: [{ name: "In" }] } }, { op: "createTree", tree: { name: "Busy", children: [{ name: "One" }, { name: "Two" }] } }]);
+    const old = named(w, "Old"), busy = [named(w, "One"), named(w, "Two")];
+    await w.send({ type: "set-review-writes", on: true });
+    const { reply, card, from } = await carded(w, [{ op: "delete", nodeId: String(seed.applied[0]?.id) }]);
+    // Someone else is busy elsewhere in the file: two layers by turns, so each change is a record of its own.
+    for (let i = 0; i < 1100; i++) w.events.nodeChanges(w.pages.current, [nodeChanged(busy[i % 2] as FakeNode, ["x"])]);
+    await press(w, card, "apply");
+    const cards = (): number => w.posted.slice(from).filter((m) => m.type === "review").length;
+    const note = String(stateOf(w)?.note);
+    ok(`[COMPARE] kept, and the card shown anew (${note})`, old.removed !== true && cards() === 2 && stateOf(w)?.state === "waiting");
+    ok("[COMPARE] …saying that the plugin lost track, not that the layer changed, and what to do",
+      /^Not applied: so much changed in this file while this card was up that the plugin could not tell whether 'Old' changed too\. It shows what the file has now — check it, then answer again: the same answer goes through if nothing else changes\.$/.test(note));
+    await press(w, card, "apply");
+    ok("[COMPARE] …and the next Apply deletes it", (await reply).ok && old.removed === true && cards() === 2);
   },
 }, {
   name: "Apply: a new layer put where a later move counts its place is the batch's own: one run (#285)",
@@ -2180,5 +2313,354 @@ export const cases: Case[] = [{
     const e = await start(), beforeE = anyText(e.w);
     const lost = await timed(e.w, () => send(e.w, texts(e.box)), (n) => { if (n === 3) call(e.w.scene.nodes[e.box], "remove"); });
     ok(`[CREATE-TEXT-FONTS] the frame deleted partway: refused as missing, no text left (${String(lost.r.error)})`, !lost.r.ok && Number(lost.r.failedAt) > 0 && /not found/.test(lost.r.error ?? "") && anyText(e.w) === beforeE);
+  },
+}, {
+  // #320: the designer approves a rebuild on the card, so the card says what it costs them, not only the agent's reply.
+  name: "Keyed re-send: the card names every hand edit a layer built anew loses, and none when nothing is lost (#320)",
+  async run() {
+    /** A file where every write waits (the box ticked, as it is when never set): each is approved on its card. */
+    const world = async (grows = false): Promise<World> => {
+      // `grows`: the fake gives a text its style's size only then (Figma always does).
+      const w = await treeWorld({ kit: true, rich: true, grows, extra: { reviewer: "real", clientStorage: { reviewWrites: true } } });
+      w.figma.viewport = { scrollAndZoomIntoView: () => {} };
+      await w.figma.loadFontAsync?.({ family: "Inter", style: "Bold" });
+      return w;
+    };
+    const approved = async (w: World, ops: WriteOp[]): Promise<{ r: WriteResult; lines: string[] }> => {
+      const { reply, card } = await carded(w, ops);
+      const lines = (card.lines ?? []).map((l) => lineText({ ...l, ops: [] }));
+      await press(w, card, "apply");
+      return { r: await reply, lines };
+    };
+    const lossOf = (lines: readonly string[]): string => lines.map((l) => /'[^']*' is built anew, and what was set by hand .*? is lost/.exec(l)?.[0] ?? "").filter((x) => x).join(" | ");
+    const said = (r: WriteResult): string => (r.warnings ?? []).filter((x) => /built anew/.test(x)).join(" | ");
+    type Edit = readonly [what: string, edit: (t: FakeNode) => void, lost: string];
+    const bold = { family: "Inter", style: "Bold" };
+    // Each ordinary hand edit of a text's type, on the whole text and on part of it: none is carried to a text built anew.
+    const EDITS: readonly Edit[] = [
+      ["the family and weight", (t) => { t.fontName = bold; }, "font"],
+      ["the weight of a word", (t) => { call(t, "setRangeFontName", 4, 7, bold); }, "font"],
+      ["the size", (t) => { t.fontSize = 20; }, "font size"],
+      ["the size of a word", (t) => { call(t, "setRangeFontSize", 4, 7, 20); }, "font size"],
+      ["the line height", (t) => { t.lineHeight = { unit: "PIXELS", value: 30 }; }, "line height"],
+      ["the line height of a word", (t) => { call(t, "setRangeLineHeight", 0, 3, { unit: "PERCENT", value: 150 }); }, "line height"],
+      ["the letter spacing", (t) => { t.letterSpacing = { unit: "PIXELS", value: 2 }; }, "letter spacing"],
+      ["the letter spacing of a word", (t) => { call(t, "setRangeLetterSpacing", 0, 3, { unit: "PERCENT", value: 5 }); }, "letter spacing"],
+      ["the paragraph spacing", (t) => { t.paragraphSpacing = 8; }, "paragraph spacing"],
+      ["the letter case", (t) => { t.textCase = "UPPER"; }, "letter case"],
+      ["an underline on a word", (t) => { call(t, "setRangeTextDecoration", 4, 7, "UNDERLINE"); }, "underline or strikethrough"],
+      ["the alignment", (t) => { t.textAlignHorizontal = "CENTER"; }, "alignment"],
+      ["the opacity", (t) => { t.opacity = 0.5; }, "opacity"],
+      ["the size and the line height", (t) => { t.fontSize = 20; t.lineHeight = { unit: "PIXELS", value: 30 }; }, "font size and line height"],
+    ];
+    const text = (more: Spec = {}): Spec => ({ text: "Pay now", name: "Total", handle: "t", box: { w: 100, h: 20 }, font: { size: 14 }, ...more });
+    const again = { truncate: true, autoResize: "truncate" };
+    /** Where the text is: in a frame, in a main component. */
+    const HOLDERS: ReadonlyArray<readonly [string, (t: Spec) => Spec]> = [
+      ["in a frame", (t) => ({ key: "k", name: "S", children: [t] })],
+      ["in a component", (t) => ({ type: "COMPONENT", name: "Sum chip", box: { w: 200, h: 40 }, children: [t] })],
+    ];
+    for (const [where, holder] of HOLDERS) for (const [what, edit, lost] of where === "in a frame" ? EDITS : EDITS.filter((_, i) => i % 3 === 0)) {
+      const w = await world();
+      await approved(w, [{ op: "createTree", tree: holder(text()) }]);
+      const t = named(w, "Total");
+      edit(t);
+      const x = await approved(w, [{ op: "createTree", tree: holder(text(again)) }]);
+      const want = "'Total' is built anew, and what was set by hand on it (" + lost + ") is lost";
+      ok(`[CARD-LOSS] ${where}, ${what} set by hand: the card says it is lost (${JSON.stringify(x.lines)})`, x.r.ok && named(w, "Total") !== t && lossOf(x.lines) === want);
+      ok(`[CARD-LOSS] …and so does the reply (${said(x.r)})`, said(x.r).endsWith("what they had set by hand is not on it: " + lost));
+    }
+    // A colour and words are carried over, and so is the name: nothing is lost, so the card warns of nothing.
+    for (const [what, edit] of [
+      ["no hand edit at all", () => {}],
+      ["the colour", (t) => { t.fills = solid("#ff0000"); }],
+      ["the colour of a word", (t) => { call(t, "setRangeFills", 4, 7, solid("#ff0000")); }],
+      ["the words", (t) => { t.characters = "Pay later"; }],
+      ["the name", (t) => { t.name = "Sum"; }],
+    ] as Array<[string, (t: FakeNode) => void]>) {
+      const w = await world();
+      await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text()] } }]);
+      const t = kids(named(w, "S"))[0];
+      if (!t) throw new Error("no text");
+      edit(t);
+      const x = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text(again)] } }]);
+      ok(`[CARD-LOSS] ${what}: built anew with it, and the card warns of nothing (${JSON.stringify(x.lines)}; ${said(x.r)})`, x.r.ok && kids(named(w, "S"))[0] !== t && lossOf(x.lines) === "" && !/not on it/.test(said(x.r)));
+    }
+    // The new spec gives the text what the designer had set: the text built anew has it, so nothing is lost.
+    {
+      const w = await world();
+      await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text()] } }]);
+      const t = named(w, "Total");
+      t.fontSize = 20;
+      t.lineHeight = { unit: "PIXELS", value: 30 };
+      const x = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text({ ...again, font: { size: 20, lineHeight: { unit: "px", value: 30 } } })] } }]);
+      ok(`[CARD-LOSS] the spec now says what the designer had set: no warning (${JSON.stringify(x.lines)}; ${said(x.r)})`, x.r.ok && named(w, "Total") !== t && named(w, "Total").fontSize === 20 && lossOf(x.lines) === "" && !/not on it/.test(said(x.r)));
+      // …but one of the two: only the other is lost.
+      const v = await world();
+      await approved(v, [{ op: "createTree", tree: { key: "k", name: "S", children: [text()] } }]);
+      const u = named(v, "Total");
+      u.fontSize = 20;
+      u.lineHeight = { unit: "PIXELS", value: 30 };
+      const y = await approved(v, [{ op: "createTree", tree: { key: "k", name: "S", children: [text({ ...again, font: { size: 20 } })] } }]);
+      ok(`[CARD-LOSS] …and with only the size in the spec, the line height alone is said (${lossOf(y.lines)})`, y.r.ok && lossOf(y.lines) === "'Total' is built anew, and what was set by hand on it (line height) is lost");
+    }
+    // A font change is set in place: the text stays, with the bold word, so nothing is built anew and nothing is said.
+    {
+      const w = await world();
+      await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text()] } }]);
+      const t = named(w, "Total");
+      call(t, "setRangeFontName", 4, 7, bold);
+      const x = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text({ font: { size: 18 } })] } }]);
+      ok(`[CARD-LOSS] an update in place loses nothing, and its card says nothing (${JSON.stringify(x.lines)})`, x.r.ok && named(w, "Total") === t && lossOf(x.lines) === "" && said(x.r) === "");
+    }
+    // A text in a text style, and one with runs: held to the style and to each run, so an untouched one warns of nothing.
+    const styled = (more: Spec = {}): Spec => ({ text: "Pay now", name: "Total", handle: "t", box: { w: 100, h: 20 }, styles: { text: "Body" }, ...more });
+    const runs = (more: Spec = {}): Spec => ({ name: "Total", handle: "t", box: { w: 100, h: 20 }, font: { size: 14 }, runs: [{ text: "Pay " }, { text: "now", font: { weight: "Bold", size: 16 } }], ...more });
+    for (const [what, make, edit, lost] of [
+      ["a styled text, untouched", styled, () => {}, ""],
+      ["a styled text, a word made bold", styled, (t) => { call(t, "setRangeFontName", 4, 7, bold); }, "font"],
+      ["a styled text, an underline on a word", styled, (t) => { call(t, "setRangeTextDecoration", 4, 7, "UNDERLINE"); }, "underline or strikethrough"],
+      ["a text with runs, untouched", runs, () => {}, ""],
+      ["a text with runs, a run's size", runs, (t) => { call(t, "setRangeFontSize", 4, 7, 22); }, "font size"],
+      ["a text with runs, the plain run made bold", runs, (t) => { call(t, "setRangeFontName", 0, 3, bold); }, "font"],
+      ["a text with runs, the line height", runs, (t) => { t.lineHeight = { unit: "PIXELS", value: 30 }; }, "line height"],
+    ] as Array<[string, (more?: Spec) => Spec, (t: FakeNode) => void, string]>) {
+      const w = await world(make === styled);
+      const first = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [make()] } }]);
+      const t = named(w, "Total");
+      edit(t);
+      const x = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [make(again)] } }]);
+      const want = lost ? "'Total' is built anew, and what was set by hand on it (" + lost + ") is lost" : "";
+      ok(`[CARD-LOSS] ${what}: ${lost ? "the card says it is lost" : "no warning"} (${JSON.stringify(x.lines)}; ${String(first.r.error ?? x.r.error ?? "")})`, first.r.ok && x.r.ok && named(w, "Total") !== t && lossOf(x.lines) === want);
+    }
+    // Many texts built anew at once: the card names the first five and counts the rest; the reply names each.
+    {
+      const w = await world();
+      const rows = (more: Spec): Spec => ({ key: "k", name: "S", children: Array.from({ length: 7 }, (_, i) => ({ text: "Row " + i, name: "Row " + i, handle: "r" + i, box: { w: 100, h: 20 }, font: { size: 14 }, ...more })) });
+      await approved(w, [{ op: "createTree", tree: rows({}) }]);
+      for (const t of kids(named(w, "S"))) t.fontSize = 20;
+      const x = await approved(w, [{ op: "createTree", tree: rows(again) }]);
+      const line = x.lines.find((l) => /is built anew/.test(l)) ?? "";
+      ok(`[CARD-LOSS] seven texts built anew: five named, two counted (${line})`, x.r.ok && (line.match(/' is built anew, and what was set by hand on it \(font size\) is lost/g) ?? []).length === 5 && /; 2 more layers built anew lose what was set on them by hand/.test(line));
+      ok(`[CARD-LOSS] …and the reply names all seven (${(x.r.warnings ?? []).length})`, (x.r.warnings ?? []).filter((m) => /what they had set by hand is not on it: font size/.test(m)).length === 7);
+    }
+    // An instance built anew (another component): what the designer set on it and inside it goes with the old one.
+    for (const [what, edit, lost] of [
+      ["untouched", () => {}, ""],
+      ["a font and a colour set inside it", (n) => { n.overrides = [{ id: "I" + String(n.id) + ";1:2", overriddenFields: ["fontName", "fontSize", "fills", "pluginData"] }]; }, "font, font size and colour"],
+      ["only the properties' own words listed", (n) => { n.overrides = [{ id: "I" + String(n.id) + ";1:2", overriddenFields: ["characters", "styledTextSegments"] }, { id: String(n.id), overriddenFields: ["width", "height"] }]; }, ""],
+      ["its opacity", (n) => { n.opacity = 0.5; }, "opacity"],
+    ] as Array<[string, (n: FakeNode) => void, string]>) {
+      const w = await world();
+      const inst = (component: string): Spec => ({ key: "k", name: "S", children: [{ component, name: "Action", handle: "a", props: component === "Button" ? { Label: "Go" } : {} }] });
+      const first = await approved(w, [{ op: "createTree", tree: inst("Button") }]);
+      const n = named(w, "Action");
+      edit(n);
+      const x = await approved(w, [{ op: "createTree", tree: inst("Badge") }]);
+      const want = lost ? "'Action' is built anew, and what was set by hand on it (" + lost + ") is lost" : "";
+      ok(`[CARD-LOSS] an instance built anew, ${what}: ${lost ? "said on the card and in the reply" : "no warning"} (${JSON.stringify(x.lines)}; ${said(x.r)}; ${String(first.r.error ?? x.r.error ?? "")})`,
+        first.r.ok && x.r.ok && named(w, "Action") !== n && lossOf(x.lines) === want && (lost ? said(x.r).includes("what the designer had set by hand on the old one (" + lost + ") is not on it") : said(x.r) === ""));
+    }
+    // The instance's own look, overridden by hand (Figma lists the instance itself among its overrides): it goes too. Its
+    // size and name are the spec's, and its opacity is read against the spec, so those listed alone say nothing.
+    for (const [what, edit, lost] of [
+      ["its own fill, radius, stroke and effects", (n) => { n.fills = solid("#ff0000"); n.cornerRadius = 9; n.overrides = [{ id: String(n.id), overriddenFields: ["fills", "cornerRadius", "strokes", "effects"] }]; }, "colour, corner radius, stroke and effects"],
+      ["its own fill, and a colour inside it", (n) => { n.overrides = [{ id: String(n.id), overriddenFields: ["fills"] }, { id: "I" + String(n.id) + ";1:2", overriddenFields: ["fills"] }]; }, "colour"],
+      ["only its size, name and the spec's opacity listed", (n) => { n.overrides = [{ id: String(n.id), overriddenFields: ["width", "height", "name", "opacity", "visible", "pluginData"] }]; }, ""],
+      ["its opacity, listed too", (n) => { n.opacity = 0.5; n.overrides = [{ id: String(n.id), overriddenFields: ["opacity"] }]; }, "opacity"],
+      ["its size, where the spec gives one", (n) => { call(n, "resize", 300, 60); }, "size"],
+    ] as Array<[string, (n: FakeNode) => void, string]>) {
+      const w = await world();
+      const inst = (component: string): Spec => ({ key: "k", name: "S", children: [{ component, name: "Action", handle: "a", box: { w: 120, h: 40 }, opacity: 0.8, props: component === "Button" ? { Label: "Go" } : {} }] });
+      const first = await approved(w, [{ op: "createTree", tree: inst("Button") }]);
+      const n = named(w, "Action");
+      edit(n);
+      const x = await approved(w, [{ op: "createTree", tree: inst("Badge") }]);
+      const want = lost ? "'Action' is built anew, and what was set by hand on it (" + lost + ") is lost" : "";
+      ok(`[CARD-LOSS] an instance built anew, ${what}: ${lost ? "said on the card and in the reply" : "no warning"} (${JSON.stringify(x.lines)}; ${said(x.r)}; ${String(first.r.error ?? x.r.error ?? "")})`,
+        first.r.ok && x.r.ok && named(w, "Action") !== n && lossOf(x.lines) === want && (lost ? said(x.r).includes("what the designer had set by hand on the old one (" + lost + ") is not on it") : said(x.r) === ""));
+    }
+    // A text in a text style the new spec no longer names (one of the causes of a text built anew): the style is looked
+    // up from the text itself, so what was set by hand over it is still told.
+    const plainAgain = (): Spec => ({ text: "Pay now", name: "Total", handle: "t", box: { w: 100, h: 20 }, font: { size: 24 } });
+    for (const [what, edit, lost] of [
+      ["untouched", () => {}, ""],
+      ["a word made bold", (t) => { call(t, "setRangeFontName", 4, 7, bold); }, "font"],
+      ["a word made bold and larger", (t) => { call(t, "setRangeFontName", 4, 7, bold); call(t, "setRangeFontSize", 4, 7, 30); }, "font and font size"],
+      ["an underline on a word", (t) => { call(t, "setRangeTextDecoration", 4, 7, "UNDERLINE"); }, "underline or strikethrough"],
+      ["the whole text put in another text style", (t) => { t.textStyleId = "S:h1,"; t.fontName = bold; }, "text style"],
+      ["the whole text taken out of its style and made larger", (t) => { t.textStyleId = ""; t.fontSize = 40; }, "text style"],
+    ] as Array<[string, (t: FakeNode) => void, string]>) {
+      const w = await world(true);
+      const first = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [styled()] } }]);
+      const t = named(w, "Total");
+      edit(t);
+      const x = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [plainAgain()] } }]);
+      const want = lost ? "'Total' is built anew, and what was set by hand on it (" + lost + ") is lost" : "";
+      ok(`[CARD-LOSS] a styled text whose style the new spec drops, ${what}: ${lost ? "the card says it is lost" : "no warning"} (${JSON.stringify(x.lines)}; ${said(x.r)}; ${String(first.r.error ?? x.r.error ?? "")})`,
+        first.r.ok && x.r.ok && named(w, "Total") !== t && lossOf(x.lines) === want && (lost ? said(x.r).endsWith("what they had set by hand is not on it: " + lost) : !/not on it/.test(said(x.r))));
+    }
+    // Everything else a designer sets on a text by hand, each alone. `spec`: what the text is built with; `next`: what the
+    // re-send adds to it (it always adds truncation, which builds the text anew).
+    type Look = readonly [what: string, spec: Spec, edit: (t: FakeNode) => void, lost: string, next?: Spec];
+    const shadow = { type: "drop_shadow", color: "#00000040", offset: { x: 0, y: 2 }, radius: 4 };
+    const SHADOW = { type: "DROP_SHADOW", color: { r: 0, g: 0, b: 0, a: 0.5 }, offset: { x: 0, y: 8 }, radius: 16, spread: 0, visible: true, blendMode: "NORMAL" };
+    const TEXT_LOOKS: readonly Look[] = [
+      ["a stroke", {}, (t) => { t.strokes = solid("#0000ff"); }, "stroke"],
+      ["another stroke colour than the spec's", { strokes: { colors: ["#00ff00"], weight: 2 } }, (t) => { t.strokes = solid("#0000ff"); }, "stroke"],
+      ["another stroke weight than the spec's", { strokes: { colors: ["#00ff00"], weight: 2 } }, (t) => { t.strokeWeight = 5; }, "stroke"],
+      ["a shadow", {}, (t) => { t.effects = [SHADOW]; }, "effects"],
+      ["another shadow than the spec's", { effects: [shadow] }, (t) => { t.effects = [SHADOW]; }, "effects"],
+      ["its box made wider", {}, (t) => { call(t, "resize", 160, 20); }, "size"],
+      ["a turn", {}, (t) => { t.rotation = 10; }, "rotation"],
+      ["a link on a word", {}, (t) => { call(t, "setRangeHyperlink", 4, 7, { type: "URL", value: "https://example.com" }); }, "link"],
+      ["a list", {}, (t) => { call(t, "setRangeListOptions", 0, 7, { type: "UNORDERED" }); }, "list"],
+      ["constraints and a blend mode", {}, (t) => { t.constraints = { horizontal: "MAX", vertical: "MIN" }; t.blendMode = "MULTIPLY"; }, "constraints and blend mode"],
+      ["a stroke and a shadow, with the size and the opacity", {}, (t) => { t.strokes = solid("#0000ff"); t.effects = [SHADOW]; t.fontSize = 20; t.opacity = 0.5; }, "font size, stroke, effects and opacity"],
+      // The opposite risk: the spec's own look, untouched, and a hand edit the new spec makes too.
+      ["nothing, on a text with a stroke, a shadow and an opacity of its spec", { strokes: { colors: ["#00ff00"], weight: 2, align: "center" }, effects: [shadow], opacity: 0.6 }, () => {}, ""],
+      ["nothing, on a text with a stroke of the default weight", { strokes: { colors: ["#00ff00"] } }, () => {}, ""],
+      ["the stroke the new spec gives it too", {}, (t) => { t.strokes = solid("#0000ff"); t.strokeWeight = 3; }, "", { strokes: { colors: ["#0000ff"], weight: 3 } }],
+      ["the size the new spec gives it too", {}, (t) => { call(t, "resize", 160, 20); }, "", { box: { w: 160, h: 20 } }],
+      ["the shadow the new spec gives it too", {}, (t) => { t.effects = [SHADOW]; }, "", { effects: [{ type: "drop_shadow", color: "#00000080", offset: { x: 0, y: 8 }, radius: 16 }] }],
+    ];
+    for (const [what, spec, edit, lost, next] of TEXT_LOOKS) {
+      const w = await world();
+      const first = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text(spec)] } }]);
+      const t = named(w, "Total");
+      edit(t);
+      const x = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text({ ...spec, ...again, ...next })] } }]);
+      const want = lost ? "'Total' is built anew, and what was set by hand on it (" + lost + ") is lost" : "";
+      ok(`[CARD-LOSS] a text built anew, ${what} set by hand: ${lost ? "the card says it is lost" : "no warning"} (${JSON.stringify(x.lines)}; ${said(x.r)}; ${String(first.r.error ?? x.r.error ?? "")})`,
+        first.r.ok && x.r.ok && named(w, "Total") !== t && lossOf(x.lines) === want && (lost ? said(x.r).endsWith("what they had set by hand is not on it: " + lost) : !/not on it/.test(said(x.r))));
+    }
+    // A frame the new spec makes another kind of layer goes whole: what was set by hand on it, each by name, and every
+    // layer inside it that was changed, whatever was changed on it.
+    const boxed = (more: Spec = {}, inner: Spec = {}): Spec => ({ key: "k", name: "S", children: [{ name: "Box", handle: "b", ...more, children: [{ text: "Inner", name: "Inner", handle: "i", font: { size: 14 }, ...inner }] }] });
+    const asText: Spec = { key: "k", name: "S", children: [{ text: "Now a text", name: "Box", handle: "b" }] };
+    const rich = { box: { w: 240, h: 80 }, fills: [{ type: "solid", color: "#eeeeee" }], radius: { tl: 8, tr: 8 }, clip: true, opacity: 0.9, strokes: { colors: ["#111111"], weight: 2, weights: { bottom: 4 }, align: "outside" },
+      effects: [shadow], layout: { display: "flex", flexDirection: "column", gap: 8, padding: [4, 8, 4, 8], alignItems: "center", justifyContent: "center" }, sizeLimits: { minWidth: 100 } };
+    for (const [what, spec, edit, lost, inside] of [
+      ["nothing", {}, () => {}, "", 0],
+      ["nothing, on a frame with a fill, corners, a stroke, a shadow and auto-layout", rich, () => {}, "", 0],
+      ["nothing, on a frame that hugs its layers", { layout: { display: "flex" }, widthMode: "hug", heightMode: "hug" }, () => {}, "", 0],
+      ["its fill", {}, (b) => { b.fills = solid("#ff0000"); }, "colour", 0],
+      ["its corner radius", {}, (b) => { b.cornerRadius = 12; }, "corner radius", 0],
+      ["one corner, on a frame with corners", rich, (b) => { b.bottomLeftRadius = 6; }, "corner radius", 0],
+      ["a stroke", {}, (b) => { b.strokes = solid("#0000ff"); }, "stroke", 0],
+      ["one side of its stroke", rich, (b) => { b.strokeBottomWeight = 9; }, "stroke", 0],
+      ["a shadow", {}, (b) => { b.effects = [SHADOW]; }, "effects", 0],
+      ["its size", {}, (b) => { call(b, "resize", 300, 100); }, "size", 0],
+      ["its size, on a frame of a given size", rich, (b) => { call(b, "resize", 300, 80); }, "size", 0],
+      ["auto-layout", {}, (b) => { b.layoutMode = "VERTICAL"; }, "auto-layout", 0],
+      ["its padding", rich, (b) => { b.paddingLeft = 24; }, "auto-layout", 0],
+      ["its gap", rich, (b) => { b.itemSpacing = 20; }, "auto-layout", 0],
+      ["clipping taken off", rich, (b) => { b.clipsContent = false; }, "clipping", 0],
+      ["a turn", {}, (b) => { b.rotation = 15; }, "rotation", 0],
+      ["its opacity, visibility and name", {}, (b) => { b.opacity = 0.5; b.visible = false; b.name = "Panel"; }, "name, visibility and opacity", 0],
+      ["the line height of the text in it", {}, (b) => { const c = kids(b)[0]; if (c) c.lineHeight = { unit: "PIXELS", value: 30 }; }, "", 1],
+      ["the letter spacing of the text in it, and its own radius", {}, (b) => { const c = kids(b)[0]; if (c) c.letterSpacing = { unit: "PIXELS", value: 2 }; b.cornerRadius = 12; }, "corner radius", 1],
+      ["a stroke on the text in it", {}, (b) => { const c = kids(b)[0]; if (c) c.strokes = solid("#0000ff"); }, "", 1],
+    ] as Array<[string, Spec, (b: FakeNode) => void, string, number]>) {
+      const w = await world();
+      const first = await approved(w, [{ op: "createTree", tree: boxed(spec) }]);
+      const b = named(w, "Box");
+      edit(b);
+      const x = await approved(w, [{ op: "createTree", tree: asText }]);
+      const where = [...(lost ? ["on it (" + lost + ")"] : []), ...(inside ? ["on " + inside + " layer inside it"] : [])].join(" and ");
+      const name = lost.includes("name") ? "Panel" : "Box";
+      const want = where ? "'" + name + "' is built anew, and what was set by hand " + where + " is lost" : "";
+      ok(`[CARD-LOSS] a frame built anew as a text, ${what} set by hand: ${where ? "the card says it is lost" : "no warning"} (${JSON.stringify(x.lines)}; ${said(x.r)}; ${String(first.r.error ?? x.r.error ?? "")})`,
+        first.r.ok && x.r.ok && lossOf(x.lines) === want && (where ? /what the designer had set by hand on /.test(said(x.r)) : said(x.r) === ""));
+    }
+    // Prototype links go with a layer built anew whoever made them: no spec makes them, and nothing recorded says whether
+    // the designer drew one or a setReactions op set it. So the card never calls one set by hand: it says the links are
+    // not made again, and the reply says to send them again. `by`: who made the link (the tool's op, or the hand).
+    {
+      const BACK = [{ trigger: { type: "ON_CLICK" }, actions: [{ type: "BACK" }] }];
+      const byTool = async (w: World, name: string): Promise<boolean> => (await approved(w, [{ op: "setReactions", nodeId: String(named(w, name).id), reactions: [{ trigger: "on_click", actions: [{ type: "back" }] }] }])).r.ok;
+      const byHand = (w: World, name: string): Promise<boolean> => { named(w, name).reactions = BACK; return Promise.resolve(true); };
+      const anew = (lines: readonly string[]): string => lines.filter((l) => /is built anew/.test(l)).join(" | ");
+      for (const [by, link] of [["a setReactions op", byTool], ["the designer", byHand]] as const) {
+        // on a text built anew, and nothing else changed
+        const w = await world();
+        const first = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text()] } }]);
+        const linked = await link(w, "Total");
+        const t = named(w, "Total");
+        const had = Array.isArray(t.reactions) && t.reactions.length === 1;
+        const x = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text(again)] } }]);
+        ok(`[CARD-LOSS] a text built anew with a prototype link ${by} made: the card says the links are not made again, and nothing of it is called set by hand (${JSON.stringify(x.lines)}; ${said(x.r)}; ${String(first.r.error ?? x.r.error ?? "")})`,
+          first.r.ok && linked && had && x.r.ok && named(w, "Total") !== t && anew(x.lines).includes("'Total' is built anew, and the prototype links on it are not made again, whoever made them")
+          && lossOf(x.lines) === "" && !/by hand/.test(anew(x.lines)) && !/by hand/.test(said(x.r)) && said(x.r).endsWith("was built anew (`truncate` changed), and the prototype links on the old one are not on it, whoever made them: send them again with `setReactions`"));
+        // …with a hand edit beside it: the edit is what was set by hand, the links are said apart
+        const v = await world();
+        await approved(v, [{ op: "createTree", tree: { key: "k", name: "S", children: [text()] } }]);
+        const linked2 = await link(v, "Total");
+        named(v, "Total").strokes = solid("#0000ff");
+        const y = await approved(v, [{ op: "createTree", tree: { key: "k", name: "S", children: [text(again)] } }]);
+        ok(`[CARD-LOSS] …and with a stroke set by hand beside it: only the stroke is called set by hand (${JSON.stringify(y.lines)}; ${said(y.r)})`,
+          linked2 && y.r.ok && anew(y.lines).includes("'Total' is built anew, and what was set by hand on it (stroke) is lost; the prototype links on it are not made again, whoever made them")
+          && lossOf(y.lines) === "'Total' is built anew, and what was set by hand on it (stroke) is lost"
+          && said(y.r).endsWith("what they had set by hand is not on it: stroke; the prototype links on the old one are not on it, whoever made them: send them again with `setReactions`"));
+        // on a frame built anew as a text, and on the text in it: the layer inside is not counted as changed by hand
+        const u = await world();
+        const made = await approved(u, [{ op: "createTree", tree: boxed() }]);
+        const linked3 = (await link(u, "Box")) && (await link(u, "Inner"));
+        const z = await approved(u, [{ op: "createTree", tree: asText }]);
+        ok(`[CARD-LOSS] a frame built anew as a text, a prototype link ${by} made on it and on the text in it: said for both, neither called set by hand (${JSON.stringify(z.lines)}; ${said(z.r)}; ${String(made.r.error ?? z.r.error ?? "")})`,
+          made.r.ok && linked3 && z.r.ok && anew(z.lines).includes("'Box' is built anew, and the prototype links on it and on 1 layer inside it are not made again, whoever made them")
+          && lossOf(z.lines) === "" && !/by hand/.test(anew(z.lines)) && !/by hand/.test(said(z.r)) && said(z.r).endsWith(", and the prototype links on the old one and on 1 layer inside the old one are not on it, whoever made them: send them again with `setReactions`"));
+      }
+      // No link at all: nothing is said of links (the frame and the text loops above check the untouched layers whole).
+      const w = await world();
+      await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text()] } }]);
+      const x = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text(again)] } }]);
+      ok(`[CARD-LOSS] a text built anew with no prototype link: nothing said of links (${JSON.stringify(x.lines)}; ${said(x.r)})`, x.r.ok && !/prototype link/.test(x.lines.join(" ")) && !/prototype link/.test(said(x.r)));
+    }
+    // A look the spec had and an update in place took off again is not the designer's: the layer is read against the
+    // spec it was last updated to.
+    {
+      const w = await world();
+      const look = { strokes: { colors: ["#00ff00"], weight: 2 }, effects: [shadow], opacity: 0.6 };
+      const first = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text(look)] } }]);
+      const t = named(w, "Total");
+      const plain = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text()] } }]);
+      const kept = named(w, "Total") === t;
+      const x = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text(again)] } }]);
+      ok(`[CARD-LOSS] a text whose stroke and shadow an update took off, then built anew: no warning (${JSON.stringify(x.lines)}; ${said(x.r)}; ${String(first.r.error ?? plain.r.error ?? x.r.error ?? "")})`,
+        first.r.ok && plain.r.ok && kept && x.r.ok && named(w, "Total") !== t && lossOf(x.lines) === "" && said(x.r) === "");
+      const v = await world();
+      const made = await approved(v, [{ op: "createTree", tree: boxed(rich) }]);
+      const b = named(v, "Box");
+      const bare = await approved(v, [{ op: "createTree", tree: boxed() }]);
+      const stayed = named(v, "Box") === b;
+      const y = await approved(v, [{ op: "createTree", tree: asText }]);
+      ok(`[CARD-LOSS] a frame whose look an update took off, then built anew as a text: no warning (${JSON.stringify(y.lines)}; ${said(y.r)}; ${String(made.r.error ?? bare.r.error ?? y.r.error ?? "")})`,
+        made.r.ok && bare.r.ok && stayed && y.r.ok && lossOf(y.lines) === "" && said(y.r) === "");
+    }
+    // A drawing and a copy built anew: their own size, turn, opacity and name are read; a copy's are its source's
+    // unless its spec says them, so nothing is said of one that was not touched.
+    {
+      const w = await world();
+      const draw = (color: string): Spec => ({ key: "k", name: "S", children: [{ svg: "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'><path d='M0 0h24v24H0z' fill='#000'/></svg>", name: "Mark", handle: "m", box: { w: 24, h: 24 }, color }] });
+      const first = await approved(w, [{ op: "createTree", tree: draw("#111111") }]);
+      const same = await approved(w, [{ op: "createTree", tree: draw("#222222") }]);
+      ok(`[CARD-LOSS] a drawing built anew, untouched: no warning (${JSON.stringify(same.lines)}; ${said(same.r)}; ${String(first.r.error ?? same.r.error ?? "")})`, first.r.ok && same.r.ok && lossOf(same.lines) === "" && said(same.r) === "");
+      const m = named(w, "Mark");
+      m.opacity = 0.5;
+      call(m, "resize", 48, 48);
+      const x = await approved(w, [{ op: "createTree", tree: draw("#333333") }]);
+      ok(`[CARD-LOSS] a drawing built anew, its size and opacity set by hand: said (${JSON.stringify(x.lines)}; ${String(x.r.error ?? "")})`, x.r.ok && named(w, "Mark") !== m && lossOf(x.lines) === "'Mark' is built anew, and what was set by hand on it (size and opacity) is lost");
+    }
+    {
+      const w = await world();
+      await approved(w, [{ op: "createTree", tree: { key: "src", name: "Source", opacity: 0.5, hidden: true, children: [{ text: "Hello", name: "Hello" }] } }]);
+      const src = named(w, "Source");
+      const copy = (y: number): Spec => ({ key: "k", name: "S", children: [{ clone: String(src.id), name: "Copy", handle: "c", y }] });
+      const first = await approved(w, [{ op: "createTree", tree: copy(0) }]);
+      const c = named(w, "Copy");
+      const x = await approved(w, [{ op: "createTree", tree: copy(40) }]);
+      ok(`[CARD-LOSS] a copy of a faded, hidden layer built anew, untouched: no warning (${JSON.stringify(x.lines)}; ${said(x.r)}; ${String(first.r.error ?? x.r.error ?? "")})`, first.r.ok && x.r.ok && named(w, "Copy") !== c && lossOf(x.lines) === "" && said(x.r) === "");
+    }
   },
 }];

@@ -868,7 +868,8 @@ the counts the reply is only `{cursor, dropped: true}`. A page in `watching.page
 after your cursor, so its edits before then are not in the feed: re-pull it.
 
 Limits, all measured in Figma:
-- only pages that have been the current page since the plugin started are watched (`watching.pages`). Figma's
+- only pages that have been the current page since the plugin started are watched (`watching.pages`), and a page a
+  review card that removes a layer there has waited on. Figma's
   file-wide change event needs every page loaded first, which the plugin does not do;
 - nothing from before the plugin started;
 - styles are this file's own. A library's styles are left out: Figma announces each one as "created" when it loads,
@@ -1163,7 +1164,7 @@ Tools (16): `figma_status`, `figma_list_clients`, `figma_whoami`, `figma_get_sel
 `figma_list_pages`, `figma_list_children`, `figma_export_full`, `figma_export_design_system`, `figma_export_selection`, `figma_export_url`,
 `figma_screenshot` (an on-demand PNG of ONE node — the single-node visual-validation counterpart to the
 export tools' whole-frame reference PNG; see `--screenshot` above),
-`figma_write` (batch of safe ops — createTree (a whole screen in one op, a copy of one with only its differences, rows of instances, named fragments; or a component, or a set of variants from a table, used by name later and updated in place when sent again) / patch (change an existing node by id) / patchWhere (the same patch on every layer a rule matches) / move / delete / setVariable / setStyle (change a local variable or style once, and everything using it follows) / createVariables / createStyles (a design system from nothing: a table of variables or styles in one op, updated in place when sent again) / seedTokens (those tables read from the project's token file on disk) / createFrame / createText / setFill / setText / setVariableMode / clearVariableMode / setReactions / setFlowStart / clearFlowStart (a prototype: what a layer does when tapped, and where a flow starts); **no arbitrary code
+`figma_write` (batch of safe ops — createTree (a whole screen in one op, a copy of one with only its differences, rows of instances, named fragments; or a component, or a set of variants from a table, used by name later and updated in place when sent again) / patch (change an existing node by id) / patchWhere (the same patch on every layer a rule matches) / move / delete / replaceWithInstance (a hand-built copy of a component swapped for an instance of it) / setVariable / setStyle (change a local variable or style once, and everything using it follows) / createVariables / createStyles (a design system from nothing: a table of variables or styles in one op, updated in place when sent again) / seedTokens (those tables read from the project's token file on disk) / createFrame / createText / setFill / setText / setVariableMode / clearVariableMode / setReactions / setFlowStart / clearFlowStart (a prototype: what a layer does when tapped, and where a flow starts); **no arbitrary code
 execution**, unlike some community servers; a `fill` / `color` must be a hex colour — `#rgb`, `#rgba`,
 `#rrggbb` or `#rrggbbaa` with the `#`, never a name like `red` — and anything else is refused (by the
 schema here, and by the plugin for a write from another client) instead of painted as a wrong colour; `dryRun: true` returns a preview of what each op would
@@ -1221,6 +1222,7 @@ the current page):
 | `patchWhere` | `where` (a rule: `text`, `fill`, `variable`, `instanceOf`, `name`; every one given must hold), `set` (as a patch's) | `scope` (`"selection"`, `"page"` — the current page, the default — `"file"`, or page names or ids), `token` (the dry run's, needed above 25 matches; below) |
 | `move` | `nodeId`, `parentId` (a layer, and its new parent; limits below) | `index` (its place among the new parent's children, 0 first; last when absent) |
 | `delete` | `nodeId` (a layer, with everything inside it; limits below) | — |
+| `replaceWithInstance` | `nodeId` (a frame or group built by hand as a copy of a component), `component` (the component's exact name, key or id; a set or a variant) | `props` (property values by name, as an instance spec's; they win over what is carried over). In a batch that holds only swaps (below) |
 | `setVariable` | `variable` (a local variable's exact name, key or id), and `values` (mode name or modeId → value) or `value` (a collection with one mode) | — |
 | `setStyle` | `style` (a local paint, text or effect style's exact name, key or id), `set` (the fields to change, below) | — |
 | `createVariables` | `collection` (a local collection's exact name or id; made when the file has none), `variables` (rows `[name, type, …a value per mode]`, below) | `modes` (the mode names, in the order of each row's values; leave it out for a collection with one mode) |
@@ -1251,7 +1253,11 @@ designer turns "Allow edits" off the plugin changes nothing more, not even to un
 also stop partway), a value that cannot be restored is named in the error, and a library item imported for the batch
 stays. Deletes run last, once everything else has landed, because a deleted node cannot be brought back. They are all
 checked again before the first one runs: a layer to be deleted that someone moved inside another one meanwhile refuses
-the batch, with nothing deleted (`replaceWithInstance` too). `applied`
+the batch, with nothing deleted (`replaceWithInstance` too). For a delete that waited for the designer's
+review, a layer they changed since is not removed either: what they approved is compared with the file once more in
+the same step as the first removal, and that includes which component each instance inside it shows, so an instance
+swapped in the moment before the delete brings the card up again instead of going with the layer. One case is not seen: an instance named by hand, swapped in those few
+milliseconds between two components that both have no layers and look the same. `applied`
 lists what stays — the changes not put back and the deletes already run — but not imported library items; a batch
 that fails while importing has an empty `applied`. The batch is one Cmd-Z step for the designer, except that Figma
 ends an undo step at each component property a write declares, edits or deletes (the call included): each press takes
@@ -1497,8 +1503,26 @@ same key comes back and the result is still in the file, it is updated instead o
   change cannot be made in place (a text's `runs` or the `font` under them, `truncate`, `maxLines` or sizing mode, a dropped text style, an
   instance's dropped property, name or size), is built anew in the old one's place, which is removed. A text built anew
   takes over the words, colour and name the designer gave the old one by hand, unless the new spec changes them, and
-  `warnings` says so (and says when a font they set by hand is not kept); new `runs` over words they edited, or new words
-  over a text they coloured in part, are refused;
+  `warnings` says so. Nothing else set by hand is carried over to a layer built anew, so each such edit is named, on the
+  review card the designer approves and in `warnings`: "'Total' is built anew, and what was set by hand on it (font size
+  and line height) is lost". Named for a text: its font, size, line height, letter spacing, letter case, underline or
+  strikethrough, text style (also one the new spec no longer names), link, list, paragraph spacing and alignment, on
+  the whole text or a part of it; for a text and a frame: stroke, effects, size, truncation, rotation, constraints,
+  blend mode, opacity and visibility; for a frame also its fill, corner radius, auto-layout (gap and
+  padding included) and clipping; for an instance: what was overridden inside it and on the instance itself (its own
+  fill, stroke, effects, corners), its size where the spec gives one, and its opacity. Prototype links go with a text
+  or a frame built anew whoever made them, the designer or a `setReactions` op, so they are not called set by hand:
+  the card says "the prototype links on it are not made again, whoever made them", and `warnings` says to send them
+  again with `setReactions`. A frame that becomes another
+  kind of layer goes with its layers: the card counts each layer inside it that has any of these changed ("and on 2
+  layers inside it"). An edit the new spec sets to the same value is not named, nor is anything on a layer updated in
+  place. A card that builds many layers anew names the first five and counts the rest; `warnings` has them all. Not
+  read: hand edits to the layers of a drawing (`svg`) or of a copy (`clone`), which have no spec of their own to be
+  held to; a layer's place and order in its frame; a text's stroke side when the spec gives no `align`; layout grids
+  and export settings. Not offered: the dry run does not carry these sentences (the card and the applied reply do); a
+  re-send gives no list of every layer edited by hand, only those whose edit it would lose or that refuse it; and a
+  `patch` still cannot set a text's `font` (use a text style, or re-send the spec). New `runs` over words they edited,
+  or new words over a text they coloured in part, are refused;
 - a frame whose children change order is reordered, and a layer the designer added inside keeps its place;
 - a layer moved into another frame of the result since the last send, which the spec still has where it was: if it, or a
   layer in it, was changed by hand, the batch is refused, and the error gives the `move` that puts it back (send that in
@@ -1571,7 +1595,12 @@ A **locked layer** (one the designer locked, or one inside it, whoever made it) 
 `createText` or `createTree` into a locked parent or section is refused before anything runs, and so is a keyed or
 component re-send that would add or reorder a layer inside one, or remove one. A `patch`, `setFill`, `setText`,
 `setReactions` or variable mode on one, and a re-send that updates one, always waits for the designer's review; the card
-and the dry run's `locked` name the layers. The lock is read again right before each change.
+and the dry run's `locked` name the layers. The lock is read again right before each change. One thing does not
+wait: a re-send that sets none of a locked layer's values but gives it a `handle` it did not have (or only fields that
+set nothing, such as `renderBox`) updates the plugin's own record of that layer, which Figma shows nowhere. A card for
+it would show the same layer before and after, for every locked layer the first time a design is given handles, so
+there is none, and the dry run does not name the layer. Keep the handle from then on: the layer is known by it alone,
+and a re-send that renames it or leaves it out counts the locked layer as removed, which is refused.
 
 `move` and `delete` take any layer of the file, the designer's own included (one this plugin session did not create
 since its window was opened). A delete takes everything below the node; one that takes a layer this session did not
@@ -1588,6 +1617,20 @@ move into, out of or within a main component changes its instances, so it waits 
 op that names a node a delete of the same batch removes is refused up front; deletes run after every other op. The
 reply is `{id, parentId}` for a move and `{id, deleted: true}` for a delete. A dry run a plugin answers carries each
 delete's `deletes: {layers, existing}` and any refusal the file gives (`refusedByFile`).
+
+`replaceWithInstance` swaps a layer built by hand as a copy of a component (a captured page's candidate occurrence, a
+detached instance) for an instance of that component, where the layer was: the same parent and place among its
+siblings, its position, and its size where the component's differs. It carries over what matches: the variant values
+the layer's name spells (then `props`), the texts and the shown or hidden layers that pair with the component's by
+their place in the tree (through the component's property when it has one for them, else as an override), and the
+layer's own visibility, opacity and prototype links. What has no counterpart goes with the layer. A batch with a swap
+holds only swaps, each layer once: the layers are removed after every instance has landed, as deletes are, and a swap
+of a layer this session did not create **always waits for the designer's review**, like a delete. Refused before
+anything runs: a layer that is not a frame or a group, a locked layer or one inside an instance, one that holds a main
+component or lies inside the component it is swapped for, one inside another layer the batch swaps, a component the
+file does not have, and a property or value the component lacks. The reply is `{id, swapped, carried, lost}`: the new
+instance, the layer it replaced, and how much was carried over and lost. A dry run a plugin answers carries each swap's
+`swap: {component, variant?, carried, lost, resized?, existing}`: show the user what is lost before sending it.
 
 **Source edits** change a design-system source once, and Figma carries the change to everything that uses it: one op
 instead of one per node, and the nodes stay bound. Only this file's own sources can be changed: a variable, style or
@@ -1901,7 +1944,9 @@ How a card ends:
 - **Apply** (or **Keep** on a preview) runs the batch as usual (one Cmd-Z step), resolved again against the file as it is then.
   The file is compared with what the card was made from first: if a value the batch would overwrite (or a layer it would
   remove) changed while the card was up, nothing runs. The same card, same ticket, shows the values the file has now,
-  names what changed and waits again; the agent just keeps asking. **Preview on canvas** compares the same way.
+  names what changed and waits again; the agent just keeps asking. **Preview on canvas** compares the same way. When
+  more than 1,000 changes reached the plugin while a card that removes layers waited, it cannot tell whether those layers
+  were among them: it asks once more, and the card says that this is why and that the same answer goes through.
 - **Reject** refuses it with nothing changed. The error carries the reason the designer typed (up to 500 characters):
 
   > The designer rejected this write in the Design Twin plugin window. Nothing in the file was changed. Their reason: "…"

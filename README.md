@@ -337,9 +337,10 @@ Registered as `designtwin`, so tools appear as `mcp__designtwin__<tool>`:
 `figma_export_selection`, `figma_export_url`, `figma_export_design_system`, `figma_write`. Two more read the export
 already on disk and need no Figma connection: `design_get_component` and `design_drift_lint`.
 
-`figma_write` applies a small set of safe ops (create a screen, or copy one with only its differences; a frame or text; change a node; set or clear a
-variable mode; change a local variable, style or main component once so everything using it follows) and runs no
-arbitrary code. Pass `dryRun: true` to preview a batch. The plugin refuses every write until the user ticks **Allow edits**,
+`figma_write` applies a small set of safe ops (create a screen, or copy one with only its differences; a frame or text; change a node, or
+every layer a rule matches; move or delete a layer; swap a hand-built copy of a component for an instance of it; set or clear a
+variable mode; wire a prototype; create variables and styles from a table or the project's token file; change a local
+variable, style or main component once so everything using it follows) and runs no arbitrary code. Pass `dryRun: true` to preview a batch. The plugin refuses every write until the user ticks **Allow edits**,
 and a batch waits for the designer's review in the plugin window (always with **Review each change first** on, the
 default; a call returns `{pending, ticket}` after 45 s and the agent asks again with `figma_write {ticket}`). The
 `design-in-figma` skill says which op fits which job and carries the full grammar.

@@ -327,6 +327,38 @@ screens.
     with a warning. A plain text's `font` is set in place (only the fields that differ); what still needs a new text (its
     runs, truncation, sizing mode, a dropped style) carries over hand-edited words, colour and name the new spec does not
     change, with a warning, and is refused when new `runs` leave the edited words no place.
+    Nothing else the designer set by hand is carried, so each such edit is said (#320, `hand-edits.ts` `lostBy`), on the
+    review card they approve as well as in the reply's `warnings`: "'Total' is built anew, and what was set by hand on it
+    (font size and line height) is lost". Read for a text: its font, size, line height, letter spacing, letter case,
+    underline or strikethrough, text style, link and list, on the whole text and on part of it (each character is held
+    to the run of the stored spec it is in, or, on words typed since, to every run), its paragraph spacing and indent,
+    alignment, opacity and visibility, and its words, colour and name when the new spec changes those too. A text in a
+    text style is held to the style. The batch resolves only the styles the new spec names, so for a text whose style
+    the new spec drops (one cause of a text built anew), the styles the text is in are looked up by id before the update
+    is planned, and the result is read again after that wait: in none of the name its stored spec gives, the text was
+    taken out of its style or put in another, and "text style" is said (also when the style was renamed since). Read for
+    a text and a frame alike (`lookEdits`), against what a build of the stored spec leaves: the stroke (its paints or
+    paint style and, where one is drawn, weight, sides, dashes, and the side of the edge, which for a text is held to
+    the spec only when it says one), the effects (or effect style), the size on each side the spec fixes (a side that
+    follows the content, the parent's auto-layout or a sizing mode has none; how a text's box follows its words, and its
+    truncation, count as its size and "truncation"), a turn, constraints and a blend mode (no spec
+    makes those three, so any is lost); for a frame also its fill, corner radius, auto-layout (on or off, direction, gap,
+    padding, alignment, wrapping), size limits and clipping. Prototype links are not among the hand edits: no spec
+    makes them either, but a `setReactions` op does, and nothing recorded says whether the designer drew one or an op
+    set it. They go with a text or a frame built anew whoever made them, so the card says that apart, and of the layers
+    inside it too ("the prototype links on it and on 1 layer inside it are not made again, whoever made them"), and
+    the reply says to send them again with `setReactions` (`hand-edits.ts` `linksLost`). An edit is lost when
+    the layer is other than the stored spec made it and other than the new spec makes it: one the new spec gives it too
+    is not said, nor is anything on an update in place. Any other layer built anew (an instance of another component, a
+    drawing, a copy, another kind of layer) takes nothing over: said the same way, with every layer of the spec inside
+    it counted that has any of the above changed (a frame that becomes a text takes its layers with it), and for an
+    instance what Figma lists as overridden, inside it and on the instance itself (a fill, stroke, effects or corners
+    of its own; not the words and visibility its `props` give, and not its size, which Figma lists whenever the spec
+    gives one: that is read against the spec's `box`). Not read, because nothing recorded says what a build left
+    there: the layers of a drawing (its markup's) and a copy with its layers (its source's, as it was then; of a copy,
+    only the name, opacity and visibility its own spec gives), a layer's place and its order in its frame, and smaller
+    settings no spec gives (layout grids, export settings, corner smoothing, a list's nesting level). A number the spec
+    once bound to a variable and a later update unbound keeps the variable's last value, so it reads as set by hand.
     A text that sizes to its content grows around its middle when centred, and to the left when right-aligned, so new
     words, a font or a style move it. Middle- or bottom-aligned, it grows upwards too, and so does one of a fixed width as
     its lines wrap (#525): its `y` alone, for Figma keeps its width. One that stood at its spec's `x`/`y` before the update is put back there (#514,
@@ -619,7 +651,8 @@ screens.
       'color/accent': #3b82f6 → #16a34a — 40 layers follow", "New frame 'Settings card', 320 wide, height hugs content —
       lands right of the existing frames". Old → new values, with a colour swatch for a colour; a colour with its opacity and
       any value with the variable it is bound to now ("variable 'color/accent' (#3b82f6) → #16a34a at 50%"); two values
-      whose short forms read the same are shown where they differ. A keyed re-send says how many layers it removes, and
+      whose short forms read the same are shown where they differ. A keyed re-send says how many layers it removes, and what the
+      designer set by hand on each layer it builds anew that the new one will not have (decision 11, #320), and
       followers that could not be read are said, never "nothing uses it yet". No node ids, no
       schematic (a rendered before/after picture is decision 26). The lines come from `bridge/src/review-card.ts` (pure) over what the plugin reads of the
       resolved batch (`figma-plugin/src/review-reads.ts`: names, current values, followers, landing spot); the dry run's
@@ -665,13 +698,29 @@ screens.
       a layer in it since the card went up, so an edit nobody thought to read is seen), and again in the
       approved run, after it resolved and once more after images and imports, before the first layer changes. Each op then
       checks its own layers in the same turn as its first change to them (`card-guard.ts`), since the designer can type
-      while a font loads; what the batch's earlier ops did to a layer is expected. Other by then, nothing runs (or what
+      while a font loads; what the batch's earlier ops did to a layer is expected. The cost of that is the same for each
+      layer however many a rule matches (#321, counted in the plugin's test harness, not yet timed in Figma): each
+      field a `patchWhere` sets is read about ten times per matched layer over the whole approved run, at 300 matches
+      as at 1,200, and no layer is read once per other match. Other by then, nothing runs (or what
       ran is put back): the card is made anew under the same ticket, with the file's values and a note naming what
       changed, and waits again. So does Preview on canvas. What Figma itself moves as the batch runs (a layout, a
       constraint, an instance following its main) is no edit: when a check trips and the file, put back, is just what the
       card shows, the batch runs again, only the fields that moved left unchecked partway. A target that is gone is refused as missing, as before. A
       layer that joined a main component meanwhile counts as changed, so the designer always sees that a write is a source
       edit.
+      Right before the removals (#321): the main component of an instance can only be read with an await, and the
+      designer can swap the instance while those reads are out, after its own was answered. So what an instance shows is
+      read with the layers that go, and compared in the same turn as the first removal, with no await between: the ids of
+      its layers, which are its main component's layers' ids (a swap gives it other ones), for each instance in it too;
+      and for one whose main component has no layers, the paints, strokes, effects, corners, layout and size it takes
+      from it. Still not seen: a swap, in those few milliseconds, between two components that both have no layers and
+      look the same, on an instance named by hand. A move, a lock and an edit by hand in that time were seen before, and
+      are tested with it; a lock refuses the removal (decisions 24 and 27) rather than showing the card anew.
+      Figma makes a new frame or text on the current page before the op moves it into its parent: that one layer more is
+      the op's own for a later op numbered among that page's layers, so such a batch runs once, not twice.
+      When more than 1,000 changes reached the plugin while a card that removes layers waited, it cannot tell whether
+      those layers were among them: it asks again, and the card says that this is why and that the same answer goes
+      through next time.
     - **How the agent waits — a ticket the plugin owns.** MCP clients built on the TypeScript SDK time a tool call out
       at 60 s by default, so one call holds at most 45 s from when it arrived (the MCP server sends what is left of it
       after reading files; `REVIEW_HOLD_MS`; `DTWIN_REVIEW_HOLD_MS` overrides it for
@@ -1137,6 +1186,17 @@ screens.
     - **Not the layer's change:** a variable or a style carries to locked layers as to any other, and a main component to
       its locked instances (its card line says how many: "12 layers follow, 3 of them locked"). A flow start belongs to the
       page.
+    - **Nor is the plugin's own record on it (#443).** Each layer a keyed spec built carries this plugin's record of it as
+      plugin data (`dtwin.spec`, `dtwin.id`, `dtwin.parent`), which no other plugin reads and Figma shows nowhere. On a
+      locked layer a keyed or component re-send keeps, that record is brought to the new spec without waiting, and the
+      layer is named neither on the card nor in the dry run (`locked`, `changedLayers`, `wouldWait`), when the re-send sets
+      none of the layer's values: it gains a `handle`, or only fields the spec accepts and that set nothing (`renderBox`,
+      `reference`, `fallback`, a box's page coordinates). A card for it would show the same layer before and after, and
+      would come up for every locked layer the first time an agent gives a design handles. The record is in the batch's
+      undo step and goes back with a failed batch. From then on the layer is known by that handle alone. Everything else is
+      as above: a value that changes, the name included, waits and is named; so does its place among its siblings; a handle
+      renamed or taken off again leaves the layer counted as dropped, which is refused, and so is a child added or reordered
+      inside it; a layer locked while the batch runs stops a batch that changes it.
     - **Read again right before each change.** The card's comparison with the file includes each lock, so a layer locked or
       unlocked while the card is up brings it back anew. A rule's matches differ then, so its token refuses the batch. As
       the batch runs, a locked layer that no card named stops it: it is put back, and shown anew when it had a card, or

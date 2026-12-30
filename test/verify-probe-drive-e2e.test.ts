@@ -5,7 +5,7 @@
 // separate runners).
 //
 // The Beds screen, reached by --steps: its openers driven and graded (a bound verify run's --compare), the same run with the
-// behaviour battery on, a goto step and a small --max-time, a reload replaying the steps, a sideways strip, steps that must fail.
+// behaviour battery on, a goto step and a time plan with no time to drive, a reload replaying the steps, a sideways strip, steps that must fail.
 // The edge-case repros here (plot-ledger-edge.html, one ?mode= each): a link step, a destination wrapper already on screen +
 // disabled / submitting openers, an absolute strip escaping a static clipping wrapper; a click step that navigates late, a
 // step's navigation into a half-loaded document, tagged wrappers around a submitting button, a re-mounted destination wrapper,
@@ -27,8 +27,18 @@
 // poolSize() at a time (DT_E2E_POOL overrides; 2 under CI) — each still its own `node verify-probe.js` + chromium, measuring
 // from a verify dir of its own (design/verify/<Case>/, a copy of its expectation: a set has one status base, so two runs of
 // one set in one dir would refuse each other); the checks stay in file order, each awaiting its run. An ordered chain (--status --new-run → probe --run → --status
-// done → --compare; a run → its --compare) is one queued task. The gotoSteps and wide runs stay pooled: their --max-time caps
-// (25 s, 30 s) leave wide margins over a run that takes a few seconds under load.
+// done → --compare; a run → its --compare) is one queued task.
+//
+// Machine load (#297): no check here rides on how fast the machine is. The one run whose drive must run out of time
+// (gotoSteps) does not get there by a small --max-time, which a busy machine spends before the drive starts (then the
+// watchdog ends the run and nothing is written): its time plan is put ahead by the probe's test clock (ProbeTestSeam,
+// handed to the built bundle in code by test/probe-plan-ahead.ts: the bundle run as a command has no switch for it, and
+// gotoStepsEnv checks that), so the drive's share is exactly 0 however long the launch and the measurement took. Every other run must finish, so its
+// --max-time (MAX_TIME, 5 min) is only how long a hung run may take to fail, never a few times what the run needs: the
+// runs take 3 to 26 s on an idle machine, most of that the waits they test (a --timeout, a page's own timer), and the one
+// with the behaviour checks 80 s, held under 200 s by the phases' own caps. What is left on the clock is the product's
+// own: the drive's 60 s for eight rows it drives in about 5 s. A run the watchdog ends is named on stdout ("[out of
+// time]"), so a failure from that reads apart from a wrong result. DT_E2E_TIMES=1 prints how long each run took.
 //
 // needs the repo's devDependency `playwright` + chromium. Locally an unavailable renderer prints SKIPPED; in CI
 // (CI=true) that is a failure.  Run with:  bun test/verify-probe-drive-e2e.test.ts
@@ -36,11 +46,13 @@ import path from "node:path";
 import { isJsonObject } from "../design-to-code/types.ts";
 import type { VerifyMeasured, VerifyReport } from "../design-to-code/types.ts";
 import { check, report } from "./assert.ts";
+import { PHASE_PLAN } from "../design-to-code/probe-session.ts";
+import { PLAN_AHEAD_NOTE } from "../design-to-code/verify-probe.ts";
 import { READY, ix, loadNote, out, startDriveFixture, stepsSha, type Run, type VerifyCase } from "./drive-e2e-fixture.ts";
 import { must } from "./fixtures.ts";
 import { limit, poolSize } from "./pool.ts";
 
-const { url, edge, probe, vs, read, readReport, written, writes, writesOf, verifyCase, EXPECTED, QUIET, finish } =
+const { url, edge, probe: rawProbe, vs, read, readReport, written, writes, writesOf, verifyCase, EXPECTED, QUIET, finish } =
   await startDriveFixture("dt-probe-drive-e2e-", "verify-probe drive e2e — the built bundles in a real chromium, from a temp project:");
 // each run's verify dir (design/verify/<name>/, a copy of its expectation), made when the run is queued: kase → the copy
 // to pass as --expected (no --out: the files go beside it), baseOf → where the run wrote (<that dir>/<set>)
@@ -48,6 +60,18 @@ const cases = new Map<string, VerifyCase>();
 const kase = (name: string, src: string): string => { const c = verifyCase(name, src); cases.set(name, c); return c.expected; };
 const baseOf = (name: string): string => must(cases.get(name), `the verify dir of the run ${name}`).base;
 /** a probe run whose arguments (and so its verify dir) are built now, run when the pool gets to it */
+/** Every run's --max-time unless it gives its own: how long a hung run may take to fail (the header's "Machine load"). */
+const MAX_TIME = 300_000;
+/** The environment variable that set the test clock before it became a seam in code: the bundle must not read it. */
+const OLD_PLAN_AHEAD_ENV = "DESIGNTWIN_TEST_PLAN_AHEAD_MS";
+/** A probe run under MAX_TIME; one the watchdog ended is named. */
+const probe = async (args: string[], o?: Parameters<typeof rawProbe>[1]): Promise<Run> => {
+  const r = await rawProbe(args.includes("--max-time") ? args : [...args, "--max-time", String(MAX_TIME)], o);
+  const name = path.basename(path.dirname(args[args.indexOf("--expected") + 1] ?? ""));
+  if (r.status === 4 && /timed out after \d+s \(--max-time\)/.test(r.stderr)) console.log(`[out of time] ${name}: the run was ended by --max-time after ${Math.round(r.ms / 1000)} s — a hang, or a machine far too slow, not a wrong result`);
+  if (process.env.DT_E2E_TIMES) console.log(`[time] ${name} ${r.ms} ms, exit ${String(r.status)}`);
+  return r;
+};
 const later = (args: string[]) => (): Promise<Run> => probe(args);
 const res = (r: VerifyReport | null, id: string): NonNullable<VerifyReport["interactions"]>[number] | undefined => (r?.interactions || []).find((i) => i.nodeId === id);
 
@@ -56,7 +80,7 @@ const POOL = poolSize();
 const q = limit(POOL);
 const SLOW_NAV = [0, 120, 160, 200, 400, 1500] as const;
 const ownPxCase = (mode: string): string => `OwnPixels-${mode.replace(/[^\w-]/g, "_")}`;
-const ownPxRun = (mode: string): (() => Promise<Run>) => later(["--expected", kase(ownPxCase(mode), EXPECTED), "--url", edge(mode), "--max-time", "90000"]);
+const ownPxRun = (mode: string): (() => Promise<Run>) => later(["--expected", kase(ownPxCase(mode), EXPECTED), "--url", edge(mode)]);
 const WIDE = kase("Wide", EXPECTED);
 console.log(`pool ${POOL} (DT_E2E_POOL to override)`);
 // own-content-3's 70:48 label sits 8000 elements deep (deeper than a recursive walk survives). On Windows chromium crashes
@@ -77,59 +101,64 @@ const P = {
     return { runId, r2, done, c2 };
   }),
   // (--ready none here and on clickNavSlow: they check the load wait alone, with no --ready — the default is the frame tag)
-  noToken: q(later(["--expected", kase("NoToken", QUIET), "--url", edge("no-token"), "--steps", "steps-no-token.json", "--ready", "none", "--max-time", "60000"])),
-  churnDomGoto: q(later(["--expected", kase("ChurnDomGoto", QUIET), "--url", edge("link-step"), "--steps", "steps-goto-churn.json", "--max-time", "60000"])),
-  gotoHang: q(later(["--expected", kase("GotoHang", QUIET), "--url", edge("link-step"), "--steps", "steps-goto-hang.json", "--ready", READY, "--timeout", "15000", "--max-time", "60000"])),
-  hangFirst: q(later(["--expected", kase("HangFirst", QUIET), "--url", edge("hang-first"), "--steps", "steps-click-only.json", "--ready", READY, "--timeout", "15000", "--max-time", "60000"])),
-  ownContent3: q(later(["--expected", kase("OwnContent3", EXPECTED), "--url", edge(OWN_CONTENT_3), "--max-time", "90000"])),
+  noToken: q(later(["--expected", kase("NoToken", QUIET), "--url", edge("no-token"), "--steps", "steps-no-token.json", "--ready", "none"])),
+  churnDomGoto: q(later(["--expected", kase("ChurnDomGoto", QUIET), "--url", edge("link-step"), "--steps", "steps-goto-churn.json"])),
+  gotoHang: q(later(["--expected", kase("GotoHang", QUIET), "--url", edge("link-step"), "--steps", "steps-goto-hang.json", "--ready", READY, "--timeout", "15000"])),
+  hangFirst: q(later(["--expected", kase("HangFirst", QUIET), "--url", edge("hang-first"), "--steps", "steps-click-only.json", "--ready", READY, "--timeout", "15000"])),
+  ownContent3: q(later(["--expected", kase("OwnContent3", EXPECTED), "--url", edge(OWN_CONTENT_3)])),
   // the run, then its --compare
   wide: q(async () => {
-    const r5 = await probe(["--expected", WIDE, "--url", url("wide"), "--steps", "steps.json", "--ready", READY, "--max-time", "30000"]);
+    const r5 = await probe(["--expected", WIDE, "--url", url("wide"), "--steps", "steps.json", "--ready", READY]);
     // (its own copy of the expectation, so --compare reads this run's status; the report goes beside it, not over main's)
     const c5 = await vs(["--compare", WIDE, baseOf("Wide") + ".measured.json", "--out", path.dirname(WIDE)]);
     return { r5, c5 };
   }),
-  slowImg: q(later(["--expected", kase("SlowImg", QUIET), "--url", `${edge("slow-img")}&d=13000`, "--timeout", "30000", "--max-time", "60000"])),
-  lateReady: q(later(["--expected", kase("LateReady", QUIET), "--url", edge("late-ready"), "--ready", READY, "--timeout", "30000", "--max-time", "60000"])),
-  readyNever: q(later(["--expected", kase("ReadyNever", QUIET), "--url", `${edge("late-ready")}&d=99999999`, "--ready", READY, "--timeout", "12000", "--max-time", "60000"])),
-  hangLate: q(later(["--expected", kase("HangLate", QUIET), "--url", edge("hang-late"), "--steps", "steps-click-only.json", "--ready", READY, "--max-time", "60000"])),
-  churnDom: q(later(["--expected", kase("ChurnDom", QUIET), "--url", edge("churn-dom"), "--max-time", "60000"])),
-  gotoSteps: q(later(["--expected", kase("GotoSteps", EXPECTED), "--url", url(), "--steps", "steps-goto.json", "--ready", READY, "--max-time", "25000"])),
-  ownContent2: q(later(["--expected", kase("OwnContent2", EXPECTED), "--url", edge("own-content-2"), "--max-time", "90000"])),
+  slowImg: q(later(["--expected", kase("SlowImg", QUIET), "--url", `${edge("slow-img")}&d=13000`, "--timeout", "30000"])),
+  lateReady: q(later(["--expected", kase("LateReady", QUIET), "--url", edge("late-ready"), "--ready", READY, "--timeout", "30000"])),
+  readyNever: q(later(["--expected", kase("ReadyNever", QUIET), "--url", `${edge("late-ready")}&d=99999999`, "--ready", READY, "--timeout", "12000"])),
+  hangLate: q(later(["--expected", kase("HangLate", QUIET), "--url", edge("hang-late"), "--steps", "steps-click-only.json", "--ready", READY])),
+  churnDom: q(later(["--expected", kase("ChurnDom", QUIET), "--url", edge("churn-dom")])),
+  // (the time plan 15 s short of --max-time: the drive keeps 15 s for writing up, so its share is 0 at any speed)
+  gotoSteps: q(() => probe(["--expected", kase("GotoSteps", EXPECTED), "--url", url(), "--steps", "steps-goto.json", "--ready", READY, "--max-time", String(MAX_TIME)],
+    { planAheadMs: MAX_TIME - PHASE_PLAN.drive.reserveMs })),
+  // the same run as a consumer has it (the bundle as a command), with the variable that once set the test clock: no clock
+  gotoStepsEnv: q(() => probe(["--expected", kase("GotoStepsEnv", EXPECTED), "--url", url(), "--steps", "steps-goto.json", "--ready", READY, "--max-time", String(MAX_TIME)],
+    { env: { [OLD_PLAN_AHEAD_ENV]: String(MAX_TIME - PHASE_PLAN.drive.reserveMs) } })),
+  ownContent2: q(later(["--expected", kase("OwnContent2", EXPECTED), "--url", edge("own-content-2")])),
   px1: q(ownPxRun("own-pixels-1")),
-  ownContent: q(later(["--expected", kase("OwnContent", EXPECTED), "--url", edge("own-content"), "--max-time", "90000"])),
+  ownContent: q(later(["--expected", kase("OwnContent", EXPECTED), "--url", edge("own-content")])),
   px2: q(ownPxRun("own-pixels-2")),
-  coveredTall: q(later(["--expected", kase("CoveredTall", EXPECTED), "--url", edge("covered-tall"), "--max-time", "60000"])),
+  coveredTall: q(later(["--expected", kase("CoveredTall", EXPECTED), "--url", edge("covered-tall")])),
   px4: q(ownPxRun("own-pixels-4")),
   px3: q(ownPxRun("own-pixels-3")),
-  clickHidden: q(later(["--expected", kase("ClickHidden", EXPECTED), "--url", edge("click-hidden"), "--max-time", "90000"])),
-  clickHidden2: q(later(["--expected", kase("ClickHidden2", EXPECTED), "--url", edge("click-hidden-2"), "--max-time", "90000"])),
+  clickHidden: q(later(["--expected", kase("ClickHidden", EXPECTED), "--url", edge("click-hidden")])),
+  clickHidden2: q(later(["--expected", kase("ClickHidden2", EXPECTED), "--url", edge("click-hidden-2")])),
   pxTall: q(ownPxRun("tall-shell")),
-  ancestor: q(later(["--expected", kase("Ancestor", EXPECTED), "--url", edge("ancestor"), "--max-time", "90000"])),
+  ancestor: q(later(["--expected", kase("Ancestor", EXPECTED), "--url", edge("ancestor")])),
   pxCsp: q(ownPxRun("own-pixels-csp&csp=1")),
-  cardCentre: q(later(["--expected", kase("CardCentre", EXPECTED), "--url", edge("card-centre"), "--max-time", "90000"])),
-  remount: q(later(["--expected", kase("Remount", EXPECTED), "--url", edge("remount"), "--max-time", "90000"])),
-  wrapperOpener: q(later(["--expected", kase("WrapperSubmitOpener", EXPECTED), "--url", edge("wrapper-submit"), "--max-time", "90000"])),
-  reload: q(later(["--expected", kase("Reload", QUIET), "--url", url("reload-on-first-hover"), "--steps", "design/plan/Beds__70_1.json", "--ready", READY, "--max-time", "60000"])),
+  cardCentre: q(later(["--expected", kase("CardCentre", EXPECTED), "--url", edge("card-centre")])),
+  remount: q(later(["--expected", kase("Remount", EXPECTED), "--url", edge("remount")])),
+  wrapperOpener: q(later(["--expected", kase("WrapperSubmitOpener", EXPECTED), "--url", edge("wrapper-submit")])),
+  reload: q(later(["--expected", kase("Reload", QUIET), "--url", url("reload-on-first-hover"), "--steps", "design/plan/Beds__70_1.json", "--ready", READY])),
   ambiguous: q(later(["--expected", kase("Ambiguous", EXPECTED), "--url", url(), "--steps", "steps-ambiguous.json"])),
-  clickNavSlow: q(later(["--expected", kase("ClickNavSlow", QUIET), "--url", edge("clicknav-slow"), "--steps", "steps-click-only.json", "--ready", "none", "--max-time", "60000"])),
+  clickNavSlow: q(later(["--expected", kase("ClickNavSlow", QUIET), "--url", edge("clicknav-slow"), "--steps", "steps-click-only.json", "--ready", "none"])),
   noSteps: q(later(["--expected", kase("NoSteps", EXPECTED), "--url", url(), "--ready", READY, "--timeout", "3000"])),
   noStepsDefault: q(later(["--expected", kase("NoStepsDefault", EXPECTED), "--url", url(), "--timeout", "3000"])),
   waitMany: q(later(["--expected", kase("WaitMany", QUIET), "--url", url(), "--steps", "steps-waitfor-many.json"])),
-  linkLateAway: q(later(["--expected", kase("LinkLateAway", QUIET), "--url", edge("link-inplace-late-away"), "--steps", "steps-click-only.json", "--ready", READY, "--max-time", "60000"])),
-  linkStep: q(later(["--expected", kase("LinkStep", QUIET), "--url", edge("link-step"), "--steps", "steps-reload-step.json", "--ready", READY, "--max-time", "60000"])),
-  sameLink: q(later(["--expected", kase("SameLink", QUIET), "--url", `${edge("same-link")}&section=beds`, "--steps", "steps-click-only.json", "--ready", READY, "--max-time", "60000"])),
-  sameLinkTop: q(later(["--expected", kase("SameLinkTop", QUIET), "--url", `${edge("same-link")}&section=beds&target=_top`, "--steps", "steps-click-only.json", "--ready", READY, "--max-time", "60000"])),
-  absEscape: q(later(["--expected", kase("AbsEscape", QUIET), "--url", edge("abs-escape"), "--max-time", "60000"])),
-  cbCreators: q(later(["--expected", kase("CbCreators", QUIET), "--url", edge("cb-creators"), "--max-time", "60000"])),
-  wrapperStep: q(later(["--expected", kase("WrapperSubmitStep", QUIET), "--url", edge("wrapper-submit"), "--steps", "steps-click-only.json", "--max-time", "60000"])),
-  tallWrapper: q(later(["--expected", kase("TallWrapper", QUIET), "--url", edge("tall-wrapper"), "--steps", "steps-click-only.json", "--max-time", "60000"])),
+  linkLateAway: q(later(["--expected", kase("LinkLateAway", QUIET), "--url", edge("link-inplace-late-away"), "--steps", "steps-click-only.json", "--ready", READY])),
+  linkStep: q(later(["--expected", kase("LinkStep", QUIET), "--url", edge("link-step"), "--steps", "steps-reload-step.json", "--ready", READY])),
+  sameLink: q(later(["--expected", kase("SameLink", QUIET), "--url", `${edge("same-link")}&section=beds`, "--steps", "steps-click-only.json", "--ready", READY])),
+  sameLinkTop: q(later(["--expected", kase("SameLinkTop", QUIET), "--url", `${edge("same-link")}&section=beds&target=_top`, "--steps", "steps-click-only.json", "--ready", READY])),
+  absEscape: q(later(["--expected", kase("AbsEscape", QUIET), "--url", edge("abs-escape")])),
+  cbCreators: q(later(["--expected", kase("CbCreators", QUIET), "--url", edge("cb-creators")])),
+  wrapperStep: q(later(["--expected", kase("WrapperSubmitStep", QUIET), "--url", edge("wrapper-submit"), "--steps", "steps-click-only.json"])),
+  tallWrapper: q(later(["--expected", kase("TallWrapper", QUIET), "--url", edge("tall-wrapper"), "--steps", "steps-click-only.json"])),
   submit: q(later(["--expected", kase("Submit", EXPECTED), "--url", url(), "--steps", "steps-submit.json"])),
-  inlineWrap: q(later(["--expected", kase("InlineWrap", QUIET), "--url", edge("inline-wrap"), "--steps", "steps-click-only.json", "--max-time", "60000"])),
+  inlineWrap: q(later(["--expected", kase("InlineWrap", QUIET), "--url", edge("inline-wrap"), "--steps", "steps-click-only.json"])),
   fill: q(later(["--expected", kase("Fill", EXPECTED), "--url", url(), "--steps", "steps-fill.json"])),
 };
 // a click step navigating to another URL `delay` ms after the click (its ownership does not ride on the timing)
-const slowNav = SLOW_NAV.map((delay) => ({ delay, run: q(later(["--expected", kase(`SlowNav${delay}`, QUIET), "--url", `${edge("slow-nav")}&delay=${delay}`, "--steps", "steps-reload-step.json", "--max-time", "60000"])) }));
+const slowNav = SLOW_NAV.map((delay) => ({ delay, run: q(later(["--expected", kase(`SlowNav${delay}`, QUIET), "--url", `${edge("slow-nav")}&delay=${delay}`, "--steps", "steps-reload-step.json"])) }));
 
 // ---- the screen behind a click
 const r1 = await P.noSteps;
@@ -202,15 +231,24 @@ check("[behaviour] --behaviour on: exit 0, measured.behaviour ran, and measured.
   rOn.status === 0 && mOn?.behaviour?.ran === true && (m2?.interactions || []).length === 8 && JSON.stringify(mOn.interactions) === JSON.stringify(m2?.interactions)
   && m2?.behaviour?.ran === false);
 
-// a step that loads a page (goto) is the probe's own navigation; a small --max-time leaves no driving budget
+// a step that loads a page (goto) is the probe's own navigation; a time plan 15 s short of --max-time leaves no driving budget
 const b3 = baseOf("GotoSteps");
 const r3 = await P.gotoSteps;
 const m3 = read(b3);
 if (r3.status !== 0) console.log(r3.stderr);
 check("[steps-goto] a goto step (a document load) → exit 0, reach 3 steps, afterInitialLoad 0 (the step's load is the probe's own)", r3.status === 0 && m3?.reach?.steps.length === 3 && m3.navigation?.afterInitialLoad === 0);
 const cut3 = (m3?.interactions || []).filter((i) => i.cut === "budget");
-check("budget: --max-time 25 s leaves ≤ 10 s of driving → rows cut: ok:null, cut budget, 'not-run: time budget'; the measured file still written",
-  cut3.length > 0 && cut3.every((i) => i.ok === null && i.detail === "not-run: time budget"));
+check(`budget: a time plan that leaves the drive no time → every row cut (${cut3.length} of ${(m3?.interactions || []).length}): ok:null, cut budget, 'not-run: time budget'; the measured file still written, and its notes name the test clock`,
+  cut3.length === 8 && (m3?.interactions || []).length === 8 && cut3.every((i) => i.ok === null && i.detail === "not-run: time budget") && (m3?.notes || []).some((n) => n.startsWith(`${PLAN_AHEAD_NOTE}: `)));
+// the test clock is not the product's: the bundle run as a command, with the old variable set to the same value, drives every row
+const r3e = await P.gotoStepsEnv;
+const m3e = read(baseOf("GotoStepsEnv"));
+if (r3e.status !== 0) console.log(r3e.stderr);
+const rows3e = m3e?.interactions || [];
+const driven3e = rows3e.filter((i) => typeof i.ok === "boolean").length;
+check(`budget: the bundle run as a command with ${OLD_PLAN_AHEAD_ENV} set → exit 0, no row cut (${rows3e.filter((i) => i.cut === "budget").length} of ${rows3e.length}), rows driven to a verdict (${driven3e}), no note of a test clock, the variable named nowhere`,
+  r3e.status === 0 && rows3e.length === 8 && driven3e > 0 && rows3e.every((i) => i.cut !== "budget" && i.detail !== "not-run: time budget")
+  && !(m3e?.notes || []).some((n) => n.includes(PLAN_AHEAD_NOTE) || n.includes(OLD_PLAN_AHEAD_ENV)) && !r3e.stderr.includes(OLD_PLAN_AHEAD_ENV) && !r3e.stderr.includes(PLAN_AHEAD_NOTE));
 // (Budget25000 / Budget30000 and the replaceState run: the tail suite)
 
 // a reload during measurement → one full re-run, which replays the steps (the plan's navigate as --steps)
