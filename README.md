@@ -150,7 +150,7 @@ to your tokens; build-screen reads both, and drift-lint checks the component map
   or one inside an instance, and it never deletes a main component you made), and a delete of a layer it did not
   create always waits for your review.
 - **Build checks vary by stack.** Web builds are measured node by node in Chromium. Native builds are rendered with
-  the stack's own tools and compared as images. The generated Swift, Kotlin and Dart token files are not compiled in CI.
+  the stack's own tools and compared as images. CI compiles the generated Kotlin and Dart token files, not the Swift one.
 
 | OS | Status |
 |---|---|
@@ -267,7 +267,8 @@ work the same way on those files.
 - **Allow edits** is off by default and nothing on the bridge or MCP side can turn it on. Once ticked, it stays on for
   every file until you untick it. `figma_write` runs no arbitrary code. **Review each change first** (on by default) shows
   each change in the plugin window first, to apply or reject (with a reason that goes back to Claude); even with it
-  off, a change to a variable, style or main component, or one past 25 layers since your last approval, still waits.
+  off, a change to a variable, style, main component or locked layer, a change by rule, a delete of a layer it did not
+  create, or one past 25 layers since your last approval, still waits.
 - **Windows details.** The `dtwin serve` daemon runs over a named pipe with a token handshake there
   ([#61](https://github.com/its-magdy/design-twin/pull/61), closing [#12](https://github.com/its-magdy/design-twin/issues/12)).
   A few raw-socket daemon checks are POSIX-only and skipped on Windows CI.
@@ -278,7 +279,7 @@ work the same way on those files.
   `FIGMA_TOKEN`.
 - **Native stacks.** `verify` has no node-by-node probe there: the agent renders the screen with the stack's own tools
   (simulator, emulator, Flutter golden tests, which you set up) and compares images. Swift token output was
-  type-checked with `swiftc` when the emitter was written; Kotlin and Dart never have been.
+  type-checked with `swiftc` when the emitter was written; CI compiles the Kotlin and Dart files.
 
 ---
 
@@ -301,7 +302,7 @@ Every flag, the daemon, the token and the limits are in [`bridge/README.md`](bri
 | `dtwin changes [--since <cursor>] [--client <file>]` | Recent changes since the plugin started (JSON): layers on the pages it watches, and local styles |
 | `dtwin serve \| stop \| status` | Keep a background daemon connected so pulls skip the reconnect |
 | `dtwin token [status\|show\|rotate\|forget]` | Manage the bridge token |
-| `dtwin plugin [install\|update\|status\|path\|uninstall] [--open]` | The Figma plugin's per-user copy, imported once |
+| `dtwin plugin [import\|install\|update\|status\|path\|uninstall] [--open]` | The Figma plugin's per-user copy, imported once |
 | `dtwin seed [codeRoot] [outDir] [--dry-run]` | `design/components.json` from your Code Connect files (offline) |
 | `dtwin mcp` | Run the MCP server (what `.mcp.json` points at) |
 | `dtwin --version` | Print the installed version |
@@ -367,6 +368,7 @@ files through MCP.
   - `assets/`: icons and images, deduplicated by content, plus one reference PNG per frame.
   - `design-system/`: tokens, styles, local and library components, and the hygiene report.
   - `libraries/<slug>-<fileKey8>/`: output of `--as-library` pulls.
+  - `replies/`: the whole answer of an MCP reply that was too long to return.
 - **Everything else is yours.** This includes `target.json`, `tokens.json`,
   `codeconnect.local.json`, and the `plan/`, `audit/`, `verify/` and `changes/` directories. Skills
   write these, and they can't be regenerated. Commit them.
