@@ -59,22 +59,24 @@ for (let i = 0; i < pixels.length; i += 4) pixels.set([0x10, 0x18, 0x20, 255], i
 fs.writeFileSync(path.join(exportDir, "assets", "70_1_ref.png"), encodePng({ w: 780, h: 1688, data: pixels }));
 
 // ---- the builds
-interface Build { meta?: false; byClass?: true; wide?: true; reveal?: true }
+interface Build { meta?: false; byClass?: true; wide?: true; reveal?: true; sticky?: true }
 const DARK = "--bg:#101820;--ink:#f0f4f8;--panel:#1c2a38;--lit:#2a3c50";
 const page = (b: Build): string => `<!doctype html><html lang="en"><meta charset="utf-8"><title>Lodge</title>${b.meta === false ? "" : '<meta name="viewport" content="width=device-width">'}
 <style>@font-face{font-family:"${FAMILY}";src:url(/otter.ttf)}
 :root{--bg:#ffffff;--ink:#101820;--panel:#e4eaf0;--lit:#c8d4e0}${b.byClass ? `:root.dark{${DARK}}` : `@media (prefers-color-scheme:dark){:root{${DARK}}}`}
 body{margin:0;background:var(--bg)}p{margin:0;font:400 16px/20px "${FAMILY}";color:var(--ink)}main{background:var(--bg);height:844px}
 .bar{height:32px;background:var(--panel)}@media (pointer:coarse){.bar{height:48px}}
-button{all:unset;display:block;width:200px;height:44px;background:var(--panel)}.field,.row{height:40px;background:var(--panel)}.field:focus{background:var(--lit)}
-.far{width:700px;height:20px}dialog::backdrop{background:#00000080}${b.reveal ? "button[data-dt-node]{visibility:hidden}main:hover button[data-dt-node]{visibility:visible}" : ""}</style>
+button,.open{all:unset;display:block;width:200px;height:44px;background:var(--panel)}.field,.row{height:40px;background:var(--panel)}.field:focus{background:var(--lit)}
+.far{width:700px;height:20px}dialog::backdrop{background:#00000080}${b.reveal ? "button[data-dt-node]{visibility:hidden}main:hover button[data-dt-node]{visibility:visible}" : ""}${b.sticky ? ".open:hover{opacity:0}" : ""}</style>
 <script>const m=(q)=>matchMedia(q).matches?1:0;fetch("/seen"+location.search+"&dark="+m("(prefers-color-scheme:dark)")+"&coarse="+m("(pointer:coarse)")+"&hover="+m("(hover:hover)")+"&touch="+("ontouchstart" in window?1:0))
-const dlg=()=>document.querySelector("dialog"),pressed=(e,what)=>fetch("/pressed"+location.search+"&by="+what+" "+e.pointerType)</script>
+const dlg=()=>document.querySelector("dialog"),pressed=(e,what)=>fetch("/pressed"+location.search+"&by="+what+" "+e.pointerType)${b.sticky ? ';addEventListener("keydown",(e)=>{if(e.key==="Escape")fetch("/pressed"+location.search+"&by=escape "+(getComputedStyle(document.querySelector(".open")).opacity==="0"?"faded":"shown"))},true)' : ""}</script>
 <main data-dt-node="70:1"><p data-dt-node="70:2">Check in</p><div class="bar" data-dt-node="70:3"></div>
-<button data-dt-node="70:4" onclick="pressed(event,'open');dlg().showModal()"><p data-dt-node="70:5">Choose a room</p></button>
+<${b.sticky ? 'div class="open" role="button" tabindex="0"' : "button"} data-dt-node="70:4" onclick="pressed(event,'open');dlg().showModal()"><p data-dt-node="70:5">Choose a room</p></${b.sticky ? "div" : "button"}>
 <div class="field" data-dt-node="70:6" tabindex="0" role="textbox" aria-label="Name"></div><div class="row" data-dt-node="70:7"></div>
 ${b.wide ? '<div class="far">far</div>' : ""}<dialog data-dt-node="70:20" aria-label="Rooms" onclick="if(event.target===this){pressed(event,'outside');this.close()}"><button onclick="pressed(event,'close');dlg().close()">Close</button></dialog></main></html>`;
-const BUILDS: Record<string, Build> = { right: {}, wide: { wide: true }, bare: { meta: false }, byClass: { byClass: true }, reveal: { reveal: true } };
+const BUILDS: Record<string, Build> = { right: {}, wide: { wide: true }, bare: { meta: false }, byClass: { byClass: true }, reveal: { reveal: true },
+  // an opener only a press opens (no key), which fades away while it is hovered; the page says how it looked at each Escape
+  sticky: { sticky: true } };
 /** what each document load of a run (?r=) was shown: "dark coarse hover touch" as 0/1 */
 const seen = new Map<string, string[]>();
 /** what pressed the page's controls in a run: "open touch", "outside mouse", … */
@@ -111,6 +113,9 @@ const go = async (name: string, v: string, expected: string, more: string[] = []
   return { run, at, measured: readJsonOrNull(at.base + ".measured.json", isVerifyMeasured), report: readJsonOrNull(at.base + ".report.json", isVerifyReport) };
 };
 const q = limit(poolSize()), OFF = ["--behaviour", "off"];
+// a step that clicks the bar: steps click with a mouse, which stays where it clicked — over the screen's root
+const STEPS = path.join(tmp, "steps-bar.json");
+fs.writeFileSync(STEPS, JSON.stringify([{ click: '[data-dt-node="70:3"]' }]));
 const P = {
   all: q(() => go("all", "right", asked.both, ["--color-scheme", "dark", "--mobile"])),
   plain: q(() => go("plain", "right", asked.neither)),
@@ -120,6 +125,8 @@ const P = {
   reveal: q(() => go("reveal", "reveal", asked.both, OFF)),
   hovers: q(() => go("hovers", "reveal", asked.neither, OFF)),
   peek: q(() => go("peek", "reveal", asked.both)),
+  sticky: q(() => go("sticky", "sticky", asked.both)),
+  stepped: q(() => go("stepped", "reveal", asked.both, [...OFF, "--steps", STEPS])),
 };
 const all = await P.all;
 if (all.run.status === 3) {
@@ -191,6 +198,20 @@ const notes = (d: Done): string => (d.measured?.notes ?? []).join("\n");
   const k = await P.peek;
   check(`…nor do the behaviour checks hover the page to reach it: Tab does not find the opener (saw ${rows(k, "keyboard.reachable")})`, k.measured?.interactions?.[0]?.ok === null
     && /^fail : not reached by Tab \(computed visibility hidden/.test(rows(k, "keyboard.reachable")));
+}
+{
+  // the mouse of a step is still over the page when the drive starts: parked off the page first, it shows nothing
+  const s = await P.stepped, i = s.measured?.interactions?.[0];
+  check(`…nor does the hover a step's mouse click left behind: the opener stays out of reach (saw ${JSON.stringify([s.measured?.reach?.steps.length, i?.ok, i?.detail])})`, s.measured?.reach?.steps.length === 1
+    && i?.ok === null && i.detail === "opener not visible, and a touch device has no hover to show it — not driven" && presses("stepped").length === 0);
+}
+{
+  // a tap leaves :hover on what it tapped until the pointer moves. The opener here fades while it is hovered and no key opens
+  // it, so the dialog checks tap it open, park the pointer, and press Escape: the page says then whether it still was faded.
+  // (Either parking clears it, the drive's before the tap or the checks' after it: this fails when a touch run parks nowhere.)
+  const d = await P.sticky;
+  check(`a tap's hover does not stay on the opener once the pointer is parked: it shows again (saw ${presses("sticky").join(", ")}; ${rows(d, "keyboard.activation").slice(0, 60)})`, d.measured?.interactions?.[0]?.activation === "tap"
+    && /^fail : Tab reaches the opener but neither Enter nor Space opens/.test(rows(d, "keyboard.activation")) && presses("sticky").includes("open touch") && presses("sticky").includes("escape shown"));
 }
 {
   const d = await P.byClass;
