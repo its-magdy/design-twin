@@ -49,7 +49,12 @@ const isAscii = (s: string): boolean => /^[\x00-\x7f]*$/.test(s);
 // `ö` typed as one character or as `o` and a mark is one name (NFC). Only words are touched: `=` and a mark stay two characters.
 const composed = (s: string): string => s.replace(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu, (w) => w.normalize("NFC"));
 interface Unit { text: string; letter: boolean }
-const unitsOf = (name: string): Unit[] => [...composed(name).matchAll(UNITS)].map((m) => ({ text: m[0], letter: m[1] !== undefined }));
+const unitsCache = new Map<string, readonly Unit[]>(); // each output and each check of one run asks again
+function unitsOf(name: string): readonly Unit[] {
+  let v = unitsCache.get(name);
+  if (v === undefined) unitsCache.set(name, (v = [...composed(name).matchAll(UNITS)].map((m) => ({ text: m[0], letter: m[1] !== undefined }))));
+  return v;
+}
 const codePoints = (s: string): string => [...s].map((c) => (c.codePointAt(0) ?? 0).toString(16).padStart(4, "0")).join("");
 
 // Lower case → Latin letters, for those Unicode does not take apart into a letter and a mark.
@@ -336,6 +341,13 @@ function tokenCandidates(codeToken: string): string[] {
   }
   return [...new Set(out)];
 }
+// Those spellings as namesToken compares them. The Stop hook asks for the same few tokens at every colour of the project.
+const spellingsCache = new Map<string, { exact: Set<string>; core: Set<string> }>();
+function tokenSpellings(codeToken: string): { exact: Set<string>; core: Set<string> } {
+  let v = spellingsCache.get(codeToken);
+  if (v === undefined) { const all = tokenCandidates(codeToken); spellingsCache.set(codeToken, (v = { exact: new Set(all.map(nameKey)), core: new Set(all.map(tokenCore)) })); }
+  return v;
+}
 
 /** Is `declared` (a name a line of code declares) the definition of the token `codeToken` names? Exactly — after
  *  normalising both sides (`--color-x`, `var(--x)`, `bg-x`, the `figma-` prefix, a key tag all reduce to the same core) —
@@ -347,9 +359,9 @@ export function namesToken(declared: string, codeToken: string, opts: { styleshe
   if (opts.stylesheet && !declared.startsWith("--")) return false;
   const exact = nameKey(declared), core = tokenCore(declared);
   if (!exact) return false;
-  const same = (c: string): boolean => exact === nameKey(c) || (!!core && core === tokenCore(c));
-  if (tokenCandidates(codeToken).some(same)) return true;
-  const refs = opts.enclosing ? memberRefs(codeToken).filter((m) => same(m.member)) : [];
+  const token = tokenSpellings(codeToken);
+  if (token.exact.has(exact) || (core && token.core.has(core))) return true;
+  const refs = opts.enclosing ? memberRefs(codeToken).filter((m) => exact === nameKey(m.member) || (!!core && core === tokenCore(m.member))) : [];
   if (!refs.length || !opts.enclosing) return false;
   const heads = opts.enclosing();
   return refs.some((m) => m.containers.some((c) => {
