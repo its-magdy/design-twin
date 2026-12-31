@@ -157,11 +157,19 @@ only and in the order given (names that take each other's place are said to be: 
 English name whose key at its end goes, because only a name that lost its letters met it, or comes, because a name meets it
 now (`Grosse (M)` beside `Größe/M`). An old name that stood for several tokens (`token`) cannot be replaced by a search: the
 note gives each one's Figma name, so look at each place. The note is printed once: after that run the file has the new names.
-Run it before the catalog changes: with another catalog it lists only what the earlier file shows (a native token's old name
-is the one that has its Figma name beside it in that file, so the order of the variables does not count). Not covered: native
-types that had one earlier name with a counter (`TokenTokens`, `TokenTokens2`), when their collections are in another order
-now or one was added before them, are listed under each other's earlier name. `--check` on such a file
-says `current`, with a note that a new run changes N names; for the list, that run has to write over the file.
+Run it before the catalog changes: with another catalog it lists only what the earlier file shows. A native token's old name
+is the one that has its Figma name beside it, in its own type, in that file, so it is also found when the variables are in
+another order. Three things in the native files are not covered:
+
+- Two tokens with names in English letters that only trade the key at their end, because their order changed, are not listed.
+- A token added since, with the earlier name of another and its value in every mode (`a` beside `é/a`, which was `a`), is
+  listed with it as two tokens that had one name. Only the other had it.
+- Types that had one earlier name with a counter (`TokenTokens`, `TokenTokens2`), when their collections are in another
+  order now or one was added before them: the types and their modes are listed under each other's earlier name, a line can
+  name a type the earlier file never had, and the tokens of those types are not listed.
+
+`--check` on a file with the earlier names says `current`, with a note that a new run changes N names; for the list, that
+run has to write over the file.
 
 ## Read the warnings
 
