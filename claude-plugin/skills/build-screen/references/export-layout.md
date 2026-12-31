@@ -24,7 +24,7 @@ Export JSON is compact, one node per line (each row of a top-level array likewis
 space after the colon, and a hit prints that node's line (keys written after `children` share the line that closes them). An export pulled by an older version is indented until re-pulled.
 
 - **The screen JSON** — `design/export/pages/index.json` (the root — it carries a row per
-  screen: `name`, `title`, `texts[]`, `page`, `pageId`, `id`, size and every sibling file's path) →
+  screen: `name`, `title`, `texts[]`, `page`, `pageId`, `id`, `file`; a `--node`/selection row also has the size and every sibling file's path) →
   the layer's `file`. Screen files are `pages/<Page>/<Screen>__<node-id>.json`; the node id is in the
   name because a frame name does not identify a frame (two `Popup`s on one page are two screens, and
   a name ending in a space sanitises to a trailing `_`). Read the index rather than reconstructing a filename.
@@ -53,7 +53,7 @@ space after the colon, and a hit prints that node's line (keys written after `ch
   THIS screen's `.assets.json` lists** (`files[].file`): a file another screen lists is that screen's art, so
   never substitute it (a row with `reusedFrom` is listed here, so it is fine). A node with no file (`assetSkipped`, no row) is an extract/designer question, not a reuse.
 - **`design/export/design-system/`** — tokens, styles and component catalogs. Written only by a
-  `--design-system` (or full) pull, so legitimately **absent** after a single-screen pull; step 1 says
+  `--design-system` (or page/full) pull, so legitimately **absent** after a single-screen pull; step 1 says
   what to do then. **`design/export/assets/`** — real icon/image files, named after their Figma layer
   and deduped by content.
 - **`design/codeconnect.local.json`** — Figma component → code component, keyed by the stable publish
@@ -63,9 +63,10 @@ space after the colon, and a hit prints that node's line (keys written after `ch
 - **`design/tokens.dtcg.json`** (`bun --no-install --no-env-file "<scripts>/tokens.js" <variables file> design/`)
   plus **`design/tokens.json`** overrides — Figma value → your token. The input you feed `tokens.js` changes the
   values (a pulled library's catalog, the defining file's design system, the screen's own `.vars.json`, the merged
-  union last); `theme-tokens.md` has the order and why. Add the flag your profile names to also get ONE theme
+  union last); `theme-tokens.md` has the order and why. Add the flag your profile names to get ONE theme
   source file in the stack's own shape (`--native <profile>` on a native stack; the web profiles say which `--web`
-  target and what the generated names look like).
+  target and what the generated names look like). With that flag only that file is written; `--also-generic` writes
+  the DTCG set as well.
 - **`design/audit/<screen>.json|md`** — the pre-build audit, if run. Read its `crossFile` section
   first: it answers whether this screen even comes from the design system sitting beside it.
 - **`design/target.json`** — which stack to emit. `dtwin init` always writes it; `profile: null` means
@@ -103,7 +104,8 @@ above — to learn the system before building.
 - **`design-system/tokens.json`** — `collections` (Figma's variable collections, each with its
   `modes`) + `variables` (each with `tier` primitive/semantic, `scopes`, and `codeSyntax`
   `{WEB,ANDROID,iOS}` when the designer set it — prefer that platform string over hand-mapping).
-  A variable's `values` is keyed by mode: each is a hex/number, or `{aliasOf:"other/token"}` — a
+  A variable's `values` is keyed by mode: each is a hex/number (a string or boolean for those types),
+  `{composed:{color,opacity}}` (a colour with a separate 0–100 opacity), or `{aliasOf:"other/token"}` — a
   semantic token pointing at a primitive. Follow the alias to get the value; keep the SEMANTIC name
   as the token you map to code.
 - **`design-system/styles.paint.json`** / `styles.text.json` / `styles.effect.json` /
@@ -115,7 +117,7 @@ above — to learn the system before building.
   a style with no animations; `entries` absent means they could not be read.
 - **`design-system/components.local.json`** — the `components` catalog for components that really
   live in this file, each prop `{key,type,options,default}` (`options` = a variant's states). Each
-  entry also carries `visuals: {fills,strokes,effects,radius,opacity,blendMode}` — the
+  entry also carries `visuals: {fills,strokes,effects,radius,radiusFull,opacity,blendMode}` — the
   component/variant NODE's own base paint (not a specific instance's overrides, and a variant SET's
   `visuals` is the set node's own paint, not per-variant).
 
@@ -142,9 +144,10 @@ above — to learn the system before building.
   variant as those deltas. When the default variant's own tree was not exported there is nothing to diff against:
   `--diff` exits 1 naming it (MCP: `diff: null` and a `note`) — re-export with `--variant-visuals`.
 - **`design-system/components.library.json`** — the same shape for components consumed from a
-  published LIBRARY (`remote: true`). These are recovered by walking instances, so their props are a
-  SAMPLE of what this file uses, not the component's full API — don't treat an absent prop as
-  nonexistent.
+  published LIBRARY (`remote: true`). These are recovered by walking instances. Where an entry says
+  `derivedFrom:"instances"` its props are a SAMPLE of what this file uses, not the component's full API
+  (values under `observed`) — don't treat an absent prop as nonexistent; `derivedFrom:"definitions"`
+  lists the full set.
 - **`design-system/hygiene.json`** — `hygiene`, design-system smells at the CATALOG level: variables
   with ALL_SCOPES, semantic variables holding raw values, broken aliases, variant explosion (>30
   combos), unnamed/duplicate components. It does **not** check whether individual nodes use unbound
@@ -155,15 +158,15 @@ above — to learn the system before building.
 ## `libraries/` — a separately pulled LIBRARY file
 
 `design/export/libraries/index.json` is **optional, present only if a LIBRARY file was pulled separately**
-(`dtwin pull --as-library`). Each row points at `libraries/<slug>-<fileKey8>/index.json`, whose
+(`dtwin pull --as-library`). Each row points at `libraries/<slug>-<fileKey8>/index.json` (`<slug>` alone when Figma gives no file key), whose
 `tokens.json` / `styles.*.json` / `components.json` have the SAME shape as their `design-system/`
 twins. Use it as a **secondary lookup, never as the codegen source**:
 
 - **Generate from `design-system/`.** It holds the subset this design file actually references.
   Emitting from a library catalog ships every unused primitive in the library.
 - **Consult the library catalog to resolve gaps.** It is the authority on what a token family really
-  contains and on a component's REAL props — `components.library.json` above only samples the props
-  the instances in this file happen to use.
+  contains and on a component's REAL props — a `derivedFrom:"instances"` entry of `components.library.json`
+  above only samples the props the instances in this file happen to use.
 - **Join on `key`, never on names.** `key` is durable cross-file identity; collection and variable
   names collide across libraries.
 - Each entry carries `publish: current | changed | unpublished`. Prefer `current`; treat
@@ -205,8 +208,8 @@ layer list).
 - **Both `index` and `file` are already relative to the export dir.** The path to open is
   `design/export/<pointer>` — do NOT prepend `pages/<dir>/` a second time, and do not reassemble
   either path from `dir` (that only works on the CLI layout, not the browser-download one).
-- **How a name becomes a filename.** Every path segment is sanitised: each run of characters that is
-  not a letter or a digit becomes one `_`. Real Figma names make that visible — a page named `✅ Team space ` (emoji,
+- **How a name becomes a filename.** Every path segment is sanitised: each character that is
+  not an ASCII letter or digit becomes `_`. Real Figma names make that visible — a page named `✅ Team space ` (emoji,
   trailing space) files under `__Team_space_`, a frame whose name ends in a space gains a trailing
   `_`, and pages literally named `---` or `-` turn up more often than you would expect. The names in the INDEX are the
   real ones; the directory and file names are a filesystem artefact. Two more consequences: distinct
@@ -245,7 +248,8 @@ open `design/export/<file>` verbatim, whichever layout you're looking at. Either
 
 - `design/export/pages/<Page>/<Screen>__<id>.json` — a single screen exported on its own, from
   `--node <id>` or a selection. Root keys are `exportedAt`, `screen` (the human label), `page`,
-  `pageId`, `nodeId`, `nodes[]` (the trees, same shape as a layer file's `tree`) and `manifest`; `pageSettings`
+  `pageId`, `nodeId`, `nodes[]` (the trees, same shape as a layer file's `tree`) and `manifest`, plus
+  `sourceFile`/`sourceFileKey` (which Figma file) and, with `--measurements`, `measurements`; `pageSettings`
   (`{background?, prototypeBackground?}`: what the screen's page shows behind it, by the rule of the index's
   `pageSettings`) is there only when one of the two is not a default. An export from before this was recorded has
   none either, so there its absence says nothing.
@@ -273,8 +277,9 @@ open `design/export/<file>` verbatim, whichever layout you're looking at. Either
     entry and a `hygiene` line; read those before generating a theme.
 
   A single-screen pull does **not** write `design/export/design-system/`.
-- The reference PNG is rendered **above 1x** (a 1440x1100 frame came back 2048x1565, ~1.42x) — the
-  scale is chosen to fit a pixel budget, so it is not a round number and not worth assuming. Read the
+- The reference PNG is rendered at 2x, or less so the frame's longer side is at most 2048 px (a 1440x1100
+  frame came back 2048x1565, ~1.42x; a frame longer than 2048 px comes back **below 1x**) — so the scale
+  is often not a round number and not worth assuming. Read the
   image's real dimensions and compare against `box.w`/`box.h` rather than treating the PNG's pixels as
   layout units (px / pt / dp — Figma px at 1x, whatever your stack calls them). A single-screen pull
   records both on the index row: `referenceScale` (PNG px per design px) and `referenceOffset` (where
@@ -315,7 +320,8 @@ open `design/export/<file>` verbatim, whichever layout you're looking at. Either
   a blur or an opacity tweak in your own stack: all three replace a faithful asset with a guess, and
   the next re-pull silently undoes them. Report it as a real visual difference and say what it is.
 - `design/tokens.dtcg.json` — Figma variables emitted as W3C DTCG tokens (`bun --no-install --no-env-file "<scripts>/tokens.js" <design/export/design-system/tokens.json or design/export/variables.json> design/`;
-  add `--web tailwind` for a Tailwind v4 `theme.css`, `--native <profile>` for a native token file),
+  add `--web tailwind` for a Tailwind v4 `theme.css`, `--native <profile>` for a native token file — then only that
+  file is written, unless `--also-generic` is added),
   with `design/tokens.json` as the hand-written override layer: Figma variable/value → **your** code
   token, in the form your target uses.
 - `design/codeconnect.local.json` — Figma component → **your** code component +
