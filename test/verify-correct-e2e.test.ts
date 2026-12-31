@@ -204,7 +204,7 @@ const judge = async (v: string): Promise<Judged | number> => {
   fs.mkdirSync(dir, { recursive: true });
   fs.copyFileSync(from, exp);
   const env = beh ? process.env : { ...process.env, [BEHAVIOUR_OFF_ENV]: "1" };
-  const run = await runNode(tmp, PROBE, ["--expected", exp, "--url", `http://127.0.0.1:${port}/?v=${v}`, "--out", dir + path.sep, "--project", ROOT, "--ready", "none"], 0, env);
+  const run = await runNode(tmp, PROBE, ["--expected", exp, "--url", `http://127.0.0.1:${port}/?v=${v}`, "--out", dir + path.sep, "--project", ROOT, "--ready", "none", ...(beh ? [] : ["--behaviour", "off"])], 0, env);
   if (run.status !== 0) { console.log(run.stderr); return run.status ?? 1; }
   const measured = exp.replace(".expected.", ".measured.");
   runSync(process.execPath, [VS, "--compare", exp, measured, "--out", dir], { cwd: tmp });

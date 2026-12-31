@@ -12,7 +12,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { check, report } from "./assert.ts";
 import { runAsync, runSync } from "../design-to-code/proc.ts";
-import { bunOptions, command } from "./run-suites.ts";
+import { bunOptions, command, defaultJobs, shardParts, type Lane } from "./run-suites.ts";
+import { ciPlan, E2E_JOBS, FULL_LABEL, FULL_PATHS, isDoc, isFullPath, oldestBunOf, SHARDS, type Job, type Plan } from "./ci-plan.ts";
 import { killBrowsers } from "./drive-e2e-fixture.ts";
 import { killPidTree, killTree, limit, poolSize, runNode, type KillHost } from "./pool.ts";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -328,40 +329,186 @@ console.log("OPTS=" + (process.env.BUN_OPTIONS ?? "<unset>") + " DOTENV=" + r.st
 
   check("[fast] `bun run test:fast` is the runner with --fast (package.json scripts[\"test:fast\"] === \"bun test/run-suites.ts --fast\")", pkg.scripts?.["test:fast"] === "bun test/run-suites.ts --fast");
 
-  // CI splits the run over a matrix (.github/workflows/test.yml): each `include:` entry is a leg (from its `- leg:` line); a leg
-  // without `bun:` or `os:` is on the primary Bun and OS. There, one leg is `--fast` and the others name suites — between them every
-  // suite runs exactly once (the named ones are exactly what --fast leaves out, none twice). A leg on another Bun version or OS
-  // runs `--fast` alone, and every leg blocks: none is `allow-failure`, and the job has no continue-on-error, so any leg's failure
-  // fails `test result`.
+  // ---- lanes: one `browser` suite beside one `main` suite; an `alone` suite with nothing beside it; --jobs=1 is one at a time
+  console.log("\nrun-suites — lanes and --jobs:");
+  // slower fakes than `traced` (400 ms), so two that start together are certain to overlap in the log
+  const slowSrc = (n: string): string => `
+import fs from "node:fs";
+fs.appendFileSync(${JSON.stringify(LOG)}, "start ${n}\\n");
+console.log("  ✓ ${n}-check-a");
+await new Promise((r) => setTimeout(r, 400));
+console.log("  ✓ ${n}-check-b"); console.log("\\n2/2 checks passed");
+fs.appendFileSync(${JSON.stringify(LOG)}, "end ${n}\\n");
+`;
+  const LANES: [string, string][] = [["m1", "main"], ["b1", "browser"], ["m2", "main"], ["b2", "browser"], ["a1", "alone"], ["m3", "main"], ["b3", "browser"]];
+  const laneList = path.join(tmp, "list-lanes.json");
+  fs.writeFileSync(laneList, JSON.stringify(LANES.map(([n, lane]) => ({ name: n, file: fake("lane-" + n, slowSrc(n)), lane }))));
+  const laneOfName = new Map(LANES);
+  // the suites running at each `start` line of the log (the one starting included)
+  const overlaps = (log: string): string[][] => {
+    const on = new Set<string>(), seen: string[][] = [];
+    for (const l of lines(log).filter(Boolean)) { const [ev, n] = l.split(" "); if (!n) continue; if (ev === "start") { on.add(n); seen.push([...on]); } else on.delete(n); }
+    return seen;
+  };
+  // every suite's block in the output is whole: header, its two check lines, its checks line, its [runner] line, in a row
+  const wholeBlocks = (out: string, names: string[]): boolean => names.every((n) => new RegExp(`^=== ${n} =+\\n  ✓ ${n}-check-a\\n  ✓ ${n}-check-b\\n\\n2/2 checks passed\\n\\[runner\\] ${n}: pass`, "m").test(out));
+  const names7 = LANES.map(([n]) => n);
+  fs.rmSync(LOG, { force: true });
+  const two = runner(["--jobs=2"], { DT_RUN_SUITES_LIST: laneList });
+  const twoSeen = overlaps(read(LOG));
+  check("[lanes] --jobs=2: one browser suite runs beside one main suite (m1 with b1), and all seven pass", two.status === 0 && /7 suites: 7 passed/.test(two.out) && twoSeen.some((on) => on.includes("m1") && on.includes("b1")));
+  check("[lanes] never two suites of one lane at once, never more than two suites", twoSeen.length === 7 && twoSeen.every((on) => on.length <= 2 && new Set(on.map((n) => laneOfName.get(n))).size === on.length));
+  check("[lanes] an `alone` suite runs with nothing beside it, and nothing listed after it starts before it has ended", (() => {
+    const log = lines(read(LOG)).filter(Boolean), sa = log.indexOf("start a1"), ea = log.indexOf("end a1");
+    return sa > 0 && ea === sa + 1 && twoSeen.every((on) => !on.includes("a1") || on.length === 1) && ["m3", "b3"].every((n) => log.indexOf(`start ${n}`) > ea) && ["m1", "b1", "m2", "b2"].every((n) => log.indexOf(`end ${n}`) < sa);
+  })());
+  check("[lanes] each lane keeps the list's order (m1, m2, m3 and b1, b2, b3)", (() => {
+    const starts = lines(read(LOG)).filter((l) => l.startsWith("start ")).map((l) => l.slice(6));
+    return starts.filter((n) => n.startsWith("m")).join() === "m1,m2,m3" && starts.filter((n) => n.startsWith("b")).join() === "b1,b2,b3";
+  })());
+  check("[lanes] two suites' output never interleaves: every suite's block is whole, and the SUMMARY rows are in list order", wholeBlocks(two.out, names7)
+    && lines(summaryOf(two.out)).filter((l) => /\spass\s/.test(l)).map((l) => l.split(/\s+/)[0]).join() === names7.join());
+  fs.rmSync(LOG, { force: true });
+  const one = runner(["--jobs=1"], { DT_RUN_SUITES_LIST: laneList });
+  check("[lanes] --jobs=1 runs strictly one at a time, in list order", one.status === 0 && /7 suites: 7 passed/.test(one.out) && wholeBlocks(one.out, names7)
+    && lines(read(LOG)).filter(Boolean).join() === names7.flatMap((n) => [`start ${n}`, `end ${n}`]).join());
+  fs.rmSync(LOG, { force: true });
+  check("[lanes] the default is one at a time under CI or with fewer than 8 cores, else two (a browser suite beside a wall-clock check fails it on a 4-vCPU runner)",
+    defaultJobs({}, 8) === 2 && defaultJobs({}, 7) === 1 && defaultJobs({ CI: "true" }, 16) === 1 && defaultJobs({ CI: "1" }, 16) === 1 && defaultJobs({ CI: "false" }, 16) === 2 && defaultJobs({ CI: "" }, 10) === 2);
+  fs.rmSync(LOG, { force: true });
+  const ciRun = runner([], { DT_RUN_SUITES_LIST: laneList, DT_SUITE_JOBS: "", CI: "true" });
+  check("[lanes] …a run under CI=true with no --jobs is one at a time", ciRun.status === 0 && overlaps(read(LOG)).length === 7 && overlaps(read(LOG)).every((on) => on.length === 1));
+  fs.rmSync(LOG, { force: true });
+  const oneEnv = runner([], { DT_RUN_SUITES_LIST: laneList, DT_SUITE_JOBS: "1" });
+  check("[lanes] DT_SUITE_JOBS=1 is the same, and --jobs wins over it", oneEnv.status === 0 && overlaps(read(LOG)).every((on) => on.length === 1)
+    && (() => { fs.rmSync(LOG, { force: true }); const r = runner(["--jobs=2"], { DT_RUN_SUITES_LIST: laneList, DT_SUITE_JOBS: "1" }); return r.status === 0 && overlaps(read(LOG)).some((on) => on.length === 2); })());
+  check("[lanes] --jobs=0, --jobs=3, --jobs=x and DT_SUITE_JOBS=9 are usage errors (exit 2), nothing runs", [["--jobs=0"], ["--jobs=3"], ["--jobs=x"], ["--jobs="]].every((a) => { const r = runner(a, { DT_RUN_SUITES_LIST: laneList }); return r.status === 2 && /jobs must be 1 or 2/.test(r.err) && !/^=== /m.test(r.out); })
+    && runner([], { DT_RUN_SUITES_LIST: laneList, DT_SUITE_JOBS: "9" }).status === 2);
+  const laneFail = path.join(tmp, "list-lanes-fail.json");
+  fs.writeFileSync(laneFail, JSON.stringify([{ name: "m1", file: fake("lane-m1", slowSrc("m1")), lane: "main" }, { name: "bad", file: suite.failing, lane: "browser" }, { name: "m2", file: fake("lane-m2", slowSrc("m2")), lane: "main" }]));
+  const laneFailRun = runner(["--jobs=2"], { DT_RUN_SUITES_LIST: laneFail });
+  check("[lanes] a suite that fails in the background is still FAILED, its output printed whole, and the others run", laneFailRun.status === 1 && /^FAILED: bad$/m.test(laneFailRun.out) && /3 suites: 2 passed, 1 FAILED/.test(laneFailRun.out)
+    && /^=== bad =+\n  ✓ failing-check-a\n  ✗ FAIL failing-check-b\n\n1\/2 checks passed\n\[runner\] bad: FAIL/m.test(laneFailRun.out) && wholeBlocks(laneFailRun.out, ["m1", "m2"]));
+  const realLanes = new Map(realLines.filter(Boolean).map((l) => { const w = l.split(/\s+/); return [w[0] ?? "", /\[(browser|alone)\]$/.exec(l)?.[1] ?? "main"] as const; }));
+  const laneNames = (lane: string): string[] => [...realLanes].filter(([, v]) => v === lane).map(([n]) => n);
+  check("[lanes] the real list: the four probe e2e suites are `alone`, some suites are `browser`, both lints and the rest `main` (`--list` marks a lane in brackets)",
+    laneNames("alone").sort().join() === [...SLOW].sort().join() && laneNames("browser").length >= 10 && realLanes.get("lint:any") === "main" && realLanes.get("bridge") === "main" && realLanes.get("cli-pull") === "main");
+  // a browser-lane suite runs beside any main one, so it must own everything it touches: no bridge, daemon or fixed port
+  const shared = laneNames("browser").filter((n) => /FIGMA_BRIDGE|FIGMA_DAEMON|\b87[89]\d\b|figma-pull|--serve|\.listen\((?!0\b)|port: (?!0\b)\d/.test(read(path.join(testDir, n + ".test.ts"))));
+  check(`[lanes] no browser-lane suite names the bridge, the daemon or a fixed port (it runs beside the suites that do)${shared.length ? " — " + shared.join(", ") : ""}`, shared.length === 0);
+
+  // ---- --shard=k/n
+  console.log("\nrun-suites — --shard:");
+  const even = (n: number): { name: string; lane: Lane }[] => Array.from({ length: n }, (_, i) => ({ name: `s${i}`, lane: "main" as const }));
+  const partsOf = (m: Map<string, number>, k: number): string => [...m].filter(([, v]) => v === k).map(([n]) => n).join();
+  check("[shard] shardParts deals a lane's suites heaviest first to the lightest part (weights 9,5,4,3,1 over 2 → 9+3 | 5+4+1), ties in list order", (() => {
+    const m = shardParts(even(5), 2, { s0: 1, s1: 9, s2: 4, s3: 5, s4: 3 });
+    const tie = shardParts(even(4), 2, {});
+    return partsOf(m, 1) === "s1,s4" && partsOf(m, 2) === "s3,s2,s0" && partsOf(tie, 1) === "s0,s2" && partsOf(tie, 2) === "s1,s3";
+  })());
+  check("[shard] …each lane on its own: the browser suites are spread over the parts whatever the main ones weigh", (() => {
+    const m = shardParts([{ name: "m", lane: "main" }, { name: "b1", lane: "browser" }, { name: "b2", lane: "browser" }, { name: "a", lane: "alone" }], 2, { m: 100, b1: 5, b2: 5, a: 50 });
+    return m.get("m") === 1 && m.get("a") === 1 && m.get("b1") === 1 && m.get("b2") === 2;
+  })());
+  check("[shard] …every suite is in exactly one part, for 1 to 9 parts (also more parts than suites)", [1, 2, 3, 4, 5, 6, 7, 8, 9].every((n) => { const m = shardParts(even(7), n); return m.size === 7 && [...m.values()].every((k) => Number.isInteger(k) && k >= 1 && k <= n); }));
+  const five = path.join(tmp, "list-five.json");
+  fs.writeFileSync(five, JSON.stringify(["p1", "p2", "p3", "p4", "p5"].map((n) => ({ name: n, file: fake("shard-" + n, passSrc(n)) }))));
+  const listed = (r: Run): string[] => lines(r.out).filter(Boolean).map((l) => l.split(/\s+/)[0] ?? "");
+  const half1 = listed(runner(["--shard=1/2", "--list"], { DT_RUN_SUITES_LIST: five })), half2 = listed(runner(["--shard=2/2", "--list"], { DT_RUN_SUITES_LIST: five }));
+  check(`[shard] --shard=1/2 --list and --shard=2/2 --list name every suite once between them (${half1.join(" ")} | ${half2.join(" ")})`, half1.length === 3 && half2.length === 2 && [...half1, ...half2].sort().join() === "p1,p2,p3,p4,p5");
+  fs.rmSync(LOG, { force: true });
+  const part = runner(["--shard=2/2"], { DT_RUN_SUITES_LIST: five });
+  check("[shard] a run of one part starts only its suites, lists only them in the SUMMARY, exits 0, and says it is not the whole run",
+    part.status === 0 && lines(read(LOG)).filter((l) => l.startsWith("start ")).map((l) => l.slice(6)).join() === half2.join() && /2 suites: 2 passed, 0 FAILED/.test(part.out) && half1.every((n) => !new RegExp(`^${n}\\s`, "m").test(summaryOf(part.out)))
+    && /^--shard=2\/2: ran 2 of the 5 suites — this is NOT the whole run: the other 1 part run the rest$/m.test(part.out));
+  check("[shard] names pick first, then the part: `p1 p2 p3 --shard=1/3` and its two siblings cover p1, p2, p3 once", [1, 2, 3].flatMap((k) => listed(runner(["p1", "p2", "p3", `--shard=${k}/3`, "--list"], { DT_RUN_SUITES_LIST: five }))).sort().join() === "p1,p2,p3");
+  check("[shard] with --fast the part is of what --fast leaves: the slow suites stay `not run`, the --fast line is still last", (() => {
+    const r = runner(["--fast", "--shard=1/2"], { DT_RUN_SUITES_LIST: fastList });
+    return r.status === 0 && /1 passed, 0 FAILED, 0 skipped, 4 not run/.test(r.out) && /^--shard=1\/2: ran 1 of the 2 suites/m.test(r.out) && (lines(r.out.trimEnd()).pop() ?? "").startsWith("--fast:");
+  })());
+  check("[shard] a part with no suite in it is exit 2, not a green 0 (5 suites, part 6 of 6)", (() => { const r = runner(["--shard=6/6"], { DT_RUN_SUITES_LIST: five }); return r.status === 2 && /nothing to run — part 6 of 6 is empty/.test(r.err) && !/^=== /m.test(r.out); })());
+  check("[shard] --shard=0/2, 3/2, 1/0, x, 1 and 1/2/3 are usage errors (exit 2)", ["0/2", "3/2", "1/0", "x", "1", "1/2/3", ""].every((v) => { const r = runner([`--shard=${v}`], { DT_RUN_SUITES_LIST: five }); return r.status === 2 && /--shard takes k\/n/.test(r.err) && !/^=== /m.test(r.out); }));
+
+  // CI's jobs are a plan (test/ci-plan.ts) the workflow's `plan` job prints and its `test` job takes as its matrix. A full run
+  // (main, a labelled pull request, one that changes OS-dependent code) has every suite exactly once on the primary machine —
+  // the quick ones in SHARDS parts, the ones --fast leaves out as jobs of their own — and the quick suites once more on
+  // Windows, on macOS and on the oldest Bun. A pull request leaves out macOS and the oldest Bun; one that changes documents
+  // only runs the quick suites on the primary machine. Every job blocks: `test result` needs the plan and the matrix.
+  console.log("\nrun-suites — CI's plan:");
+  const REPO = path.join(testDir, "..");
   const wf = read(path.join(testDir, "..", ".github", "workflows", "test.yml"));
-  const inc = /^( *)include:\n((?:(?:\1 +.*|[ \t]*)\n)*)/m.exec(wf)?.[2] ?? "";
-  const legs = inc.split(/^\s*- (?=leg:)/m).slice(1).map((l) => ({
-    leg: /^leg: (.+)$/m.exec(l)?.[1]?.trim(),
-    bun: /^\s*bun: (.+)$/m.exec(l)?.[1]?.trim(),
-    node: /^\s*node: (.+)$/m.exec(l)?.[1]?.trim(),
-    os: /^\s*os: (.+)$/m.exec(l)?.[1]?.trim(),
-    timeout: /^\s*timeout: (.+)$/m.exec(l)?.[1]?.trim(),
-    allowFailure: /^\s*allow-failure: true\s*$/m.test(l),
-    suites: (/^\s*suites: (.+)$/m.exec(l)?.[1] ?? "").trim().split(/\s+/).filter(Boolean),
-  }));
-  const primary = legs.filter((l) => l.bun === undefined && l.os === undefined);
-  const primaryFast = primary.filter((l) => l.suites.includes("--fast"));
-  const legNamed = primary.filter((l) => !l.suites.includes("--fast")).flatMap((l) => l.suites);
-  check("[ci] the workflow's Test step runs the runner with the leg's suites (`bun test/run-suites.ts ${{ matrix.suites }}`)", /^\s+run: bun test\/run-suites\.ts \$\{\{ matrix\.suites \}\}$/m.test(wf));
-  check("[ci] every `suites:` line in the workflow is one matrix leg's (each `- leg:` under `include:` has its own)",
-    legs.length > 0 && legs.every((l) => l.suites.length > 0) && legs.length === [...wf.matchAll(/^\s+suites: /gm)].length);
-  check("[ci] on the primary Bun exactly one matrix leg is `--fast` and it names no suites", primaryFast.length === 1 && primaryFast[0]?.suites.join(" ") === "--fast");
-  check("[ci] the other primary-Bun legs name exactly the suites --fast leaves out, each once (no suite dropped from CI, none run twice)",
-    legNamed.length === SLOW.length && new Set(legNamed).size === legNamed.length && [...legNamed].sort().join(",") === [...SLOW].sort().join(","));
-  check("[ci] every leg on another Bun version (`bun:`) is `--fast` alone (an extra Bun version runs the quick suites only), and no leg names a `node:` version (Bun only)",
-    legs.filter((l) => l.bun !== undefined).every((l) => l.suites.join(" ") === "--fast") && legs.every((l) => l.node === undefined));
-  check("[ci] every leg on another OS (`os:`) is `--fast` alone, and the job runs each leg on its `os:` (else the pinned Ubuntu image)",
-    legs.some((l) => l.os !== undefined) && legs.filter((l) => l.os !== undefined).every((l) => l.suites.join(" ") === "--fast")
-    && /^ {4}runs-on: \$\{\{ matrix\.os \|\| 'ubuntu-24\.04' \}\}$/m.test(wf));
-  check("[ci] every leg blocks: none is `allow-failure` and the workflow has no continue-on-error (a failed continue-on-error job is a success to `needs`)",
-    legs.every((l) => !l.allowFailure) && !/continue-on-error/.test(wf));
-  check("[ci] a leg ends after 20 min, only the quick (`--fast`) legs after 40, or 45 on macOS and Windows (a hung suite must not hold the job for the 6 h default)",
-    /^ {4}timeout-minutes: \$\{\{ matrix\.timeout \|\| 20 \}\}$/m.test(wf) && legs.filter((l) => l.timeout !== undefined).map((l) => `${l.leg}:${l.timeout}`).join(",") === "fast:40,fast-bun-1.4.2:40,fast-macos:45,fast-windows:45");
+  const pkgText = read(path.join(testDir, "..", "package.json"));
+  const oldest = oldestBunOf(pkgText);
+  const planOf = (event: string, files: string[] | null, labels: string[] = []): Plan => ciPlan({ event, labels, files, oldestBun: oldest });
+  const partsArgs = Array.from({ length: SHARDS }, (_, i) => `--fast --shard=${i + 1}/${SHARDS}`);
+  const legOf = (p: Plan, leg: string): Job[] => p.include.filter((j) => j.leg === leg);
+  const quickOn = (p: Plan, leg: string, os: string | undefined, bun: string | undefined): boolean => { const js = legOf(p, leg); return js.length === SHARDS && js.map((j) => j.suites).join("|") === partsArgs.join("|") && js.every((j) => j.os === os && j.bun === bun); };
+  const e2eOf = (p: Plan): string[] => p.include.filter((j) => !j.suites.includes("--fast")).flatMap((j) => j.suites.split(" "));
+  const legsOf = (p: Plan): string => [...new Set(p.include.map((j) => j.leg))].join();
+  const full = planOf("push", null), prPlan = planOf("pull_request", ["bridge/src/commands.ts", "README.md"]), docsPlan = planOf("pull_request", ["README.md", "docs/setup.md"]);
+  check(`[ci] the oldest Bun is package.json's engines.bun (${oldest})`, /^\d+\.\d+\.\d+$/.test(oldest) && pkgText.includes(`"bun": ">=${oldest}"`));
+  check(`[ci] a push runs everything: ${SHARDS} parts of the quick suites on the primary machine, Windows, macOS and Bun ${oldest}, and the e2e jobs (${full.include.length} jobs)`, full.tier === "full" && SHARDS >= 2
+    && quickOn(full, "fast", undefined, undefined) && quickOn(full, "fast-windows", "windows-latest", undefined) && quickOn(full, "fast-macos", "macos-15", undefined) && quickOn(full, `fast-bun-${oldest}`, undefined, oldest)
+    && full.include.length === 4 * SHARDS + E2E_JOBS.length);
+  check("[ci] the jobs that name their suites are on the primary Bun and OS and name exactly the suites --fast leaves out, each once (no suite dropped from CI, none run twice)",
+    full.include.filter((j) => !j.suites.includes("--fast")).every((j) => j.os === undefined && j.bun === undefined && !/(^| )-/.test(j.suites)) && e2eOf(full).length === SLOW.length && [...e2eOf(full)].sort().join() === [...SLOW].sort().join());
+  check("[ci] every job has its own name, and the repo checks ride on one: part 1 of the primary quick suites", new Set(full.include.map((j) => j.name)).size === full.include.length && full.include.filter((j) => j.checks === true).map((j) => j.name).join() === `fast 1/${SHARDS}`);
+  check("[ci] a pull request runs the primary machine in full (quick parts + e2e jobs) and Windows — not macOS, not the oldest Bun", prPlan.tier === "pull-request" && legsOf(prPlan) === ["fast", ...E2E_JOBS.map((j) => j.leg), "fast-windows"].join()
+    && quickOn(prPlan, "fast", undefined, undefined) && quickOn(prPlan, "fast-windows", "windows-latest", undefined) && [...e2eOf(prPlan)].sort().join() === [...SLOW].sort().join() && prPlan.include.every((j) => j.os !== "macos-15" && j.bun === undefined));
+  check(`[ci] …with the ${FULL_LABEL} label, or a change to a FULL_PATHS file or directory, it runs everything`, [planOf("pull_request", ["README.md"], ["x", FULL_LABEL]), planOf("pull_request", ["a.ts", "design-to-code/proc.ts"]), planOf("pull_request", [".github/workflows/audit.yml"]),
+    planOf("pull_request", ["bun.lock"]), planOf("pull_request", ["test/spawn-stress/stress.ts"])].every((p) => p.tier === "full" && p.include.length === full.include.length) && planOf("pull_request", ["design-to-code/proc.test.ts", "x/package.json"]).tier === "pull-request");
+  check("[ci] …a pull request whose changed files could not be read (null, or none) runs everything, as does any event that is not a pull request", [planOf("pull_request", null), planOf("pull_request", []), planOf("workflow_dispatch", ["README.md"]), planOf("", null)].every((p) => p.tier === "full"));
+  check("[ci] a pull request that changes documents only runs the quick suites on the primary machine alone (the lints and doc guards are among them)", docsPlan.tier === "docs" && legsOf(docsPlan) === "fast" && quickOn(docsPlan, "fast", undefined, undefined));
+  check("[ci] …a document is a Markdown file outside claude-plugin/ (a skill is the product): one other file, or a skill, and it is an ordinary pull request", isDoc("docs/a/B.MD") && !isDoc("claude-plugin/skills/help/SKILL.md") && !isDoc("docs/x.png")
+    && planOf("pull_request", ["README.md", "claude-plugin/skills/help/SKILL.md"]).tier === "pull-request" && planOf("pull_request", ["README.md", "test/x.test.ts"]).tier === "pull-request");
+  // FULL_PATHS is held to the sources: a file that asks which OS it runs on behaves differently on macOS, so a change to it runs macOS
+  const srcFiles = ["bridge/src", "design-to-code", "figma-plugin/src", "claude-plugin"].flatMap((d) => fs.readdirSync(path.join(REPO, d)).filter((f) => f.endsWith(".ts")).map((f) => `${d}/${f}`));
+  const osAware = srcFiles.filter((f) => /process\.platform|os\.platform\(\)|"darwin"/.test(read(path.join(REPO, f))));
+  const unlisted = osAware.filter((f) => !isFullPath(f));
+  check(`[ci] every source file that asks which OS it is on is in FULL_PATHS (${osAware.length} files)${unlisted.length ? " — add " + unlisted.join(", ") : ""}`, osAware.length >= 10 && unlisted.length === 0);
+  const gone = FULL_PATHS.filter((p) => !fs.existsSync(path.join(REPO, p)));
+  check(`[ci] every FULL_PATHS entry exists (a renamed file would silently stop running macOS)${gone.length ? " — " + gone.join(", ") : ""}`, gone.length === 0);
+  check("[ci] ci-plan.ts imports only Node's own modules (the plan job runs it with no install)", [...read(path.join(testDir, "ci-plan.ts")).matchAll(/^import .* from "(.+)";$/gm)].every((m) => (m[1] ?? "").startsWith("node:")));
+  // the plan script itself: a pull request's files come from git (HEAD^1..HEAD); a push reads none
+  const planRun = (env: Record<string, string>): { status: number | null; out: string; matrix: { include?: Job[] } } => {
+    const outFile = path.join(tmp, `gh-output-${Object.values(env).join("-").replace(/\W+/g, "_")}`);
+    fs.rmSync(outFile, { force: true });
+    const r = runSync(process.execPath, ["--no-install", "--no-env-file", path.join(testDir, "ci-plan.ts")], { cwd: REPO, timeoutMs: 30_000, env: { ...process.env, GITHUB_OUTPUT: outFile, CI_LABELS: "[]", ...env } });
+    const m = /^matrix=(.+)$/m.exec(read(outFile))?.[1];
+    return { status: r.status, out: r.stdout, matrix: m ? JSON.parse(m) as { include?: Job[] } : {} };
+  };
+  const pushRun = planRun({ CI_EVENT: "push" }), labelRun = planRun({ CI_EVENT: "pull_request", CI_LABELS: JSON.stringify([FULL_LABEL]) });
+  check("[ci] `bun test/ci-plan.ts` writes `matrix={\"include\":[…]}` to $GITHUB_OUTPUT and says which plan and why: a push, and a labelled pull request, get every job",
+    [pushRun, labelRun].every((r) => r.status === 0 && /^ci-plan: full — /m.test(r.out) && JSON.stringify(r.matrix.include) === JSON.stringify(full.include)));
+
+  // the workflow takes the plan as it is
+  check("[ci] the workflow's `plan` job runs test/ci-plan.ts on a checkout two commits deep, with the event and the labels in its environment, and hands on its matrix",
+    /^ {6}matrix: \$\{\{ steps\.plan\.outputs\.matrix \}\}$/m.test(wf) && /^ {10}fetch-depth: 2$/m.test(wf) && /^ {10}CI_EVENT: \$\{\{ github\.event_name \}\}$/m.test(wf) && /^ {10}CI_LABELS: \$\{\{ toJSON\(github\.event\.pull_request\.labels\.\*\.name\) \}\}$/m.test(wf)
+    && /^ {8}run: bun --no-install --no-env-file test\/ci-plan\.ts$/m.test(wf));
+  check("[ci] the `test` job's matrix is the plan's, whole (`fromJSON(needs.plan.outputs.matrix)`), and it names no leg or suite of its own", /^ {6}matrix: \$\{\{ fromJSON\(needs\.plan\.outputs\.matrix\) \}\}$/m.test(wf) && !/^\s+(include|suites|leg|shard):/m.test(wf));
+  check("[ci] the Test step runs the runner with the job's arguments in DT_SUITE_ARGS (not pasted into the command line)", /^ {10}DT_SUITE_ARGS: \$\{\{ matrix\.suites \}\}\n {8}run: bun test\/run-suites\.ts$/m.test(wf) && [...wf.matchAll(/run-suites\.ts/g)].length === 1 && !/run:.*\$\{\{ matrix\./.test(wf));
+  check("[ci] DT_SUITE_ARGS adds its arguments to the command line's, and does not reach the suites", (() => {
+    const r = runner(["--list"], { DT_RUN_SUITES_LIST: five, DT_SUITE_ARGS: " p2  --shard=1/1 " });
+    const leak = path.join(tmp, "list-leak.json");
+    fs.writeFileSync(leak, JSON.stringify([{ name: "leak", file: fake("leak", `console.log("ARGS=" + (process.env.DT_SUITE_ARGS ?? "none")); console.log("\\n1/1 checks passed");`) }]));
+    const l = runner([], { DT_RUN_SUITES_LIST: leak, DT_SUITE_ARGS: "leak" });
+    return r.status === 0 && listed(r).join() === "p2" && l.status === 0 && /^ARGS=none$/m.test(l.out);
+  })());
+  check("[ci] no job runs two suites at once: the workflow passes no --jobs and sets no DT_SUITE_JOBS, and no plan job's arguments do", !/--jobs|DT_SUITE_JOBS/.test(wf) && full.include.every((j) => !j.suites.includes("--jobs")));
+  check("[ci] the job runs on its `os:` (else the pinned Ubuntu image), on its `bun:` (else the pinned one), and the repo checks on the job the plan marks",
+    /^ {4}runs-on: \$\{\{ matrix\.os \|\| 'ubuntu-24\.04' \}\}$/m.test(wf) && /^ {10}bun-version: \$\{\{ matrix\.bun \}\}$/m.test(wf) && [...wf.matchAll(/^ {8}if: (.*matrix\..+)$/gm)].map((m) => m[1]).join("|") === "matrix.checks|matrix.checks|matrix.checks");
+  check("[ci] every job blocks: no continue-on-error (a failed continue-on-error job is a success to `needs`), and `test result` fails unless the plan and the matrix both succeeded",
+    !/continue-on-error|allow-failure/.test(wf) && /^ {4}needs: \[plan, test\]$/m.test(wf) && /^ {8}if: needs\.plan\.result != 'success' \|\| needs\.test\.result != 'success'$/m.test(wf));
+  check("[ci] every test job ends after 20 min (a hung suite must not hold it for the 6 h default)", /^ {4}timeout-minutes: 20$/m.test(wf) && !/matrix\.timeout/.test(wf));
+  const N = SHARDS;
+  const realParts = Array.from({ length: N }, (_, i) => listed(runner(["--fast", `--shard=${i + 1}/${N}`, "--list"], {})));
+  check(`[ci] the real \`--fast --shard=k/${N} --list\` for k = 1…${N} name every quick suite exactly once between them, and every part has a browser-lane suite and others (${realParts.map((p) => p.length).join(" + ")} suites)`,
+    realParts.flat().sort().join() === listed(realFast).sort().join() && realParts.every((p) => p.some((n) => realLanes.get(n) === "browser") && p.some((n) => realLanes.get(n) === "main")));
+  // the probe's test switch: the env var only ALLOWS `--behaviour off`, so a suite that sets it for a probe must pass the flag too
+  // (or leave the flag to capture-verify-run, which adds it when the env var is set process-wide) — else every probe runs the
+  // behaviour checks it meant to skip
+  const half = fs.readdirSync(testDir).filter((f) => f.endsWith(".ts") && f !== "run-suites.test.ts").filter((f) => { const t = read(path.join(testDir, f)); return /\[BEHAVIOUR_OFF_ENV\]: "1"/.test(t) && !/"--behaviour", "off"/.test(t); });
+  check(`[probe switch] every suite that gives a probe the behaviour-off env var also passes \`--behaviour off\`${half.length ? " — " + half.join(", ") : ""}`, half.length === 0);
 
   const mirror = path.join(tmp, "mirror");
   fs.mkdirSync(mirror);

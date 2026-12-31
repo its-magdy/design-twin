@@ -15,51 +15,56 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # One leg per runner, so the slow browser suites neither queue behind each other nor share a CPU (their Budget checks
-  # are load-sensitive). `fast` is every suite but the probe e2e ones (run-suites --fast) plus the repo checks; the other
-  # primary legs name exactly those suites between them, and a leg with `bun:` (another Bun version) or `os:` runs `--fast`
-  # alone on that Bun (or OS) — test/run-suites.test.ts holds this matrix to FAST_SKIP, so a suite cannot drop out of CI.
+  # Which jobs this run has (test/ci-plan.ts, which says why): the quick suites on the primary machine always; the probe
+  # e2e jobs and Windows unless the pull request changes documents only; macOS and the oldest Bun on main, on a pull
+  # request labelled `ci:full`, and on one that changes the process, daemon or OS-dependent code, the runner or the pins.
+  plan:
+    name: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      # depth 2: a pull request's checkout is its merge commit, and the plan compares it with its first parent (the base)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      # no install: ci-plan.ts imports Node's own modules only
+      - name: Plan
+        id: plan
+        env:
+          CI_EVENT: ${{ github.event_name }}
+          CI_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: bun --no-install --no-env-file test/ci-plan.ts
+
+  # The quick suites (run-suites --fast: every suite but the four probe e2e ones) run on up to four machines: the primary
+  # one (`fast`: the pinned Ubuntu image and the Bun package.json pins), Windows (`fast-windows` — where the dtwin daemon
+  # is a named pipe behind a token handshake: daemon-sock drives it end to end; the raw-socket daemon checks in bridge /
+  # mcp-lifecycle are POSIX's), macOS on Apple silicon (`fast-macos` — where Bun's child-process bugs show, see
+  # spawn-stress.yml) and the oldest Bun package.json's engines allows (`fast-bun-<version>`).
+  # Run whole they take 20-25 min on each, so every one is split over four runners: part k runs `--fast --shard=k/4`, and
+  # the four parts cover the quick suites exactly once (run-suites' own split). On each runner the suites still run one
+  # at a time (run-suites' default under CI): many check a wall-clock time, and a browser suite beside one fails it on
+  # these 4-vCPU machines. The repo checks ride on `fast` part 1.
+  # The probe e2e suites keep a runner each, alone on it: their Budget checks are load-sensitive.
+  # test/run-suites.test.ts holds the plan to the runner's FAST_SKIP and split, so a suite cannot drop out of CI.
   test:
-    name: test (${{ matrix.leg }})
+    name: test (${{ matrix.name }})
+    needs: plan
     # pinned, not ubuntu-latest: the Budget checks' margins were measured on this image
     runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
-    timeout-minutes: ${{ matrix.timeout || 20 }}
+    timeout-minutes: 20
     permissions:
       contents: read
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          # The whole job takes 19-24 min on this image and grows with every suite added (it reached the old 25 min
-          # limit with no test failing), so both Linux quick legs get 40 min, not the usual 20.
-          - leg: fast
-            timeout: 40
-            suites: --fast
-          # the same quick suites on the oldest Bun package.json's engines allows (>=1.4.2); every other leg runs the
-          # version packageManager pins
-          - leg: fast-bun-1.4.2
-            bun: 1.4.2
-            timeout: 40
-            suites: --fast
-          # the same quick suites on macOS (Apple silicon) — where Bun's child-process bugs show (see spawn-stress.yml).
-          # The whole job takes 22-30 min there (it reached the old 30 min limit with no test failing), so this leg gets 45.
-          - leg: fast-macos
-            os: macos-15
-            timeout: 45
-            suites: --fast
-          # the same quick suites on Windows — where the dtwin daemon is a named pipe behind a token handshake
-          # (daemon-sock drives it end to end; the raw-socket daemon checks in bridge / mcp-lifecycle are POSIX's).
-          # The whole job takes 21-28 min there and varies a lot between runners, so this leg gets 45 min, not the usual 20.
-          - leg: fast-windows
-            os: windows-latest
-            timeout: 45
-            suites: --fast
-          - leg: drive-e2e
-            suites: verify-probe-drive-e2e
-          - leg: drive-tail-e2e
-            suites: verify-probe-drive-tail-e2e verify-probe-e2e
-          - leg: behaviour-e2e
-            suites: verify-probe-behaviour-e2e
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       # Full commit SHAs, not tags (a tag can be moved); Dependabot keeps them and the version comments current.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -85,8 +90,8 @@ jobs:
       - name: Install
         run: bun install --frozen-lockfile
 
-      # Every leg runs browser suites (the probe e2e ones, and in `fast` verify-probe, verify-values, verify-own-pixels and
-      # the visual e2e); locally they skip when no browser is installed, in CI they must run.
+      # Every job runs browser suites (the probe e2e ones; each part of the quick suites has its share of the browser lane,
+      # and others such as verify-values and capture-page); locally they skip when no browser is installed, in CI they must run.
       # https://playwright.dev/docs/ci — in the background, overlapping the checks below; its failure fails the `wait`. Not
       # cached: that page advises against it (restoring takes about as long as downloading). bunx runs the playwright
       # bin bun install just linked (node_modules/.bin), so the browser matches the locked playwright version; --bun runs
@@ -99,13 +104,13 @@ jobs:
         run: bunx --bun playwright install ${{ runner.os != 'Windows' && '--with-deps' || '' }} chromium
 
       - name: Typecheck
-        if: matrix.leg == 'fast'
+        if: matrix.checks
         run: bun run typecheck
 
       # Committed build artifacts must match their sources: rebuild, then fail on any diff.
       # (claude-plugin/scripts/ is also checked byte-for-byte by test/verify-build.test.ts.)
       - name: Committed build artifacts are in sync
-        if: matrix.leg == 'fast'
+        if: matrix.checks
         run: |
           bun figma-plugin/build.ts
           bun claude-plugin/build-scripts.ts
@@ -113,24 +118,28 @@ jobs:
 
       # The bridge ships its TypeScript as is (no build): smoke the CLI the way a linked `dtwin` starts it.
       - name: Bridge CLI runs
-        if: matrix.leg == 'fast'
+        if: matrix.checks
         run: bun --no-install --no-env-file bridge/src/figma-pull.ts --help && bun --no-install --no-env-file bridge/src/figma-pull.ts --version
 
       - wait: chromium
 
-      # lint:any and lint:types run as the first two suites of the `fast` leg.
+      # lint:any and lint:types are suites of the quick run, so each lands in one of its parts.
       - name: Test
-        run: bun test/run-suites.ts ${{ matrix.suites }}
+        env:
+          # the job's arguments, read by the runner itself: not pasted into the command line (no shell reads them)
+          DT_SUITE_ARGS: ${{ matrix.suites }}
+        run: bun test/run-suites.ts
 
-  # The one check a ruleset requires: a leg's check name changes when a leg is added or renamed, this one does not. It runs
-  # even when a leg failed or was cancelled (a job skipped because its `needs` failed would not block a merge).
+  # The one check a ruleset requires: a job's check name changes with the plan, this one does not. It runs even when a
+  # job failed or was cancelled (a job skipped because its `needs` failed would not block a merge), and fails unless the
+  # plan and every job it listed succeeded.
   result:
     name: test result
-    needs: test
+    needs: [plan, test]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Every leg passed
-        if: needs.test.result != 'success'
+      - name: Every job passed
+        if: needs.plan.result != 'success' || needs.test.result != 'success'
         run: exit 1

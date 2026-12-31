@@ -1,9 +1,11 @@
 // The test runner behind `bun run test`.
 //   bun test/run-suites.ts                run both lints, then every suite, in order
 //   bun test/run-suites.ts bridge verify-probe-e2e    only the named suites (exact name, else substring), in order
-//   bun test/run-suites.ts --list         print the order and exit (the coverage guard still runs)
+//   bun test/run-suites.ts --list         print the order and exit (the coverage guard still runs); a lane other than `main` is in brackets
 //   bun test/run-suites.ts --fast         everything except the four slow probe e2e suites (`bun run test:fast`, ~3 min vs ~20)
 //   bun test/run-suites.ts --fast --list  what --fast would run
+//   bun test/run-suites.ts --jobs=1       strictly one suite at a time; --jobs=2 one browser suite beside one other (see the lanes below)
+//   bun test/run-suites.ts --fast --shard=2/4   the second of four parts of what --fast would run (CI's matrix legs)
 // (Not a bare `bun test`: that is Bun's own jest-style runner, which would take every test/*.test.ts for a bun:test file —
 // bunfig.toml's [test] root points it at test/spawn-stress/, the only bun:test files, instead.)
 //
@@ -16,9 +18,26 @@
 //
 // It replaced a 40-link `a && b && c` chain: the first non-zero exit skipped every later suite, there was no
 // summary and no timing, and a suite that exited 0 without printing its `N/N checks passed` line went unnoticed.
-// Here every suite runs even after a failure, strictly one at a time (the e2e suites drive a real browser and
-// several suites bind ports; two at once starve each other — and a spawn can fail with EAGAIN when too many
-// children are alive), its output is forwarded live, and the end prints one row per suite.
+// Here every suite runs even after a failure, its output is forwarded, and the end prints one row per suite.
+//
+// Lanes: a suite is in one of three. `browser` (BROWSER_LANE) is the suites that only drive chromium against a server of
+// their own on an ephemeral port, in temp directories; `alone` is the four probe e2e suites (FAST_SKIP: their Budget
+// checks are load-sensitive); `main` is every other suite and both lints. At most ONE suite of a lane runs at a time, in
+// list order, so the suites that bind fixed ports (all in `main`) still never overlap. With --jobs=2 (also DT_SUITE_JOBS=2)
+// one browser suite runs beside one main suite; an `alone` suite waits for both lanes to be idle and nothing starts beside
+// it. --jobs=1 is strictly one suite at a time. Never more than 2: two browser suites at once would put four chromiums on
+// a 4-vCPU runner, and a spawn can fail with EAGAIN when too many children are alive.
+// The default (defaultJobs) is 1 under CI and on a machine with fewer than 8 cores, else 2. Many `main` suites check a
+// wall-clock time, and on a 4-vCPU CI runner a browser suite beside one stretched a 650 ms loop past its 3 s limit
+// (token-seed); CI gets its speed from --shard instead, with one suite at a time on each runner.
+// While two suites run, the one that started first is forwarded live; the other's output is held and printed as one
+// block when the first ends (then it goes live itself), so two suites' lines never interleave.
+//
+// DT_SUITE_ARGS=<arguments> adds arguments from the environment (split on spaces); CI's workflow passes a job's that way.
+//
+// --shard=k/n runs the k-th of n parts of the picked suites (after the name filters and --fast). The parts are fixed by
+// the suite list and WEIGHTS alone (each lane's suites dealt heaviest-first to the lightest part), so the n runs of
+// --shard=1/n … n/n cover every picked suite exactly once on any machine. The summary lists only the part's suites.
 //
 // A suite is `bun <file>` and a lint `bun run --silent <script>`, both with the running bun (process.execPath). Each gets
 // BUN_OPTIONS with --no-install and --no-env-file added to any the caller set: Bun would otherwise auto-install a package a
@@ -57,13 +76,15 @@
 // `command()` and `bunOptions()` are exported for the self-test (the runner itself only runs when executed directly).
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { isCI } from "./pool.ts";
 import { goneOrZombie, installQueuedConsole } from "../design-to-code/proc.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 
 type Kind = "lint" | "suite";
-interface Suite { name: string; kind: Kind; file: string }
+export type Lane = "main" | "browser" | "alone";
+interface Suite { name: string; kind: Kind; file: string; lane: Lane }
 type Status = "pass" | "FAIL" | "skipped" | "not run";
 interface Result { name: string; kind: Kind; file: string; status: Status; pass: number | null; total: number | null; ms: number; why: string; skipReason: string; fast?: boolean }
 interface Outcome { code: number | null; signal: NodeJS.Signals | null; spawnError: NodeJS.ErrnoException | null; timedOut: boolean; lostExit: string | null; pass: number | null; total: number | null; skipped: string | null; ms: number }
@@ -75,6 +96,9 @@ const TIMEOUT_MS = num(process.env.DT_SUITE_TIMEOUT_MS, 30 * 60_000);
 const RETRY_MS = num(process.env.DT_SPAWN_RETRY_MS, 5_000);
 const KILL_GRACE_MS = num(process.env.DT_KILL_GRACE_MS, 10_000);
 const DRAIN_MS = num(process.env.DT_DRAIN_MS, 2_000);
+const JOBS_MAX = 2; // see the header: one `browser` suite beside one `main` suite, never more
+/** How many suites run at once when neither --jobs nor DT_SUITE_JOBS says: 1 under CI or with fewer than 8 cores, else 2. */
+export const defaultJobs = (env: NodeJS.ProcessEnv = process.env, cores: number = os.availableParallelism()): number => (isCI(env) || cores < 8 ? 1 : JOBS_MAX);
 const POLL_MS = 250, LOST_AFTER = 8; // the liveness poll: 8 strikes × 250 ms with the pid gone and no exit event
 const DROP_EXIT = process.env.DT_RUNNER_DROP_EXIT === "1"; // test seam: never listen for exit/close (as if the runtime lost them)
 const CI = isCI(process.env); // the same rule as the probe pool (test/pool.ts)
@@ -85,6 +109,7 @@ export const bunOptions = (have: string | undefined): string => {
   return [...own, ...BUN_FLAGS.filter((f) => !own.includes(f))].join(" ");
 };
 const SUITE_ENV: NodeJS.ProcessEnv = { ...process.env, BUN_OPTIONS: bunOptions(process.env.BUN_OPTIONS) };
+delete SUITE_ENV.DT_SUITE_ARGS; // this run's own arguments (see main): not a suite's, and not a runner's that a suite starts
 
 // The exact order the old `npm test` chain ran in (the lints first, then the plugin extractor, the bridge, the rest).
 const SUITE_FILES: readonly string[] = [
@@ -146,20 +171,54 @@ const SUITE_FILES: readonly string[] = [
 ];
 // The slow browser suites `--fast` leaves out (~17 of the ~19 min); everything else is quick.
 const FAST_SKIP: readonly string[] = ["verify-probe-e2e", "verify-probe-drive-e2e", "verify-probe-drive-tail-e2e", "verify-probe-behaviour-e2e"];
-const USAGE = "usage: bun test/run-suites.ts [--list] [--fast] [suite-name…]";
+// The `browser` lane (see the header). A suite belongs here only if everything it touches is its own: chromium, a server
+// on port 0, temp directories — never a fixed port, the bridge or daemon, HOME, or a file in this checkout.
+const BROWSER_LANE: readonly string[] = ["verify-probe", "verify-own-pixels", "verify-probe-visual-e2e", "verify-missed-e2e", "verify-correct-e2e", "verify-faded-e2e", "verify-preformatted-e2e", "verify-text-parts-e2e",
+  "capture-content", "capture-controls", "capture-floats", "capture-text", "capture-text-corpus", "capture-verify", "capture-verify-controls", "capture-verify-pages"];
+// Seconds a suite takes on CI's Linux runner, for --shard's split only (rounded; anything not listed counts as 2). A stale
+// figure makes the parts uneven, nothing else: the split still covers every suite exactly once.
+const WEIGHTS: Readonly<Record<string, number>> = {
+  "capture-verify-pages": 130, "capture-content": 78, "harness": 72, "verify-correct-e2e": 70, "capture-verify-controls": 57, "cli-pull": 52, "capture-verify": 50, "verify-text-parts-e2e": 45,
+  "verify-missed-e2e": 40, "verify-faded-e2e": 40, "daemon-busy": 35, "bridge": 34, "capture-page": 30, "capture-text": 28, "bridge-sessions": 27, "capture-floats": 26, "capture-text-corpus": 26, "verify-probe": 26,
+  "verify-own-pixels": 24, "verify-probe-visual-e2e": 23, "mcp-share": 23, "bridge-files": 23, "mcp-smoke": 20, "run-suites": 18, "verify-run": 18, "await-client": 18, "outline": 16, "mcp-lifecycle": 16,
+  "capture-controls": 15, "bridge-route": 13, "mcp-replies": 13, "file-lock": 11, "design-to-code": 9, "verify-build": 8, "verify-preformatted-e2e": 4, "real-names": 6, "lint:types": 6, "probe-session": 5,
+  "write-cost": 5, "cli-exit": 5, "write-images": 4, "write-seed": 4, "write-svg": 4,
+  "verify-probe-behaviour-e2e": 330, "verify-probe-drive-e2e": 270, "verify-probe-drive-tail-e2e": 200, "verify-probe-e2e": 90,
+};
+const DEFAULT_WEIGHT = 2;
+const USAGE = "usage: bun test/run-suites.ts [--list] [--fast] [--jobs=1|2] [--shard=k/n] [suite-name…]";
 const baseName = (f: string): string => f.replace(/\.test\.ts$/, "").replace(/\.ts$/, "");
+const laneOf = (name: string): Lane => FAST_SKIP.includes(name) ? "alone" : BROWSER_LANE.includes(name) ? "browser" : "main";
 const SUITES: readonly Suite[] = [
-  { name: "lint:any", kind: "lint", file: "lint:any" },
-  { name: "lint:types", kind: "lint", file: "lint:types" },
-  ...SUITE_FILES.map((f): Suite => ({ name: baseName(f), kind: "suite", file: f })),
+  { name: "lint:any", kind: "lint", file: "lint:any", lane: "main" },
+  { name: "lint:types", kind: "lint", file: "lint:types", lane: "main" },
+  ...SUITE_FILES.map((f): Suite => ({ name: baseName(f), kind: "suite", file: f, lane: laneOf(baseName(f)) })),
 ];
+
+/** --shard's split: which of `n` parts (1…n) each suite is in. Each lane's suites are dealt heaviest first (WEIGHTS; ties
+ *  in list order) to the part whose share of that lane is lightest so far (ties: the lowest part) — a part's run time is
+ *  its longest lane, so the lanes are balanced one by one. It depends on the names and their order alone. */
+export function shardParts(suites: readonly { name: string; lane: Lane }[], n: number, weights: Readonly<Record<string, number>> = WEIGHTS): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const lane of ["alone", "browser", "main"] as const) {
+    const load = Array.from({ length: n }, () => 0);
+    const of = suites.map((s, i) => ({ s, i, w: weights[s.name] ?? DEFAULT_WEIGHT })).filter((e) => e.s.lane === lane).sort((a, b) => b.w - a.w || a.i - b.i);
+    for (const e of of) {
+      let k = 0;
+      for (let j = 1; j < n; j++) if ((load[j] ?? 0) < (load[k] ?? 0)) k = j;
+      load[k] = (load[k] ?? 0) + e.w;
+      out.set(e.s.name, k + 1);
+    }
+  }
+  return out;
+}
 
 // ---- the suite list (real, or a test's)
 function loadSuites(): { suites: readonly Suite[]; custom: boolean } {
   const listFile = process.env.DT_RUN_SUITES_LIST;
   if (!listFile) return { suites: SUITES.map((s) => (s.kind === "suite" ? { ...s, file: path.join(HERE, s.file) } : s)), custom: false };
-  const raw = JSON.parse(fs.readFileSync(listFile, "utf8")) as { name: string; file: string; kind?: Kind }[];
-  return { suites: raw.map((e): Suite => ({ name: e.name, kind: e.kind ?? "suite", file: e.file })), custom: true };
+  const raw = JSON.parse(fs.readFileSync(listFile, "utf8")) as { name: string; file: string; kind?: Kind; lane?: Lane }[];
+  return { suites: raw.map((e): Suite => ({ name: e.name, kind: e.kind ?? "suite", file: e.file, lane: e.lane ?? "main" })), custom: true };
 }
 
 // Every test/*.test.ts + harness.ts must be listed; every listed suite file must exist. Returns the problems.
@@ -184,13 +243,24 @@ const fmt = (ms: number): string => {
 // Both kinds run the running bun (process.execPath: a real executable on every OS, so Windows needs no cmd.exe shim, as
 // npm.cmd did). A lint is `bun run --silent <script>`: the package.json script is the single source of its command line
 // (`bun run` rejects npm's `-s`; an npm_execpath is not consulted — whatever started the runner, the lints run under bun).
-export function command(s: Suite, platform: NodeJS.Platform = process.platform): { cmd: string; args: string[]; detached: boolean } {
+export function command(s: Pick<Suite, "kind" | "file">, platform: NodeJS.Platform = process.platform): { cmd: string; args: string[]; detached: boolean } {
   const detached = platform !== "win32";
   if (s.kind === "suite") return { cmd: process.execPath, args: [s.file], detached };
   return { cmd: process.execPath, args: ["run", "--silent", s.file], detached };
 }
 
-let current: ChildProcess | null = null;
+const running = new Set<ChildProcess>();
+
+// One suite's output. Live, it goes straight to this process's stdout / stderr; held, it is kept in arrival order until
+// goLive() (the suite became the foreground one) or print() (it ended while another suite was the foreground one).
+class Out {
+  private live = false;
+  private held: { err: boolean; d: Buffer | string }[] = [];
+  write(err: boolean, d: Buffer | string): void { if (this.live) (err ? process.stderr : process.stdout).write(d); else this.held.push({ err, d }); }
+  line(text: string): void { this.write(false, text + "\n"); }
+  print(): void { for (const h of this.held) (h.err ? process.stderr : process.stdout).write(h.d); this.held = []; }
+  goLive(): void { this.print(); this.live = true; }
+}
 // a group sent TERM gets KILL when its leader is done: a member that ignores TERM (or is slow) must not outlive the run
 const termed = new WeakSet<ChildProcess>();
 const killGroup = (c: ChildProcess, sig: NodeJS.Signals): void => {
@@ -198,7 +268,7 @@ const killGroup = (c: ChildProcess, sig: NodeJS.Signals): void => {
   try { if (c.pid !== undefined) process.kill(-c.pid, sig); else c.kill(sig); } catch { try { c.kill(sig); } catch { /* already gone */ } }
 };
 
-function runOnce(s: Suite): Promise<Outcome> {
+function runOnce(s: Suite, to: Out): Promise<Outcome> {
   return new Promise((resolve) => {
     const t0 = Date.now();
     const out: Outcome = { code: null, signal: null, spawnError: null, timedOut: false, lostExit: null, pass: null, total: null, skipped: null, ms: 0 };
@@ -206,12 +276,12 @@ function runOnce(s: Suite): Promise<Outcome> {
     let child: ChildProcess;
     try { child = spawn(cmd, args, { cwd: ROOT, env: SUITE_ENV, stdio: ["ignore", "pipe", "pipe"], detached }); }
     catch (e) { out.spawnError = e as NodeJS.ErrnoException; out.ms = Date.now() - t0; resolve(out); return; }
-    current = child;
+    running.add(child);
     let done = false, exited = false, outEnded = false, errEnded = false;
     let graceTimer: NodeJS.Timeout | undefined, drainTimer: NodeJS.Timeout | undefined, live: NodeJS.Timeout | undefined;
     const finish = (): void => {
       if (done) return;
-      done = true; if (termed.has(child)) killGroup(child, "SIGKILL"); clearTimeout(timer); clearTimeout(graceTimer); clearTimeout(drainTimer); clearInterval(live); current = null; out.ms = Date.now() - t0; resolve(out);
+      done = true; if (termed.has(child)) killGroup(child, "SIGKILL"); clearTimeout(timer); clearTimeout(graceTimer); clearTimeout(drainTimer); clearInterval(live); running.delete(child); out.ms = Date.now() - t0; resolve(out);
     };
     // line-wise scan of both streams (the checks line / SKIPPED line can arrive split across chunks)
     const scan = (line: string): void => {
@@ -229,10 +299,10 @@ function runOnce(s: Suite): Promise<Outcome> {
       drainTimer = setTimeout(() => { child.stdout?.destroy(); child.stderr?.destroy(); finish(); }, DRAIN_MS);
       drainTimer.unref();
     };
-    const pipe = (stream: NodeJS.ReadableStream | null, sink: NodeJS.WriteStream, ended: () => void): void => {
+    const pipe = (stream: NodeJS.ReadableStream | null, err: boolean, ended: () => void): void => {
       let buf = "";
       stream?.on("data", (d: Buffer) => {
-        sink.write(d);
+        to.write(err, d);
         buf += d.toString("utf8");
         const lines = buf.split("\n");
         buf = lines.pop() ?? "";
@@ -241,8 +311,8 @@ function runOnce(s: Suite): Promise<Outcome> {
       });
       stream?.on("end", () => { if (buf) scan(buf); buf = ""; ended(); if (exited && outEnded && errEnded) finish(); });
     };
-    pipe(child.stdout, process.stdout, () => { outEnded = true; });
-    pipe(child.stderr, process.stderr, () => { errEnded = true; });
+    pipe(child.stdout, false, () => { outEnded = true; });
+    pipe(child.stderr, true, () => { errEnded = true; });
     const timer = setTimeout(() => {
       out.timedOut = true;
       killGroup(child, "SIGTERM");
@@ -275,14 +345,14 @@ function runOnce(s: Suite): Promise<Outcome> {
 // Set by the signal handler in main(); module scope so a signal during the EAGAIN retry sleep cancels the retry.
 let interrupted = false;
 
-async function runSuite(s: Suite): Promise<Result> {
-  console.log(`\n=== ${s.name} ${"=".repeat(Math.max(3, 70 - s.name.length))}`);
-  let o = await runOnce(s);
+async function runSuite(s: Suite, to: Out): Promise<Result> {
+  to.line(`\n=== ${s.name} ${"=".repeat(Math.max(3, 70 - s.name.length))}`);
+  let o = await runOnce(s, to);
   // The only retry: the child never ran (the OS refused the spawn). A suite that ran and failed is NEVER re-run.
   if (o.spawnError && (o.spawnError.code === "EAGAIN" || o.spawnError.code === "ENOMEM") && !interrupted) {
-    console.log(`[runner] ${s.name}: spawn failed (${o.spawnError.code}) — retrying once in ${fmt(RETRY_MS)}`);
+    to.line(`[runner] ${s.name}: spawn failed (${o.spawnError.code}) — retrying once in ${fmt(RETRY_MS)}`);
     await sleep(RETRY_MS);
-    if (!interrupted) o = await runOnce(s);
+    if (!interrupted) o = await runOnce(s, to);
   }
   const base = { name: s.name, kind: s.kind, file: s.file, pass: o.pass, total: o.total, ms: o.ms, skipReason: o.skipped ?? "" };
   let status: Status = "pass";
@@ -299,13 +369,13 @@ async function runSuite(s: Suite): Promise<Result> {
   else if (s.kind === "suite" && o.total === null) { status = "FAIL"; why = "exit 0 but it ended without its `N/N checks passed` line"; }
   else if (s.kind === "suite" && o.total === 0) { status = "FAIL"; why = "0/0 checks: it asserted nothing"; }
   const r: Result = { ...base, status, why };
-  console.log(`[runner] ${s.name}: ${status}${why ? " — " + why : ""}${o.total !== null ? ` (${o.pass}/${o.total} checks)` : ""} in ${fmt(o.ms)}`);
+  to.line(`[runner] ${s.name}: ${status}${why ? " — " + why : ""}${o.total !== null ? ` (${o.pass}/${o.total} checks)` : ""} in ${fmt(o.ms)}`);
   return r;
 }
 
 // ---- the summary
 const rerun = (r: Result): string => r.kind === "lint" ? `bun run ${r.file}` : `bun ${r.file.startsWith(ROOT) ? path.relative(ROOT, r.file) : r.file}`;
-function summary(results: readonly Result[], t0: number, fast: boolean): number {
+function summary(results: readonly Result[], t0: number, fast: boolean, shard: string): number {
   const w = Math.max(...results.map((r) => r.name.length));
   console.log("\n" + "=".repeat(78) + "\nSUMMARY\n" + "=".repeat(78));
   for (const r of results) {
@@ -327,18 +397,29 @@ function summary(results: readonly Result[], t0: number, fast: boolean): number 
     console.log(`SKIPPED (no playwright): ${skipped.map((r) => r.name).join(", ")}`);
     console.log("  warning: CI runs these — install a browser to run them here: bunx --bun playwright install chromium");
   }
+  if (shard) console.log(`\n${shard}`);
   if (fast) console.log(`\n--fast: skipped ${fastSkipped.length} of the probe e2e suites (${fastSkipped.map((r) => r.name).join(", ") || "none picked"}) — this is NOT the full suite: run \`bun run test\` before committing; CI's other matrix legs run them`);
   return failed.length || interruptedNotRun.length ? 1 : 0;
 }
 
 // ---- main
 async function main(): Promise<number> {
-  const argv = process.argv.slice(2);
+  // DT_SUITE_ARGS: more arguments, split on spaces — how CI's workflow passes a job's (`--fast --shard=2/4`, or suite names)
+  const argv = [...process.argv.slice(2), ...(process.env.DT_SUITE_ARGS ?? "").split(/\s+/).filter(Boolean)];
   const list = argv.includes("--list");
   const filters = argv.filter((a) => !a.startsWith("-"));
   const fast = argv.includes("--fast");
-  const bad = argv.filter((a) => a.startsWith("-") && a !== "--list" && a !== "--fast");
+  const valued = (name: string): string | undefined => argv.findLast((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+  const bad = argv.filter((a) => a.startsWith("-") && a !== "--list" && a !== "--fast" && !a.startsWith("--jobs=") && !a.startsWith("--shard="));
   if (bad.length) { console.error(`run-suites: unknown option ${bad.join(" ")}\n${USAGE}`); return 2; }
+  const jobsEnv = process.env.DT_SUITE_JOBS;
+  const jobsRaw = valued("jobs") ?? (jobsEnv === undefined || jobsEnv === "" ? undefined : jobsEnv);
+  const jobs = jobsRaw === undefined ? defaultJobs() : Number(jobsRaw);
+  if (!Number.isInteger(jobs) || jobs < 1 || jobs > JOBS_MAX) { console.error(`run-suites: jobs must be 1 or ${JOBS_MAX}, not ${JSON.stringify(jobsRaw)}\n${USAGE}`); return 2; }
+  const shardRaw = valued("shard");
+  const shardM = shardRaw === undefined ? null : /^([1-9]\d*)\/([1-9]\d*)$/.exec(shardRaw);
+  const shardK = Number(shardM?.[1] ?? 1), shardN = Number(shardM?.[2] ?? 1);
+  if (shardRaw !== undefined && (!shardM || shardK > shardN)) { console.error(`run-suites: --shard takes k/n with 1 <= k <= n, not ${JSON.stringify(shardRaw)}\n${USAGE}`); return 2; }
 
   const { suites, custom } = loadSuites();
   if (!custom) {
@@ -348,6 +429,8 @@ async function main(): Promise<number> {
   // checked for the real list always (a rename fails `bun run test` too), for a test's fake list only under --fast
   const stale = !fast && custom ? [] : FAST_SKIP.filter((n) => !suites.some((s) => s.name === n));
   if (stale.length) { console.error(`run-suites: FAST_SKIP names ${stale.join(", ")} but no such suite is in SUITES — update FAST_SKIP (test/run-suites.ts)`); return 1; }
+  const staleLane = custom ? [] : BROWSER_LANE.filter((n) => !suites.some((s) => s.name === n) || FAST_SKIP.includes(n));
+  if (staleLane.length) { console.error(`run-suites: BROWSER_LANE names ${staleLane.join(", ")}, which is not a suite in SUITES or is a FAST_SKIP one — update BROWSER_LANE (test/run-suites.ts)`); return 1; }
   let picked = suites;
   if (filters.length) {
     const want = new Set<string>();
@@ -359,32 +442,70 @@ async function main(): Promise<number> {
     picked = suites.filter((s) => want.has(s.name));
   }
   const dropped = (s: Suite): boolean => fast && FAST_SKIP.includes(s.name);
+  let shardLine = "";
+  if (shardRaw !== undefined) {
+    // the split is over what would run: the picked suites less --fast's; the --fast ones stay listed as `not run`
+    const whole = picked.filter((x) => !dropped(x));
+    const parts = shardParts(whole, shardN);
+    picked = picked.filter((x) => dropped(x) || parts.get(x.name) === shardK);
+    const mine = picked.filter((x) => !dropped(x)).length;
+    if (mine === 0) { console.error(`run-suites: nothing to run — part ${shardK} of ${shardN} is empty (${whole.length} suite${whole.length === 1 ? "" : "s"} picked)`); return 2; }
+    shardLine = `--shard=${shardK}/${shardN}: ran ${mine} of the ${whole.length} suites — this is NOT the whole run: the other ${shardN - 1} part${shardN === 2 ? "" : "s"} run the rest`;
+  }
   if (list) {
-    for (const s of picked.filter((x) => !dropped(x))) console.log(s.kind === "lint" ? `${s.name}  (bun run ${s.file})` : `${s.name}  ${custom ? s.file : "test/" + path.basename(s.file)}`);
+    for (const s of picked.filter((x) => !dropped(x))) console.log((s.kind === "lint" ? `${s.name}  (bun run ${s.file})` : `${s.name}  ${custom ? s.file : "test/" + path.basename(s.file)}`) + (s.lane === "main" ? "" : `  [${s.lane}]`));
     return 0;
   }
 
   if (fast && picked.length > 0 && picked.every(dropped)) { console.error("run-suites: nothing to run — every picked suite is a --fast skip"); return 2; }
 
   const t0 = Date.now();
-  const results: Result[] = [];
   // The suites run in their own process group (detached), so a signal to the runner never reaches them by itself:
   // forward SIGINT / SIGTERM / SIGHUP (Ctrl-C, `kill`, a closed terminal, a CI cancel) and never exit leaving one behind.
   const stop = (): void => {
-    if (interrupted) { if (current) killGroup(current, "SIGKILL"); process.exit(130); }
+    if (interrupted) { for (const c of running) killGroup(c, "SIGKILL"); process.exit(130); }
     interrupted = true;
-    const c = current;
-    if (c) { killGroup(c, "SIGTERM"); setTimeout(() => killGroup(c, "SIGKILL"), KILL_GRACE_MS).unref(); }
+    for (const c of running) { killGroup(c, "SIGTERM"); setTimeout(() => killGroup(c, "SIGKILL"), KILL_GRACE_MS).unref(); }
   };
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(sig, stop);
-  process.on("exit", () => { if (current) killGroup(current, "SIGKILL"); });
-  for (const s of picked) {
-    if (dropped(s)) { results.push({ name: s.name, kind: s.kind, file: s.file, status: "not run", pass: null, total: null, ms: 0, why: "--fast", skipReason: "", fast: true }); continue; }
-    if (interrupted) { results.push({ name: s.name, kind: s.kind, file: s.file, status: "not run", pass: null, total: null, ms: 0, why: "interrupted", skipReason: "" }); continue; }
-    const r = await runSuite(s);
-    results.push(interrupted && r.status !== "pass" ? { ...r, status: "FAIL", why: "interrupted" } : r);
-  }
-  const code = summary(results, t0, fast);
+  process.on("exit", () => { for (const c of running) killGroup(c, "SIGKILL"); });
+  const notRun = (s: Suite, why: string, isFast: boolean): Result => ({ name: s.name, kind: s.kind, file: s.file, status: "not run", pass: null, total: null, ms: 0, why, skipReason: "", ...(isFast ? { fast: true } : {}) });
+  // The scheduler (see the header's lanes). `active` is the suites running now, oldest first; the oldest is the foreground
+  // one (live output). A suite that ends in the background is printed when the foreground one ends.
+  const slot: (Result | undefined)[] = picked.map((s) => (dropped(s) ? notRun(s, "--fast", true) : undefined));
+  const pending = picked.map((s, i) => ({ s, i })).filter((e) => !dropped(e.s));
+  const active: { s: Suite; to: Out }[] = [];
+  const ended: Out[] = [];
+  await new Promise<void>((allDone) => {
+    const pump = (): void => {
+      if (interrupted) { for (const e of pending.splice(0)) slot[e.i] = notRun(e.s, "interrupted", false); }
+      for (let at = 0; at < pending.length && active.length < jobs;) {
+        const e = pending[at];
+        if (!e) break;
+        const alone = e.s.lane === "alone";
+        // an `alone` suite starts only on an idle runner, and holds back everything listed after it until it has run
+        if (alone && active.length > 0) break;
+        if (active.some((a) => a.s.lane === "alone" || a.s.lane === e.s.lane)) { at++; continue; }
+        pending.splice(at, 1);
+        const to = new Out();
+        const me = { s: e.s, to };
+        active.push(me);
+        if (active[0] === me) to.goLive();
+        void runSuite(e.s, to).then((r) => {
+          slot[e.i] = interrupted && r.status !== "pass" ? { ...r, status: "FAIL", why: "interrupted" } : r;
+          const wasFront = active[0] === me;
+          active.splice(active.indexOf(me), 1);
+          if (wasFront) { for (const o of ended.splice(0)) o.print(); active[0]?.to.goLive(); } else ended.push(to);
+          pump();
+        });
+        if (alone) break;
+      }
+      if (active.length === 0 && pending.length === 0) allDone();
+    };
+    pump();
+  });
+  const results = slot.filter((r): r is Result => r !== undefined);
+  const code = summary(results, t0, fast, shardLine);
   return interrupted ? 130 : code;
 }
 
