@@ -65,19 +65,32 @@ export function renamesOf(before: NameRows, now: NameRows, old: FileNames, text:
   const rows = now.flatMap((n, i) => { const b = before[i]; return n && b && text.has(wordOf(n)) ? [{ b, n, changed: b.name !== n.name }] : []; });
   type Row = (typeof rows)[number];
   const changed = rows.filter((r) => r.changed);
-  if (sameCatalog && changed.every((r) => old.has(wordOf(r.n)))) return [];
-  // Another catalog: a name of the old file can be a thing's that was the only one there, and is now also what an added one
-  // was called before. Only what the file shows counts: whose value or comment it has, and whose old name is there too. An
-  // English name has the same letters in both sets, so it never shows by itself that the file is an old one.
-  const spellings = (r: Row): string[] => [wordOf(r.b), ...(sameCatalog ? [] : r.b.also ?? [])];
-  const owners = new Map<string, Row[]>(), called = new Map<string, Set<Row>>();
-  for (const r of rows) { getOrInit(owners, wordOf(r.n), () => []).push(r); for (const x of [wordOf(r.n), ...spellings(r)]) getOrInit(called, x, () => new Set<Row>()).add(r); }
   /** Does the old file say of `word` what is true of this row's thing? */
   const isOf = (r: Row, word: string): boolean => {
     const said = old.get(word) ?? [], name = commentText(r.n.figma).trim();
     return r.n.commented ? said.some((c) => c === name || c.startsWith(name + " — ") || c.startsWith(name + " · ")) : said[0] !== undefined && said[0] === text.get(wordOf(r.n))?.[0];
   };
-  const matches = new Map<string, number>(); // how many of the things that have or had a name the old file can mean by it
+  // (the catalog's hash is the same in any order, and a name with a comment can depend on the order: its comment has to be there)
+  if (sameCatalog && changed.every((r) => old.has(wordOf(r.n)) && (!r.n.commented || isOf(r, wordOf(r.n))))) return [];
+  // Another catalog: a name of the old file can be a thing's that was the only one there, and is now also what an added one
+  // was called before. Only what the file shows counts: whose value or comment it has, and whose old name is there too. An
+  // English name has the same letters in both sets, so it never shows by itself that the file is an old one.
+  const spellings = (r: Row): string[] => [wordOf(r.b), ...(sameCatalog && !r.n.commented ? [] : r.b.also ?? [])];
+  const owners = new Map<string, Row[]>(), called = new Map<string, Set<Row>>(), together = new Map<string, Row[]>();
+  for (const r of rows) {
+    getOrInit(owners, wordOf(r.n), () => []).push(r);
+    for (const x of [wordOf(r.n), ...spellings(r)]) getOrInit(called, x, () => new Set<Row>()).add(r);
+    if (r.n.commented) getOrInit(together, r.b.name, () => []).push(r);
+  }
+  const theirs = new Map<string, Row[]>(); // the things that have or had a name, and that the old file can mean by it
+  const meant = (word: string): Row[] => getOrInit(theirs, word, () => [...(called.get(word) ?? [])].filter((o) => isOf(o, word)));
+  // A name with a comment: the old file says whose it was. Tokens that were equal in every mode were written once, under the
+  // comment of the first, so one that the file names nowhere had the name of the one it is written with.
+  const written = (r: Row, word: string): boolean => isOf(r, word)
+    || (![wordOf(r.n), ...spellings(r)].some((x) => x !== word && isOf(r, x)) && meant(word).some((o) => o !== r && o.b.name === r.b.name));
+  /** …and it is the earlier version's name when one of those written under it is spelled another way now. In another
+   *  catalog the one whose comment it has: one that the file names nowhere can be a token added since. */
+  const earlier = (r: Row, word: string): boolean => (together.get(r.b.name) ?? []).some((o) => isRespelled(o.n.figma) && (sameCatalog ? written(o, word) : isOf(o, word)));
   type Answer = "yes" | "maybe" | "no";
   const answers = new Map<Row, Map<string, Answer>>();
   /** Was `word` this row's name in the old file? */
@@ -91,15 +104,15 @@ export function renamesOf(before: NameRows, now: NameRows, old: FileNames, text:
   };
   const wasElsewhere = (o: Row, word: string): boolean => o.changed && spellings(o).some((x) => x !== word && old.has(x) && claim(o, x) === "yes");
   const judged = (r: Row, word: string): Answer => {
+    if (r.n.commented) return !written(r, word) ? "no" : earlier(r, word) ? "yes" : "maybe"; // (no comment: a word of the language)
     if (sameCatalog) return "yes";
-    if (word === wordOf(r.n)) return "maybe"; // its name now
-    const others = owners.get(word) ?? [], mine = isOf(r, word);
+    const mine = isOf(r, word), another = (): boolean => meant(word).length > (mine ? 1 : 0);
+    if (word === wordOf(r.n)) return !mine && another() ? "no" : "maybe"; // its name now: another's before, when the file has that one's value
+    const others = owners.get(word) ?? [];
     if (others.length && others.every((o) => wasElsewhere(o, word))) return "yes";
     if (old.has(wordOf(r.n)) && (others.length > 0 || (isOf(r, wordOf(r.n)) && !mine))) return "no"; // it had its new name already
-    if (r.n.commented && !old.get(word)?.length) return "no"; // a word of the language
-    const theirs = getOrInit(matches, word, () => [...(called.get(word) ?? [])].filter((o) => isOf(o, word)).length) > (mine ? 1 : 0);
-    if (theirs && !mine) return "no";
-    return isRespelled(r.n.figma) && (!others.length || mine !== theirs) ? "yes" : "maybe";
+    if (another() && !mine) return "no";
+    return isRespelled(r.n.figma) && (!others.length || mine !== another()) ? "yes" : "maybe";
   };
   interface Claim { r: Row; word: string; sure: boolean }
   const byWord = new Map<string, Claim[]>();
@@ -112,7 +125,7 @@ export function renamesOf(before: NameRows, now: NameRows, old: FileNames, text:
     }
   }
   // what may be is said only of a file that surely has an old name, and never beside what surely is
-  const isOld = [...byWord.values()].some((claims) => claims.some((c) => c.sure && c.r.changed));
+  const isOld = [...byWord.values()].some((claims) => claims.some((c) => c.sure && c.r.changed && c.word !== wordOf(c.r.n)));
   const renames: Rename[] = [];
   for (const [from, claims] of byWord) {
     const sure = claims.filter((c) => c.sure), those = sure.length ? sure : isOld ? claims : [];

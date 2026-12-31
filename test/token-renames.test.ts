@@ -191,6 +191,34 @@ console.log("native:");
   }
 }
 
+console.log("a catalog that changed since the earlier file was written:");
+{
+  const FILES = [["swiftui", "DesignTokens.swift", "KitTokens"], ["compose", "DesignTokens.kt", "KitTokens"], ["flutter", "design_tokens.dart", "KitTokens"], ["react-native", "designTokens.ts", "kitTokens"]] as const;
+  const e = colour("é", "#111111", "aaaa0001x"), star = colour("★", "#222222", "aaaa0002x"), zc = colour("主要/Цвет", "#333333", "aaaa0003x"), en = colour("Grosse", "#444444", "aaaa0004x");
+  const primary = colour("(primary)", "#111111", "aaaa0001x"), de = colour("Größe", "#555555", "aaaa0005x");
+  const three = [colour("٥", "#111111", "abc01400x"), colour("★/Token", "#222222", "abc01403x"), colour("!!!/n5", "#333333", "abc01405x")];
+  for (const [platform, file, t] of FILES) {
+    const flags = ["--native", platform];
+    // the catalog's hash is the same in any order, a native name is not: the first of two that meet has the name without a key
+    const order = project([zc, star, en], flags, { then: [star, zc, en] }), o = noteOn(order.now.err, file);
+    check(`${platform}: the same tokens in another order: each old name is the one its comment has in the file (${o.join(" | ")})`,
+      /\btoken\b.*\/\/ 主要\/Цвет/.test(order.files[file] ?? "") && same([...o].sort(), [`${t}.token -> ${t}.u4e3b8981Tsvet  ('主要/Цвет')`, `${t}.token_aaaa0002 -> ${t}.u2605  ('★')`]) && !/ changed:/.test(order.again.err));
+    const gone = noteOn(project([e, star, en], flags, { then: [star, en] }).now.err, file);
+    check(`${platform}: a token that is not in English is gone: the name it had is not given to the next one (${gone.join(" | ")})`, same(gone, [`${t}.token_aaaa0002 -> ${t}.u2605  ('★')`]));
+    const met = noteOn(project([primary, de], flags, { then: [primary, de, colour("primary", "#666666", "aaaa0006x")] }).now.err, file);
+    check(`${platform}: an English token added under the name another had: that name was one token's (${met.join(" | ")})`, same([...met].sort(), [`${t}.grE -> ${t}.grosse  ('Größe')`, `${t}.primary -> ${t}.primary_aaaa0001  ('(primary)')`]));
+    const more = noteOn(project(three, flags, { then: [...three, colour("Zeta", "#444444", "abc01409x")] }).now.err, file);
+    check(`${platform}: a token added beside three that take each other's names: all three are listed (${more.join(" | ")})`, same([...more].sort(), [`${t}.n5 -> ${t}.n5_abc01405  ('!!!/n5')`, `${t}.token -> ${t}.n5  ('٥')`, `${t}.token_abc01403 -> ${t}.token  ('★/Token')`]));
+    // equal tokens were written once, under the comment of the first: the other is found by the name both had
+    const twins = [colour("é/a", "#222222", "aaaa0001x"), colour("a", "#222222", "aaaa0002x"), en];
+    const both = noteOn(project(twins, flags, { then: [en, ...twins] }).now.err, file);
+    check(`${platform}: two equal tokens that were written once are still given together (${both.join(" | ")})`, same(both, [`${t}.a was one name for 2 tokens, so it cannot be found and replaced. Look at each place that uses it, and take the one Figma has there:`, `'é/a' is ${t}.eA`, `'a' is ${t}.a`]));
+  }
+  const web = project([primary, de], ["--web", "tailwind"], { then: [primary, de, colour("primary", "#666666", "aaaa0006x")] });
+  const lines = noteOn(web.now.err, "theme.css");
+  check(`theme.css: an English token added under the name another had: that name was one token's (${lines.join(" | ")})`, same([...lines].sort(), ["--color-figma-gr-e -> --color-figma-grosse  ('Größe')", "--color-figma-primary -> --color-figma-primary-aaaa0001  ('(primary)')"]) && /note {2}2 name\(s\)/.test(web.now.err));
+}
+
 console.log("the order of the replacements:");
 {
   const r = (figma: string, name: string) => ({ figma, name });
