@@ -13,19 +13,18 @@
 export const CSS_STYLES_NOTE = "/* Figma text and effect styles, not variables (from the style files beside the catalog). */";
 /** After them: how many there are. */
 export const cssStylesEnd = (lines: number): string => `/* End of the Figma styles: ${lines} lines. */`;
-const END = /\/\* End of the Figma styles: (\d{1,9}) lines\. \*\//g;
+const COMMENTS = /\/\* (?:Figma text and effect styles, not variables \(from the style files beside the catalog\)\.|End of the Figma styles: (\d{1,9}) lines\.) \*\//g;
 
 /** Where the styles stand in `css`: from the end of the first comment to the start of the second, and the number that one
  *  gives (null: there is none, and `end` is the end of the text or the next first comment). One per generated file in it. */
 export interface CssStylesPart { start: number; end: number; lines: number | null }
 export function cssStylesParts(css: string): CssStylesPart[] {
   const out: CssStylesPart[] = [];
-  for (let at = css.indexOf(CSS_STYLES_NOTE); at >= 0;) {
-    const start = at + CSS_STYLES_NOTE.length, next = css.indexOf(CSS_STYLES_NOTE, start), stop = next < 0 ? css.length : next;
-    END.lastIndex = start;
-    const m = END.exec(css);
-    out.push(m && m.index < stop ? { start, end: m.index, lines: Number(m[1]) } : { start, end: stop, lines: null });
-    at = next;
+  let open: CssStylesPart | null = null;
+  // one pass, however many comments a file has
+  for (const m of css.matchAll(COMMENTS)) {
+    if (open) { open.end = m.index; if (m[1] !== undefined) open.lines = Number(m[1]); open = null; }
+    if (m[1] === undefined) out.push((open = { start: m.index + m[0].length, end: css.length, lines: null }));
   }
   return out;
 }

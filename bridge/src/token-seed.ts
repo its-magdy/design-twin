@@ -1159,10 +1159,17 @@ export function seedFromCss(text: string, opts: { collection?: string | undefine
   const styleNames = new Set<string>(), unsure = new Map<string, string>();
   // the lines as cssDeclarations counts them
   const lined = text.replace(/\r\n?|\f/g, "\n");
-  const lineOf = (i: number): number => lined.slice(0, i).split("\n").length;
+  let line = 1, counted = 0, next = 0;
+  const lineOf = (i: number): number => { for (; counted < i; counted++) if (lined.charAt(counted) === "\n") line++; return line; };
+  // (the parts and the declarations are both in file order, so each is gone through once)
   for (const part of cssStylesParts(lined)) {
     const from = lineOf(part.start), to = part.lines === null && part.end === lined.length ? Infinity : lineOf(part.end);
-    const inside = parsed.read.decls.filter((d) => d.line > from && d.line < to && d.target?.root === true);
+    const inside: CssDecl[] = [];
+    for (; next < parsed.read.decls.length; next++) {
+      const d = parsed.read.decls[next];
+      if (!d || d.line >= to) break;
+      if (d.line > from && d.target?.root === true) inside.push(d);
+    }
     const like = inside.filter((d) => isCssStyleLine(d.name, d.value)), names = new Set(like.map((d) => d.name));
     if (part.lines !== null && names.size <= part.lines) {
       for (const n of names) styleNames.add(n);

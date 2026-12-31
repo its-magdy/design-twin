@@ -298,6 +298,12 @@ console.log("web styles — beside the variables' lines, and what reads them:");
   const open = seeded(withThem.css.replace(END, ""));
   check("no end comment: the same, said", minus(open.names, plain.names).includes("text-T-font-size") && /text-T-font-size.*comment that ends the Figma styles/.test(open.partly));
 
+  const two = seeded(withThem.css + (withThem.tailwind?.text ?? "").replace(/^@import.*\n/, ""));
+  check("both files in one: the styles of each are left out", two.names.length > plain.names.length && !two.names.some((n) => /^(?:text|shadow|font)-(?:T|E|figma-[te])\b/.test(n)) && /shadow-E|\(\d+ properties\)/.test(two.left));
+  const NOTE = "/* Figma text and effect styles, not variables (from the style files beside the catalog). */", began = performance.now();
+  seedFromCss(":root {\n" + ("--a: 1;\n" + NOTE + "\n").repeat(18000) + "}\n");
+  check("a file full of such comments is read in one pass", performance.now() - began < 5000);
+
   // the Stop hook: a colour in a style's shadow line is its definition, whatever token has the same value — where the
   // tokens command wrote it, and nowhere else
   const uses = (css: string, rel = "theme.css"): string => [...colorUses(codeOf([{ rel, text: css }]), () => ["bg-figma-scrim"]).keys()].join();

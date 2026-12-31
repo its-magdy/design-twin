@@ -2232,16 +2232,17 @@ import fs12 from "node:fs";
 import path12 from "node:path";
 
 // bridge/src/css-styles.ts
-var CSS_STYLES_NOTE = "/* Figma text and effect styles, not variables (from the style files beside the catalog). */";
-var END = /\/\* End of the Figma styles: (\d{1,9}) lines\. \*\//g;
+var COMMENTS = /\/\* (?:Figma text and effect styles, not variables \(from the style files beside the catalog\)\.|End of the Figma styles: (\d{1,9}) lines\.) \*\//g;
 function cssStylesParts(css) {
   const out = [];
-  for (let at = css.indexOf(CSS_STYLES_NOTE); at >= 0; ) {
-    const start = at + CSS_STYLES_NOTE.length, next = css.indexOf(CSS_STYLES_NOTE, start), stop = next < 0 ? css.length : next;
-    END.lastIndex = start;
-    const m = END.exec(css);
-    out.push(m && m.index < stop ? { start, end: m.index, lines: Number(m[1]) } : { start, end: stop, lines: null });
-    at = next;
+  let open = null;
+  for (const m of css.matchAll(COMMENTS)) {
+    if (open) {
+      open.end = m.index;
+      if (m[1] !== void 0) open.lines = Number(m[1]);
+      open = null;
+    }
+    if (m[1] === void 0) out.push(open = { start: m.index + m[0].length, end: css.length, lines: null });
   }
   return out;
 }
