@@ -1173,7 +1173,9 @@ const unitEndWhy = (e: unknown): string => {
   if (kind === "gone") return `the page or browser closed or crashed — ${pwFirstLine(e)}`;
   return `the check could not run — ${firstLine(e)}`;
 };
-const park = async (page: Page): Promise<void> => { await page.mouse.move(0, 0); await raf2(page); };
+/** The pointer away from the page's controls. On a touch device off the page, by way of (0, 0), as the drive does
+ *  (probe-drive.ts openOverlay): what fills that corner (the whole app, often) would be hovered, and a touch device has no hover. */
+const park = async (page: Page, touch: boolean): Promise<void> => { await page.mouse.move(0, 0); if (touch) await page.mouse.move(-1, -1); await raf2(page); };
 /** markOpener, then — when it took a container's sole control that this page has not judged yet — the SAME
  *  pixel check as the drive's (probe-drive.ts ownPixels): content of the container's own drops the control (no key is
  *  pressed on it). The pointer stays where it is (a hover-revealed opener stays revealed); the check may scroll the container
@@ -1513,6 +1515,7 @@ async function runUnitInner(ctx: UnitCtx, unit: Unit): Promise<void> {
 /** P1 (a11y): landmarks, axe, the Tab walk. */
 function a11yUnit(ctx: UnitCtx): Unit {
   const { o, end } = ctx;
+  const touch = ctx.session.emulate.mobile === true;
   const exp = o.expectation;
   const hidden = new Set((exp.hidden && exp.hidden.ids) || []);
   const subjectIds = [...new Set((exp.interactions || []).filter((r) => !hidden.has(r.nodeId) && /^on_(click|press)$/i.test(String(r.trigger))).map((r) => r.nodeId))];
@@ -1521,7 +1524,7 @@ function a11yUnit(ctx: UnitCtx): Unit {
     declared: [{ id: "a11y.landmarks" }, { id: "a11y.axe" }, { id: "keyboard.reachable" }, { id: "keyboard.focus-visible" }, { id: "a11y.name" }],
     run: async (u) => {
       const { page } = u;
-      await park(page);
+      await park(page, touch);
       u.phase("a11y.landmarks");
       let yaml: string | null = null;
       // (without the characters the page masks: a landmark can be named by such a text)
@@ -1557,7 +1560,7 @@ function a11yUnit(ctx: UnitCtx): Unit {
       u.guard();
       // the Tab walk from a focused sentinel: it ends back on the sentinel, on body after a stop, or at 150 Tab
       // presses (a repeated element — a date input's fields, a shadow host, an iframe's content — is skipped, never a loop)
-      await park(page);
+      await park(page, touch);
       u.phase("keyboard.reachable", "keyboard.focus-visible", "a11y.name");
       const walkStarted = await page.evaluate(sentinelInsert, null);
       let walkEnd: "sentinel" | "body" | "cap" | "start" = walkStarted ? "cap" : "start";
@@ -1731,7 +1734,7 @@ function renderUnit(ctx: UnitCtx): Unit {
       ...(narrow ? [{ id: "overflow.narrow" as const }, { id: "layout.subpixel" as const, variant: `320x${designH}` }] : [])],
     run: async (u) => {
       const { page } = u;
-      await park(page);
+      await park(page, ctx.session.emulate.mobile === true);
       // forced-colors.visible
       u.phase("forced-colors.visible");
       if ((o.browserName ?? "chromium") !== "chromium") u.add({ id: "forced-colors.visible", status: "unsupported", detail: "forced colours are emulated in Chromium only" });
@@ -1879,7 +1882,7 @@ function keyUnit(ctx: UnitCtx, b: BatteryRow): Unit {
     run: async (u) => {
       const { page } = u;
       const add = (c: Omit<BehaviourCheck, "nodeId" | "trigger">): void => u.add({ ...c, ...base });
-      await park(page);
+      await park(page, touch);
       /** null opened + blocked: the key was never pressed */
       const keyOpen = async (key: "Enter" | " "): Promise<{ opened: DetectorRead["opened"]; blocked: string | null }> => {
         const r = await openOverlay(page, row, { activation: "key", press: () => pressOnOpener(page, key, u.act), act: u.act });
@@ -1954,7 +1957,7 @@ function keyUnit(ctx: UnitCtx, b: BatteryRow): Unit {
       const modal = kind.modal || kind.ariaModal;
       // dialog.focus-on-open
       u.phase("dialog.focus-on-open");
-      await park(page);
+      await park(page, touch);
       // (a dialog may move focus once its entrance is over: waited for, up to 1 s)
       let f0 = await page.evaluate(focusVsDialog, { destId });
       for (const until = Date.now() + 1000; !f0.inside && Date.now() < until;) { await sleep(50); f0 = await page.evaluate(focusVsDialog, { destId }); }
@@ -2006,7 +2009,7 @@ function keyUnit(ctx: UnitCtx, b: BatteryRow): Unit {
         : { id: "dialog.escape-closes", status: modal ? "fail" : "warn", detail: `Escape left the ${modal ? "modal " : ""}dialog open — close it on Escape (showModal() does; a div dialog needs a keydown handler)` });
       let closedBy = "";
       const focusReturn = async (variant: "escape" | "close"): Promise<void> => {
-        await park(page);
+        await park(page, touch);
         const r = await page.evaluate(focusReturnRead, null);
         const s = focusReturnStatus(r);
         add({ id: "dialog.focus-return", status: s.status, variant, detail: `after ${variant === "escape" ? "Escape" : `the close control "${closedBy}"`}: ${s.detail}`,
@@ -2120,7 +2123,7 @@ function scrollUnit(ctx: UnitCtx, b: BatteryRow): Unit {
       const ov = row.overlay;
       const centre = overlayCentred(ov);
       const keyVia = keyOpens.get(key) ?? null;
-      await park(page);
+      await park(page, touch);
       /** open WITHOUT scrolling: the drive's mouse open at this scroll (probe-drive.ts openOverlay scroll:false — the
        *  pointer moves to a hover-hidden opener's ancestor and to the click point, never locator.hover, which scrolls; a real
        *  click where the opener is on top), else focus({preventScroll})+the key that opened it in keyboard.activation */

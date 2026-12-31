@@ -11143,8 +11143,9 @@ var unitEndWhy = (e) => {
   if (kind === "gone") return `the page or browser closed or crashed \u2014 ${pwFirstLine(e)}`;
   return `the check could not run \u2014 ${firstLine(e)}`;
 };
-var park = async (page) => {
+var park = async (page, touch) => {
   await page.mouse.move(0, 0);
+  if (touch) await page.mouse.move(-1, -1);
   await raf2(page);
 };
 async function markOpenerSeen(page, id, act, o = { tips: true }) {
@@ -11434,6 +11435,7 @@ async function runUnitInner(ctx, unit) {
 }
 function a11yUnit(ctx) {
   const { o, end } = ctx;
+  const touch = ctx.session.emulate.mobile === true;
   const exp = o.expectation;
   const hidden = new Set(exp.hidden && exp.hidden.ids || []);
   const subjectIds = [...new Set((exp.interactions || []).filter((r) => !hidden.has(r.nodeId) && /^on_(click|press)$/i.test(String(r.trigger))).map((r) => r.nodeId))];
@@ -11442,7 +11444,7 @@ function a11yUnit(ctx) {
     declared: [{ id: "a11y.landmarks" }, { id: "a11y.axe" }, { id: "keyboard.reachable" }, { id: "keyboard.focus-visible" }, { id: "a11y.name" }],
     run: async (u) => {
       const { page } = u;
-      await park(page);
+      await park(page, touch);
       u.phase("a11y.landmarks");
       let yaml = null;
       try {
@@ -11479,7 +11481,7 @@ function a11yUnit(ctx) {
         }
       }
       u.guard();
-      await park(page);
+      await park(page, touch);
       u.phase("keyboard.reachable", "keyboard.focus-visible", "a11y.name");
       const walkStarted = await page.evaluate(sentinelInsert, null);
       let walkEnd = walkStarted ? "cap" : "start";
@@ -11700,7 +11702,7 @@ function renderUnit(ctx) {
     ],
     run: async (u) => {
       const { page } = u;
-      await park(page);
+      await park(page, ctx.session.emulate.mobile === true);
       u.phase("forced-colors.visible");
       if ((o.browserName ?? "chromium") !== "chromium") u.add({ id: "forced-colors.visible", status: "unsupported", detail: "forced colours are emulated in Chromium only" });
       else {
@@ -11856,7 +11858,7 @@ function keyUnit(ctx, b) {
     run: async (u) => {
       const { page } = u;
       const add = (c2) => u.add({ ...c2, ...base });
-      await park(page);
+      await park(page, touch);
       const keyOpen = async (key2) => {
         const r = await openOverlay(page, row, { activation: "key", press: () => pressOnOpener(page, key2, u.act), act: u.act });
         if (r.read.lost) throw new UnitNavigated("the page loaded a new document");
@@ -11928,7 +11930,7 @@ function keyUnit(ctx, b) {
       }
       const modal = kind.modal || kind.ariaModal;
       u.phase("dialog.focus-on-open");
-      await park(page);
+      await park(page, touch);
       let f0 = await page.evaluate(focusVsDialog, { destId });
       for (const until = Date.now() + 1e3; !f0.inside && Date.now() < until; ) {
         await sleep5(50);
@@ -11976,7 +11978,7 @@ function keyUnit(ctx, b) {
       add(escClosed ? { id: "dialog.escape-closes", status: "pass", detail: tipFirst ? "Escape closes the dialog (the first one closed an open tooltip)" : "Escape closes the dialog" } : { id: "dialog.escape-closes", status: modal ? "fail" : "warn", detail: `Escape left the ${modal ? "modal " : ""}dialog open \u2014 close it on Escape (showModal() does; a div dialog needs a keydown handler)` });
       let closedBy = "";
       const focusReturn = async (variant) => {
-        await park(page);
+        await park(page, touch);
         const r = await page.evaluate(focusReturnRead, null);
         const s = focusReturnStatus(r);
         add({
@@ -12098,7 +12100,7 @@ function scrollUnit(ctx, b) {
       const ov = row.overlay;
       const centre = overlayCentred(ov);
       const keyVia = keyOpens.get(key) ?? null;
-      await park(page);
+      await park(page, touch);
       const openStill = async () => {
         const m = await openOverlay(page, row, { activation: "mouse", scroll: false, synthetic: false, touch, act: u.act, beforeActivate: async () => {
           await markOpenerSeen(page, row.nodeId, u.act, { tips: false });

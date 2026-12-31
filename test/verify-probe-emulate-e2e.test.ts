@@ -119,6 +119,7 @@ const P = {
   byClass: q(() => go("byClass", "byClass", asked.both, OFF)),
   reveal: q(() => go("reveal", "reveal", asked.both, OFF)),
   hovers: q(() => go("hovers", "reveal", asked.neither, OFF)),
+  peek: q(() => go("peek", "reveal", asked.both)),
 };
 const all = await P.all;
 if (all.run.status === 3) {
@@ -186,6 +187,10 @@ const notes = (d: Done): string => (d.measured?.notes ?? []).join("\n");
   check(`an opener only a hover shows is out of a finger's reach: not driven, and not passed (saw ${JSON.stringify([t?.ok, t?.detail])})`, t?.ok === null && t.activation === undefined && t.detail === "opener not visible, and a touch device has no hover to show it — not driven" && presses("reveal").length === 0
     && touch.report?.interactions?.find((i) => i.nodeId === "70:4")?.result === "not-probed");
   check(`…with a mouse the same page's opener is revealed and opened (saw ${JSON.stringify([m?.ok, m?.revealedBy])})`, m?.ok === true && m.activation === "mouse" && m.revealedBy === '[data-dt-node="70:1"]');
+  // the behaviour checks park the pointer too: at (0, 0) it would hover the screen's root, which fills that corner and shows the opener
+  const k = await P.peek;
+  check(`…nor do the behaviour checks hover the page to reach it: Tab does not find the opener (saw ${rows(k, "keyboard.reachable")})`, k.measured?.interactions?.[0]?.ok === null
+    && /^fail : not reached by Tab \(computed visibility hidden/.test(rows(k, "keyboard.reachable")));
 }
 {
   const d = await P.byClass;
