@@ -2500,21 +2500,34 @@ function boundNames(tokens, field2) {
   const b = tokens[field2];
   return (Array.isArray(b) ? b : [b]).filter((x) => typeof x === "string" && x !== "");
 }
-function binder(env, label, warnings) {
-  const missing = [], literal2 = {};
+function noteBadBindings(tokens, label, warnings) {
+  if (tokens === void 0 || tokens === null) return;
+  const bad = typeof tokens !== "object" || Array.isArray(tokens) ? [JSON.stringify(tokens)] : Object.entries(tokens).flatMap(([field2, b]) => (Array.isArray(b) ? b : [b]).filter((x) => x !== void 0 && x !== null && (typeof x !== "string" || x === "")).map((x) => `${field2} \u2192 ${JSON.stringify(x)}`));
+  if (bad.length) warnings.push(`${label}: a binding that is not a variable's name (${bad.join("; ")}) \u2014 written as the value Figma exported, not as var()`);
+}
+function noteLost(label, missing, loose, warnings) {
+  if (missing.length) warnings.push(`${label}: bound to a variable this catalog does not hold, or that has no line in the file (${missing.join("; ")}) \u2014 written as the value Figma exported, not as var()`);
+  if (loose.length) warnings.push(`${label}: bound to a variable that aliases one this catalog does not hold, or itself (${loose.join("; ")}) \u2014 written as the value Figma exported, not as var()`);
+}
+function binder(env, label, tokens, warnings) {
+  const missing = [], loose = [], literal2 = {};
+  noteBadBindings(tokens, label, warnings);
   return {
     /** `literalCss`: the value Figma exported, as CSS (undefined: the style has none). `form` null: no variable can be written here. */
-    value(tokens, field2, literalCss, form, wrap) {
+    value(field2, literalCss, form, wrap) {
       const names = boundNames(tokens, field2), [name] = names;
       if (name === void 0) return literalCss === void 0 ? void 0 : lit(literalCss);
       const b = form === null || names.length > 1 ? { why: "form" } : env.bound(name, form, `${label} (${field2})`);
       if ("prop" in b) return { css: wrap ? wrap(`var(${b.prop})`) : `var(${b.prop})`, deps: [b.prop] };
-      if (b.why === "missing") missing.push(`${field2} \u2192 '${name}' (${literalCss ?? "the export has no value"})`);
+      for (const n of names) {
+        const why = b.why === "missing" ? "missing" : env.broken(n);
+        if (why) (why === "missing" ? missing : loose).push(`${field2} \u2192 '${n}' (${literalCss ?? "the export has no value"})`);
+      }
       literal2[field2] = names;
       return literalCss === void 0 ? void 0 : lit(literalCss);
     },
     done() {
-      if (missing.length) warnings.push(`${label}: bound to a variable this catalog does not hold, or that has no line in the file (${missing.join("; ")}) \u2014 written as the value Figma exported, not as var()`);
+      noteLost(label, missing, loose, warnings);
       if (Object.keys(literal2).length) env.literalNote(label, literal2);
     }
   };
@@ -2532,17 +2545,30 @@ function lengthCss(spec, pct, auto) {
 }
 function textModel2(s, env, warnings) {
   const label = `text style "${s.name}"`;
-  const b = binder(env, label, warnings);
+  const b = binder(env, label, s.tokens, warnings);
   const t = { italic: false };
   const set = (k, v) => {
     if (v !== void 0) t[k] = v;
   };
+  const odd = (what, v, is) => {
+    if (v !== void 0 && v !== null && !is(v)) warnings.push(`${label}: ${what} ${JSON.stringify(v)} is not a value this emitter can read \u2014 left out`);
+  };
+  const isWord = (v) => typeof v === "string";
+  odd("font family", s.font, (v) => typeof v === "string" && v.trim() !== "");
+  odd("font style", s.weight, (v) => typeof v === "string" && v.trim() !== "");
+  odd("paragraph indent", s.paragraphIndent, finite2);
+  odd("paragraph spacing", s.paragraphSpacing, finite2);
+  odd("list spacing", s.listSpacing, finite2);
+  odd("text case", s.case, isWord);
+  odd("text decoration", s.decoration, isWord);
+  odd("text wrap", s.textWrap, isWord);
+  odd("leading trim", s.leadingTrim, isWord);
   const family = typeof s.font === "string" && s.font.trim() ? env.family(s.font, s.name) : void 0;
   if (family?.escaped) warnings.push(`${label}: font family ${JSON.stringify(s.font)} contains CSS-structural characters; escaped for safety`);
-  set("family", b.value(s.tokens, "fontFamily", family?.css, "family"));
+  set("family", b.value("fontFamily", family?.css, "family"));
   const sizeOk = finite2(s.size) && s.size > 0;
   if (s.size !== void 0 && !sizeOk) warnings.push(`${label}: font size ${JSON.stringify(s.size)} is not a positive number \u2014 left out`);
-  set("size", b.value(s.tokens, "fontSize", sizeOk && finite2(s.size) ? px(s.size) : void 0, "length"));
+  set("size", b.value("fontSize", sizeOk && finite2(s.size) ? px(s.size) : void 0, "length"));
   let weight;
   if (typeof s.weight === "string" && s.weight.trim()) {
     t.italic = /italic|oblique/i.test(s.weight);
@@ -2551,13 +2577,13 @@ function textModel2(s, env, warnings) {
     if (w === null) warnings.push(`${label}: font style "${s.weight}" names no weight from 1 to 1000 this emitter can read \u2014 written without a font weight`);
     else weight = num2(w);
   }
-  set("weight", b.value(s.tokens, "fontWeight", weight, "number"));
-  b.value(s.tokens, "fontStyle", weight, null);
+  set("weight", b.value("fontWeight", weight, "number"));
+  b.value("fontStyle", weight, null);
   const lhPx = s.lineHeight?.unit === "px", lsPx = s.letterSpacing?.unit === "px";
-  set("lineHeight", b.value(s.tokens, "lineHeight", lengthCss(s.lineHeight, (v) => num2(v / 100), "normal"), lhPx ? "length" : null));
-  set("letterSpacing", b.value(s.tokens, "letterSpacing", lengthCss(s.letterSpacing, (v) => round(v / 100) === 0 ? "0" : num2(v / 100) + "em"), lsPx ? "length" : null));
+  set("lineHeight", b.value("lineHeight", lengthCss(s.lineHeight, (v) => num2(v / 100), "normal"), lhPx ? "length" : null));
+  set("letterSpacing", b.value("letterSpacing", lengthCss(s.letterSpacing, (v) => round(v / 100) === 0 ? "0" : num2(v / 100) + "em"), lsPx ? "length" : null));
   for (const [k, spec] of [["line height", s.lineHeight], ["letter spacing", s.letterSpacing]]) {
-    if (spec && typeof spec === "object" && spec.unit !== "auto" && (!finite2(spec.value) || spec.unit !== "px" && spec.unit !== "percent")) warnings.push(`${label}: ${k} ${JSON.stringify(spec)} is not a px or percent length \u2014 left out`);
+    if (spec !== void 0 && spec !== null && (typeof spec !== "object" || spec.unit !== "auto" && (!finite2(spec.value) || spec.unit !== "px" && spec.unit !== "percent"))) warnings.push(`${label}: ${k} ${JSON.stringify(spec)} is not a px or percent length \u2014 left out`);
   }
   if (typeof s.case === "string" && s.case) {
     set("transform", own(CASE_TRANSFORM, s.case));
@@ -2568,7 +2594,7 @@ function textModel2(s, env, warnings) {
     set("decoration", own(DECORATION, s.decoration));
     if (t.decoration === void 0) warnings.push(`${label}: text decoration "${s.decoration}" has no CSS form this emitter knows \u2014 left out`);
   }
-  set("indent", b.value(s.tokens, "paragraphIndent", finite2(s.paragraphIndent) && s.paragraphIndent !== 0 ? px(s.paragraphIndent) : void 0, "length"));
+  set("indent", b.value("paragraphIndent", finite2(s.paragraphIndent) && s.paragraphIndent !== 0 ? px(s.paragraphIndent) : void 0, "length"));
   if (typeof s.textWrap === "string" && s.textWrap) {
     set("wrap", own(WRAP, s.textWrap));
     if (t.wrap === void 0) warnings.push(`${label}: text wrap "${s.textWrap}" has no CSS form this emitter knows \u2014 left out`);
@@ -2634,25 +2660,35 @@ function textTailwind(t, stem) {
 function effectModel2(s, env, warnings) {
   const what = `effect style "${s.name}"`;
   const m = { shadows: [] };
-  const n = (x) => finite2(x) ? x : 0;
   const half = (v) => `calc(${v} / 2)`;
   const read = /* @__PURE__ */ new Set();
   for (const e of Array.isArray(s.effects) ? s.effects : []) {
-    if (!e || typeof e !== "object") continue;
+    if (!e || typeof e !== "object") {
+      warnings.push(`${what}: an effect that is no object (${JSON.stringify(e ?? null)}) \u2014 left out`);
+      continue;
+    }
     for (const field2 of Object.keys(e.tokens || {})) for (const name of boundNames(e.tokens, field2)) read.add(name);
     if (e.type === "drop_shadow" || e.type === "inner_shadow") {
       const kind = e.type.replace("_", " "), label = `${what} (a ${kind})`;
-      const b = binder(env, label, warnings);
+      const b = binder(env, label, e.tokens, warnings);
       const hex = normHex(e.color);
-      const color = b.value(e.tokens, "color", hex ?? void 0, "color");
+      const color = b.value("color", hex ?? void 0, "color");
       if (!color) {
         warnings.push(`${what}: a ${kind} with no readable colour (${JSON.stringify(e.color)}) \u2014 left out`);
         continue;
       }
       if (e.blendMode) warnings.push(`${what}: a ${kind}'s blend mode "${e.blendMode}" has no box-shadow form \u2014 written as a normal shadow`);
       if (e.type === "drop_shadow" && e.behindNode === true) warnings.push(`${what}: a drop shadow that shows behind the layer's own fill \u2014 a box-shadow is never drawn under its box, so it only shows around it`);
-      const len = (field2, v) => b.value(e.tokens, field2, px(n(v)), "length") ?? lit("0");
-      m.shadows.push({ inset: e.type === "inner_shadow", x: len("offsetX", e.offset && e.offset.x), y: len("offsetY", e.offset && e.offset.y), blur: len("radius", e.radius), spread: len("spread", e.spread), color });
+      const zeroed = [];
+      const len = (field2, said, v, min = -Infinity) => {
+        const ok2 = finite2(v) && v >= min, val = b.value(field2, ok2 ? px(v) : "0", "length") ?? lit("0");
+        if (!ok2 && v !== void 0 && !val.deps.length) zeroed.push(`${said} ${JSON.stringify(v)}`);
+        return val;
+      };
+      const at = e.offset, isPoint = typeof at === "object" && at !== null;
+      if (at !== void 0 && !isPoint) zeroed.push(`offset ${JSON.stringify(at)}`);
+      m.shadows.push({ inset: e.type === "inner_shadow", x: len("offsetX", "offset x", isPoint ? e.offset?.x : void 0), y: len("offsetY", "offset y", isPoint ? e.offset?.y : void 0), blur: len("radius", "radius", e.radius, 0), spread: len("spread", "spread", e.spread), color });
+      if (zeroed.length) warnings.push(`${what}: a ${kind}'s ${zeroed.join(", ")} is not a length \u2014 written as 0`);
       b.done();
     } else if (e.type === "layer_blur" || e.type === "background_blur") {
       const slot = e.type === "layer_blur" ? "blur" : "backdrop";
@@ -2661,8 +2697,8 @@ function effectModel2(s, env, warnings) {
         warnings.push(`${what}: a progressive ${kind} has no CSS blur() form (a uniform blur would not be it) \u2014 left out`);
         continue;
       }
-      if (!finite2(e.radius)) {
-        warnings.push(`${what}: a ${kind} with no radius \u2014 left out`);
+      if (!finite2(e.radius) || e.radius < 0) {
+        warnings.push(`${what}: a ${kind} with no radius${e.radius === void 0 ? "" : ` (${JSON.stringify(e.radius)})`} \u2014 left out`);
         continue;
       }
       const was = m[slot];
@@ -2670,14 +2706,18 @@ function effectModel2(s, env, warnings) {
         warnings.push(`${what}: a second ${kind} \u2014 the first (${was.css}) is kept`);
         continue;
       }
-      const b = binder(env, `${what} (a ${kind})`, warnings);
-      m[slot] = b.value(e.tokens, "radius", px(e.radius / 2), "half-length", half) ?? lit("0");
+      const b = binder(env, `${what} (a ${kind})`, e.tokens, warnings);
+      m[slot] = b.value("radius", px(e.radius / 2), "half-length", half) ?? lit("0");
       b.done();
     } else {
       warnings.push(`${what}: a ${String(e.type)} effect has no CSS token form \u2014 left out`);
     }
   }
-  env.literalNote(what, Object.fromEntries(Object.keys(s.tokens || {}).map((field2) => [field2, boundNames(s.tokens, field2).filter((name) => !read.has(name))])));
+  noteBadBindings(s.tokens, what, warnings);
+  const rest = Object.keys(s.tokens || {}).map((field2) => [field2, boundNames(s.tokens, field2).filter((name) => !read.has(name))]);
+  const lost = (why) => rest.flatMap(([field2, names]) => names.filter((name) => env.broken(name) === why).map((name) => `${field2} \u2192 '${name}'`));
+  noteLost(what, lost("missing"), lost("loose"), warnings);
+  env.literalNote(what, Object.fromEntries(rest));
   return m;
 }
 function effectDecls(m, stem, name) {
@@ -2694,7 +2734,7 @@ function effectDecls(m, stem, name) {
   if (m.backdrop) out.push({ prop: name("backdrop-blur", stem), css: m.backdrop.css, deps: m.backdrop.deps });
   return out;
 }
-var sig = (u) => JSON.stringify(u.build("\0").map((d) => [d.prop, d.css]));
+var sig = (u) => JSON.stringify([u.build("\0").map((d) => [d.prop, d.css]), u.extras]);
 function planStems(units, env, warnings) {
   const out = [];
   for (const kind of ["text", "effect"]) {
@@ -3796,6 +3836,10 @@ function declareStyles(blocks, plan, fontIds, file, ds, opts) {
       const t = aliasTargetId(plan, name, null, (m) => warnings.push(m), who);
       if (!t || !blocks.has(t.id)) return { why: "missing" };
       return hasForm(t.v, t.id, form) ? { prop: t.id } : { why: "form" };
+    },
+    broken: (name) => {
+      const v = plan.vars.target(name, null);
+      return !v ? "missing" : plan.vars.closure(v).complete ? null : "loose";
     },
     holders,
     family: fontFamilyValue,

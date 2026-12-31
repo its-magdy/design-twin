@@ -1377,6 +1377,7 @@ function declareStyles(blocks: ThemeBlocks, plan: IdPlan, fontIds: ReadonlySet<s
       if (!t || !blocks.has(t.id)) return { why: "missing" };
       return hasForm(t.v, t.id, form) ? { prop: t.id } : { why: "form" };
     },
+    broken: (name) => { const v = plan.vars.target(name, null); return !v ? "missing" : plan.vars.closure(v).complete ? null : "loose"; },
     holders,
     family: fontFamilyValue,
     literalNote: modeBoundNotes(ds, warnings, "the value written"),

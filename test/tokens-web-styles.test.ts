@@ -135,6 +135,12 @@ console.log("web styles — effect styles:");
   same("what box-shadow and blur() can hold is written", o.root, ["--shadow-E: 0 1px 2px 0 #000000;", "--blur-E: 2px;"]);
   for (const re of [/blend mode "multiply" .*normal shadow/, /shows behind the layer's own fill/, /no readable colour \("nope"\) — left out/, /a second layer blur — the first \(2px\) is kept/, /a progressive background blur/, /a background blur with no radius/, /a noise effect/, /a glass effect/, /a texture effect/, /a shader effect/])
     check(`said: ${re.source}`, o.warnings.filter((w) => re.test(w)).length === 1);
+  // a value that is not one is never a 0 or a missing line without a word
+  const bad = fx([malformed({ type: "drop_shadow", color: "#000000", offset: { x: "1", y: 2 }, radius: "8", spread: null }), malformed({ type: "inner_shadow", color: "#000000", offset: "none", radius: -3 }), malformed({ type: "layer_blur", radius: "4" }), malformed(null)]);
+  same("a shadow's unreadable value is 0", bad.root, ["--shadow-E: 0 2px 0 0 #000000, inset 0 0 0 0 #000000;"]);
+  for (const re of [/a drop shadow's offset x "1".*radius "8".*spread null.*written as 0/, /an? inner shadow's offset "none".*radius -3.*written as 0/, /a layer blur with no radius \("4"\)/, /an effect that is no object \(null\)/]) check(`said: ${re.source}`, bad.warnings.filter((w) => re.test(w)).length === 1);
+  const words = text(malformed({ size: 10, font: 3, weight: 600, lineHeight: "3", letterSpacing: 2, paragraphIndent: "12", paragraphSpacing: "4", case: 1, decoration: 2, textWrap: 3 }));
+  check("a text style's too: left out, and each one said", words.root.join() === "--text-T-font-size: 10px;" && [/font family 3\b/, /font style 600\b/, /line height "3"/, /letter spacing 2\b/, /paragraph indent "12"/, /paragraph spacing "4"/, /text case 1\b/, /text decoration 2\b/, /text wrap 3\b/].every((re) => said(words, re)));
   check("a style left with nothing is said", said(fx([{ type: "noise" }]), /effect style "E": nothing tokens\.css can hold/));
 }
 
@@ -151,6 +157,8 @@ const BOUND = tokens({ collections: [THEME, { name: "Acme", modes: ["Light", "Da
   v("Face", "STRING", "Example Sans", "Example Serif", { scopes: ["FONT_FAMILY"] }), v("Weight name", "STRING", "Bold", "Black", { scopes: ["FONT_STYLE"] }),
   v("Len", "FLOAT", 8, 12), v("Zero", "FLOAT", 8, 0), v("Fixed", "FLOAT", 0, 0), v("Fixed weight", "FLOAT", 500, 500, { scopes: ["FONT_WEIGHT"] }),
 ] });
+/** The same, with a variable that aliases one the catalog does not hold. */
+const LOOSE: TokensDoc = { ...BOUND, variables: [...(BOUND.variables ?? []), ...(tokens({ collections: [THEME], variables: [v("Loose", "FLOAT", { aliasOf: "Not here" }, { aliasOf: "Not here" })] }).variables ?? [])] };
 {
   const o = text({ font: "Example Sans", size: 32, weight: "Semi Bold", lineHeight: { value: 8, unit: "px" }, letterSpacing: { value: 8, unit: "px" }, paragraphIndent: 8,
     tokens: { fontFamily: "Face", fontSize: "Size", fontWeight: "Heavy", lineHeight: "Len", letterSpacing: "Len", paragraphIndent: "Len" } }, BOUND);
@@ -186,6 +194,14 @@ const BOUND = tokens({ collections: [THEME, { name: "Acme", modes: ["Light", "Da
   const unwritten = text({ size: 10, paragraphIndent: 0, tokens: { paragraphIndent: "Not here", paragraphSpacing: "Len", fontSize: ["Size", "Len"] } }, BOUND);
   check("a binding on a value the export leaves out, on a spacing CSS has no property for, or to two variables is never silent",
     said(unwritten, /paragraphIndent → 'Not here' \(the export has no value\)/) && said(unwritten, /paragraph spacing 0, bound to 'Len'/) && said(unwritten, /fontSize → Size, Len/));
+  // a binding that cannot be followed is said whatever it is on, also when nothing else would differ
+  const lost = make([{ name: "T", size: 10, weight: "Bold", lineHeight: { value: 120, unit: "percent" }, tokens: { fontSize: "Loose", fontStyle: "Gone 1", lineHeight: "Gone 2", paragraphIndent: ["Fixed", "Gone 3"] } }],
+    [{ name: "E", tokens: { effects: "Gone 4" }, effects: [{ type: "drop_shadow", color: "#0000001a", radius: 1, tokens: { spread: "Loose" } }] }], LOOSE);
+  for (const re of [/^text style "T": .*does not hold.*fontStyle → 'Gone 1' \(700\).*lineHeight → 'Gone 2' \(1\.2\).*paragraphIndent → 'Gone 3'/, /^effect style "E": .*does not hold.*effects → 'Gone 4'/, /^text style "T": .*aliases one .*does not hold.*fontSize → 'Loose' \(10px\)/, /^effect style "E" \(a drop shadow\): .*aliases one .*spread → 'Loose' \(0\)/])
+    check(`said once: ${re.source}`, lost.warnings.filter((w) => re.test(w)).length === 1);
+  check("…and the values are the exported ones", lost.root.includes("--text-T-font-size: 10px;") && lost.root.includes("--shadow-E: 0 0 1px 0 #0000001a;"));
+  const odd = make([malformed({ name: "T", size: 10, tokens: { fontSize: { id: "1" }, letterSpacing: 3 } }), malformed({ name: "U", size: 10, tokens: "Size" })], [malformed({ name: "E", tokens: ["Shade"], effects: [{ type: "layer_blur", radius: 2, tokens: { radius: 7 } }] })], BOUND);
+  for (const re of [/text style "T": .*not a variable's name \(fontSize → \{"id":"1"\}; letterSpacing → 3\)/, /text style "U": .*not a variable's name \("Size"\)/, /effect style "E" \(a layer blur\): .*not a variable's name \(radius → 7\)/, /effect style "E": .*not a variable's name \(\["Shade"\]\)/]) check(`a binding that names no variable is said: ${re.source}`, said(odd, re));
   const styleOnly = make([], [{ name: "E", tokens: { effects: "Shade" }, effects: [{ type: "drop_shadow", color: "#0000001a", radius: 1 }] }], BOUND);
   check("a binding on an effect style that none of its effects names is said", said(styleOnly, /effect style "E": bound .*effects → Shade/));
 }
@@ -203,6 +219,10 @@ console.log("web styles — two styles, or a style and a variable, on one name:"
   const o = make([{ name: "Body Text", size: 11, key: "AAAA1111cccc" }, { name: "Body-Text", size: 12, key: "BBBB2222cccc" }, { name: "Body.Text", size: 13, key: "x" }, { name: "Same A", size: 9 }, { name: "Same-A", size: 9 }]);
   same("different styles on one name are all written, under their keys; equal ones once", o.root, ["--text-Body-Text-aaaa1111-font-size: 11px;", "--text-Body-Text-bbbb2222-font-size: 12px;", "--text-BodyText-font-size: 13px;", "--text-Same-A-font-size: 9px;"]);
   check("…each said", said(o, /2 different Figma text styles \('Body Text', 'Body-Text'\).*DIFFER/) && said(o, /2 Figma text styles \('Same A', 'Same-A'\).*written ONCE/));
+  // theme.css: what no theme key holds (italic, case, decoration…) is part of a style too
+  const extras = make([{ name: "Note Text", size: 16, weight: "Regular", key: "AAAA1111cccc" }, { name: "Note-Text", size: 16, weight: "Italic", case: "upper", decoration: "underline", key: "BBBB2222cccc" }]);
+  same("theme.css: two styles that differ only in the classes to add are both written", extras.themeRoot, ["--text-figma-note-text-aaaa1111: 16px;", "--text-figma-note-text-aaaa1111--font-weight: 400;", "--text-figma-note-text-bbbb2222: 16px;", "--text-figma-note-text-bbbb2222--font-weight: 400;"]);
+  check("…each with its own classes in the comment, said", extras.theme.includes("   Note Text: text-figma-note-text-aaaa1111\n   Note-Text: text-figma-note-text-bbbb2222 italic uppercase underline\n") && extras.warnings.some((w) => /theme\.css and DIFFER/.test(w)) && !said(extras, /written ONCE/));
   const kept = make([{ name: "(Body)", size: 11 }, { name: "Body", size: 12 }, { name: "body", size: 13, key: "CCCC3333" }]);
   same("theme.css folds case and punctuation: the exact spellings are two here, so each carries a key or a counter", kept.themeRoot, ["--text-figma-body-2: 11px;", "--text-figma-body-3: 12px;", "--text-figma-body-cccc3333: 13px;"]);
   const exact = make([{ name: "(Body)", size: 11, key: "DDDD4444" }, { name: "Body", size: 12, key: "EEEE5555" }]);

@@ -65,6 +65,9 @@ export interface WebStyleEnv {
   /** The property the variable called `name` is declared as in this file, when its value has `form`. `who` is for an
    *  ambiguity warning (two variables of that name). */
   bound: (name: string, form: BoundForm, who: string) => Bound;
+  /** Why no value of the variable called `name` can be followed: the catalog holds none ("missing"), or it aliases, in some
+   *  mode, one the catalog does not hold or itself ("loose"). Null when it can. */
+  broken: (name: string) => "missing" | "loose" | null;
   /** Every property the file declares already -> who holds it ("variable 'Text/Body'"). */
   holders: ReadonlyMap<string, string>;
   /** A family name as a font-family value (quoted, with a generic fallback); `escaped`: a character of it was rewritten. */
@@ -96,22 +99,39 @@ function boundNames(tokens: unknown, field: string): string[] {
   return (Array.isArray(b) ? b : [b]).filter((x): x is string => typeof x === "string" && x !== "");
 }
 
+/** Bindings that name no variable (the export gives a name, or a list of them): each is a literal, so each is said. */
+function noteBadBindings(tokens: unknown, label: string, warnings: string[]): void {
+  if (tokens === undefined || tokens === null) return;
+  const bad = typeof tokens !== "object" || Array.isArray(tokens) ? [JSON.stringify(tokens)]
+    : Object.entries(tokens).flatMap(([field, b]: [string, unknown]) => (Array.isArray(b) ? b : [b]).filter((x) => x !== undefined && x !== null && (typeof x !== "string" || x === "")).map((x) => `${field} → ${JSON.stringify(x)}`));
+  if (bad.length) warnings.push(`${label}: a binding that is not a variable's name (${bad.join("; ")}) — written as the value Figma exported, not as var()`);
+}
+/** Bindings whose variable cannot be followed, each with the value that is written instead. */
+function noteLost(label: string, missing: readonly string[], loose: readonly string[], warnings: string[]): void {
+  if (missing.length) warnings.push(`${label}: bound to a variable this catalog does not hold, or that has no line in the file (${missing.join("; ")}) — written as the value Figma exported, not as var()`);
+  if (loose.length) warnings.push(`${label}: bound to a variable that aliases one this catalog does not hold, or itself (${loose.join("; ")}) — written as the value Figma exported, not as var()`);
+}
+
 /** Reads one style's bound fields: `value` gives var() or the literal, and `done` reports what stayed a literal. */
-function binder(env: WebStyleEnv, label: string, warnings: string[]) {
-  const missing: string[] = [], literal: Record<string, string[]> = {};
+function binder(env: WebStyleEnv, label: string, tokens: unknown, warnings: string[]) {
+  const missing: string[] = [], loose: string[] = [], literal: Record<string, string[]> = {};
+  noteBadBindings(tokens, label, warnings);
   return {
     /** `literalCss`: the value Figma exported, as CSS (undefined: the style has none). `form` null: no variable can be written here. */
-    value(tokens: unknown, field: string, literalCss: string | undefined, form: BoundForm | null, wrap?: (v: string) => string): Val | undefined {
+    value(field: string, literalCss: string | undefined, form: BoundForm | null, wrap?: (v: string) => string): Val | undefined {
       const names = boundNames(tokens, field), [name] = names;
       if (name === undefined) return literalCss === undefined ? undefined : lit(literalCss);
       const b: Bound = form === null || names.length > 1 ? { why: "form" } : env.bound(name, form, `${label} (${field})`);
       if ("prop" in b) return { css: wrap ? wrap(`var(${b.prop})`) : `var(${b.prop})`, deps: [b.prop] };
-      if (b.why === "missing") missing.push(`${field} → '${name}' (${literalCss ?? "the export has no value"})`);
+      for (const n of names) {
+        const why = b.why === "missing" ? "missing" : env.broken(n);
+        if (why) (why === "missing" ? missing : loose).push(`${field} → '${n}' (${literalCss ?? "the export has no value"})`);
+      }
       literal[field] = names;
       return literalCss === undefined ? undefined : lit(literalCss);
     },
     done(): void {
-      if (missing.length) warnings.push(`${label}: bound to a variable this catalog does not hold, or that has no line in the file (${missing.join("; ")}) — written as the value Figma exported, not as var()`);
+      noteLost(label, missing, loose, warnings);
       if (Object.keys(literal).length) env.literalNote(label, literal);
     },
   };
@@ -138,16 +158,28 @@ function lengthCss(spec: LengthSpec | undefined, pct: (v: number) => string, aut
 
 function textModel(s: TextStyle, env: WebStyleEnv, warnings: string[]): TextModel {
   const label = `text style "${s.name}"`;
-  const b = binder(env, label, warnings);
+  const b = binder(env, label, s.tokens, warnings);
   const t: TextModel = { italic: false };
   const set = <K extends keyof TextModel>(k: K, v: TextModel[K] | undefined): void => { if (v !== undefined) t[k] = v; };
 
+  // a value of another type than the export's is left out, never quietly: `what` it is, and `is` it one
+  const odd = (what: string, v: unknown, is: (v: unknown) => boolean): void => { if (v !== undefined && v !== null && !is(v)) warnings.push(`${label}: ${what} ${JSON.stringify(v)} is not a value this emitter can read — left out`); };
+  const isWord = (v: unknown): boolean => typeof v === "string";
+  odd("font family", s.font, (v) => typeof v === "string" && v.trim() !== "");
+  odd("font style", s.weight, (v) => typeof v === "string" && v.trim() !== "");
+  odd("paragraph indent", s.paragraphIndent, finite);
+  odd("paragraph spacing", s.paragraphSpacing, finite);
+  odd("list spacing", s.listSpacing, finite);
+  odd("text case", s.case, isWord);
+  odd("text decoration", s.decoration, isWord);
+  odd("text wrap", s.textWrap, isWord);
+  odd("leading trim", s.leadingTrim, isWord);
   const family = typeof s.font === "string" && s.font.trim() ? env.family(s.font, s.name) : undefined;
   if (family?.escaped) warnings.push(`${label}: font family ${JSON.stringify(s.font)} contains CSS-structural characters; escaped for safety`);
-  set("family", b.value(s.tokens, "fontFamily", family?.css, "family"));
+  set("family", b.value("fontFamily", family?.css, "family"));
   const sizeOk = finite(s.size) && s.size > 0;
   if (s.size !== undefined && !sizeOk) warnings.push(`${label}: font size ${JSON.stringify(s.size)} is not a positive number — left out`);
-  set("size", b.value(s.tokens, "fontSize", sizeOk && finite(s.size) ? px(s.size) : undefined, "length"));
+  set("size", b.value("fontSize", sizeOk && finite(s.size) ? px(s.size) : undefined, "length"));
 
   // Weight: the number the style name stands for. "350 Italic" is 350 (the shared reader takes a bare number only).
   let weight: string | undefined;
@@ -159,14 +191,14 @@ function textModel(s: TextStyle, env: WebStyleEnv, warnings: string[]): TextMode
     else weight = num(w);
   }
   // Figma binds the weight as a number (fontWeight) or as the style name (fontStyle, a STRING like "Semi Bold": no CSS value).
-  set("weight", b.value(s.tokens, "fontWeight", weight, "number"));
-  b.value(s.tokens, "fontStyle", weight, null);
+  set("weight", b.value("fontWeight", weight, "number"));
+  b.value("fontStyle", weight, null);
 
   const lhPx = s.lineHeight?.unit === "px", lsPx = s.letterSpacing?.unit === "px";
-  set("lineHeight", b.value(s.tokens, "lineHeight", lengthCss(s.lineHeight, (v) => num(v / 100), "normal"), lhPx ? "length" : null));
-  set("letterSpacing", b.value(s.tokens, "letterSpacing", lengthCss(s.letterSpacing, (v) => (round(v / 100) === 0 ? "0" : num(v / 100) + "em")), lsPx ? "length" : null));
+  set("lineHeight", b.value("lineHeight", lengthCss(s.lineHeight, (v) => num(v / 100), "normal"), lhPx ? "length" : null));
+  set("letterSpacing", b.value("letterSpacing", lengthCss(s.letterSpacing, (v) => (round(v / 100) === 0 ? "0" : num(v / 100) + "em")), lsPx ? "length" : null));
   for (const [k, spec] of [["line height", s.lineHeight], ["letter spacing", s.letterSpacing]] as const) {
-    if (spec && typeof spec === "object" && spec.unit !== "auto" && (!finite(spec.value) || (spec.unit !== "px" && spec.unit !== "percent"))) warnings.push(`${label}: ${k} ${JSON.stringify(spec)} is not a px or percent length — left out`);
+    if (spec !== undefined && spec !== null && (typeof spec !== "object" || (spec.unit !== "auto" && (!finite(spec.value) || (spec.unit !== "px" && spec.unit !== "percent"))))) warnings.push(`${label}: ${k} ${JSON.stringify(spec)} is not a px or percent length — left out`);
   }
 
   if (typeof s.case === "string" && s.case) {
@@ -178,7 +210,7 @@ function textModel(s: TextStyle, env: WebStyleEnv, warnings: string[]): TextMode
     set("decoration", own(DECORATION, s.decoration));
     if (t.decoration === undefined) warnings.push(`${label}: text decoration "${s.decoration}" has no CSS form this emitter knows — left out`);
   }
-  set("indent", b.value(s.tokens, "paragraphIndent", finite(s.paragraphIndent) && s.paragraphIndent !== 0 ? px(s.paragraphIndent) : undefined, "length"));
+  set("indent", b.value("paragraphIndent", finite(s.paragraphIndent) && s.paragraphIndent !== 0 ? px(s.paragraphIndent) : undefined, "length"));
   if (typeof s.textWrap === "string" && s.textWrap) {
     set("wrap", own(WRAP, s.textWrap));
     if (t.wrap === undefined) warnings.push(`${label}: text wrap "${s.textWrap}" has no CSS form this emitter knows — left out`);
@@ -248,40 +280,52 @@ interface EffectModel { shadows: ShadowModel[]; blur?: Val; backdrop?: Val }
 function effectModel(s: EffectStyle, env: WebStyleEnv, warnings: string[]): EffectModel {
   const what = `effect style "${s.name}"`;
   const m: EffectModel = { shadows: [] };
-  const n = (x: unknown): number => (finite(x) ? x : 0);
   const half = (v: string): string => `calc(${v} / 2)`;
   const read = new Set<string>(); // the variables the effects themselves name
   for (const e of Array.isArray(s.effects) ? s.effects : []) {
-    if (!e || typeof e !== "object") continue;
+    if (!e || typeof e !== "object") { warnings.push(`${what}: an effect that is no object (${JSON.stringify(e ?? null)}) — left out`); continue; }
     for (const field of Object.keys(e.tokens || {})) for (const name of boundNames(e.tokens, field)) read.add(name);
     if (e.type === "drop_shadow" || e.type === "inner_shadow") {
       const kind = e.type.replace("_", " "), label = `${what} (a ${kind})`;
-      const b = binder(env, label, warnings);
+      const b = binder(env, label, e.tokens, warnings);
       const hex = normHex(e.color);
-      const color = b.value(e.tokens, "color", hex ?? undefined, "color");
+      const color = b.value("color", hex ?? undefined, "color");
       if (!color) { warnings.push(`${what}: a ${kind} with no readable colour (${JSON.stringify(e.color)}) — left out`); continue; }
       if (e.blendMode) warnings.push(`${what}: a ${kind}'s blend mode "${e.blendMode}" has no box-shadow form — written as a normal shadow`);
       if (e.type === "drop_shadow" && e.behindNode === true) warnings.push(`${what}: a drop shadow that shows behind the layer's own fill — a box-shadow is never drawn under its box, so it only shows around it`);
-      const len = (field: string, v: unknown): Val => b.value(e.tokens, field, px(n(v)), "length") ?? lit("0");
-      m.shadows.push({ inset: e.type === "inner_shadow", x: len("offsetX", e.offset && e.offset.x), y: len("offsetY", e.offset && e.offset.y), blur: len("radius", e.radius), spread: len("spread", e.spread), color });
+      // A value the export leaves out is 0; one it gives that is no length (a box-shadow's blur is never below 0) is 0 and said.
+      const zeroed: string[] = [];
+      const len = (field: string, said: string, v: unknown, min = -Infinity): Val => {
+        const ok = finite(v) && v >= min, val = b.value(field, ok ? px(v) : "0", "length") ?? lit("0");
+        if (!ok && v !== undefined && !val.deps.length) zeroed.push(`${said} ${JSON.stringify(v)}`);
+        return val;
+      };
+      const at: unknown = e.offset, isPoint = typeof at === "object" && at !== null;
+      if (at !== undefined && !isPoint) zeroed.push(`offset ${JSON.stringify(at)}`);
+      m.shadows.push({ inset: e.type === "inner_shadow", x: len("offsetX", "offset x", isPoint ? e.offset?.x : undefined), y: len("offsetY", "offset y", isPoint ? e.offset?.y : undefined), blur: len("radius", "radius", e.radius, 0), spread: len("spread", "spread", e.spread), color });
+      if (zeroed.length) warnings.push(`${what}: a ${kind}'s ${zeroed.join(", ")} is not a length — written as 0`);
       b.done();
     } else if (e.type === "layer_blur" || e.type === "background_blur") {
       const slot = e.type === "layer_blur" ? "blur" : "backdrop";
       const kind = e.type === "layer_blur" ? "layer blur" : "background blur";
       if (e.blurType === "progressive") { warnings.push(`${what}: a progressive ${kind} has no CSS blur() form (a uniform blur would not be it) — left out`); continue; }
-      if (!finite(e.radius)) { warnings.push(`${what}: a ${kind} with no radius — left out`); continue; }
+      if (!finite(e.radius) || e.radius < 0) { warnings.push(`${what}: a ${kind} with no radius${e.radius === undefined ? "" : ` (${JSON.stringify(e.radius)})`} — left out`); continue; }
       const was = m[slot];
       if (was !== undefined) { warnings.push(`${what}: a second ${kind} — the first (${was.css}) is kept`); continue; }
-      const b = binder(env, `${what} (a ${kind})`, warnings);
+      const b = binder(env, `${what} (a ${kind})`, e.tokens, warnings);
       // CSS blur() takes the standard deviation, Figma the radius: half of it.
-      m[slot] = b.value(e.tokens, "radius", px(e.radius / 2), "half-length", half) ?? lit("0");
+      m[slot] = b.value("radius", px(e.radius / 2), "half-length", half) ?? lit("0");
       b.done();
     } else {
       warnings.push(`${what}: a ${String(e.type)} effect has no CSS token form — left out`);
     }
   }
   // a binding on the style that no effect of it names: there is no value here to write it for
-  env.literalNote(what, Object.fromEntries(Object.keys(s.tokens || {}).map((field) => [field, boundNames(s.tokens, field).filter((name) => !read.has(name))])));
+  noteBadBindings(s.tokens, what, warnings);
+  const rest = Object.keys(s.tokens || {}).map((field): [string, string[]] => [field, boundNames(s.tokens, field).filter((name) => !read.has(name))]);
+  const lost = (why: "missing" | "loose"): string[] => rest.flatMap(([field, names]) => names.filter((name) => env.broken(name) === why).map((name) => `${field} → '${name}'`));
+  noteLost(what, lost("missing"), lost("loose"), warnings);
+  env.literalNote(what, Object.fromEntries(rest));
   return m;
 }
 
@@ -308,9 +352,10 @@ interface Unit {
   /** theme.css: the classes to add beside the style's own */
   extras: string[];
 }
-const sig = (u: Unit): string => JSON.stringify(u.build("\u0000").map((d) => [d.prop, d.css]));
+// The classes to add count as well: in theme.css they are all that tells an italic style from an upright one.
+const sig = (u: Unit): string => JSON.stringify([u.build("\u0000").map((d) => [d.prop, d.css]), u.extras]);
 
-// Two styles on one name part (`Heading/Large` and `Heading Large`): the same declarations are written once; otherwise
+// Two styles on one name part (`Heading/Large` and `Heading Large`): the same declarations (and classes to add) are written once; otherwise
 // every one is written — the name spelled exactly as the stem keeps it, the others carry their key tag (a counter
 // without a key). The same rule a variable's identifier gets (tokens.ts planIds), per kind of style.
 function planStems(units: Unit[], env: WebStyleEnv, warnings: string[]): Unit[] {
