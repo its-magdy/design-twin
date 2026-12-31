@@ -261,8 +261,18 @@ function sameEffect(a: EffectSpec, b: EffectSpec): boolean {
     near(a.spread === undefined ? 0 : a.spread, b.spread === undefined ? 0 : b.spread) && (a.behindNode === true) === (b.behindNode === true);
 }
 const sameEffects = (a: readonly EffectSpec[], b: readonly EffectSpec[]): boolean => a.length === b.length && a.every((e, i) => { const f = b[i]; return f !== undefined && sameEffect(e, f); });
+/** One effect in a few words: "drop_shadow #0000001a 0,2 8" (colour, offset, radius, then a spread), "layer_blur 4", else
+ *  its type alone. `round`: numbers to 2 decimals (the review card's, which reads some from the file). */
+export function effectWord(e: unknown, round = false): string {
+  if (typeof e !== "object" || e === null) return "effect";
+  const f = e as { type?: unknown; color?: unknown; offset?: { x?: unknown; y?: unknown }; radius?: unknown; spread?: unknown };
+  const n = (v: unknown): string => String(round && typeof v === "number" ? Math.round(v * 100) / 100 : v);
+  const color = canonicalHex(typeof f.color === "string" ? f.color : undefined);
+  return (typeof f.type === "string" ? f.type : "effect") + (color !== null ? " " + color : "") + (f.offset ? " " + n(f.offset.x) + "," + n(f.offset.y) : "") +
+    (f.radius !== undefined ? " " + n(f.radius) : "") + (f.spread ? " " + n(f.spread) : "");
+}
 /** Effects in a few words, for an ambiguous one: "drop_shadow #0000001a 0,2 8, layer_blur 4". */
-const effectWords = (fx: readonly EffectSpec[]): string => fx.map((e) => ("color" in e ? e.type + " " + String(canonicalHex(e.color)) + " " + e.offset.x + "," + e.offset.y + " " + e.radius + (e.spread ? " " + e.spread : "") : e.type + " " + e.radius)).join(", ");
+const effectWords = (fx: readonly EffectSpec[]): string => fx.map((e) => effectWord(e)).join(", ");
 
 /** The spec's fields that a text style sets: dropped from a text once it is bound to one (the style sets them). */
 const STYLE_SET_FIELDS: ReadonlyArray<keyof TreeFont> = ["family", "weight", "weightValue", "size", "lineHeight", "letterSpacing", "case", "decoration", "variationSettings"];

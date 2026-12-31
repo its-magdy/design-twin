@@ -219,7 +219,7 @@ console.log("\nthe spec checks:");
     && /is missing `file` .* or `hash`/.test(tree({ type: "image" })) && /\.scale: is the tile's scale/.test(tree({ type: "image", hash, scale: 2 }))
     && /\.image: is set by the server for a `file`/.test(tree({ type: "image", hash, image: id })));
   check("inline bytes refused here too (a batch that came round the server)", tree({ type: "image", base64: "AAAA" }).endsWith(IMAGE_BYTES_REASON));
-  check("video stays refused; the message says image can", /'video' cannot be written yet \(solid and image can\)/.test(tree({ type: "video", hash })));
+  check("video stays refused; the message says image can", /'video' cannot be written yet \(solid, image and gradient can\)/.test(tree({ type: "video", hash })));
   check("`asset` points at the image fill", /\.asset: .*fills: \[\{type: "image", file\}\]/.test(checkTree({ name: "A", asset: "x.png" }).problems.join()));
   check("an image paint is no raw colour: `unbound` does not count it", checkTree({ name: "A", fills: [{ type: "image", hash }] }).summary.unbound === 0);
   check("a patch takes an image fill, a style's paints too", checkPatch({ fills: [{ type: "image", hash }] }).problems.length === 0
