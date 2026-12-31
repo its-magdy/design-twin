@@ -26,8 +26,9 @@
 // Each line only when the style has the value.
 //
 // tokens.css — an effect style `Card/Raised`:
-//   --shadow-Card-Raised: 0 4px 8px 0 #0000001a, inset 0 1px 0 0 #ffffff33;   a box-shadow list: every drop and inner
-//                                             shadow in the export's order, x y blur spread colour, inner → `inset`
+//   --shadow-Card-Raised: inset 0 1px 0 0 #ffffff33, 0 4px 8px 0 #0000001a;   a box-shadow list: every drop and inner
+//                                             shadow, x y blur spread colour, inner → `inset`; the export's order
+//                                             reversed (Figma's last effect is on top, box-shadow's first is)
 //   --blur-Card-Raised: 4px;                  layer blur, for filter: blur(var(…)) — HALF of Figma's radius (CSS blur()
 //                                             takes a Gaussian's standard deviation, Figma its radius)
 //   --backdrop-blur-Card-Raised: 8px;         background blur, for backdrop-filter: blur(var(…)), halved the same way
@@ -332,10 +333,11 @@ function effectModel(s: EffectStyle, env: WebStyleEnv, warnings: string[]): Effe
 function effectDecls(m: EffectModel, stem: string, name: (ns: StyleNamespace, stem: string) => string): WebStyleDecl[] {
   const out: WebStyleDecl[] = [];
   if (m.shadows.length) {
-    const parts = m.shadows.map((sh) => [sh.x, sh.y, sh.blur, sh.spread, sh.color]);
+    const shadows = [...m.shadows].reverse(); // Figma's last effect is on top, box-shadow's first one is
+    const parts = shadows.map((sh) => [sh.x, sh.y, sh.blur, sh.spread, sh.color]);
     out.push({
       prop: name("shadow", stem),
-      css: m.shadows.map((sh, i) => (sh.inset ? "inset " : "") + (parts[i] ?? []).map((v) => v.css).join(" ")).join(", "),
+      css: shadows.map((sh, i) => (sh.inset ? "inset " : "") + (parts[i] ?? []).map((v) => v.css).join(" ")).join(", "),
       deps: [...new Set(parts.flat().flatMap((v) => v.deps))],
     });
   }

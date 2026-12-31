@@ -122,10 +122,20 @@ console.log("web styles — effect styles:");
     { type: "inner_shadow", color: "#ffffff", offset: { x: -1.5, y: 1 }, radius: 2, spread: 3 },
     { type: "drop_shadow", color: "#ABC", offset: { x: 2, y: 0 }, radius: 0, spread: -2 },
     { type: "layer_blur", radius: 5 }, { type: "background_blur", radius: 16 }] }]);
-  const list = "0 4px 8px 0 #0000001a, inset -1.5px 1px 2px 3px #ffffff, 2px 0 0 -2px #aabbcc";
-  same("tokens.css: every shadow in the export's order, the inner one inset; a blur is half Figma's radius", o.root, [`--shadow-Card-Raised: ${list};`, "--blur-Card-Raised: 2.5px;", "--backdrop-blur-Card-Raised: 8px;"]);
+  const list = "2px 0 0 -2px #aabbcc, inset -1.5px 1px 2px 3px #ffffff, 0 4px 8px 0 #0000001a";
+  same("tokens.css: every shadow, Figma's last one first, the inner one inset; a blur is half Figma's radius", o.root, [`--shadow-Card-Raised: ${list};`, "--blur-Card-Raised: 2.5px;", "--backdrop-blur-Card-Raised: 8px;"]);
   same("theme.css: the same under Tailwind's keys", o.themeRoot, [`--shadow-figma-card-raised: ${list};`, "--blur-figma-card-raised: 2.5px;", "--backdrop-blur-figma-card-raised: 8px;"]);
   check("…with the classes in the comment, and nothing to say", o.theme.includes("   Card/Raised: shadow-figma-card-raised blur-figma-card-raised backdrop-blur-figma-card-raised\n") && o.warnings.length === 0);
+}
+// Figma draws the last effect on top, box-shadow the first: the list is written the other way round
+for (const [what, effects, css] of [
+  ["two drop shadows", [{ type: "drop_shadow", color: "#111111", offset: { x: 0, y: 1 }, radius: 2 }, { type: "drop_shadow", color: "#222222", offset: { x: 0, y: 8 }, radius: 16 }], "0 8px 16px 0 #222222, 0 1px 2px 0 #111111"],
+  ["two inner shadows", [{ type: "inner_shadow", color: "#111111", offset: { x: 0, y: 1 }, radius: 2 }, { type: "inner_shadow", color: "#222222", offset: { x: 0, y: 8 }, radius: 16 }], "inset 0 8px 16px 0 #222222, inset 0 1px 2px 0 #111111"],
+  ["a drop and an inner shadow", [{ type: "drop_shadow", color: "#111111", offset: { x: 0, y: 1 }, radius: 2 }, { type: "inner_shadow", color: "#222222", offset: { x: 0, y: 8 }, radius: 16 }], "inset 0 8px 16px 0 #222222, 0 1px 2px 0 #111111"],
+] satisfies [string, EffectStyle["effects"], string][]) {
+  const o = fx(effects);
+  same(`${what}: the last in Figma is the first in tokens.css`, o.root, [`--shadow-E: ${css};`]);
+  same("…and in theme.css", o.themeRoot, [`--shadow-figma-e: ${css};`]);
 }
 {
   const o = fx([
@@ -137,7 +147,7 @@ console.log("web styles — effect styles:");
     check(`said: ${re.source}`, o.warnings.filter((w) => re.test(w)).length === 1);
   // a value that is not one is never a 0 or a missing line without a word
   const bad = fx([malformed({ type: "drop_shadow", color: "#000000", offset: { x: "1", y: 2 }, radius: "8", spread: null }), malformed({ type: "inner_shadow", color: "#000000", offset: "none", radius: -3 }), malformed({ type: "layer_blur", radius: "4" }), malformed(null)]);
-  same("a shadow's unreadable value is 0", bad.root, ["--shadow-E: 0 2px 0 0 #000000, inset 0 0 0 0 #000000;"]);
+  same("a shadow's unreadable value is 0", bad.root, ["--shadow-E: inset 0 0 0 0 #000000, 0 2px 0 0 #000000;"]);
   for (const re of [/a drop shadow's offset x "1".*radius "8".*spread null.*written as 0/, /an? inner shadow's offset "none".*radius -3.*written as 0/, /a layer blur with no radius \("4"\)/, /an effect that is no object \(null\)/]) check(`said: ${re.source}`, bad.warnings.filter((w) => re.test(w)).length === 1);
   const words = text(malformed({ size: 10, font: 3, weight: 600, lineHeight: "3", letterSpacing: 2, paragraphIndent: "12", paragraphSpacing: "4", case: 1, decoration: 2, textWrap: 3 }));
   check("a text style's too: left out, and each one said", words.root.join() === "--text-T-font-size: 10px;" && [/font family 3\b/, /font style 600\b/, /line height "3"/, /letter spacing 2\b/, /paragraph indent "12"/, /paragraph spacing "4"/, /text case 1\b/, /text decoration 2\b/, /text wrap 3\b/].every((re) => said(words, re)));
@@ -177,6 +187,10 @@ const LOOSE: TokensDoc = { ...BOUND, variables: [...(BOUND.variables ?? []), ...
   same("a shadow reads its variables; a blur reads half of its own", o.root, ["--shadow-E: var(--Len) var(--Fixed) var(--Len) var(--Fixed) var(--Shade);", "--backdrop-blur-E: calc(var(--Len) / 2);"]);
   check("a shadow whose colour a brand overrides is declared again in the brand's sections too, in both files",
     [["--shadow-E", o.css], ["--shadow-figma-e", o.theme]].every(([prop, file]) => new RegExp(`\\[data-theme="Light"\\], \\[data-theme="Dark"\\], \\[data-theme-acme="Light"\\][^{]*\\{\\n {2}${prop}: `).test(file ?? "")));
+  const two = fx([{ type: "drop_shadow", color: "#0000001a", offset: { x: 0, y: 1 }, radius: 2, tokens: { color: "Shade" } }, { type: "drop_shadow", color: "#222222", offset: { x: 0, y: 8 }, radius: 8, tokens: { radius: "Len" } }], BOUND);
+  check("two bound shadows are the other way round in :root and in the mode block alike, in both files",
+    [["--shadow-E: 0 8px var(--Len) 0 #222222, 0 1px 2px 0 var(--Shade);", two.css], ["--shadow-figma-e: 0 8px var(--spacing-figma-len) 0 #222222, 0 1px 2px 0 var(--color-figma-shade);", two.theme]].every(([line, file]) =>
+      (file ?? "").split(`\n  ${line}\n`).length === 3 && /\[data-theme="Light"\], \[data-theme="Dark"\][^{}]*\{\n$/.test((file ?? "").split(`  ${line}\n`)[1] ?? "")));
   check("a composed colour (its opacity a variable) is a colour all the same", fx([{ type: "drop_shadow", color: "#0000000d", radius: 1, tokens: { color: "Soft" } }], BOUND).root.join() === "--shadow-E: 0 0 1px 0 var(--Soft);");
 }
 {
@@ -311,7 +325,7 @@ console.log("web styles — beside the variables' lines, and what reads them:");
   // tokens command wrote it, and nowhere else
   const uses = (css: string, rel = "theme.css"): string => [...colorUses(codeOf([{ rel, text: css }]), () => ["bg-figma-scrim"]).keys()].join();
   const LINE = "/* designtwin-source: design-system/tokens.json · 1 variables · sha256 0123456789ab · 1 styles · sha256 0123456789ab */\n";
-  const E2: EffectStyle[] = [{ name: "E", effects: [{ type: "drop_shadow", color: "#0000001a", radius: 8 }, { type: "inner_shadow", color: "#ffffff33", radius: 1, tokens: { radius: "Len" } }] }];
+  const E2: EffectStyle[] = [{ name: "E", effects: [{ type: "inner_shadow", color: "#ffffff33", radius: 1, tokens: { radius: "Len" } }, { type: "drop_shadow", color: "#0000001a", radius: 8 }] }];
   const ours = emitTokens(BOUND, { tailwind: true, effectStyles: E2 });
   const shadowUses = (css: string): string => uses(css).split(",").filter((k) => k === "#0000001a" || k === "#ffffff33" || k === "#5b5fc7ff").join();
   const noVars = (css: string): string => css.replaceAll("--Shade: #0000001a", "--Shade: #0000001b").replaceAll("--color-figma-shade: #0000001a", "--color-figma-shade: #0000001b");
