@@ -207,6 +207,15 @@ console.log("web styles — two styles, or a style and a variable, on one name:"
   same("…the whole style moves to -style in theme.css", o.themeRoot, ["--text-figma-body-style: 16px;", "--text-figma-body-style--line-height: 20px;", "--shadow-figma-e: 0 0 1px 0 #000000;"]);
   same("…and in tokens.css", o.root, ["--text-Body-font-size: 16px;", "--text-Body-line-height: 20px;", "--shadow-E-style: 0 0 1px 0 #000000;"]);
   check("…said, naming the variable", said(o, /--text-figma-body in theme\.css, the name of variable 'Body'/) && said(o, /--shadow-E in tokens\.css, the name of variable 'shadow\/E'/));
+  // theme.css: two theme keys that are not one name can still make one class, and Tailwind then applies only one of them
+  const colour = tokens({ collections: [{ name: "Type", modes: ["M"], default: "M" }], variables: [{ name: "Label/Primary", type: "COLOR", collection: "Type", key: "k3", values: { M: "#123456" } }, { name: "Tone", type: "COLOR", collection: "Type", key: "k4", values: { M: "#654321" } }] });
+  const one = make([{ name: "Label/Primary", size: 14, font: "Example Sans", weight: "Bold" }, { name: "Tone", font: "Example Sans" }], [{ name: "Label/Primary", effects: [{ type: "drop_shadow", color: "#000000", radius: 1 }] }, { name: "Tone", effects: [{ type: "layer_blur", radius: 4 }] }], colour);
+  same("theme.css: a style whose class a colour variable already gives (text-…, shadow-…) moves whole to -style; one whose class is free stays", one.themeRoot, [
+    "--text-figma-label-primary-style: 14px;", "--text-figma-label-primary-style--font-weight: 700;", `--font-figma-label-primary-style: "Example Sans", sans-serif;`, `--font-figma-tone: "Example Sans", sans-serif;`,
+    "--shadow-figma-label-primary-style: 0 0 1px 0 #000000;", "--blur-figma-tone: 2px;"]);
+  check("…said for both, naming the class and the variable", ["text", "shadow"].every((c) => one.warnings.filter((w) => w.includes(`class ${c}-figma-label-primary`) && w.includes("variable 'Label/Primary'")).length === 1));
+  check("…the comment lists the classes that work, and the variable's line is untouched", one.theme.includes("   Label/Primary: text-figma-label-primary-style font-figma-label-primary-style\n") && one.theme.includes("\n  --color-figma-label-primary: #123456;\n"));
+  check("…and tokens.css, which makes no classes, keeps the plain names", one.root[0] === `--text-Label-Primary-font-family: "Example Sans", sans-serif;` && one.root.includes("--shadow-Label-Primary: 0 0 1px 0 #000000;"));
   const nested = make([{ name: "A", size: 1, font: "Example Sans" }, { name: "A/font-size", size: 2, font: "Example Sans" }]);
   const props = nested.root.map((l) => l.slice(0, l.indexOf(":")));
   check("a style named like another one's property takes no name twice, said", new Set(props).size === props.length && props.includes("--text-A-font-size-style") && said(nested, /the name of text style 'A'/));

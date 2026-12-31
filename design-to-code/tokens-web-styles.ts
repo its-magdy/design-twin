@@ -6,8 +6,8 @@
 // variables' lines, in `:root` (tokens.css) and `@theme` (theme.css).
 //
 // It must not import tokens.ts (a cycle would break that file's `import.meta.main`): what it needs from the plan of the
-// file being written comes in through WebStyleEnv — the property a bound variable is declared as, who already holds a
-// name, and how a font family is written.
+// file being written comes in through WebStyleEnv — the property a bound variable is declared as, who already holds
+// each name, and how a font family is written.
 //
 // tokens.css — a text style `Heading/Large` (the name part is the style's name as a variable's would be written):
 //   --text-Heading-Large-font-family: "Example Sans", sans-serif;
@@ -53,7 +53,7 @@ import type { EffectStyle, LengthSpec, TextStyle } from "./types.ts";
 import { normHex } from "./color.ts";
 import { fontWeightOf } from "./verify-shared.ts";
 import { segs, commentText } from "./tokens-core.ts";
-import { cssStyleVarName, disambiguated, keyTag, styleStem, styleStemExact, tailwindStyleVarName, type StyleNamespace } from "./token-naming.ts";
+import { cssStyleVarName, disambiguated, keyTag, styleStem, styleStemExact, tailwindClasses, tailwindStyleVarName, type StyleNamespace } from "./token-naming.ts";
 
 /** What a property needs of a variable's own line: a px length, a px length that is never 0 (it is halved in calc()),
  *  a unitless number, a font-family list, a colour. */
@@ -65,8 +65,8 @@ export interface WebStyleEnv {
   /** The property the variable called `name` is declared as in this file, when its value has `form`. `who` is for an
    *  ambiguity warning (two variables of that name). */
   bound: (name: string, form: BoundForm, who: string) => Bound;
-  /** Who already holds a property name ("variable 'Text/Body'"), or null. */
-  holder: (prop: string) => string | null;
+  /** Every property the file declares already -> who holds it ("variable 'Text/Body'"). */
+  holders: ReadonlyMap<string, string>;
   /** A family name as a font-family value (quoted, with a generic fallback); `escaped`: a character of it was rewritten. */
   family: (raw: string, hint: string) => { css: string; escaped: boolean };
   /** Says when a field written as Figma exported it is bound to a variable that differs between modes. */
@@ -381,14 +381,25 @@ export function webStyles(text: readonly TextStyle[] | undefined, effects: reado
       build: (stem) => effectDecls(m, stem, tw ? tailwindStyleVarName : cssStyleVarName) });
   }
 
-  const decls: WebStyleDecl[] = [], legend: string[] = [], held = new Map<string, string>();
+  const decls: WebStyleDecl[] = [], legend: string[] = [], held = new Map(env.holders);
+  // theme.css: a class is a name too. A colour's `--color-figma-x` and a text style's `--text-figma-x` both make `text-figma-x`.
+  const heldClass = new Map<string, string>();
+  const hold = (prop: string, who: string): void => { held.set(prop, who); if (tw) for (const c of tailwindClasses(prop)) if (!heldClass.has(c)) heldClass.set(c, who); };
+  for (const [prop, who] of env.holders) hold(prop, who);
   const needExtras: string[] = [];
   for (const u of planStems(units, env, warnings)) {
     const who = `${u.kind} style '${u.name}'`;
     let rows = u.build(u.stem);
     if (!rows.length) { warnings.push(`${u.kind} style "${u.name}": nothing ${env.file} can hold (${u.kind === "text" ? "no font size or family" : "no shadow or blur"}) — left out`); continue; }
-    // A name a variable (or an earlier style) already has: the variable keeps it, the whole style moves to `<stem>-style`.
-    const clash = (list: WebStyleDecl[]): [string, string] | null => { for (const d of list) { const h = env.holder(d.prop) ?? held.get(d.prop); if (h !== undefined && h !== null) return [d.prop, h]; } return null; };
+    // A name or a class a variable (or an earlier style) already has: that one keeps it, the whole style moves to `<stem>-style`.
+    const clash = (list: WebStyleDecl[]): string | null => {
+      for (const d of list) {
+        const h = held.get(d.prop);
+        if (h !== undefined) return `${d.prop} in ${env.file}, the name of ${h}`;
+        for (const c of tw ? tailwindClasses(d.prop) : []) { const by = heldClass.get(c); if (by !== undefined) return `${d.prop} in ${env.file}, whose class ${c} ${by} gives too (Tailwind applies only one of them)`; }
+      }
+      return null;
+    };
     const hit = clash(rows);
     if (hit) {
       const base = disambiguated(u.stem, "style", "css");
@@ -396,9 +407,9 @@ export function webStyles(text: readonly TextStyle[] | undefined, effects: reado
       for (let n = 2; clash(u.build(stem)); n++) stem = disambiguated(base, String(n), "css");
       u.stem = stem;
       rows = u.build(stem);
-      warnings.push(`${who} would be written as ${hit[0]} in ${env.file}, the name of ${hit[1]}: that one keeps it, and the style is written under ${rows[0]?.prop ?? stem}${rows.length > 1 ? " (all its properties)" : ""}`);
+      warnings.push(`${who} would be written as ${hit}: that one keeps it, and the style is written under ${rows[0]?.prop ?? stem}${rows.length > 1 ? " (all its properties)" : ""}`);
     }
-    for (const d of rows) { held.set(d.prop, who); decls.push(d); }
+    for (const d of rows) { hold(d.prop, who); decls.push(d); }
     if (tw) {
       const classes = rows.filter((d) => !/--[a-z-]+$/.test(d.prop.slice(2))).map((d) => d.prop.slice(2));
       legend.push(`${commentText(u.name)}: ${[...classes, ...u.extras].join(" ")}`);

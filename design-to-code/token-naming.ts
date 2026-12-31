@@ -68,6 +68,21 @@ export const cssStyleVarName = (ns: StyleNamespace, stem: string, part?: string)
 /** theme.css: `--<namespace>-figma-<stem>`, and Tailwind's `--text-<name>--<part>` for what a text size carries with it. */
 export const tailwindStyleVarName = (ns: StyleNamespace, stem: string, part?: string): string => `--${ns}-${TW_PREFIX}${stem}${part ? "--" + part : ""}`;
 
+// The classes a theme key makes, of the ones a style's keys can make too: two keys that are not one name can still make one
+// class, and Tailwind then applies one of them. `text-x` is a colour (--color-x) before a size (--text-x); `shadow-x` a shadow
+// (--shadow-x) before a shadow colour (--color-x); `backdrop-blur-x` reads --backdrop-blur-x, then --blur-x. `font-x` is a
+// family (--font-x) or a weight (--font-weight-x), and nothing here writes a --font-weight- key.
+const TW_CLASSES: ReadonlyArray<[prefix: string, classes: readonly string[]]> = [
+  ["--color-", ["text-", "shadow-"]], ["--text-", ["text-"]], ["--font-", ["font-"]], ["--shadow-", ["shadow-"]], ["--backdrop-blur-", ["backdrop-blur-"]], ["--blur-", ["blur-", "backdrop-blur-"]],
+];
+/** theme.css: the classes `prop` makes that a style could make too; none for a value a text size carries (`--text-x--line-height`). */
+export function tailwindClasses(prop: string): string[] {
+  const row = TW_CLASSES.find(([prefix]) => prop.startsWith(prefix));
+  if (!row) return [];
+  const name = prop.slice(row[0].length);
+  return name.includes("--") ? [] : row[1].map((c) => c + name);
+}
+
 // --- native. Union of the four languages' reserved words that a token path can realistically spell, and the members a
 // generated type inherits (Dart's Object and ThemeExtension: a field cannot be named like one). `typeof` is a Kotlin hard
 // keyword; `assert`, `extends`, `finally` and `rethrow` are Dart reserved words (kotlinc and dart analyze reject each as a
