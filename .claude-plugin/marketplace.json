@@ -1,6 +1,6 @@
 {
   "name": "designtwin-marketplace",
-  "description": "Design Twin: the free-plan Figma→code workflow for Claude Code.",
+  "description": "Design Twin: the free-plan Figma↔code workflow for Claude Code.",
   "owner": {
     "name": "Mohamed Magdy Omar"
   },
@@ -8,7 +8,7 @@
     {
       "name": "designtwin",
       "source": "./claude-plugin",
-      "description": "Free-plan Figma→code workflow: extract a design via the Figma Plugin API, then build any-stack screens with token/component reuse and drift checking."
+      "description": "Free-plan Figma↔code workflow: extract a design via the Figma Plugin API, build any-stack screens with token/component reuse and drift checking, verify the build against the design, and design in the Figma file from Claude Code."
     }
   ]
 }
