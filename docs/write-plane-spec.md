@@ -202,8 +202,28 @@ shadow roots and their slots are read as they show. Each spec must pass the tree
 spec's own check before anything is written; one over 500 nodes or 40 levels, or pictures over all widths (one batch) past the
 32 MB batch cap, is refused (capture part of the page with `--root`). Its root is keyed `capture:<name>@<width>`, so
 a re-capture sent again updates the screen in place. The report (`<name>.capture.json`) lists every font up front and
-counts, with sample paths, what was dropped (shadows, gradients, pseudo-element content, transforms, filters, list markers
-that are pictures, a button label or a select's arrow that could not be read: not captured; CSS shadows are not mapped to a node's `effects` yet) or approximated (the summary line has the totals), and the ops to send (several widths: one batch, all or nothing).
+counts, with sample paths, what was dropped (pseudo-element content, transforms, filters, the shadows and gradients Figma cannot
+draw (below), list markers that are pictures, a button label or a select's arrow that could not be read: not captured) or approximated (the summary line has the totals), and the ops to send (several widths: one batch, all or nothing).
+
+Shadows and gradients (#298) are read as computed strings by the walk and converted by one pure module, `design-to-code/css-paint.ts`,
+which the check uses too. The rules:
+- `box-shadow` and `text-shadow` become `effects`: offset, blur (Figma's radius) and spread one to one, in reverse (CSS paints the
+  first of a list on top, Figma the last). A ring that was read as the stroke is not a shadow as well; what is beside it is.
+  A text's shadow is on its TEXT, wherever the page sets it; a text whose words have several gets none (`mixed-inline`).
+- Figma draws a spread only on a frame that clips and has a fill. A frame nothing sticks out of (no child, text, shadow or
+  ring, nor a square corner over a round one) gets `clip: true`; any other keeps the number and is counted (`shadow-spread`).
+- `linear-gradient`, `radial-gradient` and `conic-gradient` that fill their box once become gradient fills in their place among the
+  images: angle, corners, sizes, places in % and px, hard stops, stops outside the box, `background-origin` and a bigger
+  `background-size` are worked out as CSS does (each held against the browser's own pixels in `test/capture-paint.test.ts`).
+  A see-through stop is written in its neighbour's colour, as CSS mixes it. `<body>`'s gradient is the page's, on the root frame.
+- Written, but only near, each counted as approximated: a colour hint (`gradient-hint`), mixing in another colour space than sRGB,
+  which is what Tailwind 4 asks for (`gradient-space`), two hues of different opacity (`gradient-alpha`), a gradient under a
+  see-through or dashed border, where the page starts it again (`gradient-edge`).
+- Not written, counted as dropped, with how many of which in the report's `notes`: a repeating or tiled gradient (stripes, a dot grid; also a
+  page's own when the page is shorter than its window), one with `background-attachment: fixed`, `background-clip: text` or a
+  `background-blend-mode`, a colour or form that is not read; the shadow of a box that paints nothing (Figma would shadow
+  its contents); an inset one under a picture; those of a component's instance, whose look is the component's.
+
 3. Values that equal a variable or style in the file are bound to it, and an element the component map
    names arrives as an instance. The component map is used in the write direction: a code component and
    its props resolve to the Figma component and its property values.
@@ -1027,7 +1047,8 @@ screens.
     - **A root that paints nothing has the colour the page shows behind it** (#520): its ancestors' colours as they lie on
       each other, then `<html>`'s, else `<body>`'s, then the browser's white (dark for a page whose `color-scheme` is dark
       only). The capture writes that under the root and the check measures it, both by `probe-page.ts` `shownBehind`. When a
-      gradient or a picture shows there, or an ancestor paints only a part of it, it is no one colour: not measured, no pass.
+      picture shows there, or a gradient that could not be written, or an ancestor paints only a part of it, it is no one colour: not
+      measured, no pass. (Under a gradient that was written it is the page's own colour, and the gradient is compared.)
     - **A text is measured whole, and part by part** (#515). A captured text's characters are its element's text nodes and its
       inline children's, those that show; its x and width run over all of them. (In a design→code verify the inline
       children count when the element's whole text is the design's: a button's badge is another layer's.) `--expect --capture`
@@ -1057,10 +1078,19 @@ screens.
       pass: `the page draws what it did not at the capture`. An instance's own layers are its component's, and listed as not
       compared; its words are looked for in its element.
     - **What was not compared is said beside the verdict**: a line `NOT COMPARED — look at these by eye: …` and `notCompared`
-      in the verdict file. It counts, by kind, what the capture could not write (the page map's `lost`: shadows,
-      gradients, `::before` / `::after` content, transforms, filters, the background of words inside a text) and what the
+      in the verdict file. It counts, by kind, what the capture could not write (the page map's `lost`: the shadows and
+      gradients Figma cannot draw or draws a little otherwise, `::before` / `::after` content, transforms, filters, the background of words inside a text) and what the
       compare lists to check by eye (a picture's pixels, a `<select>`'s arrow). What a form or a border
       loses is in it too: a dashed or shaded style, sides in several colours, a legend's gap, where a field cuts off a long value. A pass is about the rest.
+    - **Shadows and gradients are compared by value** (#298). The expectation states each captured frame's and text's shadows and each
+      frame's gradients, none among them (`shadows`, `gradients`), the probe reads the element with the capture's own conversion
+      (`css-paint.ts`), and one row, `shadow` or `gradient`, names the first thing that differs (`radius 5 in the file, 15 on the
+      page`). So a wrong, lost or added one is a difference, on either side. Tolerances: a channel or opacity one step of 255; a
+      shadow's offset, radius and spread 0.5 px; a stop's place 0.01; a gradient's handles 1 px or a hundredth of the layer's longer
+      side, a turn 1 degree. Limits: what the capture did not write is not compared and is named; which picture a gradient
+      lies over is not compared; Figma's ink of a text with a shadow has the shadow in it, so the width of one that hugs, and
+      where the letters of one that is centred or set at the right start, are listed to check by eye. A design→code check
+      still lists every shadow and gradient to check by eye.
     - **What Figma computed for itself is not graded as designed** (found live): `--verify` runs `--expect` with
       `--capture`, which lists as not comparable an inferred layout's gap and padding (a frame the capture wrote without
       auto-layout, whose layout Figma reads off the children — `padding: [0, 0, 446, 0]` on a page root with spare height;

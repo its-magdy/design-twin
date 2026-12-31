@@ -8,7 +8,7 @@
 //     (bridge/src/gradient-spec.ts makes them Figma's transform). What Figma cannot draw is `lost`, with why; what it draws a
 //     little otherwise is `approx`, by kind.
 // Nothing is left out without one of the two, but what draws nothing: an entry whose colour is transparent.
-import { transformOf, type GradientKind, type GradientStopSpec, type GradientTransform, type Pt } from "../bridge/src/gradient-spec.ts";
+import { gradientKindWord, handlesOf, isGradientKind, isGradientTransform, transformOf, type GradientKind, type GradientStopSpec, type GradientTransform, type Pt } from "../bridge/src/gradient-spec.ts";
 import { formatHex, parseCssColor, type Rgba } from "./color.ts";
 
 export interface PaintRect { x: number; y: number; w: number; h: number }
@@ -363,3 +363,66 @@ export function backgroundsOf(p: PaintStrings, box: PaintRect, canvas?: PaintRec
   return { layers, lost: [...lost], approx: [...approx] };
 }
 export const isGradientLayer = (l: PaintLayer): l is CssGradient => "type" in l;
+
+// ---------------------------------------------------------------- what the check of a captured screen compares
+/** A gradient by what is seen of it: its stops, and its handles in px of its layer's box ([start, end] of a linear one, else
+ *  [centre, end, width]). */
+export interface PlacedGradient { kind: GradientKind; stops: GradientStopSpec[]; at: Array<[number, number]>; opacity?: number; blend?: string }
+/** …of a gradient fill as a file's export or the page gives it; null when it states no such gradient. */
+export function placedGradient(g: { kind?: unknown; stops?: ReadonlyArray<{ pos: number; color?: string }> | undefined; transform?: unknown; opacity?: number | undefined; blend?: string | undefined }, box: { w: number; h: number }): PlacedGradient | null {
+  if (!isGradientKind(g.kind) || !isGradientTransform(g.transform) || !g.stops) return null;
+  const h = handlesOf(g.kind, g.transform, box);
+  if (!h) return null;
+  return { kind: g.kind, stops: g.stops.map((s) => ({ pos: r4(s.pos), color: s.color ?? "" })), at: (g.kind === "GRADIENT_LINEAR" ? [h.start, h.end] : [h.start, h.end, h.width]).map((p): [number, number] => [r2(p.x), r2(p.y)]),
+    ...(g.opacity !== undefined && g.opacity < 1 ? { opacity: g.opacity } : {}), ...(g.blend !== undefined && g.blend !== "normal" ? { blend: g.blend } : {}) };
+}
+/** Two colours no one tells apart: each channel, and how see-through they are, within one step of 255. */
+function sameColour(a: string, b: string): boolean {
+  const x = parseCssColor(a), y = parseCssColor(b);
+  return a === b || (x !== null && y !== null && [x.r - y.r, x.g - y.g, x.b - y.b, (x.a - y.a) * 255].every((d) => Math.abs(d) <= 1.01));
+}
+const off = (what: string, want: string | number, got: string | number): string => `${what} ${want} in the file, ${got} on the page`;
+const several = (n: number, what: string, i: number): string => (n > 1 ? `${what} ${i + 1} of ${n}: ` : "");
+/** What of the shadows a layer has (`want`) is not what the page would be captured with now (`got`), the first of it; null: nothing. */
+export function shadowsDiffer(want: readonly CssShadow[], got: readonly CssShadow[]): string | null {
+  if (want.length !== got.length) return `the file has ${want.length || "none"}, the page ${got.length || "none"}`;
+  for (const [i, w] of want.entries()) {
+    const g = got[i], at = several(want.length, "shadow", i);
+    if (!g) continue;
+    if (w.type !== g.type) return at + off("a", w.type.replace("_", " "), g.type.replace("_", " "));
+    if (!sameColour(w.color, g.color)) return at + off("colour", w.color, g.color);
+    for (const [what, a, b] of [["x", w.offset.x, g.offset.x], ["y", w.offset.y, g.offset.y], ["radius", w.radius, g.radius], ["spread", w.spread ?? 0, g.spread ?? 0]] as const) if (!(Math.abs(a - b) <= 0.5)) return at + off(what, a, b);
+  }
+  return null;
+}
+/** …of its gradients. A handle may be 1 px off, or a hundredth of the longer side of the layer (`side`). */
+export function gradientsDiffer(want: readonly PlacedGradient[], got: readonly PlacedGradient[], side: number): string | null {
+  if (want.length !== got.length) return `the file has ${want.length || "none"}, the page ${got.length || "none"}`;
+  for (const [i, w] of want.entries()) {
+    const g = got[i], at = several(want.length, "gradient", i), tol = Math.max(1, side / 100);
+    if (!g) continue;
+    if (w.kind !== g.kind) return at + off("a", gradientKindWord(w.kind) + " one", gradientKindWord(g.kind) + " one");
+    if (Math.abs((w.opacity ?? 1) - (g.opacity ?? 1)) > 0.02) return at + off("opacity", w.opacity ?? 1, g.opacity ?? 1);
+    if (w.blend !== g.blend) return at + off("blend", w.blend ?? "normal", g.blend ?? "normal");
+    if (w.stops.length !== g.stops.length) return at + off("stops", w.stops.length, g.stops.length);
+    for (const [k, s] of w.stops.entries()) {
+      const t = g.stops[k];
+      if (t && !sameColour(s.color, t.color)) return at + off(`stop ${k + 1} colour`, s.color, t.color);
+      if (t && Math.abs(s.pos - t.pos) > 0.0101) return at + off(`stop ${k + 1} at`, s.pos, t.pos);
+    }
+    const [a, b] = [w.at, g.at], names = w.kind === "GRADIENT_LINEAR" ? ["start", "end"] : ["centre", "end", "width"];
+    for (const [k, name] of names.entries()) {
+      const p = a[k], q = b[k], o = a[0], u = b[0];
+      if (!p || !q || !o || !u) return at + "its place cannot be read";
+      // (how long the two hands of a turn are shows nowhere, only where they point, and that one is as long as the other)
+      const turn = w.kind === "GRADIENT_ANGULAR" && k > 0 ? Math.abs(Math.atan2(p[1] - o[1], p[0] - o[0]) - Math.atan2(q[1] - u[1], q[0] - u[0])) % (2 * Math.PI) : null;
+      if (turn !== null ? Math.min(turn, 2 * Math.PI - turn) > Math.PI / 180 : Math.hypot(p[0] - q[0], p[1] - q[1]) > tol) return at + off(name, `at ${p[0]},${p[1]}`, `at ${q[0]},${q[1]}`);
+    }
+    const round = (h: PlacedGradient["at"]): number => { const [o, e, s] = h; return o && e && s ? Math.hypot(s[0] - o[0], s[1] - o[1]) / Math.hypot(e[0] - o[0], e[1] - o[1]) : 1; };
+    if (w.kind === "GRADIENT_ANGULAR" && !(Math.abs(round(a) / round(b) - 1) <= 0.1)) return at + off("its turn is stretched", `${r2(round(a))}:1`, `${r2(round(b))}:1`);
+  }
+  return null;
+}
+/** The two lists as a report prints them. */
+export const shadowsText = (l: readonly CssShadow[]): string => l.map((e) => `${e.type.replace("_", " ")} ${e.color} ${e.offset.x},${e.offset.y} ${e.radius} ${e.spread ?? 0}`).join(", ") || "none";
+export const gradientsText = (l: readonly PlacedGradient[]): string => l.map((g) => `${gradientKindWord(g.kind)} ${g.stops.map((s) => `${s.color} ${Math.round(s.pos * 100)}%`).join(" \u2192 ")}`).join(", ") || "none";

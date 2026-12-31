@@ -29,6 +29,7 @@ import type {
   ReportVisual, VerifyDelta, VerifyCoverageV2, VerifyInteraction, VerifyInteractionResult, VerifyMeasured, VerifyAgainst, VerifyReport, VerifyReportV2,
   VerifyRootFrame, VerifySpec, VerifyVerdict,
   Fader, Fades, FontDrawn, MeasuredControl, MeasuredWrapper, OtherFont, RaisedPart, StyledRow, TextLook, TextPart, VerifyWrapper } from "./types.ts";
+import { gradientsDiffer, gradientsText, shadowsDiffer, shadowsText } from "./css-paint.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { unjoined } from "./text-spacing.ts";
 import { getOrInit } from "./map-util.ts";
@@ -893,6 +894,7 @@ function compareSpec(cx: CompareCtx, spec: VerifySpec): void {
   partFonts(cx, n);
   comparePaintless(cx, n);
   compareTop(cx, n);
+  comparePaints(cx, n);
   checkPlacement(cx, n);
   const { own, sizeRow } = checkMatchSize(cx, n);
   capSeverity(cx, n, own, sizeRow);
@@ -2256,6 +2258,23 @@ function comparePaintless(cx: CompareCtx, n: NodeCtx): void {
   }
   const round = Math.max(...(Array.isArray(got.borderRadius) ? got.borderRadius : [got.borderRadius]).map((r) => cssPx(r) ?? 0));
   if (bare.radius && round > TOLERANCE.radius) add("border-radius", "medium", round, "the page rounds these corners, the layer does not");
+}
+/** A captured layer's shadows and gradients against what its element would be captured with now. */
+function comparePaints(cx: CompareCtx, n: NodeCtx): void {
+  const { spec, got } = n;
+  if (cx.expectation.capture !== true || n.rawMatch !== "tag") return;
+  const one = <T>(field: "shadow" | "gradient", want: T[] | undefined, have: T[] | undefined, differ: (a: T[], b: T[]) => string | null, text: (l: T[]) => string): void => {
+    if (!Array.isArray(want)) return;
+    if (!Array.isArray(have)) {
+      if (want.length) cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field, expected: text(want), why: `the page's ${field}s here are none this can hold the layer's to (words with several, a picture of the element, or an older probe) \u2014 check it by eye` });
+      return;
+    }
+    cx.fieldsChecked++;
+    const why = differ(want, have);
+    if (why !== null) cx.push(spec, field, "medium", { want: text(want), got: text(have), delta: null }, { note: why, ...matchedByOf(n) });
+  };
+  one("shadow", spec.shadows, got.shadows, shadowsDiffer, shadowsText);
+  one("gradient", spec.gradients, got.gradients, (a, b) => gradientsDiffer(a, b, Math.max(spec.width ?? 0, spec.height ?? 0)), gradientsText);
 }
 /** Where a captured text's first line starts: its layer's box, placed in its frame, against the line on the page. (Seen live on 172 texts:
  *  at most 1 px apart.) */

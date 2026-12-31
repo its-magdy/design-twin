@@ -1461,7 +1461,8 @@ the MCP server. One such script ships with the Claude Code plugin: `<scripts>/ca
 1280,390] [--map <codeconnect.local.json>] [--no-instances] [--no-bind]` renders a page in the project's Playwright and
 writes a spec per width (and its images) under `design/capture/`, printing the `treeFile` ops that land it, each with
 `bind: true` (`--no-bind`: without). It scrolls through the page once first, and its summary line counts what was skipped,
-dropped and approximated at each width. Text is written in the font the browser drew it with, and a font the file
+dropped and approximated at each width. Shadows become effects and gradients gradient fills; one Figma cannot draw (a
+repeating or tiled gradient, the shadow of a box that paints nothing) is counted, with why in the report's `notes`. Text is written in the font the browser drew it with, and a font the file
 lacks refuses the write; the one exception is text that asks for the generic `monospace` family alone, which a Mac draws
 in Courier, a font Figma does not offer: it is written in Courier New (the same letter widths) and counted as
 approximated (`generic-font`), while a page that names Courier itself is not changed, and the report's `notes` say that
@@ -1477,7 +1478,7 @@ Each width also gets a page map, `<name>@<width>.paths.json` (which element each
 the screen is written, `capture-page.js --verify <export>` checks it against the page — the export being the root read
 with `figma_export_url {url: "<root id>", writeToDisk: true}` — with the verify step's own `verify-screen --expect`,
 `verify-probe` (each layer matched by its element, or the part of its words, through the page map; the page scrolled
-through first, as the capture does) and `verify-screen --compare`, and prints its verdict, what it did not compare (what the
+through first, as the capture does) and `verify-screen --compare`, and prints its verdict (shadows and gradients are compared by value too), what it did not compare (what the
 capture could not write, pictures) and the compare's headline; the verify set and its report are under `<out>/verify/` (by default
 `design/capture/verify/<Layer>__<id>.report.json`), never in `design/verify/`.
 The design-in-figma skill, Capture a page.

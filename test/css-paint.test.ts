@@ -5,7 +5,7 @@
 import { check, report } from "./assert.ts";
 import { handlesOf } from "../bridge/src/gradient-spec.ts";
 import { checkTree } from "../bridge/src/tree-check.ts";
-import { backgroundsOf, isGradientLayer, ringOf, shadowsOf, textShadowsOf, type CssGradient, type PaintRect, type PaintStrings } from "../design-to-code/css-paint.ts";
+import { backgroundsOf, gradientsDiffer, isGradientLayer, placedGradient, ringOf, shadowsDiffer, shadowsOf, textShadowsOf, type CssGradient, type CssShadow, type PaintRect, type PaintStrings, type PlacedGradient } from "../design-to-code/css-paint.ts";
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 const is = (what: string, got: unknown, want: unknown): void => { check(`${what}${same(got, want) ? "" : ` (got ${JSON.stringify(got)}, want ${JSON.stringify(want)})`}`, same(got, want)); };
@@ -112,5 +112,18 @@ console.log("where a gradient is on its element:");
   is("several, in order, each with the size of its own place in the list; one that cannot be written leaves the others", [two.layers.map((l) => (isGradientLayer(l) ? l.kind : "url")), two.lost], [["GRADIENT_LINEAR", "url"], ["repeating", "tiled"]]);
   is("the page's own fills the canvas from a tile as big as the root element", [backgroundsOf(strings(L), { x: 0, y: 0, w: 800, h: 600 }, { x: 0, y: 0, w: 800, h: 600 }).layers.length, backgroundsOf(strings(L), { x: 0, y: 0, w: 800, h: 600 }, { x: 0, y: 0, w: 800, h: 84 }).lost], [1, ["tiled"]]);
   is("the same twice is the same bytes", JSON.stringify(read(`linear-gradient(33deg, ${RB})`)), JSON.stringify(read(`linear-gradient(33deg, ${RB})`)));
+}
+console.log("a layer against its element, by value:");
+{
+  const s = (o: Partial<CssShadow> = {}): CssShadow => ({ type: "drop_shadow", color: "#0000001a", offset: { x: 0, y: 4 }, radius: 6, ...o });
+  is("shadows as they are, and within what a file rounds: no difference", [shadowsDiffer([], []), shadowsDiffer([s()], [s({ spread: 0 })]), shadowsDiffer([s()], [s({ radius: 6.4, color: "#0000001b" })])], [null, null, null]);
+  is("…the first part that differs is said", [shadowsDiffer([s(), s()], [s(), s({ radius: 12 })]), shadowsDiffer([s()], [s({ color: "#0000001d" })]), shadowsDiffer([s()], [s({ offset: { x: 0, y: 5 } })]), shadowsDiffer([s()], [s({ spread: -1 })]), shadowsDiffer([s()], [s({ type: "inner_shadow" })]), shadowsDiffer([s()], [])],
+    ["shadow 2 of 2: radius 6 in the file, 12 on the page", "colour #0000001a in the file, #0000001d on the page", "y 4 in the file, 5 on the page", "spread 0 in the file, -1 on the page", "a drop shadow in the file, inner shadow on the page", "the file has 1, the page none"]);
+  const on = (css: string, box = BOX, more: Partial<PlacedGradient> = {}): PlacedGradient[] => read(css, {}, box).layers.filter(isGradientLayer).flatMap((g) => placedGradient(g, box) ?? []).map((g) => ({ ...g, ...more }));
+  const L = `linear-gradient(90deg, ${RB})`, differ = (a: PlacedGradient[], b: PlacedGradient[]): string | null => gradientsDiffer(a, b, 200);
+  is("gradients as they are; on a layer a px wider; a turn's hand of another length", [differ(on(L), on(L)), differ(on(L), on(L, { ...BOX, w: 201 })), differ(on(`conic-gradient(${RB})`), on(`conic-gradient(${RB})`).map((g) => ({ ...g, at: g.at.map((p, i): [number, number] => (i === 1 ? [p[0], p[1] - 40] : i === 2 ? [p[0] + 40, p[1]] : p)) }))), differ(on(`conic-gradient(${RB})`), on(`conic-gradient(${RB})`).map((g) => ({ ...g, at: g.at.map((p, i): [number, number] => (i === 1 ? [p[0], p[1] - 40] : p)) })))], [null, null, null, "its turn is stretched 1:1 in the file, 0.56:1 on the page"]);
+  is("…turned, of another kind, stop, place, opacity, number",
+    [differ(on(L), on(`linear-gradient(100deg, ${RB})`))?.startsWith("start at 0,50 in the file"), differ(on(L), on(`radial-gradient(${RB})`)), differ(on(L), on("linear-gradient(90deg, rgb(255, 0, 0), rgb(0, 255, 0))")), differ(on(L), on("linear-gradient(90deg, rgb(255, 0, 0) 10%, rgb(0, 0, 255))")), differ(on(L, BOX, { opacity: 0.5 }), on(L)), differ([], on(L)), differ(on(`conic-gradient(${RB})`), on(`conic-gradient(from 5deg, ${RB})`))?.startsWith("end at 100,0 in the file")],
+    [true, "a linear one in the file, radial one on the page", "stop 2 colour #0000ff in the file, #00ff00 on the page", "stop 1 at 0 in the file, 0.1 on the page", "opacity 0.5 in the file, 1 on the page", "the file has none, the page 1", true]);
 }
 report();

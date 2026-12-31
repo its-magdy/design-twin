@@ -12,6 +12,8 @@ import type { TreeFill, TreeNodeSpec } from "../bridge/src/tree-spec.ts";
 import { ImageBudget, captureWidth, type WidthResult } from "../design-to-code/capture-page.ts";
 import { captureSpec, checkCaptured, type CapEl, type CapFont, type CapText, type CaptureResult } from "../design-to-code/capture-spec.ts";
 import type { CssGradient, CssShadow } from "../design-to-code/css-paint.ts";
+import { treeWorld } from "./harness/writes.ts";
+import type { FakeNode } from "./fake-figma.ts";
 import { launch, resolvePlaywright } from "../design-to-code/probe-browser.ts";
 
 const ROOT = path.join(import.meta.dirname, "..");
@@ -188,6 +190,19 @@ async function pages(browser: Browser): Promise<void> {
       "gradient not written on 3 element(s): a repeating gradient (1); one that is tiled, or does not fill its box once (background-size, -position, -repeat) (1); one in the letters of a text (background-clip: text) (1)"]);
     const again = await capture(body, css);
     check("captured again, the page is the same bytes: a re-send has nothing to write", JSON.stringify(again.spec) === JSON.stringify(r.spec));
+
+    console.log("landed by the plugin (on a fake file), and sent again:");
+    {
+      const some = Object.keys(BOXES).filter((id) => id !== "scrim"), html = `<main>${some.map((id) => `<div id="${id}" class="b" style="${BOXES[id]?.css.replace(/"/g, "'")}">${BOXES[id]?.inside ?? ""}</div>`).join("")}</main>`;
+      const one = await capture(html, css), two = await capture(html, css), w = await treeWorld({ fonts: one.stats.fonts.map((f) => [f.family, f.style] as const) });
+      await w.allowEdits();
+      const first = await w.api.applyWrites([{ op: "createTree", tree: one.spec }]), node = (id: string): FakeNode | undefined => w.alive().find((n) => typeof n.name === "string" && n.name.endsWith("#" + id));
+      const types = (v: unknown): unknown => (Array.isArray(v) ? v.map((x: unknown) => (typeof x === "object" && x !== null && "type" in x ? x.type : null)) : null);
+      is("each lands on its layer", [first.ok, types(node("card")?.effects), types(node("field")?.effects), types(node("hero")?.fills), types(node("glow")?.fills), types(node("pie")?.fills), node("card")?.clipsContent], [true, ["DROP_SHADOW", "DROP_SHADOW"], ["INNER_SHADOW"], ["GRADIENT_LINEAR"], ["SOLID", "GRADIENT_RADIAL"], ["GRADIENT_ANGULAR"], true]);
+      is("no warning of a spread Figma would not draw, but for the one that is counted", (first.warnings ?? []).filter((x) => /spread/i.test(x)).length <= 1, true);
+      const second = await w.api.applyWrites([{ op: "createTree", tree: two.spec }]);
+      check(`the unchanged page, captured and sent again, writes nothing (${second.error ?? JSON.stringify(second.applied)})`, second.ok && second.applied[0]?.unchanged === true);
+    }
 
     console.log("texts, controls and the page itself:");
     const t = await capture(`<div style="text-shadow:0 1px 1px #000"><p>One</p><p>Two <b>bold</b></p></div><p>Some <b style="text-shadow:0 0 2px #f00">glow</b></p><p style="text-shadow:0 1px 0 color(display-p3 1 0 0)">Unread</p><input value="Typed" style="text-shadow:1px 1px 0 #00f">`);

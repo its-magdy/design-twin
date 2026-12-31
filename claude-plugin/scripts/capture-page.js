@@ -3451,13 +3451,14 @@ function walkCapture(input) {
   }
   if (!root.component) kids(rootEl, root.children);
   const hs = getComputedStyle2(de), page = input.root ? void 0 : gradientsOf(de, hs);
+  const tints = [hs, ...document.body ? [getComputedStyle2(document.body)] : []].map((s) => s.getPropertyValue("background-color").trim()).filter((c) => c !== "" && !transparent(c));
   const canvas = !input.root && (page || root.backgrounds) ? {
     from: !transparent(hs.getPropertyValue("background-color").trim()) || !/^(none|)$/.test(hs.getPropertyValue("background-image").trim()) ? "html" : "body",
     html: pageRect(de.getBoundingClientRect()),
     body: pageRect(rootEl.getBoundingClientRect()),
     ...page ? { backgrounds: page } : {}
   } : void 0;
-  return { root, doc, elements: count2, skipped, htmlPath, bodyPath, ...canvas ? { canvas } : {} };
+  return { root, doc, elements: count2, skipped, htmlPath, bodyPath, ...canvas ? { canvas } : {}, ...page || root.backgrounds ? { ground: (page && transparent(hs.getPropertyValue("background-color").trim()) ? void 0 : tints[0]) ?? "rgb(255, 255, 255)" } : {} };
 }
 function eagerImages() {
   let loading = 0;
@@ -3910,6 +3911,423 @@ function spacedParts(parts, space, own2, plain = false, tuned) {
   }
   return out;
 }
+
+// bridge/src/gradient-spec.ts
+var GRADIENT_KINDS = ["GRADIENT_LINEAR", "GRADIENT_RADIAL", "GRADIENT_ANGULAR", "GRADIENT_DIAMOND"];
+var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isNum = (v) => typeof v === "number" && Number.isFinite(v);
+var isGradientKind = (v) => typeof v === "string" && GRADIENT_KINDS.indexOf(v) >= 0;
+function gradientStopsProblem(v) {
+  if (!Array.isArray(v)) return "must be a list of stops ({pos, color}), at least 2";
+  if (v.length < 2) return "has " + v.length + " stop" + (v.length === 1 ? "" : "s") + "; a gradient needs at least 2 (for one colour, write a solid paint)";
+  let before = -Infinity;
+  for (let i = 0; i < v.length; i++) {
+    const s = v[i];
+    const at2 = "[" + i + "]";
+    if (!isObj(s)) return at2 + " must be a stop object {pos, color}";
+    for (const k of Object.keys(s)) {
+      if (s[k] === void 0 || k === "pos" || k === "color") continue;
+      if (k === "tokens") return at2 + ".tokens: a gradient stop cannot be bound to a variable yet; give its `color`";
+      return at2 + "." + k + ": not a field of a gradient stop (`pos` and `color` are)";
+    }
+    if (s.pos === void 0) return at2 + " is missing pos (where the stop is, from 0 to 1)";
+    if (s.color === void 0) return at2 + " is missing color (a hex colour)";
+    if (!isNum(s.pos) || s.pos < 0 || s.pos > 1) return at2 + ".pos must be a number from 0 to 1";
+    if (s.pos < before) return at2 + ".pos (" + s.pos + ") is before the stop ahead of it (" + before + "); stops go in order";
+    if (!parseHexColor(s.color)) return at2 + ".color is not " + HEX_COLOR_HINT;
+    before = s.pos;
+  }
+  return null;
+}
+function isGradientTransform(v) {
+  return Array.isArray(v) && v.length === 2 && v.every((row) => Array.isArray(row) && row.length === 3 && row.every(isNum));
+}
+function gradientTransformProblem(v) {
+  if (!isGradientTransform(v)) return "must be two rows of three numbers, [[a, b, c], [d, e, f]] (Figma's gradient transform; [[1, 0, 0], [0, 1, 0]] runs left to right)";
+  const [[a, b], [d, e]] = v;
+  if (Math.abs(a * e - b * d) < 1e-9) return "has no inverse (its two rows point the same way), so it places no gradient";
+  return null;
+}
+var anchors = (kind) => kind === "GRADIENT_LINEAR" ? [{ x: 0, y: 0.5 }, { x: 1, y: 0.5 }, { x: 0, y: 1 }] : [{ x: 0.5, y: 0.5 }, { x: 1, y: 0.5 }, { x: 0.5, y: 1 }];
+var r6 = (n) => {
+  const r = Math.round(n * 1e6) / 1e6;
+  return r === 0 ? 0 : r;
+};
+function widthHandle(kind, start, end) {
+  const k = kind === "GRADIENT_LINEAR" ? 0.5 : 1;
+  return { x: start.x - (end.y - start.y) * k, y: start.y + (end.x - start.x) * k };
+}
+function transformOf(kind, h, box) {
+  if (!(box.w > 0) || !(box.h > 0)) return null;
+  const w = h.width !== void 0 ? h.width : widthHandle(kind, h.start, h.end);
+  const unit2 = (p) => ({ x: p.x / box.w, y: p.y / box.h });
+  const s = unit2(h.start), e = unit2(h.end), q = unit2(w);
+  const [g0, g1, g2] = anchors(kind);
+  const kx = 1 / (g1.x - g0.x), ky = 1 / (g2.y - g0.y);
+  const cx = { x: (e.x - s.x) * kx, y: (e.y - s.y) * kx }, cy = { x: (q.x - s.x) * ky, y: (q.y - s.y) * ky };
+  const t = { x: s.x - cx.x * g0.x - cy.x * g0.y, y: s.y - cx.y * g0.x - cy.y * g0.y };
+  const det = cx.x * cy.y - cy.x * cx.y;
+  if (![cx.x, cx.y, cy.x, cy.y, t.x, t.y].every(isNum) || Math.abs(det) < 1e-12) return null;
+  const a = cy.y / det, b = -cy.x / det, d = -cx.y / det, e2 = cx.x / det;
+  const out = [[r6(a), r6(b), r6(-(a * t.x + b * t.y))], [r6(d), r6(e2), r6(-(d * t.x + e2 * t.y))]];
+  return gradientTransformProblem(out) === null ? out : null;
+}
+
+// design-to-code/css-paint.ts
+var UNWRITTEN_WORDS = {
+  color: "in a colour space this does not read",
+  repeating: "a repeating gradient",
+  tiled: "one that is tiled, or does not fill its box once (background-size, -position, -repeat)",
+  fixed: "one that stays with the window (background-attachment: fixed)",
+  letters: "one in the letters of a text (background-clip: text)",
+  blend: "one that is blended with what is under it (background-blend-mode)",
+  syntax: "one written in a way this does not read",
+  "no-fill": "on a box that paints nothing itself, whose contents Figma would shadow",
+  "under-picture": "an inset one, which the page paints under a picture and Figma over it",
+  instance: "on a component's instance, whose look is the component's"
+};
+var r22 = (n) => {
+  const r = Math.round(n * 100) / 100;
+  return r === 0 ? 0 : r;
+};
+var r4 = (n) => {
+  const r = Math.round(n * 1e4) / 1e4;
+  return r === 0 ? 0 : r;
+};
+function split(v, sep) {
+  const out = [];
+  let depth = 0, quote = "", cur = "";
+  for (const ch of v) {
+    if (quote) {
+      if (ch === quote) quote = "";
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "(") depth++;
+    else if (ch === ")") depth = Math.max(0, depth - 1);
+    if (depth === 0 && !quote && (sep === "," ? ch === "," : /\s/.test(ch))) {
+      if (cur.trim()) out.push(cur.trim());
+      cur = "";
+    } else cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+var NUMBER = "-?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[+-]?\\d+)?";
+var PX = new RegExp(`^${NUMBER}(?:px)?$`, "i");
+var ONE = new RegExp(`^(${NUMBER})(px|%|deg|grad|rad|turn)?$`, "i");
+function length(v, base) {
+  const m = ONE.exec(v);
+  if (m) {
+    const n = Number(m[1]), unit2 = (m[2] ?? "").toLowerCase();
+    if (!unit2) return n === 0 ? 0 : null;
+    return unit2 === "px" ? n : n / { "%": 100, deg: 360, grad: 400, rad: 2 * Math.PI, turn: 1 }[unit2] * base;
+  }
+  const calc = /^calc\((.*)\)$/is.exec(v);
+  if (!calc) return null;
+  let sum = 0, sign = 1, next = true;
+  for (const t of split(calc[1] ?? "", " ")) {
+    if (!next) {
+      if (t !== "+" && t !== "-") return null;
+      sign = t === "-" ? -1 : 1;
+      next = true;
+      continue;
+    }
+    const n = length(t, base);
+    if (n === null) return null;
+    sum += sign * n;
+    next = false;
+  }
+  return next ? null : sum;
+}
+var ringOf = (b) => b && b.from === "box-shadow" ? { widths: b.widths, color: b.color, inset: b.align === "inside" } : null;
+function entriesOf(v) {
+  return /^(none|)$/.test(v.trim()) ? [] : split(v, ",").map((e) => {
+    const lens = [], colour = [];
+    let inset = false;
+    for (const t of split(e, " ")) if (t === "inset") inset = true;
+    else if (PX.test(t)) lens.push(parseFloat(t));
+    else colour.push(t);
+    const [x = 0, y = 0, blur = 0, spread = 0] = lens;
+    return { inset, color: parseCssColor(colour.join(" ")), x, y, blur, spread };
+  });
+}
+function isRing(e, ring) {
+  const c = parseCssColor(ring.color), at2 = (n, i) => Math.abs(n - (ring.widths[i] ?? 0)) < 0.011;
+  if (!c || !e.color || formatHex(c) !== formatHex(e.color) || e.blur !== 0 || e.inset !== ring.inset) return false;
+  if (e.x === 0 && e.y === 0) return e.spread > 0 && [0, 1, 2, 3].every((i) => at2(e.spread, i));
+  return e.inset && e.spread === 0 && e.x === 0 !== (e.y === 0) && at2(Math.max(0, e.y), 0) && at2(Math.max(0, -e.x), 1) && at2(Math.max(0, -e.y), 2) && at2(Math.max(0, e.x), 3);
+}
+function shadowsOf(value, ring = null) {
+  const effects = [];
+  let unread = false;
+  for (const e of entriesOf(value ?? "")) {
+    if (!e.color) {
+      unread = true;
+      continue;
+    }
+    if (e.color.a <= 0 || ring && isRing(e, ring)) continue;
+    if (e.x === 0 && e.y === 0 && e.blur === 0 && e.spread <= 0) continue;
+    const spread = r22(e.spread);
+    effects.unshift({ type: e.inset ? "inner_shadow" : "drop_shadow", color: formatHex(e.color), offset: { x: r22(e.x), y: r22(e.y) }, radius: r22(e.blur), ...spread ? { spread } : {} });
+  }
+  return { effects, lost: unread ? ["color"] : [] };
+}
+var textShadowsOf = (value) => {
+  const kept = entriesOf(value ?? "").filter((e) => !e.color || e.color.a > 0);
+  return { effects: kept.flatMap((e) => e.color ? [{ type: "drop_shadow", color: formatHex(e.color), offset: { x: r22(e.x), y: r22(e.y) }, radius: r22(e.blur) }] : []).reverse(), lost: kept.some((e) => !e.color) ? ["color"] : [] };
+};
+var sameRgb = (a, b) => formatHex({ ...a, a: 1 }) === formatHex({ ...b, a: 1 });
+function between(a, b, at2) {
+  const t = b.at > a.at ? (at2 - a.at) / (b.at - a.at) : 1, alpha = a.color.a * (1 - t) + b.color.a * t;
+  const mix = (x, y) => alpha > 0 ? (x * a.color.a * (1 - t) + y * b.color.a * t) / alpha : x;
+  return { r: mix(a.color.r, b.color.r), g: mix(a.color.g, b.color.g), b: mix(a.color.b, b.color.b), a: alpha };
+}
+function colourAt(stops, at2) {
+  const i = stops.findIndex((s) => s.at > at2), a = stops[i - 1], b = stops[i];
+  const edge = i === 0 ? stops[0] : stops[stops.length - 1];
+  return a && b ? between(a, b, at2) : edge?.color ?? { r: 0, g: 0, b: 0, a: 0 };
+}
+function cut(stops, from, to) {
+  const inside = stops.filter((s) => s.at >= from && s.at <= to), first = stops[0], last = stops[stops.length - 1];
+  return [...first && first.at < from ? [{ at: from, color: colourAt(stops, from) }] : [], ...inside, ...last && last.at > to ? [{ at: to, color: colourAt(stops, to) }] : []];
+}
+function stopsOf(parts, size2) {
+  const all = [];
+  let modern = false;
+  for (const p of parts) {
+    const tokens = split(p, " "), places = [], colour = [];
+    for (const t of tokens) {
+      const at2 = size2 > 0 ? length(t, size2) : null;
+      if (at2 !== null) places.push(at2 / size2);
+      else colour.push(t);
+    }
+    if (!colour.length) {
+      if (places.length !== 1) return "syntax";
+      all.push({ at: places[0] ?? 0, color: null });
+      continue;
+    }
+    const text = colour.join(" "), color = parseCssColor(text);
+    if (!color) return /^(?!calc)[a-z-]+\(.*\)$/i.test(text) ? "color" : "syntax";
+    if (/^(oklab|oklch|lab|lch|color|color-mix)\(/i.test(text)) modern = true;
+    if (places.length > 2) return "syntax";
+    if (places.length) for (const at2 of places) all.push({ at: at2, color });
+    else all.push({ at: null, color });
+  }
+  if (!all.some((s) => s.color)) return "syntax";
+  const first = all[0], last = all[all.length - 1];
+  if (first && first.at === null) first.at = 0;
+  if (last && last.at === null) last.at = 1;
+  let far = -Infinity;
+  for (const s of all) if (s.at !== null) far = s.at = Math.max(far, s.at);
+  for (let i = 0; i < all.length; i++) if (all[i]?.at === null) {
+    let j = i;
+    while (all[j]?.at === null) j++;
+    const from = all[i - 1]?.at ?? 0, to = all[j]?.at ?? 1;
+    for (let k = i; k < j; k++) {
+      const s = all[k];
+      if (s) s.at = from + (to - from) * (k - i + 1) / (j - i + 1);
+    }
+  }
+  const hint = all.some((s, i) => {
+    const a = all[i - 1], b = all[i + 1];
+    return s.color === null && a?.color && b?.color && formatHex(a.color) !== formatHex(b.color) && Math.abs((s.at ?? 0) - ((a.at ?? 0) + (b.at ?? 0)) / 2) > 5e-4;
+  });
+  const stops = all.flatMap((s) => s.color ? [{ at: s.at ?? 0, color: s.color }] : []), one = stops[0];
+  if (stops.length === 1 && one) stops.push({ ...one, at: Math.max(1, one.at) });
+  return { stops, hint, modern };
+}
+function clear(stops) {
+  return stops.flatMap((s, i) => {
+    if (s.color.a > 0) return [s];
+    const a = stops[i - 1], b = stops[i + 1], left = a && a.color.a > 0 ? a.color : null, right = b && b.color.a > 0 ? b.color : null;
+    const as = (c) => ({ at: s.at, color: { ...c, a: 0 } });
+    if (left && right) return sameRgb(left, right) ? [as(left)] : [as(left), as(right)];
+    return [as(left ?? right ?? s.color)];
+  });
+}
+function place(v, w, h) {
+  const t = split(v, " ").map((x2) => x2.toLowerCase()), side = (s) => s !== void 0 && /^(left|right|top|bottom|center)$/.test(s);
+  const of = (s, base) => s === void 0 || s === "center" ? base / 2 : s === "left" || s === "top" ? 0 : s === "right" || s === "bottom" ? base : length(s, base);
+  let x = null, y = null;
+  if (t.length <= 2) {
+    const [a = "center", b] = t, turned = /^(top|bottom)$/.test(a) || b !== void 0 && /^(left|right)$/.test(b);
+    x = of(turned ? b : a, w);
+    y = of(turned ? a : b, h);
+  } else {
+    const seen = {};
+    for (let i = 0; i < t.length; i++) {
+      const s = t[i] ?? "", off = t[i + 1];
+      if (!side(s)) return null;
+      const axis = /^(top|bottom)$/.test(s) || s === "center" && seen.x !== void 0 ? "y" : "x", base = axis === "x" ? w : h, by = off !== void 0 && !side(off) ? length(off, base) : 0;
+      if (off !== void 0 && !side(off)) i++;
+      const at2 = of(s, base);
+      seen[axis] = by === null || at2 === null ? null : /^(right|bottom)$/.test(s) ? at2 - by : at2 + by;
+    }
+    x = seen.x ?? null;
+    y = seen.y ?? null;
+  }
+  return x === null || y === null ? null : { x, y };
+}
+function gradientOn(layer, w, h) {
+  const m = /^(repeating-)?(linear|radial|conic)-gradient\((.*)\)$/is.exec(layer);
+  if (!m) return "syntax";
+  if (m[1]) return "repeating";
+  const shape = (m[2] ?? "").toLowerCase(), parts = split(m[3] ?? "", ",");
+  const head = parts[0] ?? "", said = /(^|\s)in\s+([a-z0-9-]+)(\s+(?:shorter|longer|increasing|decreasing)\s+hue)?/i.exec(head);
+  const about = head.replace(said ? said[0] : /$^/, " ").trim(), headed = said !== null || (shape === "linear" ? /^to\s/i.test(head) || ONE.test(head) || /^calc\(/i.test(head) : shape === "conic" ? /^(from|at)\s/i.test(head) : /^(circle|ellipse|closest|farthest|at\s|calc\()/i.test(head) || ONE.test(split(head, " ")[0] ?? "") && split(head, " ").every((t) => length(t, 1) !== null || /^(at|left|right|top|bottom|center|circle|ellipse)$/i.test(t)));
+  const colours = headed ? parts.slice(1) : parts, how = headed ? about : "";
+  let kind, start, end, width, size2;
+  if (shape === "linear") {
+    let d;
+    const to = /^to\s+(.+)$/i.exec(how);
+    if (to) {
+      const s = (to[1] ?? "").toLowerCase(), x = /right/.test(s) ? 1 : /left/.test(s) ? -1 : 0, y = /bottom/.test(s) ? 1 : /top/.test(s) ? -1 : 0, far = Math.hypot(w, h);
+      d = x && y ? { x: x * h / far, y: y * w / far } : { x, y };
+    } else {
+      const turn = how ? length(how, 1) : 0.5;
+      if (turn === null) return "syntax";
+      const a = turn * 2 * Math.PI;
+      d = { x: Math.sin(a), y: -Math.cos(a) };
+    }
+    size2 = Math.abs(w * d.x) + Math.abs(h * d.y);
+    kind = "GRADIENT_LINEAR";
+    start = { x: w / 2 - d.x * size2 / 2, y: h / 2 - d.y * size2 / 2 };
+    end = { x: w / 2 + d.x * size2 / 2, y: h / 2 + d.y * size2 / 2 };
+  } else {
+    const [before = "", at2] = how.split(/(?:^|\s)at\s/i), c = place(at2 ?? "center", w, h);
+    if (!c) return "syntax";
+    start = c;
+    if (shape === "conic") {
+      const from = /^\s*from\s+(\S+)\s*$/i.exec(before), turn = from ? length(from[1] ?? "", 1) : before.trim() ? null : 0;
+      if (turn === null) return "syntax";
+      const a = turn * 2 * Math.PI, r = Math.min(w, h) / 2;
+      kind = "GRADIENT_ANGULAR";
+      end = { x: c.x + r * Math.sin(a), y: c.y - r * Math.cos(a) };
+      size2 = 1;
+    } else {
+      const words = split(before.toLowerCase(), " "), sizes = words.filter((t2) => !/^(circle|ellipse|(closest|farthest)-(side|corner))$/.test(t2)), circle = words.includes("circle") || sizes.length === 1 && !words.includes("ellipse");
+      const l = Math.abs(c.x), r = Math.abs(w - c.x), t = Math.abs(c.y), b = Math.abs(h - c.y), close = words.some((x) => x.startsWith("closest")), corner = !words.some((x) => x.endsWith("-side")), pick = close ? Math.min : Math.max;
+      let rx, ry;
+      if (sizes.length) {
+        rx = length(sizes[0] ?? "", w);
+        ry = sizes.length > 1 ? length(sizes[1] ?? "", h) : rx;
+      } else if (circle) rx = ry = corner ? pick(...[l, r].flatMap((x) => [t, b].map((y) => Math.hypot(x, y)))) : pick(l, r, t, b);
+      else {
+        rx = pick(l, r);
+        ry = pick(t, b);
+        if (corner && ry > 0) {
+          const ratio = rx / ry, [x, y] = [rx, ry];
+          rx = Math.hypot(x, y * ratio);
+          ry = ratio > 0 ? rx / ratio : 0;
+        }
+      }
+      if (rx === null || ry === null) return "syntax";
+      kind = "GRADIENT_RADIAL";
+      size2 = rx;
+      if (!(rx > 0) || !(ry > 0)) return "syntax";
+      end = { x: c.x + rx, y: c.y };
+      width = { x: c.x, y: c.y + ry };
+    }
+  }
+  if (!(size2 > 0)) return null;
+  const read = stopsOf(colours, size2);
+  if (typeof read === "string") return read;
+  if (read.stops.every((s) => s.color.a <= 0)) return null;
+  let stops = clear(read.stops);
+  const approx = [];
+  const pairs = stops.slice(1).map((b, i) => [stops[i] ?? b, b]).filter(([a, b]) => b.at > a.at && !sameRgb(a.color, b.color));
+  if (read.hint) approx.push("gradient-hint");
+  if (pairs.length && (said ? !/^srgb$/i.test(said[2] ?? "") : read.modern)) approx.push("gradient-space");
+  if (pairs.some(([a, b]) => Math.abs(a.color.a - b.color.a) > 2e-3)) approx.push("gradient-alpha");
+  const first = stops[0]?.at ?? 0, last = stops[stops.length - 1]?.at ?? 1;
+  if (kind === "GRADIENT_ANGULAR") {
+    stops = cut(stops, 0, 1);
+    const a = stops[0], z = stops[stops.length - 1];
+    if (a && a.at > 0) stops.unshift({ ...a, at: 0 });
+    if (z && z.at < 1) stops.push({ ...z, at: 1 });
+  } else {
+    if (kind === "GRADIENT_RADIAL" && first < 0) {
+      stops = cut(stops, 0, Math.max(1, last));
+      const a = stops[0];
+      if (stops.length === 1 && a) stops.push({ ...a, at: 1 });
+    }
+    const lo = Math.min(0, stops[0]?.at ?? 0), hi = Math.max(1, last), along = (p, q, t) => ({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
+    if (lo < 0 || hi > 1) {
+      stops = stops.map((s) => ({ ...s, at: (s.at - lo) / (hi - lo) }));
+      if (width) width = along(start, width, hi);
+      [start, end] = [along(start, end, lo), along(start, end, hi)];
+    }
+  }
+  return { kind, start, end, ...width ? { width } : {}, stops, approx };
+}
+function backgroundsOf(p, box, canvas) {
+  const layers = [], lost = /* @__PURE__ */ new Set(), approx = /* @__PURE__ */ new Set();
+  const lists = { size: split(p.size, ","), repeat: split(p.repeat, ","), position: split(p.position, ","), origin: split(p.origin, ","), clip: split(p.clip, ","), attachment: split(p.attachment, ","), blend: split(p.blend, ",") };
+  const images = split(p.image, ",");
+  const inset = (r, by) => {
+    const [t = 0, rt = 0, b = 0, l = 0] = by;
+    return { x: r.x + l, y: r.y + t, w: r.w - l - rt, h: r.h - t - b };
+  };
+  const border = canvas ?? box, inner = inset(border, p.border), content = inset(inner, p.padding);
+  const areaOf = (v, other) => v === "border-box" ? border : v === "padding-box" ? inner : v === "content-box" ? content : other;
+  const holds = (a, b) => a.x <= b.x + 0.5 && a.y <= b.y + 0.5 && a.x + a.w >= b.x + b.w - 0.5 && a.y + a.h >= b.y + b.h - 0.5;
+  images.forEach((layer, i) => {
+    if (/^url\(\s*(?!""|''|\))/i.test(layer)) {
+      layers.push({ url: true });
+      return;
+    }
+    if (!/gradient\(/i.test(layer)) return;
+    const of = (k) => {
+      const l = lists[k];
+      return l.length ? l[i % l.length] ?? "" : "";
+    };
+    const area = areaOf(of("origin"), inner), shown = canvas ? box : areaOf(of("clip"), border), size2 = of("size") || "auto", whole = /^(cover|contain|auto|auto auto)$/.test(size2);
+    const [sw = "auto", sh = "auto"] = split(size2, " "), tw = whole || sw === "auto" ? area.w : length(sw, area.w), th = whole || sh === "auto" ? area.h : length(sh, area.h);
+    if (tw === null || th === null) {
+      lost.add("syntax");
+      return;
+    }
+    if (!(tw > 0) || !(th > 0) || !(box.w > 0) || !(box.h > 0)) return;
+    const drawn = gradientOn(layer, tw, th);
+    if (drawn === null) return;
+    if (typeof drawn === "string") {
+      lost.add(drawn);
+      return;
+    }
+    if (/text/.test(of("clip"))) {
+      lost.add("letters");
+      return;
+    }
+    if (/fixed/.test(of("attachment"))) {
+      lost.add("fixed");
+      return;
+    }
+    if (!/^(normal|)$/.test(of("blend"))) {
+      lost.add("blend");
+      return;
+    }
+    const off = place(of("position") || "0% 0%", area.w - tw, area.h - th);
+    if (!off) {
+      lost.add("syntax");
+      return;
+    }
+    const tile = { x: area.x + off.x, y: area.y + off.y, w: tw, h: th }, needs = canvas ? box : inner;
+    if (!holds(shown, needs) || !holds(tile, needs) || /round/.test(of("repeat")) && !holds(area, tile)) {
+      lost.add("tiled");
+      return;
+    }
+    if (!canvas && p.seeThrough && p.border.some((w) => w > 0) && !(holds(tile, box) && holds(shown, box))) approx.add("gradient-edge");
+    const move = (q) => ({ x: q.x + tile.x - box.x, y: q.y + tile.y - box.y });
+    const transform = transformOf(drawn.kind, { start: move(drawn.start), end: move(drawn.end), ...drawn.width ? { width: move(drawn.width) } : {} }, box);
+    if (!transform) {
+      lost.add("syntax");
+      return;
+    }
+    for (const a of drawn.approx) approx.add(a);
+    layers.push({ type: "gradient", kind: drawn.kind, stops: drawn.stops.map((s) => ({ pos: r4(s.at), color: formatHex(s.color) })), transform });
+  });
+  return { layers, lost: [...lost], approx: [...approx] };
+}
+var isGradientLayer = (l) => "type" in l;
 
 // design-to-code/probe-runs.ts
 function walkCount(w) {
@@ -5414,423 +5832,6 @@ var STYLE_KEY_SHAPE = {
   tag: "tagName, lower-case",
   display: "getComputedStyle(el).display"
 };
-
-// bridge/src/gradient-spec.ts
-var GRADIENT_KINDS = ["GRADIENT_LINEAR", "GRADIENT_RADIAL", "GRADIENT_ANGULAR", "GRADIENT_DIAMOND"];
-var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-var isNum = (v) => typeof v === "number" && Number.isFinite(v);
-var isGradientKind = (v) => typeof v === "string" && GRADIENT_KINDS.indexOf(v) >= 0;
-function gradientStopsProblem(v) {
-  if (!Array.isArray(v)) return "must be a list of stops ({pos, color}), at least 2";
-  if (v.length < 2) return "has " + v.length + " stop" + (v.length === 1 ? "" : "s") + "; a gradient needs at least 2 (for one colour, write a solid paint)";
-  let before = -Infinity;
-  for (let i = 0; i < v.length; i++) {
-    const s = v[i];
-    const at2 = "[" + i + "]";
-    if (!isObj(s)) return at2 + " must be a stop object {pos, color}";
-    for (const k of Object.keys(s)) {
-      if (s[k] === void 0 || k === "pos" || k === "color") continue;
-      if (k === "tokens") return at2 + ".tokens: a gradient stop cannot be bound to a variable yet; give its `color`";
-      return at2 + "." + k + ": not a field of a gradient stop (`pos` and `color` are)";
-    }
-    if (s.pos === void 0) return at2 + " is missing pos (where the stop is, from 0 to 1)";
-    if (s.color === void 0) return at2 + " is missing color (a hex colour)";
-    if (!isNum(s.pos) || s.pos < 0 || s.pos > 1) return at2 + ".pos must be a number from 0 to 1";
-    if (s.pos < before) return at2 + ".pos (" + s.pos + ") is before the stop ahead of it (" + before + "); stops go in order";
-    if (!parseHexColor(s.color)) return at2 + ".color is not " + HEX_COLOR_HINT;
-    before = s.pos;
-  }
-  return null;
-}
-function isGradientTransform(v) {
-  return Array.isArray(v) && v.length === 2 && v.every((row) => Array.isArray(row) && row.length === 3 && row.every(isNum));
-}
-function gradientTransformProblem(v) {
-  if (!isGradientTransform(v)) return "must be two rows of three numbers, [[a, b, c], [d, e, f]] (Figma's gradient transform; [[1, 0, 0], [0, 1, 0]] runs left to right)";
-  const [[a, b], [d, e]] = v;
-  if (Math.abs(a * e - b * d) < 1e-9) return "has no inverse (its two rows point the same way), so it places no gradient";
-  return null;
-}
-var anchors = (kind) => kind === "GRADIENT_LINEAR" ? [{ x: 0, y: 0.5 }, { x: 1, y: 0.5 }, { x: 0, y: 1 }] : [{ x: 0.5, y: 0.5 }, { x: 1, y: 0.5 }, { x: 0.5, y: 1 }];
-var r6 = (n) => {
-  const r = Math.round(n * 1e6) / 1e6;
-  return r === 0 ? 0 : r;
-};
-function widthHandle(kind, start, end) {
-  const k = kind === "GRADIENT_LINEAR" ? 0.5 : 1;
-  return { x: start.x - (end.y - start.y) * k, y: start.y + (end.x - start.x) * k };
-}
-function transformOf(kind, h, box) {
-  if (!(box.w > 0) || !(box.h > 0)) return null;
-  const w = h.width !== void 0 ? h.width : widthHandle(kind, h.start, h.end);
-  const unit2 = (p) => ({ x: p.x / box.w, y: p.y / box.h });
-  const s = unit2(h.start), e = unit2(h.end), q = unit2(w);
-  const [g0, g1, g2] = anchors(kind);
-  const kx = 1 / (g1.x - g0.x), ky = 1 / (g2.y - g0.y);
-  const cx = { x: (e.x - s.x) * kx, y: (e.y - s.y) * kx }, cy = { x: (q.x - s.x) * ky, y: (q.y - s.y) * ky };
-  const t = { x: s.x - cx.x * g0.x - cy.x * g0.y, y: s.y - cx.y * g0.x - cy.y * g0.y };
-  const det = cx.x * cy.y - cy.x * cx.y;
-  if (![cx.x, cx.y, cy.x, cy.y, t.x, t.y].every(isNum) || Math.abs(det) < 1e-12) return null;
-  const a = cy.y / det, b = -cy.x / det, d = -cx.y / det, e2 = cx.x / det;
-  const out = [[r6(a), r6(b), r6(-(a * t.x + b * t.y))], [r6(d), r6(e2), r6(-(d * t.x + e2 * t.y))]];
-  return gradientTransformProblem(out) === null ? out : null;
-}
-
-// design-to-code/css-paint.ts
-var UNWRITTEN_WORDS = {
-  color: "in a colour space this does not read",
-  repeating: "a repeating gradient",
-  tiled: "one that is tiled, or does not fill its box once (background-size, -position, -repeat)",
-  fixed: "one that stays with the window (background-attachment: fixed)",
-  letters: "one in the letters of a text (background-clip: text)",
-  blend: "one that is blended with what is under it (background-blend-mode)",
-  syntax: "one written in a way this does not read",
-  "no-fill": "on a box that paints nothing itself, whose contents Figma would shadow",
-  "under-picture": "an inset one, which the page paints under a picture and Figma over it",
-  instance: "on a component's instance, whose look is the component's"
-};
-var r22 = (n) => {
-  const r = Math.round(n * 100) / 100;
-  return r === 0 ? 0 : r;
-};
-var r4 = (n) => {
-  const r = Math.round(n * 1e4) / 1e4;
-  return r === 0 ? 0 : r;
-};
-function split(v, sep) {
-  const out = [];
-  let depth = 0, quote = "", cur = "";
-  for (const ch of v) {
-    if (quote) {
-      if (ch === quote) quote = "";
-    } else if (ch === '"' || ch === "'") quote = ch;
-    else if (ch === "(") depth++;
-    else if (ch === ")") depth = Math.max(0, depth - 1);
-    if (depth === 0 && !quote && (sep === "," ? ch === "," : /\s/.test(ch))) {
-      if (cur.trim()) out.push(cur.trim());
-      cur = "";
-    } else cur += ch;
-  }
-  if (cur.trim()) out.push(cur.trim());
-  return out;
-}
-var NUMBER = "-?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[+-]?\\d+)?";
-var PX = new RegExp(`^${NUMBER}(?:px)?$`, "i");
-var ONE = new RegExp(`^(${NUMBER})(px|%|deg|grad|rad|turn)?$`, "i");
-function length(v, base) {
-  const m = ONE.exec(v);
-  if (m) {
-    const n = Number(m[1]), unit2 = (m[2] ?? "").toLowerCase();
-    if (!unit2) return n === 0 ? 0 : null;
-    return unit2 === "px" ? n : n / { "%": 100, deg: 360, grad: 400, rad: 2 * Math.PI, turn: 1 }[unit2] * base;
-  }
-  const calc = /^calc\((.*)\)$/is.exec(v);
-  if (!calc) return null;
-  let sum = 0, sign = 1, next = true;
-  for (const t of split(calc[1] ?? "", " ")) {
-    if (!next) {
-      if (t !== "+" && t !== "-") return null;
-      sign = t === "-" ? -1 : 1;
-      next = true;
-      continue;
-    }
-    const n = length(t, base);
-    if (n === null) return null;
-    sum += sign * n;
-    next = false;
-  }
-  return next ? null : sum;
-}
-var ringOf = (b) => b && b.from === "box-shadow" ? { widths: b.widths, color: b.color, inset: b.align === "inside" } : null;
-function entriesOf(v) {
-  return /^(none|)$/.test(v.trim()) ? [] : split(v, ",").map((e) => {
-    const lens = [], colour = [];
-    let inset = false;
-    for (const t of split(e, " ")) if (t === "inset") inset = true;
-    else if (PX.test(t)) lens.push(parseFloat(t));
-    else colour.push(t);
-    const [x = 0, y = 0, blur = 0, spread = 0] = lens;
-    return { inset, color: parseCssColor(colour.join(" ")), x, y, blur, spread };
-  });
-}
-function isRing(e, ring) {
-  const c = parseCssColor(ring.color), at2 = (n, i) => Math.abs(n - (ring.widths[i] ?? 0)) < 0.011;
-  if (!c || !e.color || formatHex(c) !== formatHex(e.color) || e.blur !== 0 || e.inset !== ring.inset) return false;
-  if (e.x === 0 && e.y === 0) return e.spread > 0 && [0, 1, 2, 3].every((i) => at2(e.spread, i));
-  return e.inset && e.spread === 0 && e.x === 0 !== (e.y === 0) && at2(Math.max(0, e.y), 0) && at2(Math.max(0, -e.x), 1) && at2(Math.max(0, -e.y), 2) && at2(Math.max(0, e.x), 3);
-}
-function shadowsOf(value, ring = null) {
-  const effects = [];
-  let unread = false;
-  for (const e of entriesOf(value ?? "")) {
-    if (!e.color) {
-      unread = true;
-      continue;
-    }
-    if (e.color.a <= 0 || ring && isRing(e, ring)) continue;
-    if (e.x === 0 && e.y === 0 && e.blur === 0 && e.spread <= 0) continue;
-    const spread = r22(e.spread);
-    effects.unshift({ type: e.inset ? "inner_shadow" : "drop_shadow", color: formatHex(e.color), offset: { x: r22(e.x), y: r22(e.y) }, radius: r22(e.blur), ...spread ? { spread } : {} });
-  }
-  return { effects, lost: unread ? ["color"] : [] };
-}
-var textShadowsOf = (value) => {
-  const kept = entriesOf(value ?? "").filter((e) => !e.color || e.color.a > 0);
-  return { effects: kept.flatMap((e) => e.color ? [{ type: "drop_shadow", color: formatHex(e.color), offset: { x: r22(e.x), y: r22(e.y) }, radius: r22(e.blur) }] : []).reverse(), lost: kept.some((e) => !e.color) ? ["color"] : [] };
-};
-var sameRgb = (a, b) => formatHex({ ...a, a: 1 }) === formatHex({ ...b, a: 1 });
-function between(a, b, at2) {
-  const t = b.at > a.at ? (at2 - a.at) / (b.at - a.at) : 1, alpha = a.color.a * (1 - t) + b.color.a * t;
-  const mix = (x, y) => alpha > 0 ? (x * a.color.a * (1 - t) + y * b.color.a * t) / alpha : x;
-  return { r: mix(a.color.r, b.color.r), g: mix(a.color.g, b.color.g), b: mix(a.color.b, b.color.b), a: alpha };
-}
-function colourAt(stops, at2) {
-  const i = stops.findIndex((s) => s.at > at2), a = stops[i - 1], b = stops[i];
-  const edge = i === 0 ? stops[0] : stops[stops.length - 1];
-  return a && b ? between(a, b, at2) : edge?.color ?? { r: 0, g: 0, b: 0, a: 0 };
-}
-function cut(stops, from, to) {
-  const inside = stops.filter((s) => s.at >= from && s.at <= to), first = stops[0], last = stops[stops.length - 1];
-  return [...first && first.at < from ? [{ at: from, color: colourAt(stops, from) }] : [], ...inside, ...last && last.at > to ? [{ at: to, color: colourAt(stops, to) }] : []];
-}
-function stopsOf(parts, size2) {
-  const all = [];
-  let modern = false;
-  for (const p of parts) {
-    const tokens = split(p, " "), places = [], colour = [];
-    for (const t of tokens) {
-      const at2 = size2 > 0 ? length(t, size2) : null;
-      if (at2 !== null) places.push(at2 / size2);
-      else colour.push(t);
-    }
-    if (!colour.length) {
-      if (places.length !== 1) return "syntax";
-      all.push({ at: places[0] ?? 0, color: null });
-      continue;
-    }
-    const text = colour.join(" "), color = parseCssColor(text);
-    if (!color) return /^(?!calc)[a-z-]+\(.*\)$/i.test(text) ? "color" : "syntax";
-    if (/^(oklab|oklch|lab|lch|color|color-mix)\(/i.test(text)) modern = true;
-    if (places.length > 2) return "syntax";
-    if (places.length) for (const at2 of places) all.push({ at: at2, color });
-    else all.push({ at: null, color });
-  }
-  if (!all.some((s) => s.color)) return "syntax";
-  const first = all[0], last = all[all.length - 1];
-  if (first && first.at === null) first.at = 0;
-  if (last && last.at === null) last.at = 1;
-  let far = -Infinity;
-  for (const s of all) if (s.at !== null) far = s.at = Math.max(far, s.at);
-  for (let i = 0; i < all.length; i++) if (all[i]?.at === null) {
-    let j = i;
-    while (all[j]?.at === null) j++;
-    const from = all[i - 1]?.at ?? 0, to = all[j]?.at ?? 1;
-    for (let k = i; k < j; k++) {
-      const s = all[k];
-      if (s) s.at = from + (to - from) * (k - i + 1) / (j - i + 1);
-    }
-  }
-  const hint = all.some((s, i) => {
-    const a = all[i - 1], b = all[i + 1];
-    return s.color === null && a?.color && b?.color && formatHex(a.color) !== formatHex(b.color) && Math.abs((s.at ?? 0) - ((a.at ?? 0) + (b.at ?? 0)) / 2) > 5e-4;
-  });
-  const stops = all.flatMap((s) => s.color ? [{ at: s.at ?? 0, color: s.color }] : []), one = stops[0];
-  if (stops.length === 1 && one) stops.push({ ...one, at: Math.max(1, one.at) });
-  return { stops, hint, modern };
-}
-function clear(stops) {
-  return stops.flatMap((s, i) => {
-    if (s.color.a > 0) return [s];
-    const a = stops[i - 1], b = stops[i + 1], left = a && a.color.a > 0 ? a.color : null, right = b && b.color.a > 0 ? b.color : null;
-    const as = (c) => ({ at: s.at, color: { ...c, a: 0 } });
-    if (left && right) return sameRgb(left, right) ? [as(left)] : [as(left), as(right)];
-    return [as(left ?? right ?? s.color)];
-  });
-}
-function place(v, w, h) {
-  const t = split(v, " ").map((x2) => x2.toLowerCase()), side = (s) => s !== void 0 && /^(left|right|top|bottom|center)$/.test(s);
-  const of = (s, base) => s === void 0 || s === "center" ? base / 2 : s === "left" || s === "top" ? 0 : s === "right" || s === "bottom" ? base : length(s, base);
-  let x = null, y = null;
-  if (t.length <= 2) {
-    const [a = "center", b] = t, turned = /^(top|bottom)$/.test(a) || b !== void 0 && /^(left|right)$/.test(b);
-    x = of(turned ? b : a, w);
-    y = of(turned ? a : b, h);
-  } else {
-    const seen = {};
-    for (let i = 0; i < t.length; i++) {
-      const s = t[i] ?? "", off = t[i + 1];
-      if (!side(s)) return null;
-      const axis = /^(top|bottom)$/.test(s) || s === "center" && seen.x !== void 0 ? "y" : "x", base = axis === "x" ? w : h, by = off !== void 0 && !side(off) ? length(off, base) : 0;
-      if (off !== void 0 && !side(off)) i++;
-      const at2 = of(s, base);
-      seen[axis] = by === null || at2 === null ? null : /^(right|bottom)$/.test(s) ? at2 - by : at2 + by;
-    }
-    x = seen.x ?? null;
-    y = seen.y ?? null;
-  }
-  return x === null || y === null ? null : { x, y };
-}
-function gradientOn(layer, w, h) {
-  const m = /^(repeating-)?(linear|radial|conic)-gradient\((.*)\)$/is.exec(layer);
-  if (!m) return "syntax";
-  if (m[1]) return "repeating";
-  const shape = (m[2] ?? "").toLowerCase(), parts = split(m[3] ?? "", ",");
-  const head = parts[0] ?? "", said = /(^|\s)in\s+([a-z0-9-]+)(\s+(?:shorter|longer|increasing|decreasing)\s+hue)?/i.exec(head);
-  const about = head.replace(said ? said[0] : /$^/, " ").trim(), headed = said !== null || (shape === "linear" ? /^to\s/i.test(head) || ONE.test(head) || /^calc\(/i.test(head) : shape === "conic" ? /^(from|at)\s/i.test(head) : /^(circle|ellipse|closest|farthest|at\s|calc\()/i.test(head) || ONE.test(split(head, " ")[0] ?? "") && split(head, " ").every((t) => length(t, 1) !== null || /^(at|left|right|top|bottom|center|circle|ellipse)$/i.test(t)));
-  const colours = headed ? parts.slice(1) : parts, how = headed ? about : "";
-  let kind, start, end, width, size2;
-  if (shape === "linear") {
-    let d;
-    const to = /^to\s+(.+)$/i.exec(how);
-    if (to) {
-      const s = (to[1] ?? "").toLowerCase(), x = /right/.test(s) ? 1 : /left/.test(s) ? -1 : 0, y = /bottom/.test(s) ? 1 : /top/.test(s) ? -1 : 0, far = Math.hypot(w, h);
-      d = x && y ? { x: x * h / far, y: y * w / far } : { x, y };
-    } else {
-      const turn = how ? length(how, 1) : 0.5;
-      if (turn === null) return "syntax";
-      const a = turn * 2 * Math.PI;
-      d = { x: Math.sin(a), y: -Math.cos(a) };
-    }
-    size2 = Math.abs(w * d.x) + Math.abs(h * d.y);
-    kind = "GRADIENT_LINEAR";
-    start = { x: w / 2 - d.x * size2 / 2, y: h / 2 - d.y * size2 / 2 };
-    end = { x: w / 2 + d.x * size2 / 2, y: h / 2 + d.y * size2 / 2 };
-  } else {
-    const [before = "", at2] = how.split(/(?:^|\s)at\s/i), c = place(at2 ?? "center", w, h);
-    if (!c) return "syntax";
-    start = c;
-    if (shape === "conic") {
-      const from = /^\s*from\s+(\S+)\s*$/i.exec(before), turn = from ? length(from[1] ?? "", 1) : before.trim() ? null : 0;
-      if (turn === null) return "syntax";
-      const a = turn * 2 * Math.PI, r = Math.min(w, h) / 2;
-      kind = "GRADIENT_ANGULAR";
-      end = { x: c.x + r * Math.sin(a), y: c.y - r * Math.cos(a) };
-      size2 = 1;
-    } else {
-      const words = split(before.toLowerCase(), " "), sizes = words.filter((t2) => !/^(circle|ellipse|(closest|farthest)-(side|corner))$/.test(t2)), circle = words.includes("circle") || sizes.length === 1 && !words.includes("ellipse");
-      const l = Math.abs(c.x), r = Math.abs(w - c.x), t = Math.abs(c.y), b = Math.abs(h - c.y), close = words.some((x) => x.startsWith("closest")), corner = !words.some((x) => x.endsWith("-side")), pick = close ? Math.min : Math.max;
-      let rx, ry;
-      if (sizes.length) {
-        rx = length(sizes[0] ?? "", w);
-        ry = sizes.length > 1 ? length(sizes[1] ?? "", h) : rx;
-      } else if (circle) rx = ry = corner ? pick(...[l, r].flatMap((x) => [t, b].map((y) => Math.hypot(x, y)))) : pick(l, r, t, b);
-      else {
-        rx = pick(l, r);
-        ry = pick(t, b);
-        if (corner && ry > 0) {
-          const ratio = rx / ry, [x, y] = [rx, ry];
-          rx = Math.hypot(x, y * ratio);
-          ry = ratio > 0 ? rx / ratio : 0;
-        }
-      }
-      if (rx === null || ry === null) return "syntax";
-      kind = "GRADIENT_RADIAL";
-      size2 = rx;
-      if (!(rx > 0) || !(ry > 0)) return "syntax";
-      end = { x: c.x + rx, y: c.y };
-      width = { x: c.x, y: c.y + ry };
-    }
-  }
-  if (!(size2 > 0)) return null;
-  const read = stopsOf(colours, size2);
-  if (typeof read === "string") return read;
-  if (read.stops.every((s) => s.color.a <= 0)) return null;
-  let stops = clear(read.stops);
-  const approx = [];
-  const pairs = stops.slice(1).map((b, i) => [stops[i] ?? b, b]).filter(([a, b]) => b.at > a.at && !sameRgb(a.color, b.color));
-  if (read.hint) approx.push("gradient-hint");
-  if (pairs.length && (said ? !/^srgb$/i.test(said[2] ?? "") : read.modern)) approx.push("gradient-space");
-  if (pairs.some(([a, b]) => Math.abs(a.color.a - b.color.a) > 2e-3)) approx.push("gradient-alpha");
-  const first = stops[0]?.at ?? 0, last = stops[stops.length - 1]?.at ?? 1;
-  if (kind === "GRADIENT_ANGULAR") {
-    stops = cut(stops, 0, 1);
-    const a = stops[0], z = stops[stops.length - 1];
-    if (a && a.at > 0) stops.unshift({ ...a, at: 0 });
-    if (z && z.at < 1) stops.push({ ...z, at: 1 });
-  } else {
-    if (kind === "GRADIENT_RADIAL" && first < 0) {
-      stops = cut(stops, 0, Math.max(1, last));
-      const a = stops[0];
-      if (stops.length === 1 && a) stops.push({ ...a, at: 1 });
-    }
-    const lo = Math.min(0, stops[0]?.at ?? 0), hi = Math.max(1, last), along = (p, q, t) => ({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
-    if (lo < 0 || hi > 1) {
-      stops = stops.map((s) => ({ ...s, at: (s.at - lo) / (hi - lo) }));
-      if (width) width = along(start, width, hi);
-      [start, end] = [along(start, end, lo), along(start, end, hi)];
-    }
-  }
-  return { kind, start, end, ...width ? { width } : {}, stops, approx };
-}
-function backgroundsOf(p, box, canvas) {
-  const layers = [], lost = /* @__PURE__ */ new Set(), approx = /* @__PURE__ */ new Set();
-  const lists = { size: split(p.size, ","), repeat: split(p.repeat, ","), position: split(p.position, ","), origin: split(p.origin, ","), clip: split(p.clip, ","), attachment: split(p.attachment, ","), blend: split(p.blend, ",") };
-  const images = split(p.image, ",");
-  const inset = (r, by) => {
-    const [t = 0, rt = 0, b = 0, l = 0] = by;
-    return { x: r.x + l, y: r.y + t, w: r.w - l - rt, h: r.h - t - b };
-  };
-  const border = canvas ?? box, inner = inset(border, p.border), content = inset(inner, p.padding);
-  const areaOf = (v, other) => v === "border-box" ? border : v === "padding-box" ? inner : v === "content-box" ? content : other;
-  const holds = (a, b) => a.x <= b.x + 0.5 && a.y <= b.y + 0.5 && a.x + a.w >= b.x + b.w - 0.5 && a.y + a.h >= b.y + b.h - 0.5;
-  images.forEach((layer, i) => {
-    if (/^url\(\s*(?!""|''|\))/i.test(layer)) {
-      layers.push({ url: true });
-      return;
-    }
-    if (!/gradient\(/i.test(layer)) return;
-    const of = (k) => {
-      const l = lists[k];
-      return l.length ? l[i % l.length] ?? "" : "";
-    };
-    const area = areaOf(of("origin"), inner), shown = canvas ? box : areaOf(of("clip"), border), size2 = of("size") || "auto", whole = /^(cover|contain|auto|auto auto)$/.test(size2);
-    const [sw = "auto", sh = "auto"] = split(size2, " "), tw = whole || sw === "auto" ? area.w : length(sw, area.w), th = whole || sh === "auto" ? area.h : length(sh, area.h);
-    if (tw === null || th === null) {
-      lost.add("syntax");
-      return;
-    }
-    if (!(tw > 0) || !(th > 0) || !(box.w > 0) || !(box.h > 0)) return;
-    const drawn = gradientOn(layer, tw, th);
-    if (drawn === null) return;
-    if (typeof drawn === "string") {
-      lost.add(drawn);
-      return;
-    }
-    if (/text/.test(of("clip"))) {
-      lost.add("letters");
-      return;
-    }
-    if (/fixed/.test(of("attachment"))) {
-      lost.add("fixed");
-      return;
-    }
-    if (!/^(normal|)$/.test(of("blend"))) {
-      lost.add("blend");
-      return;
-    }
-    const off = place(of("position") || "0% 0%", area.w - tw, area.h - th);
-    if (!off) {
-      lost.add("syntax");
-      return;
-    }
-    const tile = { x: area.x + off.x, y: area.y + off.y, w: tw, h: th }, needs = canvas ? box : inner;
-    if (!holds(shown, needs) || !holds(tile, needs) || /round/.test(of("repeat")) && !holds(area, tile)) {
-      lost.add("tiled");
-      return;
-    }
-    if (!canvas && p.seeThrough && p.border.some((w) => w > 0) && !(holds(tile, box) && holds(shown, box))) approx.add("gradient-edge");
-    const move = (q) => ({ x: q.x + tile.x - box.x, y: q.y + tile.y - box.y });
-    const transform = transformOf(drawn.kind, { start: move(drawn.start), end: move(drawn.end), ...drawn.width ? { width: move(drawn.width) } : {} }, box);
-    if (!transform) {
-      lost.add("syntax");
-      return;
-    }
-    for (const a of drawn.approx) approx.add(a);
-    layers.push({ type: "gradient", kind: drawn.kind, stops: drawn.stops.map((s) => ({ pos: r4(s.at), color: formatHex(s.color) })), transform });
-  });
-  return { layers, lost: [...lost], approx: [...approx] };
-}
-var isGradientLayer = (l) => "type" in l;
 
 // bridge/src/png.ts
 import { crc32, deflateSync, inflateSync } from "node:zlib";

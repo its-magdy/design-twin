@@ -2757,13 +2757,13 @@ function samePlanFile(a, b) {
   return path12.resolve(a) === path12.resolve(b);
 }
 function choosePlan(flagged, found, frameId) {
-  const { hits: all, idless, several: several2 } = found;
+  const { hits: all, idless, several: several3 } = found;
   if (flagged) {
     const others = all.filter((h) => !samePlanFile(h.file, flagged.file));
     return { hit: { ...flagged, choice: "flag" }, all, idless, ...others.length ? { note: `using ${flagged.file} (--plan); design/plan/ also describes node ${frameId ?? "?"} in ${others.map((h) => h.file).join(", ")}` } : {} };
   }
   if (all.length === 1 && all[0]) return { hit: { ...all[0], choice: "only" }, all, idless };
-  if (several2 !== null) return { all, idless, error: `${several2}, or pass --plan <plan.json> (a multi-frame plan)` };
+  if (several3 !== null) return { all, idless, error: `${several3}, or pass --plan <plan.json> (a multi-frame plan)` };
   return { all, idless };
 }
 function planAtExpect(planIn) {
@@ -5353,6 +5353,9 @@ var GRADIENT_KINDS = ["GRADIENT_LINEAR", "GRADIENT_RADIAL", "GRADIENT_ANGULAR", 
 var isObj2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var isNum2 = (v) => typeof v === "number" && Number.isFinite(v);
 var isGradientKind = (v) => typeof v === "string" && GRADIENT_KINDS.indexOf(v) >= 0;
+function gradientKindWord(kind) {
+  return kind === "GRADIENT_LINEAR" ? "linear" : kind === "GRADIENT_RADIAL" ? "radial" : kind === "GRADIENT_ANGULAR" ? "angular" : kind === "GRADIENT_DIAMOND" ? "diamond" : "";
+}
 function gradientStopsProblem(v) {
   if (!Array.isArray(v)) return "must be a list of stops ({pos, color}), at least 2";
   if (v.length < 2) return "has " + v.length + " stop" + (v.length === 1 ? "" : "s") + "; a gradient needs at least 2 (for one colour, write a solid paint)";
@@ -5383,6 +5386,18 @@ function gradientTransformProblem(v) {
   const [[a, b], [d, e]] = v;
   if (Math.abs(a * e - b * d) < 1e-9) return "has no inverse (its two rows point the same way), so it places no gradient";
   return null;
+}
+var anchors = (kind) => kind === "GRADIENT_LINEAR" ? [{ x: 0, y: 0.5 }, { x: 1, y: 0.5 }, { x: 0, y: 1 }] : [{ x: 0.5, y: 0.5 }, { x: 1, y: 0.5 }, { x: 0.5, y: 1 }];
+function handlesOf(kind, transform, box) {
+  if (gradientTransformProblem(transform) !== null) return null;
+  const [[a, b, c], [d, e, f]] = transform;
+  const det = a * e - b * d;
+  const at = (g) => {
+    const x = g.x - c, y = g.y - f;
+    return { x: (e * x - b * y) / det * box.w, y: (a * y - d * x) / det * box.h };
+  };
+  const [g0, g1, g2] = anchors(kind);
+  return { start: at(g0), end: at(g1), width: at(g2) };
 }
 
 // bridge/src/tree-spec.ts
@@ -5919,9 +5934,77 @@ var CLONE_RULES = {
 };
 
 // design-to-code/css-paint.ts
+var r22 = (n) => {
+  const r = Math.round(n * 100) / 100;
+  return r === 0 ? 0 : r;
+};
+var r4 = (n) => {
+  const r = Math.round(n * 1e4) / 1e4;
+  return r === 0 ? 0 : r;
+};
 var NUMBER = "-?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[+-]?\\d+)?";
 var PX = new RegExp(`^${NUMBER}(?:px)?$`, "i");
 var ONE = new RegExp(`^(${NUMBER})(px|%|deg|grad|rad|turn)?$`, "i");
+function placedGradient(g, box) {
+  if (!isGradientKind(g.kind) || !isGradientTransform(g.transform) || !g.stops) return null;
+  const h = handlesOf(g.kind, g.transform, box);
+  if (!h) return null;
+  return {
+    kind: g.kind,
+    stops: g.stops.map((s) => ({ pos: r4(s.pos), color: s.color ?? "" })),
+    at: (g.kind === "GRADIENT_LINEAR" ? [h.start, h.end] : [h.start, h.end, h.width]).map((p) => [r22(p.x), r22(p.y)]),
+    ...g.opacity !== void 0 && g.opacity < 1 ? { opacity: g.opacity } : {},
+    ...g.blend !== void 0 && g.blend !== "normal" ? { blend: g.blend } : {}
+  };
+}
+function sameColour(a, b) {
+  const x = parseCssColor(a), y = parseCssColor(b);
+  return a === b || x !== null && y !== null && [x.r - y.r, x.g - y.g, x.b - y.b, (x.a - y.a) * 255].every((d) => Math.abs(d) <= 1.01);
+}
+var off = (what, want, got) => `${what} ${want} in the file, ${got} on the page`;
+var several2 = (n, what, i) => n > 1 ? `${what} ${i + 1} of ${n}: ` : "";
+function shadowsDiffer(want, got) {
+  if (want.length !== got.length) return `the file has ${want.length || "none"}, the page ${got.length || "none"}`;
+  for (const [i, w] of want.entries()) {
+    const g = got[i], at = several2(want.length, "shadow", i);
+    if (!g) continue;
+    if (w.type !== g.type) return at + off("a", w.type.replace("_", " "), g.type.replace("_", " "));
+    if (!sameColour(w.color, g.color)) return at + off("colour", w.color, g.color);
+    for (const [what, a, b] of [["x", w.offset.x, g.offset.x], ["y", w.offset.y, g.offset.y], ["radius", w.radius, g.radius], ["spread", w.spread ?? 0, g.spread ?? 0]]) if (!(Math.abs(a - b) <= 0.5)) return at + off(what, a, b);
+  }
+  return null;
+}
+function gradientsDiffer(want, got, side) {
+  if (want.length !== got.length) return `the file has ${want.length || "none"}, the page ${got.length || "none"}`;
+  for (const [i, w] of want.entries()) {
+    const g = got[i], at = several2(want.length, "gradient", i), tol = Math.max(1, side / 100);
+    if (!g) continue;
+    if (w.kind !== g.kind) return at + off("a", gradientKindWord(w.kind) + " one", gradientKindWord(g.kind) + " one");
+    if (Math.abs((w.opacity ?? 1) - (g.opacity ?? 1)) > 0.02) return at + off("opacity", w.opacity ?? 1, g.opacity ?? 1);
+    if (w.blend !== g.blend) return at + off("blend", w.blend ?? "normal", g.blend ?? "normal");
+    if (w.stops.length !== g.stops.length) return at + off("stops", w.stops.length, g.stops.length);
+    for (const [k, s] of w.stops.entries()) {
+      const t = g.stops[k];
+      if (t && !sameColour(s.color, t.color)) return at + off(`stop ${k + 1} colour`, s.color, t.color);
+      if (t && Math.abs(s.pos - t.pos) > 0.0101) return at + off(`stop ${k + 1} at`, s.pos, t.pos);
+    }
+    const [a, b] = [w.at, g.at], names = w.kind === "GRADIENT_LINEAR" ? ["start", "end"] : ["centre", "end", "width"];
+    for (const [k, name] of names.entries()) {
+      const p = a[k], q = b[k], o = a[0], u = b[0];
+      if (!p || !q || !o || !u) return at + "its place cannot be read";
+      const turn = w.kind === "GRADIENT_ANGULAR" && k > 0 ? Math.abs(Math.atan2(p[1] - o[1], p[0] - o[0]) - Math.atan2(q[1] - u[1], q[0] - u[0])) % (2 * Math.PI) : null;
+      if (turn !== null ? Math.min(turn, 2 * Math.PI - turn) > Math.PI / 180 : Math.hypot(p[0] - q[0], p[1] - q[1]) > tol) return at + off(name, `at ${p[0]},${p[1]}`, `at ${q[0]},${q[1]}`);
+    }
+    const round = (h) => {
+      const [o, e, s] = h;
+      return o && e && s ? Math.hypot(s[0] - o[0], s[1] - o[1]) / Math.hypot(e[0] - o[0], e[1] - o[1]) : 1;
+    };
+    if (w.kind === "GRADIENT_ANGULAR" && !(Math.abs(round(a) / round(b) - 1) <= 0.1)) return at + off("its turn is stretched", `${r22(round(a))}:1`, `${r22(round(b))}:1`);
+  }
+  return null;
+}
+var shadowsText = (l) => l.map((e) => `${e.type.replace("_", " ")} ${e.color} ${e.offset.x},${e.offset.y} ${e.radius} ${e.spread ?? 0}`).join(", ") || "none";
+var gradientsText = (l) => l.map((g) => `${gradientKindWord(g.kind)} ${g.stops.map((s) => `${s.color} ${Math.round(s.pos * 100)}%`).join(" \u2192 ")}`).join(", ") || "none";
 
 // bridge/src/patch-spec.ts
 var bool = (v) => typeof v === "boolean" ? null : "must be true or false";
@@ -5998,7 +6081,7 @@ var PATCH_FIELDS = {
 var PATCH_FIELD_NAMES = Object.keys(PATCH_FIELDS);
 
 // design-to-code/text-spacing.ts
-var r22 = (n) => Math.round(n * 100) / 100;
+var r23 = (n) => Math.round(n * 100) / 100;
 var JOINER = "\u2060";
 var unjoined = (text) => text.includes(JOINER) ? text.replaceAll(JOINER, "") : text;
 function spacesOf(parts) {
@@ -6011,7 +6094,7 @@ function spacesOf(parts) {
       broken ||= ch === "\n";
       continue;
     }
-    if (any && n) out.push(broken ? null : r22(sum));
+    if (any && n) out.push(broken ? null : r23(sum));
     any = true;
     sum = p.letterSpacing ?? 0;
     n = 0;
@@ -6059,9 +6142,9 @@ function unrounded(specs, nodes, rows) {
     return typeof own === "number" && w > own && w - own < 2 ? Math.min(1, w - own) : 0;
   };
   return specs.map((s) => {
-    const off = (by.get(s.nodeId) ?? []).reduce((sum, b) => sum + more(b.nodeId, b.w) * b.part, 0);
+    const off2 = (by.get(s.nodeId) ?? []).reduce((sum, b) => sum + more(b.nodeId, b.w) * b.part, 0);
     const x = s.x;
-    return !off || typeof x !== "number" || at.get(s.nodeId)?.some((have) => Math.abs(have - x) <= 0.5) ? s : { ...s, x: Math.round((x - off) * 100) / 100 };
+    return !off2 || typeof x !== "number" || at.get(s.nodeId)?.some((have) => Math.abs(have - x) <= 0.5) ? s : { ...s, x: Math.round((x - off2) * 100) / 100 };
   });
 }
 function isDrawnButton(v) {
@@ -6531,7 +6614,7 @@ var WIDE = /[\u1680\u2000-\u200a\u202f\u205f\u3000]/;
 var wideUnknown = (text, families) => WIDE.test(text) && (/[\u1680\u2000-\u2002\u2004-\u2008\u200a\u202f\u205f]/.test(text) || families.some((f) => f !== "Arial"));
 var ARABIC = /[\u0600-\u08ff\ufb50-\ufdff\ufe70-\ufefc]/;
 var num3 = (x) => typeof x === "number";
-var r23 = (n) => Math.round(n * 100) / 100;
+var r24 = (n) => Math.round(n * 100) / 100;
 var leadOf = (l) => /^\s*/.exec(l)?.[0] ?? "";
 var tailOf = (l) => /\S/.test(l) ? /\s*$/.exec(l)?.[0] ?? "" : "";
 var plain = (t) => t.replace(/\u00a0/g, " ");
@@ -6573,8 +6656,8 @@ function fitBlocks(design, lines, text) {
   return { lines: { ...lines, ...Object.fromEntries(Object.entries(moved).filter(([, v]) => v !== void 0)), shown: put(lines.shown) }, text: put(text) };
 }
 function stepsOff(spec, design, lines, built, tolerance) {
-  const want = lettered(design), off = [], unknown = [];
-  if (lettered(lines.shown).length !== want.length) return { off, unknown };
+  const want = lettered(design), off2 = [], unknown = [];
+  if (lettered(lines.shown).length !== want.length) return { off: off2, unknown };
   const highOf = (i, size2, strut) => {
     const own = spec.lineHigh?.[i] && size2 !== void 0 ? spec.sizeHigh?.[String(size2)] : void 0;
     return own !== void 0 ? [own, strut ? Math.max(own, spec.sizeHigh?.[String(strut)] ?? Math.max(...Object.values(spec.sizeHigh ?? {}))) : own] : spec.lineHigh ? spec.lineHigh[i] ?? null : spec.lineHeight === void 0 ? null : [spec.lineHeight, spec.lineHeight];
@@ -6591,7 +6674,7 @@ function stepsOff(spec, design, lines, built, tolerance) {
     }
     const row = spec.lineHeight ?? (s.set ? spec.lineAuto : void 0) ?? s.high ?? base[0], room = gap ? gap[0] + gap[1] * row : 0;
     if (!gap) {
-      if (s.step < base[0] - tol && known) off.push({ ...of, want: r23(base[0]), got: s.step });
+      if (s.step < base[0] - tol && known) off2.push({ ...of, want: r24(base[0]), got: s.step });
       else unknown.push({ ...of, why: "spacing" });
       continue;
     }
@@ -6602,9 +6685,9 @@ function stepsOff(spec, design, lines, built, tolerance) {
     }
     const more = built !== null && spec.lineHeight !== void 0 && Math.abs(built - spec.lineHeight) > tolerance && !spec.lineHigh ? built - spec.lineHeight : 0;
     if (more && (fits(base, room, s.step - more) || fits(base, room, s.step - more * (1 + empty)))) continue;
-    off.push({ ...of, want: r23((s.step < base[0] + room ? base[0] : base[1]) + room), got: s.step });
+    off2.push({ ...of, want: r24((s.step < base[0] + room ? base[0] : base[1]) + room), got: s.step });
   }
-  return { off, unknown };
+  return { off: off2, unknown };
 }
 function judgeLines(spec, ends, lines, tolerance) {
   const by = (way) => judgeAs(spec, ends, lines, tolerance, way), first = by({}), right = first?.kind === "same";
@@ -6674,7 +6757,7 @@ function judgeAs(spec, { body, before, after }, lines, tolerance, way) {
     const w = s.last ? lines.lastWidth?.[s.line] : void 0;
     breaks ||= s.carried === true && num3(w) && room(s)[0] + w > spec.lineRoom;
   }
-  let off = null;
+  let off2 = null;
   const t0 = tails(false), full = usesTail && num3(spec.lineRoom) && D.some((l, i) => {
     const w = num3(last?.[i]) ? lines.lastWidth?.[page.before + i] : lines.reach?.[page.before + i]?.[0], room2 = spec.lineRoom;
     return text[i] === true && !atEnd(i) && / $/.test(l) && num3(w) && num3(room2) && (num3(last?.[i]) ? 0 : (leads[i] ?? 0) + indent2(i)) + w + (t0[i] ?? 0) > room2;
@@ -6687,11 +6770,11 @@ function judgeAs(spec, { body, before, after }, lines, tolerance, way) {
     const middle = [...lines.wraps === void 0 ? [] : [{ want: 0, got: lines.wraps }], ...softs.flatMap((s) => s.at === void 0 ? [] : [{ want: shift(...room(s)), got: s.at }])];
     const rows = [...wants.map((want, i) => ({ want, got: got[i] ?? 0 })), ...ends, ...middle], base = Math.min(...rows.map((x) => x.want), ...edge && !ends.length ? [0] : []);
     if (rows.every((x) => Math.abs(x.want - base - (x.got ?? 0)) <= tolerance)) return hang ? { kind: "unknown", why: "a line has no room for all the spaces after it, and whether Figma moves it by those that fit is not known" } : { kind: "same", ...breaks ? { breaks: true } : {} };
-    off ??= { kind: "off", want: rows.map((x) => r23(x.want - base)), got: rows.map((x) => x.got ?? 0) };
+    off2 ??= { kind: "off", want: rows.map((x) => r24(x.want - base)), got: rows.map((x) => x.got ?? 0) };
   }
-  if (off && lines.design && D.some((l) => /\t/.test((usesLead ? leadOf(l) : "") + (usesTail ? tailOf(l) : ""))))
+  if (off2 && lines.design && D.some((l) => /\t/.test((usesLead ? leadOf(l) : "") + (usesTail ? tailOf(l) : ""))))
     return !edge && got.every((x) => Math.abs(x) <= tolerance) ? { kind: "off", want: [], got } : { kind: "unknown", why: "its lines start or end with a tab, whose width in Figma is not known" };
-  return off;
+  return off2;
 }
 function lettersOf(spec, designText, lines, box) {
   if (spec.positionFrom !== "renderBox" && spec.widthFrom !== "renderBox" || !/[\u1680\u2000-\u200a\u202f\u205f]/.test(designText)) return spec;
@@ -6703,7 +6786,7 @@ function lettersOf(spec, designText, lines, box) {
     if (Math.abs(spec.width - w) <= 1) return spec;
     if (Math.abs(spec.width - w - l - r) > 1) return "unread";
   }
-  return { ...spec, ...spec.positionFrom === "renderBox" && num3(spec.x) ? { x: r23(spec.x + l) } : {}, ...spec.widthFrom === "renderBox" && num3(spec.width) ? { width: r23(spec.width - l - r) } : {} };
+  return { ...spec, ...spec.positionFrom === "renderBox" && num3(spec.x) ? { x: r24(spec.x + l) } : {}, ...spec.widthFrom === "renderBox" && num3(spec.width) ? { width: r24(spec.width - l - r) } : {} };
 }
 var WIDE_END = /(^|\n)[^\S\n]*[\u1680\u2000-\u200a\u202f\u205f]|[\u1680\u2000-\u200a\u202f\u205f][^\S\n]*(\n|$)/;
 function boxHolds(spec, designText, lines, el, tolerance, field2) {
@@ -6795,11 +6878,13 @@ var blankIsWidest = (n) => {
   return n.type === "TEXT" && n.autoResize === "width_and_height" && typeof n.text === "string" && /\S/.test(n.text) && num(w) && n.text.split(/[\n\u2028\u2029]/).some((l) => l !== "" && l.trim() === "" && Array.from(l).reduce((s, c) => s + (/[ \t\u00a0]/.test(c) ? 0.65 : 1.15) * most + more, 0) >= w);
 };
 var indentsFirst = (n) => ((n.font?.paragraphIndent ?? n.runs?.[0]?.paragraphIndent) || 0) > 0;
+var shadowed = (n) => Array.isArray(n.effects) && n.effects.length > 0;
 function framePosition(n, frame, capture = false) {
   if (!frame || !num(frame.x) || !num(frame.y)) return null;
   const b = n.box || {}, rb = n.renderBox;
   if (n.type === "TEXT") {
     const align = n.font && n.font.align;
+    if (capture && shadowed(n) && n.autoResize !== "width_and_height" && align !== void 0 && align !== "left") return null;
     if (num(b.x) && !indentedInk(n, capture) && (n.autoResize === "width_and_height" || align === void 0 || align === "left")) return { x: r2(b.x - frame.x), source: "box" };
     if (rb && num(rb.x)) return { x: r2(rb.x - frame.x), source: "renderBox" };
     if (num(b.x)) return { x: r2(b.x - frame.x), source: "box" };
@@ -6951,6 +7036,7 @@ function expectNode(n, ctx = {}) {
   if (ctx.capture) {
     expectParts(x);
     expectBare(x, ctx.frame);
+    expectPaints(x);
   } else {
     expectLines(x, ctx.frame);
     expectLineGaps(x);
@@ -7124,6 +7210,15 @@ function expectBare({ n, spec, paints }, frame) {
   if (n.id === frame?.nodeId && n.children?.length === 1 && n.children[0]?.type === "INSTANCE") return;
   const bare = { ...shown.length ? {} : { background: true }, ...line ? {} : { border: true }, ...square && (shown.length || line) ? { radius: true } : {}, ...shown.some((p) => p.type === "image") || n.asset ? {} : { picture: true } };
   if (Object.keys(bare).length) spec.bare = bare;
+}
+function expectPaints({ n, spec, paints }) {
+  if (n.type !== "FRAME" && n.type !== "TEXT") return;
+  const shadows = (Array.isArray(n.effects) ? n.effects : []).flatMap((e) => e.type === "drop_shadow" || e.type === "inner_shadow" ? [e] : []);
+  if (shadows.every((e) => typeof e.color === "string" && e.behindNode !== true && (e.blendMode === void 0 || e.blendMode === "normal"))) spec.shadows = shadows.map((e) => ({ type: e.type, color: e.color ?? "", offset: { x: e.offset?.x ?? 0, y: e.offset?.y ?? 0 }, radius: e.radius ?? 0, ...e.spread ? { spread: e.spread } : {} }));
+  const box = n.box;
+  if (n.type !== "FRAME" || !box || !num(box.w) || !num(box.h)) return;
+  const all = paints.flatMap((p) => p && p.type === "gradient" && p.visible !== false ? [p] : []), placed = all.flatMap((p) => placedGradient(p, box) ?? []);
+  if (placed.length === all.length) spec.gradients = placed;
 }
 function expectParts({ n, spec }) {
   if (n.type !== "TEXT" || typeof n.text !== "string") return;
@@ -7302,14 +7397,15 @@ function expectTextSize({ n, spec, skip, placeholder, parentWidthMode, capture }
   const lines = typeof n.maxLines === "number" ? n.maxLines : 0;
   const truncSet = n.autoResize === "truncate" || n.truncate === true || lines > 0;
   const truncated = truncSet && (lines > 1 || !rb || !num(rb.w) || rb.w >= box.w - TOLERANCE.textInk);
-  const shadowed = Array.isArray(n.effects) && n.effects.length > 0;
+  const shaded = shadowed(n);
   if (!capture && truncated && !placeholder) spec.truncates = true;
   if (!capture && !placeholder && blankIsWidest(n)) spec.blankLine = true;
   const sizesParent = !placeholder && !n.widthMode && n.autoResize !== "width_and_height" && parentWidthMode === "hug" && num(box.w);
-  if (sizesParent && (truncated || shadowed || rb && num(rb.w))) spec.boxWidth = box.w;
+  if (sizesParent && (truncated || shaded || rb && num(rb.w))) spec.boxWidth = box.w;
   if (placeholder) skip("width", box.w, "an input placeholder: its characters are not in the DOM (the placeholder attribute), so no Range measures their width");
   else if (truncated) skip("width", box.w, "truncated text (ellipsis / line clamp) the design truncates or wraps: a Range over it measures the full unclipped string, not the box");
-  else if (n.autoResize === "width_and_height" && capture && rb && num(rb.w) && !shadowed) {
+  else if (n.autoResize === "width_and_height" && capture && shaded) skip("width", box.w, "a hugging text with a shadow: its box is sized by Figma's own font metrics, and its ink (renderBox) has the shadow in it \u2014 check it by eye");
+  else if (n.autoResize === "width_and_height" && capture && rb && num(rb.w)) {
     spec.width = rb.w;
     spec.widthFrom = "renderBox";
     skip("width (text box)", box.w, "a hugging text box Figma sized with its own font metrics \u2014 the ink width (renderBox) is compared instead");
@@ -7321,10 +7417,10 @@ function expectTextSize({ n, spec, skip, placeholder, parentWidthMode, capture }
     spec.width = box.w;
     if (!capture && !blankIsWidest(n) && ![n, ...n.runs ?? []].some((r) => r?.list) && !/(^|[\n\u2028\u2029])\s|[^\S\n\u2028\u2029]+[\n\u2028\u2029]|[^\S ] *$/.test(n.text ?? "")) {
       const lined = !!n.font?.decoration || (n.runs ?? []).some((r) => r?.font?.decoration);
-      spec.inkWidth = rb && num(rb.w) && !shadowed && !n.strokes ? rb.w : null;
+      spec.inkWidth = rb && num(rb.w) && !shaded && !n.strokes ? rb.w : null;
       if (lined && spec.inkWidth !== null) spec.inkLined = true;
     }
-  } else if (shadowed) skip("width", box.w, "text with an effect (shadow/blur): its render bounds include the effect, so neither box nor ink width is the text's");
+  } else if (shaded) skip("width", box.w, "text with an effect (shadow/blur): its render bounds include the effect, so neither box nor ink width is the text's");
   else if (rb && num(rb.w)) {
     spec.width = rb.w;
     spec.widthFrom = "renderBox";
@@ -7335,13 +7431,13 @@ function expectTextSize({ n, spec, skip, placeholder, parentWidthMode, capture }
     skip(TEXT_BOX_HEIGHT, box.h, lineBoxWhy(lh, box.h));
   }
 }
-function expectPosition({ n, spec, placeholder, capture }, frame) {
+function expectPosition({ n, spec, skip, placeholder, capture }, frame) {
   const pos = placeholder ? null : framePosition(n, frame, capture);
   if (pos) {
     spec.x = pos.x;
     if (pos.y !== void 0) spec.y = pos.y;
     spec.positionFrom = pos.source;
-  }
+  } else if (capture && n.type === "TEXT" && shadowed(n)) skip("x (frame-relative)", n.box?.x ?? null, "a text with a shadow that is centred or set at the right: where its letters start is not in the export, whose ink (renderBox) has the shadow in it \u2014 check it by eye");
 }
 function expectOpacity({ n, spec }) {
   if (typeof n.opacity === "number" && n.opacity !== 1) spec.opacity = n.opacity;
@@ -7352,7 +7448,7 @@ function expectUncompared({ n, spec, skip, paints, capture }) {
   if (n.asset) return;
   const byEye = (what) => `${what} not compared \u2014 check it by eye against the design`;
   for (const e of Array.isArray(n.effects) ? n.effects : []) {
-    if (!e || !e.type) continue;
+    if (!e || !e.type || spec.shadows && (e.type === "drop_shadow" || e.type === "inner_shadow")) continue;
     const shadow = e.type === "drop_shadow" || e.type === "inner_shadow";
     skip(
       e.type.replace(/_/g, " "),
@@ -7368,7 +7464,7 @@ function expectUncompared({ n, spec, skip, paints, capture }) {
   const shown = paintsShown(paints);
   const first = shown.findIndex((p) => p.type === "solid");
   shown.forEach((p, i) => {
-    listPaint(p, "fill", i !== first);
+    if (!(spec.gradients && p.type === "gradient")) listPaint(p, "fill", i !== first);
   });
   const st = n.strokes;
   if (st && typeof st === "object") {
@@ -8804,12 +8900,13 @@ function compareSpec(cx, spec) {
   partFonts(cx, n);
   comparePaintless(cx, n);
   compareTop(cx, n);
+  comparePaints(cx, n);
   checkPlacement(cx, n);
   const { own, sizeRow } = checkMatchSize(cx, n);
   capSeverity(cx, n, own, sizeRow);
 }
 function matchSpec(cx, spec) {
-  const { frameOf, byId, viaSharedPath, probeWhy, notMeasured, plan: { anchors }, folded, frameMeasured } = cx;
+  const { frameOf, byId, viaSharedPath, probeWhy, notMeasured, plan: { anchors: anchors2 }, folded, frameMeasured } = cx;
   if (spec.unreadable !== void 0) {
     notMeasured.push({ nodeId: spec.nodeId, name: spec.name, ...ifDefined("path", spec.path), why: `Figma could not read this layer (${spec.unreadable}), so what it should look like is unknown \u2014 fix it in Figma, pull again and re-run --expect` });
     return null;
@@ -8830,7 +8927,7 @@ function matchSpec(cx, spec) {
       notMeasured.push({ nodeId: spec.nodeId, name: spec.name, ...ifDefined("path", spec.path), why });
       return null;
     }
-    const anchor = anchors[spec.nodeId];
+    const anchor = anchors2[spec.nodeId];
     const into = anchor && typeof anchor.foldedInto === "string" && anchor.foldedInto.trim() ? anchor.foldedInto.trim() : null;
     const paint = paintOf2(spec);
     const frameId = frameOf(spec).nodeId;
@@ -9294,8 +9391,8 @@ function fontMakes(n, across, want, have, signs = false) {
     const near2 = (signs ? TOLERANCE.position / 2 : TOLERANCE.position) + (inked ? 0.05 * (spec.fontSize ?? 16) : 0), after = [0, num(tb?.after) ? tb.after * across : 0];
     return ends.some(({ x, by }) => {
       if (num(by.w)) {
-        const off = by.x + by.w * across - x;
-        return after.some((more) => Math.abs(off + more) <= near2);
+        const off2 = by.x + by.w * across - x;
+        return after.some((more) => Math.abs(off2 + more) <= near2);
       }
       const w = (x - by.x) / across;
       return w > 0 && !(num(wide) && (w > 3 * wide || wide > 3 * w)) && !(num(spec.lineRoom) && w > spec.lineRoom - near2);
@@ -9314,8 +9411,8 @@ function fontMakes(n, across, want, have, signs = false) {
 function signsMake(n, across, want, have, tol) {
   const by = n.got.otherFont, w = n.tb?.w;
   if (!isOtherFont(by) || !num(w) || Math.abs(w - by.as) > SIGNS_SAME) return false;
-  const wide = across === null ? want : by.as + (have - want) / across, off = tol / (across ?? 1);
-  return wide >= by.from - off && wide <= by.to + off && fontMakes(n, across, want, have, true);
+  const wide = across === null ? want : by.as + (have - want) / across, off2 = tol / (across ?? 1);
+  return wide >= by.from - off2 && wide <= by.to + off2 && fontMakes(n, across, want, have, true);
 }
 var SIGNS_SAME = 0.5;
 var isOtherFont = (x) => isJsonObject(x) && typeof x.family === "string" && [x.signs, x.as, x.from, x.to].every(num);
@@ -9473,8 +9570,8 @@ var COMPARE = {
         return;
       }
       if (shared) {
-        const off = Number(Math.abs(shared.want - shared.got).toFixed(3));
-        cx.push(spec, `${s.label} (${side})`, "medium", { want: shared.want, got: shared.got, delta: off }, { unit: "px", note: n.tagLc === "tr" ? "the line the table shows on this edge of the row (a row's own border is drawn only in a collapsed table)" : "the one line a collapsed table shows on this edge of the cell" });
+        const off2 = Number(Math.abs(shared.want - shared.got).toFixed(3));
+        cx.push(spec, `${s.label} (${side})`, "medium", { want: shared.want, got: shared.got, delta: off2 }, { unit: "px", note: n.tagLc === "tr" ? "the line the table shows on this edge of the row (a row's own border is drawn only in a collapsed table)" : "the one line a collapsed table shows on this edge of the cell" });
         return;
       }
       cx.push(spec, `${s.label} (${side})`, "medium", { want, got: h, delta: Number(d.toFixed(3)) }, { unit: "px", ...note ? { note } : {} });
@@ -9634,7 +9731,7 @@ var isTextLines = (x) => isJsonObject(x) && typeof x.shown === "string" && (x.at
 function compareSteps(cx, n, designText) {
   const lines = n.got.textLines;
   if (cx.expectation.capture === true || !isTextLines(lines) || !lines.steps?.length || normText(lines.shown) !== normText(String(n.got.text))) return false;
-  const { off, unknown } = stepsOff(n.spec, designText, lines, n.got.lineHeight == null ? null : cssPx(n.got.lineHeight), TOLERANCE.position);
+  const { off: off2, unknown } = stepsOff(n.spec, designText, lines, n.got.lineHeight == null ? null : cssPx(n.got.lineHeight), TOLERANCE.position);
   const nth = (o) => o.within ? `rows of line ${o.line + 1}` : `lines ${o.line} and ${o.line + 1}`;
   const byEye = (field2, which, why) => {
     if (which.length) cx.unverifiable.push({ nodeId: n.spec.nodeId, name: n.spec.name, field: field2, expected: null, why: `${why} between ${[...new Set(which.map(nth))].slice(0, 5).join(", ")}${which.length > 5 ? " and more" : ""} \u2014 check that by eye` });
@@ -9642,8 +9739,8 @@ function compareSteps(cx, n, designText) {
   cx.fieldsChecked++;
   byEye("text (room between lines)", unknown.filter((u) => u.why === "spacing"), "one of two lines is a list item and the other is not, and the list spacing is not the paragraph spacing: the export does not say which Figma draws");
   byEye("text (line height)", unknown.filter((u) => u.why === "height"), "the design leaves the height of a line to the font, the page sets another, and the export does not say how far apart Figma draws the lines");
-  if (!off.length) return false;
-  cx.push(n.spec, "text", "low", { want: designText, got: lines.shown, delta: null }, { note: `the words are the same, but a line is higher or lower than in the design (by a line height of its own, an empty line, a margin, the paragraph spacing, a word raised or lowered${lines.inline ? ", an icon in it" : ""}): from middle to middle, ${off.slice(0, 5).map((o) => `${nth(o)} are ${o.got}px apart on the page and ${o.want}px in the design`).join("; ")}${off.length > 5 ? `; and ${off.length - 5} more` : ""} (lines counted without the empty ones)` });
+  if (!off2.length) return false;
+  cx.push(n.spec, "text", "low", { want: designText, got: lines.shown, delta: null }, { note: `the words are the same, but a line is higher or lower than in the design (by a line height of its own, an empty line, a margin, the paragraph spacing, a word raised or lowered${lines.inline ? ", an icon in it" : ""}): from middle to middle, ${off2.slice(0, 5).map((o) => `${nth(o)} are ${o.got}px apart on the page and ${o.want}px in the design`).join("; ")}${off2.length > 5 ? `; and ${off2.length - 5} more` : ""} (lines counted without the empty ones)` });
   return true;
 }
 var isWordGaps = (x) => Array.isArray(x) && x.every((g) => isJsonObject(g) && typeof g.words === "string" && num(g.off));
@@ -9899,7 +9996,7 @@ function compareRaised(cx, n) {
 }
 var isStyledRows = (x) => Array.isArray(x) && x.every((r) => isJsonObject(r) && Array.isArray(r.at) && r.at.every((a) => Array.isArray(a) && a.length === 2 && a.every(num)) && (r.high === null || Array.isArray(r.high) && r.high.length === 2 && r.high.every(num)));
 function lineRight(n, l, looks, rows) {
-  const several2 = severalHigh(n), want = highIn(n, l), { lineOwn } = l.have, high = l.have.lineHeight === null ? 0 : l.have.lineHeight, same = (a, b) => Math.abs(a - b) <= TOLERANCE.lineHeight;
+  const several3 = severalHigh(n), want = highIn(n, l), { lineOwn } = l.have, high = l.have.lineHeight === null ? 0 : l.have.lineHeight, same = (a, b) => Math.abs(a - b) <= TOLERANCE.lineHeight;
   if (!num(want) || !num(high) || same(want, high)) return true;
   if (rows && rowsRight(l, want / 2, rows)) return true;
   const lines = isTextLines(n.got.textLines) ? n.got.textLines : void 0, end = (x) => x.from + lettersIn(x.text).length;
@@ -9908,7 +10005,7 @@ function lineRight(n, l, looks, rows) {
     const on = designBreaks(String(n.spec.text)).split("\n").map((t) => ({ a: at, z: at += lettersIn(t).length })).filter((r) => r.a < end(l) && r.z > l.from);
     if (on.every((r) => looks.letters.some((o) => o.from < r.z && end(o) > r.a && num(o.have.lineHeight) && o.have.lineHeight > high + TOLERANCE.lineHeight))) return true;
   }
-  return several2 && num(lineOwn) && same(want, lineOwn) && looks.letters.some((o) => num(o.want.lineHeight) && same(o.want.lineHeight, high));
+  return several3 && num(lineOwn) && same(want, lineOwn) && looks.letters.some((o) => num(o.want.lineHeight) && same(o.want.lineHeight, high));
 }
 function outdated(cx, spec, got) {
   if (cx.expectation.textRuns === true || cx.expectation.capture === true || spec.type !== "TEXT" || spec.runs) return false;
@@ -10043,6 +10140,22 @@ function comparePaintless(cx, n) {
   const round = Math.max(...(Array.isArray(got.borderRadius) ? got.borderRadius : [got.borderRadius]).map((r) => cssPx(r) ?? 0));
   if (bare.radius && round > TOLERANCE.radius) add("border-radius", "medium", round, "the page rounds these corners, the layer does not");
 }
+function comparePaints(cx, n) {
+  const { spec, got } = n;
+  if (cx.expectation.capture !== true || n.rawMatch !== "tag") return;
+  const one = (field2, want, have, differ, text) => {
+    if (!Array.isArray(want)) return;
+    if (!Array.isArray(have)) {
+      if (want.length) cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: field2, expected: text(want), why: `the page's ${field2}s here are none this can hold the layer's to (words with several, a picture of the element, or an older probe) \u2014 check it by eye` });
+      return;
+    }
+    cx.fieldsChecked++;
+    const why = differ(want, have);
+    if (why !== null) cx.push(spec, field2, "medium", { want: text(want), got: text(have), delta: null }, { note: why, ...matchedByOf(n) });
+  };
+  one("shadow", spec.shadows, got.shadows, shadowsDiffer, shadowsText);
+  one("gradient", spec.gradients, got.gradients, (a, b) => gradientsDiffer(a, b, Math.max(spec.width ?? 0, spec.height ?? 0)), gradientsText);
+}
 function compareTop(cx, n) {
   const want = n.spec.textTop, have = n.tb?.y;
   if (!num(want) || n.rawMatch !== "tag" || !n.tb || n.tb.slack) return;
@@ -10051,8 +10164,8 @@ function compareTop(cx, n) {
     return;
   }
   cx.fieldsChecked++;
-  const off = Math.abs(want - have);
-  if (off > TOLERANCE.position) cx.push(n.spec, "y (frame-relative)", "medium", { want, got: have, delta: r2(off) }, { unit: "px", ...matchedByOf(n) });
+  const off2 = Math.abs(want - have);
+  if (off2 > TOLERANCE.position) cx.push(n.spec, "y (frame-relative)", "medium", { want, got: have, delta: r2(off2) }, { unit: "px", ...matchedByOf(n) });
 }
 var PICTURE_TAGS = /* @__PURE__ */ new Set(["img", "svg", "canvas", "video", "iframe", "meter", "progress"]);
 function compareParts(cx, n, want, sameWords) {
@@ -10122,9 +10235,9 @@ function compareSpaces(cx, n) {
       const h = have[i];
       if (w === null || !num(h)) return;
       cx.fieldsChecked++;
-      const off = Math.abs(w - h);
-      if (off > SPACE_TOLERANCE && w < h && off <= 1.05 && fitted-- > 0) return;
-      if (off > SPACE_TOLERANCE && told++ < 3) cx.push(spec, `space after '${(words[i] ?? "").slice(-40)}'`, "medium", { want: w, got: h, delta: r2(off) }, { unit: "px", note: "px more than the font's own space, as measured between the words", ...matchedByOf(n) });
+      const off2 = Math.abs(w - h);
+      if (off2 > SPACE_TOLERANCE && w < h && off2 <= 1.05 && fitted-- > 0) return;
+      if (off2 > SPACE_TOLERANCE && told++ < 3) cx.push(spec, `space after '${(words[i] ?? "").slice(-40)}'`, "medium", { want: w, got: h, delta: r2(off2) }, { unit: "px", note: "px more than the font's own space, as measured between the words", ...matchedByOf(n) });
     });
   }
   const indent2 = got.indent, by = spec.indent ?? 0;
@@ -10224,11 +10337,11 @@ function checkMatchSize(cx, n) {
   if (!isText && !onLeaf && !inline) {
     const ew = num(spec.width) ? spec.width : null, eh = num(spec.height) ? spec.height : null;
     const mw = cssPx(got.width), mh = cssPx(got.height);
-    const off = (e, m) => e !== null && m !== null && Math.abs(m - e) >= 8 && (Math.min(e, m) <= 0 || Math.max(m / e, e / m) >= 2);
+    const off2 = (e, m) => e !== null && m !== null && Math.abs(m - e) >= 8 && (Math.min(e, m) <= 0 || Math.max(m / e, e / m) >= 2);
     const frameRoot = spec.nodeId === frameOf(spec).nodeId;
     const growOnlyW = spec.sizing?.w === "hug" && ew !== null && mw !== null && mw > ew;
     const growOnlyH = (spec.sizing?.h === "hug" || frameRoot) && eh !== null && mh !== null && mh > eh;
-    const rawW = off(ew, mw), rawH = off(eh, mh);
+    const rawW = off2(ew, mw), rawH = off2(eh, mh);
     if (rawW && (!growOnlyW || rawH) || rawH && (!growOnlyH || rawW)) {
       const dist = Math.max(ew !== null && mw !== null ? Math.abs(mw - ew) : 0, eh !== null && mh !== null ? Math.abs(mh - eh) : 0);
       sizeRow = {
@@ -10428,7 +10541,7 @@ function componentEvidence(cx) {
   return { comps, bySet, untaggedInstanceSets, setsViaSharedPath };
 }
 function sharedShellOf(cx, g) {
-  const { expectation, hiddenSet, specs, matchKind, plan: { anchors }, folded } = cx;
+  const { expectation, hiddenSet, specs, matchKind, plan: { anchors: anchors2 }, folded } = cx;
   const { untaggedInstanceSets } = g;
   const visibleInstances = (expectation.instances || []).filter((i) => !hiddenSet.has(String(i.nodeId)));
   const instanceById = new Map(visibleInstances.map((i) => [String(i.nodeId), i]));
@@ -10448,7 +10561,7 @@ function sharedShellOf(cx, g) {
     if (how !== void 0) g2.measured++;
     if (how === "tag-shared-path" || how === "tag-alias" || how === "shared-component-path") g2.viaOther = true;
   }
-  const shellIds = new Set([...shellGroups].filter(([id, g2]) => g2.viaOther || anchors[id] && anchors[id].shared === true).map(([id]) => id));
+  const shellIds = new Set([...shellGroups].filter(([id, g2]) => g2.viaOther || anchors2[id] && anchors2[id].shared === true).map(([id]) => id));
   const sharedShell = shellIds.size ? (() => {
     const rows = [...shellIds].map((id) => {
       const i = instanceById.get(id);
@@ -13246,9 +13359,9 @@ function acceptMain(files, flags, USAGE) {
       console.error(`error  the set ${set} names no node (its expectation and report name different nodes, or neither names one) \u2014 pass --plan <plan.json>`);
       return 1;
     }
-    const { hits, idless, several: several2 } = plansFound(process.cwd(), nodeId);
-    if (several2 !== null) {
-      console.error(`error  ${several2}, or pass --plan <plan.json>`);
+    const { hits, idless, several: several3 } = plansFound(process.cwd(), nodeId);
+    if (several3 !== null) {
+      console.error(`error  ${several3}, or pass --plan <plan.json>`);
       return 2;
     }
     const only = hits[0];

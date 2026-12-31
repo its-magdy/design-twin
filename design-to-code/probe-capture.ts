@@ -259,6 +259,8 @@ export interface WalkOutput {
   /** the whole document's, when <html> or <body> has a gradient: where the two are, <html>'s backgrounds when a gradient is
    *  among them, and which of the two paints the page (CSS hands <body>'s backgrounds to it when <html> has none) */
   canvas?: { from: "html" | "body"; html: WalkRect; body: WalkRect; backgrounds?: PaintStrings };
+  /** the colour the capture has under a gradient of its root: the page's own (<html>'s, else <body>'s), white when it has none */
+  ground?: string;
 }
 
 /** In the page: the visible element tree under the root. SELF-CONTAINED — see the file header. */
@@ -2672,9 +2674,10 @@ export function walkCapture(input: WalkInput): WalkOutput {
   }
   if (!root.component) kids(rootEl, root.children);
   const hs = getComputedStyle(de), page = input.root ? undefined : gradientsOf(de, hs);
+  const tints = [hs, ...(document.body ? [getComputedStyle(document.body)] : [])].map((s) => s.getPropertyValue("background-color").trim()).filter((c) => c !== "" && !transparent(c));
   const canvas = !input.root && (page || root.backgrounds) ? { from: !transparent(hs.getPropertyValue("background-color").trim()) || !/^(none|)$/.test(hs.getPropertyValue("background-image").trim()) ? "html" as const : "body" as const,
     html: pageRect(de.getBoundingClientRect()), body: pageRect(rootEl.getBoundingClientRect()), ...(page ? { backgrounds: page } : {}) } : undefined;
-  return { root, doc, elements: count, skipped, htmlPath, bodyPath, ...(canvas ? { canvas } : {}) };
+  return { root, doc, elements: count, skipped, htmlPath, bodyPath, ...(canvas ? { canvas } : {}), ...(page || root.backgrounds ? { ground: (page && transparent(hs.getPropertyValue("background-color").trim()) ? undefined : tints[0]) ?? "rgb(255, 255, 255)" } : {}) };
 }
 
 /** In the page: make every lazy image load now (the capture takes the whole height, not the first screen), and say how

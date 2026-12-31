@@ -4,7 +4,8 @@
 //     "placeholder"; #520 a --root screen of a page without a background; #324 what shows only once it is scrolled to;
 //     #539 text beside a block, an icon or a box, and a list's markers;
 //   - a picture, an <svg> and an inline element with a box of its own; words in the page that do not show;
-//   - what the check cannot compare (a shadow, a gradient, a transform, a picture's pixels) is named beside the verdict.
+//   - #298 shadows and gradients, compared by value: right ones, wrong ones, and those a page or a file was given since;
+//   - what the check cannot compare (a tiled gradient, a gradient, a transform, a picture's pixels) is named beside the verdict.
 // The export is made from the spec, as Figma states one: ids in order, a placed layer's box in page space. The ink Figma gives
 // a text is stated only where a case needs it (read live, Arial).
 // Locally the browser half prints SKIPPED when chromium is not installed; in CI (CI=true) that is a failure.
@@ -102,6 +103,15 @@ const cases: Record<string, Case> = {
   nav: { css: "nav{display:flex;gap:16px;margin:0 0 12px;font:14px/20px Arial}", body: ["", "justify-content:flex-end", "justify-content:center"].map((j) => `<nav style="${j}">${["Home", "Products", "Pricing", "Documentation", "About us", "Sign in"].map((t) => `<a href="#a">${t}</a>`).join("")}</nav>`).join("") },
   // words in another font at the text's own size, which make the page's lines higher
   same: { body: `<p style="width:300px;font:16px/1.5 Verdana">${Array.from({ length: 10 }, (_, i) => `Then run <code style="font-family:'Courier New';font-size:16px">${["install", "build", "start"][i % 3]}</code> once more, look at what it says and go on`).join(". ")}</p>` },
+  // #298: a card, one with a badge that sticks out, a field, a ring with a shadow, words with a shadow (hugging and centred), each kind of
+  // gradient, over a colour and over a picture, under a border; a picture that has its own; a box that paints nothing, a dot grid
+  paints: { css: ".b{margin:0 0 40px;padding:16px;height:80px;box-sizing:border-box}", body: `<div class="b" id="card" style="background:#ffffff;border-radius:12px;box-shadow:0 1px 3px rgb(0 0 0 / .1),0 1px 2px -1px rgb(0 0 0 / .1)">In a card</div><div class="b" id="raised" style="position:relative;background:#f9fafb;box-shadow:0 10px 15px -3px rgb(0 0 0 / .1)"><i style="position:absolute;right:-8px;top:-8px;width:20px;height:20px;background:#dc2626"></i></div>` +
+    `<div class="b" id="field" style="background:#ffffff;box-shadow:inset 0 2px 4px rgb(0 0 0 / .2)"></div><div class="b" id="ringed" style="background:#ffffff;box-shadow:0 0 0 1px #cbd5e1,0 4px 6px -1px rgb(0 0 0 / .1)"></div><h2 style="text-shadow:0 1px 2px rgb(0 0 0 / .4)">Shaded heading</h2><h2 style="text-align:center;text-shadow:0 1px 2px rgb(0 0 0 / .4)">Shaded in the middle</h2>` +
+    `<div class="b" id="hero" style="background:linear-gradient(135deg,#6366f1,#ec4899)">On a gradient</div><div class="b" id="glow" style="background:radial-gradient(circle at 30% 20%,#fde68a,transparent 60%),#0f172a"></div><div class="b" id="pie" style="background:conic-gradient(from 90deg,#ff0000,#0000ff)"></div><div class="b" id="scrim" style="background:linear-gradient(to top,rgb(0 0 0 / .7),transparent),url(${PNG}) 0 0/cover"></div><div class="b" id="edged" style="border:4px solid #1e40af;background:linear-gradient(#3b82f6,#2563eb)"></div>` +
+    `<svg id="shot" width="40" height="40" style="display:block;background:linear-gradient(#dbeafe,#ffffff);box-shadow:0 0 0 2px #1d4ed8,inset 0 0 4px #000000"><circle r="9"/></svg><div class="b" id="bare" style="border:1px solid #d1d5db;box-shadow:0 4px 6px rgb(0 0 0 / .1)"></div><div class="b" id="dots" style="background:radial-gradient(#6b7280 1px,transparent 1px) 0 0/16px 16px"></div>` },
+  skied: { css: "body{background:#f0f9ff linear-gradient(#dbeafe,rgb(255 255 255 / 0));min-height:1000px}", body: "<p>On a sky</p>" },
+  "skied-html": { css: "html{background:linear-gradient(#dbeafe,#ffffff);min-height:1000px}body{background:#fef3c7;margin:20px}", body: "<p>On a sheet</p>" },
+  "root-sky": { root: "#sky", css: "#sky{background:linear-gradient(90deg,#dbeafe,rgb(255 255 255 / 0));box-shadow:0 2px 6px 1px #000000}", body: `<div id="sky"><p>In a sky</p></div>` },
   gradient: { css: "body{background:linear-gradient(#dbeafe,#ffffff)}", body: "<p>On a gradient</p>" },
   // (#543) code in the generic monospace family, its lines as high as the font makes them: on a Mac the browser draws it in a
   // font Figma does not offer, and the capture writes its stand-in
@@ -116,6 +126,15 @@ const html = (c: Case): string => `<!doctype html><html lang="en"><head><meta ch
 const pages: Record<string, string> = Object.fromEntries(Object.entries(cases).map(([k, c]) => [k, html(c)]));
 // the pages changed since their capture
 const now = (name: string, a: string, b: string): string => { const t = pages[name] ?? ""; if (!t.includes(a)) throw new Error(`no '${a}' in ${name}`); return t.replace(a, b); };
+const was = '#6366f1,#ec4899)">On a gradient';
+pages["paints-shadow"] = now("paints", "0 10px 15px -3px", "0 10px 25px -3px");
+pages["paints-less"] = now("paints", "box-shadow:0 1px 3px rgb(0 0 0 / .1),0 1px 2px -1px rgb(0 0 0 / .1)", "");
+pages["paints-more"] = now("paints", '#ffffff;border-radius:12px;box-shadow:', '#ffffff;border-radius:12px;box-shadow:0 0 9px #ff0000,');
+pages["paints-stop"] = now("paints", was, '#6366f1,#f43f5e)">On a gradient');
+pages["paints-turned"] = now("paints", "135deg", "45deg");
+pages["paints-flat"] = now("paints", "linear-gradient(135deg,#6366f1,#ec4899)", "#6366f1");
+pages["paints-words"] = now("paints", '<h2 style="text-shadow:0 1px 2px', '<h2 style="text-shadow:0 1px 6px');
+pages["skied-now"] = now("skied", "#dbeafe", "#fecaca");
 pages["divided-now"] = now("divided", "Words beside a block", "Other words <i>here</i>");
 pages["chips-now"] = now("chips", "background:#f3f4f6;padding:2px", "background:#bbf7d0;padding:2px");
 pages["labels-now"] = now("labels", "<b>Total</b>", "<i>Total</i>");
@@ -171,7 +190,10 @@ function written(spec: TreeNodeSpec, prefix: string): IrNode {
     const text = s.text ?? s.runs?.map((r) => r.text).join("");
     const out: IrNode = { id: `${prefix}:${++n}`, type: nodeKind(s) === "TEXT" ? "TEXT" : "FRAME", name: s.name ?? text ?? "Frame" };
     if (s.box) out.box = { w: s.box.w, h: s.box.h, ...(at ?? {}) };
-    if (s.fills) out.fills = s.fills.flatMap((p): NonNullable<IrNode["fills"]> => (p.type === "solid" && typeof p.color === "string" ? [{ type: "solid", color: p.color }] : p.type === "image" ? [{ type: "image" }] : []));
+    if (s.fills) out.fills = s.fills.flatMap((p): NonNullable<IrNode["fills"]> => (p.type === "solid" && typeof p.color === "string" ? [{ type: "solid", color: p.color }] : p.type === "image" ? [{ type: "image" }]
+      // (a stop's place is read to two decimals)
+      : p.type === "gradient" ? [{ type: "gradient", kind: p.kind, stops: p.stops.map((t) => ({ pos: Math.round(t.pos * 100) / 100, color: t.color })), transform: p.transform }] : []));
+    if (s.effects) out.effects = structuredClone(s.effects) as NonNullable<IrNode["effects"]>;
     if (s.radius !== undefined) out.radius = s.radius;
     if (s.strokes) out.strokes = { colors: (s.strokes.colors ?? []).flatMap((c) => (typeof c === "string" ? [c] : [])), align: "inside", ...(s.strokes.weights ? { weights: s.strokes.weights } : { weight: s.strokes.weight ?? 1 }) };
     if (s.strokesInLayout) out.strokesInLayout = true;
@@ -193,6 +215,8 @@ function written(spec: TreeNodeSpec, prefix: string): IrNode {
       // (one line: with the room its spacing gives its words)
       const room = text.startsWith("Run bun") ? (s.runs ?? []).reduce((n, r) => n + (r.font?.letterSpacing?.value ?? 0) * r.text.length, 0) : 0;
       if (ink !== undefined && out.box) out.renderBox = { ...(text === "New plan" || text.startsWith("Terms") ? { x: 24 + (600 - ink - (s.runs?.at(-1)?.font?.letterSpacing?.value ?? 0)) / 2, y: 0 } : at ? { x: text.startsWith(HEB) ? at.x + (s.box?.w ?? 0) - ink : at.x + 1, y: at.y } : {}), w: ink + room, h: 12 } as NonNullable<IrNode["renderBox"]>;
+      // (Figma's ink of a text with a shadow has the shadow in it)
+      if (out.effects && out.box && at) out.renderBox = { x: at.x - 9, y: at.y - 9, w: out.box.w + 18, h: out.box.h + 18 };
       if (out.font?.color) out.fills = [{ type: "solid", color: out.font.color }];
     }
     const kids = (s.children ?? []).map((c) => node(c, at && typeof c.x === "number" && typeof c.y === "number" ? { x: at.x + c.x, y: at.y + c.y } : null));
@@ -267,6 +291,8 @@ async function e2e(): Promise<void> {
   const runOf = (n: IrNode, t: string): NonNullable<IrNode["font"]> => { const r = n.runs?.find((x) => x.text.trim() === t); if (!r?.font) throw new Error(`no part '${t}' in '${n.text}'`); return r.font; };
   const runAt = (n: IrNode, t: string): NonNullable<IrNode["font"]> => { const r = n.runs?.find((x) => x.text === t); if (!r?.font) throw new Error(`no part '${t}' in '${n.text}'`); return r.font; };
   const starts = (all: IrNode[], t: string): IrNode => { const n = all.find((x) => x.text?.startsWith(t)); if (!n) throw new Error(`no text '${t}…' in the file`); return n; };
+  const named = (all: IrNode[], id: string): IrNode => { const n = all.find((x) => x.name.endsWith("#" + id)); if (!n) throw new Error(`no layer '${id}' in the file`); return n; };
+  const ramp = (all: IrNode[], id: string): Extract<NonNullable<IrNode["fills"]>[number], { type: "gradient" }> => { const p = named(all, id).fills?.find((x) => x.type === "gradient"); if (p?.type !== "gradient") throw new Error(`no gradient on '${id}'`); return p; };
   /** wrong in the file, or a page changed since: [what, capture, page, edit, a field the difference is on, the layer's words] */
   const wrong: Array<[string, string, string, ((all: IrNode[]) => void) | undefined, RegExp, string?]> = [
     ["a styled part of another colour", "styled", "styled", (a) => { runOf(text(a, "49 per month"), "per month").color = "#ff0000"; }, /^color of 'per month'/, "49 per month"],
@@ -388,6 +414,32 @@ async function e2e(): Promise<void> {
     ["…bold where the page is not", "generic", "generic", (a) => { const n = starts(a, "let total"); if (n.font) n.font.weight = "Bold"; }, /^font-weight$/],
     ["the marker of an item that is all code, in another font than the page draws it in", "markers", "markers", (a) => { const n = text(a, "\u2022"); if (n.font) n.font.family = "Courier New"; }, /^font-family$/, "\u2022"],
     ["…bold where the page is not", "markers", "markers", (a) => { const n = text(a, "\u2022"); if (n.font) n.font.weight = "Bold"; }, /^font-weight$/, "\u2022"],
+    // #298: one deliberate mistake at a time
+    ["a shadow of another blur in the file", "paints", "paints", (a) => { const e = named(a, "raised").effects?.[0]; if (e?.type === "drop_shadow") e.radius = 5; }, /^shadow$/],
+    ["…moved", "paints", "paints", (a) => { const e = named(a, "field").effects?.[0]; if (e?.type === "inner_shadow") e.offset = { x: 0, y: 6 }; }, /^shadow$/],
+    ["…in another colour", "paints", "paints", (a) => { const e = named(a, "card").effects?.[1]; if (e?.type === "drop_shadow") e.color = "#ff00001a"; }, /^shadow$/],
+    ["…with its spread gone", "paints", "paints", (a) => { const e = named(a, "ringed").effects?.[0]; if (e?.type === "drop_shadow") { delete e.spread; e.spread = 3; } }, /^shadow$/],
+    ["…its two in the other order", "paints", "paints", (a) => { named(a, "card").effects?.reverse(); }, /^shadow$/],
+    ["…gone from the file", "paints", "paints", (a) => { delete named(a, "ringed").effects; }, /^shadow$/],
+    ["…on a layer whose element has none", "paints", "paints", (a) => { named(a, "hero").effects = [{ type: "drop_shadow", color: "#000000", offset: { x: 0, y: 4 }, radius: 4 }]; }, /^shadow$/],
+    ["a heading that lost its own", "paints", "paints", (a) => { delete text(a, "Shaded heading").effects; }, /^shadow$/, "Shaded heading"],
+    ["a shadow changed on the page", "paints", "paints-shadow", undefined, /^shadow$/],
+    ["…gone from it", "paints", "paints-less", undefined, /^shadow$/],
+    ["…one more on it", "paints", "paints-more", undefined, /^shadow$/],
+    ["…a text's", "paints", "paints-words", undefined, /^shadow$/, "Shaded heading"],
+    ["a gradient whose stops are the other way round in the file", "paints", "paints", (a) => { const p = ramp(a, "hero"), [s, t] = p.stops ?? []; if (s && t) [s.color, t.color] = [t.color, s.color]; }, /^gradient$/],
+    ["…that runs to the right", "paints", "paints", (a) => { ramp(a, "hero").transform = [[1, 0, 0], [0, 1, 0]]; }, /^gradient$/],
+    ["…half see-through", "paints", "paints", (a) => { ramp(a, "hero").opacity = 0.5; }, /^gradient$/],
+    ["…a stop elsewhere", "paints", "paints", (a) => { const s = ramp(a, "glow").stops?.[1]; if (s) s.pos = 0.9; }, /^gradient$/],
+    ["…a turn that starts elsewhere", "paints", "paints", (a) => { ramp(a, "pie").transform = [[0, -1, 1], [1, 0, 0]]; }, /^gradient$/],
+    ["…one stretched to its box, not round", "paints", "paints", (a) => { ramp(a, "pie").transform = [[1, 0, 0], [0, 1, 0]]; }, /^gradient$/],
+    ["…of another kind", "paints", "paints", (a) => { ramp(a, "glow").kind = "GRADIENT_DIAMOND"; }, /^gradient$/],
+    ["…gone from the file", "paints", "paints", (a) => { const n = named(a, "scrim"); n.fills = (n.fills ?? []).filter((p) => p.type !== "gradient"); }, /^gradient$/],
+    ["a gradient changed on the page", "paints", "paints-stop", undefined, /^gradient$/],
+    ["…turned", "paints", "paints-turned", undefined, /^gradient$/],
+    ["…one flat colour now", "paints", "paints-flat", undefined, /^gradient$/],
+    ["the page's own, changed", "skied", "skied-now", undefined, /^gradient$/],
+    ["…the colour under it, in the file", "skied", "skied", (a) => { const n = a[0]; if (n?.fills) n.fills[0] = { type: "solid", color: "#111827" }; }, /^background$/],
     ["what shows on scroll, with other words", "reveal", "reveal", (a) => { text(a, "Shown on scroll").text = "Shown at once"; }, /^text$/, "Shown at once"],
     ["what a scroll loads, changed on the page", "swap", "swap-other", undefined, /^text$/, "Loaded now"],
   ];
@@ -400,7 +452,7 @@ async function e2e(): Promise<void> {
   extra.slice(0, 4).forEach((c, i) => check(`the page was given ${["words in an empty box", "words in an empty panel", "a background picture", "a text shadow"][i]}: no pass, and said so (${told(c)}; ${c.run.stdout.split("\n")[0]?.slice(-200)})`, c.run.status === 1 && /draws what it did not at the capture/.test(c.run.stdout)));
   extra.slice(4).forEach((c, i) => check(`a layer ${["hidden", "turned"][i]} in the file is no pass, and said so (${c.run.stdout.split("\n")[0]?.slice(-300)})`, c.run.status === 1 && new RegExp(i ? "turned, flipped or skewed in the file" : "hidden in the file").test(c.run.stdout)));
   const effects = results[right.indexOf("effects")]?.verdict.notCompared ?? [];
-  check(`effects no spec can say are named (${JSON.stringify(effects)})`, ["text shadow \u00d71", "clip path or mask \u00d71", "blend mode \u00d71"].every((w) => effects.some((s) => s.startsWith(w))));
+  check(`effects no spec can say are named, a text's shadow it can is not (${JSON.stringify(effects)})`, !effects.some((s) => /drop shadow|^text shadow/.test(s)) && ["clip path or mask \u00d71", "blend mode \u00d71"].every((w) => effects.some((s) => s.startsWith(w))));
   const lossy = results[right.indexOf("borders")]?.verdict.notCompared ?? [];
   check(`a border's style and colours, a legend's gap and a cut-off value are named too (${JSON.stringify(lossy)})`, ["border's style", "border sides in several colours", "gap in a fieldset's border", "where a field cuts off"].every((w) => lossy.some((s) => s.startsWith(w))));
   // (the words, each of them, in any case, in every file of the captures and the checks and in all that was printed)
@@ -424,7 +476,7 @@ async function e2e(): Promise<void> {
   const padded = results[right.length + wrong.findIndex(([, cap]) => cap === "padded")]?.report?.deltas[0] as { note?: string } | undefined;
   check(`…and the padding is named as the reason (${padded?.note})`, /8px of padding, border or margin of their own/.test(padded?.note ?? ""));
   const images = results[right.indexOf("images")], said = images?.verdict.notCompared ?? [];
-  check(`what the check did not compare is said, on screen and in the verdict file (${JSON.stringify(said)})`, /^NOT COMPARED /m.test(images?.run.stdout ?? "") && ["shadow \u00d71", "transform", "image fill \u00d7"].every((w) => said.some((s) => s.includes(w))));
+  check(`what the check did not compare is said, on screen and in the verdict file (${JSON.stringify(said)})`, /^NOT COMPARED /m.test(images?.run.stdout ?? "") && ["transform", "image fill \u00d7"].every((w) => said.some((s) => s.includes(w))));
   // (#543) on a Mac the generic monospace family is drawn in Courier, which Figma does not offer: its stand-in is written and
   // compared, and both the capture and the check say so; anywhere else the font drawn is written, and nothing is said
   const generic = results[right.indexOf("generic")], code = (readJson("design/capture/generic.capture.json") as { widths: Array<{ fonts: Array<{ family: string }>; approximated: Record<string, { count: number }>; notes: string[] }> }).widths[0];
@@ -438,6 +490,13 @@ async function e2e(): Promise<void> {
   const bullets = walk(readJson("design/capture/markers@1280.json") as IrNode).filter((n) => n.text === "\u2022").map((n) => `${n.font?.family} ${n.font?.weight}`);
   check(`the marker of an item that is all code is in the font of the plain item's beside it, under a family the browser lacks (${bullets.join(", ")})`, bullets.length === 6 && bullets[0] === bullets[1] && bullets[2] !== undefined && !/^(no such face|monospace|courier) (regular|bold)$/i.test(bullets[2]));
   check(`a marker the page gives a font of its own, on an item that is all code, is written in the font it is drawn in: not in the item's (${bullets[4]}; the item's: ${bullets[5]})`, bullets[4] !== undefined && bullets[5] !== undefined && bullets[4] !== bullets[5] && !/^courier/i.test(bullets[4]));
+  // (#298: each is compared or named, never both and never neither)
+  const paints = results[right.indexOf("paints")], unsaid = paints?.verdict.notCompared ?? [];
+  check(`shadows and gradients are compared; the ones not written, and what a shadow keeps from being read, are named (${JSON.stringify(unsaid)})`,
+    ["shadow \u00d71 (on the page", "gradient \u00d71 (on the page", "shadow's spread on a layer that something sticks out of", "width \u00d71", "x (frame-relative) \u00d71", "image fill"].every((w) => unsaid.some((s) => s.startsWith(w))) && !unsaid.some((s) => /drop shadow|inner shadow|gradient fill/.test(s)));
+  const blur = results[right.length + wrong.findIndex(([what]) => what.startsWith("a shadow of another blur"))]?.report?.deltas ?? [], swapped = results[right.length + wrong.findIndex(([what]) => what.startsWith("a gradient whose stops"))]?.report?.deltas ?? [];
+  const why = (rows: Row[]): string[] => rows.map((d) => String((d as { note?: string }).note));
+  check(`one mistake is one difference, which says what (${JSON.stringify([why(blur), why(swapped)])})`, blur.length === 1 && why(blur)[0] === "radius 5 in the file, 15 on the page" && swapped.length === 1 && why(swapped)[0] === "stop 1 colour #ec4899 in the file, #6366f1 on the page");
   const plain = results[right.indexOf("words")];
   check("…and a page all of which is compared has no such line", plain !== undefined && !/NOT COMPARED/.test(plain.run.stdout) && plain.verdict.notCompared === undefined);
 }

@@ -21,6 +21,7 @@ import type {
   VerifyWrapper } from "./types.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { formatHex, parseCssColor } from "./color.ts";
+import { placedGradient } from "./css-paint.ts";
 import { colouredRuns, drawnRuns, firstColour } from "./text-runs.ts";
 import { leadOf, splitEnds, tailOf, wideUnknown } from "./text-lines.ts";
 import type { DrawnRun } from "./text-runs.ts";
@@ -138,6 +139,8 @@ const blankIsWidest = (n: IrNode): boolean => {
 };
 /** its first paragraph is indented by its own setting */
 const indentsFirst = (n: IrNode): boolean => ((n.font?.paragraphIndent ?? n.runs?.[0]?.paragraphIndent) || 0) > 0;
+/** its render bounds have an effect in them (a shadow, a blur) */
+const shadowed = (n: IrNode): boolean => Array.isArray(n.effects) && n.effects.length > 0;
 interface FramePos { x: number; y?: number; source: "box" | "renderBox" }
 function framePosition(n: IrNode, frame: Partial<VerifyFrame> | null | undefined, capture = false): FramePos | null {
   if (!frame || !num(frame.x) || !num(frame.y)) return null;
@@ -149,6 +152,8 @@ function framePosition(n: IrNode, frame: Partial<VerifyFrame> | null | undefined
     // grows with the font size — the probe reports where the build's own ink starts (textBox.ink) for it.
     // Vertical ink depends on font metrics, so a TEXT node carries no `y`.
     const align = n.font && n.font.align;
+    // (the ink Figma gives a text with a shadow has the shadow in it)
+    if (capture && shadowed(n) && n.autoResize !== "width_and_height" && align !== undefined && align !== "left") return null;
     if (num(b.x) && !indentedInk(n, capture) && (n.autoResize === "width_and_height" || align === undefined || align === "left")) return { x: r2(b.x - frame.x), source: "box" };
     if (rb && num(rb.x)) return { x: r2(rb.x - frame.x), source: "renderBox" };
     if (num(b.x)) return { x: r2(b.x - frame.x), source: "box" };
@@ -347,7 +352,7 @@ function expectNode(n: IrNode, ctx: ExpectContext = {}): { spec: VerifySpec; not
   const x: NodeSpecCtx = { n, spec, skip, paints: Array.isArray(n.fills) ? n.fills : [], placeholder, ...ifDefined("parentWidthMode", ctx.parentWidthMode), ...(ctx.capture ? { capture: true } : {}), ...(placeholder && ctx.planPlaceholder === true ? { placeholderFrom: "plan" as const } : {}) };
   expectText(x);
   expectFont(x);
-  if (ctx.capture) { expectParts(x); expectBare(x, ctx.frame); } else { expectLines(x, ctx.frame); expectLineGaps(x); }
+  if (ctx.capture) { expectParts(x); expectBare(x, ctx.frame); expectPaints(x); } else { expectLines(x, ctx.frame); expectLineGaps(x); }
   expectPaint(x);
   expectPlaceholder(x);
   expectStroke(x);
@@ -540,6 +545,17 @@ function expectBare({ n, spec, paints }: NodeSpecCtx, frame: ExpectContext["fram
   if (n.id === frame?.nodeId && n.children?.length === 1 && n.children[0]?.type === "INSTANCE") return;
   const bare = { ...(shown.length ? {} : { background: true as const }), ...(line ? {} : { border: true as const }), ...(square && (shown.length || line) ? { radius: true as const } : {}), ...(shown.some((p) => p.type === "image") || n.asset ? {} : { picture: true as const }) };
   if (Object.keys(bare).length) spec.bare = bare;
+}
+/** a captured frame's or text's shadows, and a frame's gradients: what the page is held to, none among it. One that states less than
+ *  is compared is left to the eye (expectUncompared). */
+function expectPaints({ n, spec, paints }: NodeSpecCtx): void {
+  if (n.type !== "FRAME" && n.type !== "TEXT") return;
+  const shadows = (Array.isArray(n.effects) ? n.effects : []).flatMap((e) => (e.type === "drop_shadow" || e.type === "inner_shadow" ? [e] : []));
+  if (shadows.every((e) => typeof e.color === "string" && e.behindNode !== true && (e.blendMode === undefined || e.blendMode === "normal"))) spec.shadows = shadows.map((e) => ({ type: e.type, color: e.color ?? "", offset: { x: e.offset?.x ?? 0, y: e.offset?.y ?? 0 }, radius: e.radius ?? 0, ...(e.spread ? { spread: e.spread } : {}) }));
+  const box = n.box;
+  if (n.type !== "FRAME" || !box || !num(box.w) || !num(box.h)) return;
+  const all = paints.flatMap((p) => (p && p.type === "gradient" && p.visible !== false ? [p] : [])), placed = all.flatMap((p) => placedGradient(p, box) ?? []);
+  if (placed.length === all.length) spec.gradients = placed;
 }
 /** a captured text's characters by style: what its export states of each part's font and colour */
 function expectParts({ n, spec }: NodeSpecCtx): void {
@@ -744,16 +760,17 @@ function expectTextSize({ n, spec, skip, placeholder, parentWidthMode, capture }
   const lines = typeof n.maxLines === "number" ? n.maxLines : 0;
   const truncSet = n.autoResize === "truncate" || n.truncate === true || lines > 0;
   const truncated = truncSet && (lines > 1 || !rb || !num(rb.w) || rb.w >= box.w - TOLERANCE.textInk);
-  const shadowed = Array.isArray(n.effects) && n.effects.length > 0;
+  const shaded = shadowed(n);
   if (!capture && truncated && !placeholder) spec.truncates = true;
   if (!capture && !placeholder && blankIsWidest(n)) spec.blankLine = true;
   // a FIXED-width text box inside a parent that hugs its width: the box (not the words) sizes the parent, so it is
   // compared — against the text's own element (verify-compare: never a container), whatever happens to its words
   const sizesParent = !placeholder && !n.widthMode && n.autoResize !== "width_and_height" && parentWidthMode === "hug" && num(box.w);
-  if (sizesParent && (truncated || shadowed || (rb && num(rb.w)))) spec.boxWidth = box.w;
+  if (sizesParent && (truncated || shaded || (rb && num(rb.w)))) spec.boxWidth = box.w;
   if (placeholder) skip("width", box.w, "an input placeholder: its characters are not in the DOM (the placeholder attribute), so no Range measures their width");
   else if (truncated) skip("width", box.w, "truncated text (ellipsis / line clamp) the design truncates or wraps: a Range over it measures the full unclipped string, not the box");
-  else if (n.autoResize === "width_and_height" && capture && rb && num(rb.w) && !shadowed) {
+  else if (n.autoResize === "width_and_height" && capture && shaded) skip("width", box.w, "a hugging text with a shadow: its box is sized by Figma's own font metrics, and its ink (renderBox) has the shadow in it \u2014 check it by eye");
+  else if (n.autoResize === "width_and_height" && capture && rb && num(rb.w)) {
     // verify after write: Figma sized the hugging box with its own font metrics; the words' ink is what both draw
     spec.width = rb.w;
     spec.widthFrom = "renderBox";
@@ -767,11 +784,11 @@ function expectTextSize({ n, spec, skip, placeholder, parentWidthMode, capture }
     // (its ink tells whether the box is a pixel wider than the words need, but where the box holds white space beside them, which the ink has not)
     if (!capture && !blankIsWidest(n) && ![n, ...(n.runs ?? [])].some((r) => r?.list) && !/(^|[\n\u2028\u2029])\s|[^\S\n\u2028\u2029]+[\n\u2028\u2029]|[^\S ] *$/.test(n.text ?? "")) {
       const lined = !!n.font?.decoration || (n.runs ?? []).some((r) => r?.font?.decoration);
-      spec.inkWidth = rb && num(rb.w) && !shadowed && !n.strokes ? rb.w : null;
+      spec.inkWidth = rb && num(rb.w) && !shaded && !n.strokes ? rb.w : null;
       if (lined && spec.inkWidth !== null) spec.inkLined = true;
     }
   }
-  else if (shadowed) skip("width", box.w, "text with an effect (shadow/blur): its render bounds include the effect, so neither box nor ink width is the text's");
+  else if (shaded) skip("width", box.w, "text with an effect (shadow/blur): its render bounds include the effect, so neither box nor ink width is the text's");
   else if (rb && num(rb.w)) {
     spec.width = rb.w;
     spec.widthFrom = "renderBox";
@@ -787,13 +804,13 @@ function expectTextSize({ n, spec, skip, placeholder, parentWidthMode, capture }
   }
 }
 /** the frame-relative position (framePosition) */
-function expectPosition({ n, spec, placeholder, capture }: NodeSpecCtx, frame: ExpectContext["frame"]): void {
+function expectPosition({ n, spec, skip, placeholder, capture }: NodeSpecCtx, frame: ExpectContext["frame"]): void {
   const pos = placeholder ? null : framePosition(n, frame, capture); // (a placeholder: no Range, see width)
   if (pos) {
     spec.x = pos.x;
     if (pos.y !== undefined) spec.y = pos.y;
     spec.positionFrom = pos.source;
-  }
+  } else if (capture && n.type === "TEXT" && shadowed(n)) skip("x (frame-relative)", n.box?.x ?? null, "a text with a shadow that is centred or set at the right: where its letters start is not in the export, whose ink (renderBox) has the shadow in it \u2014 check it by eye");
 }
 /** the opacity — stated, or 1 on a node that paints or carries copy */
 function expectOpacity({ n, spec }: NodeSpecCtx): void {
@@ -809,8 +826,9 @@ function expectOpacity({ n, spec }: NodeSpecCtx): void {
 function expectUncompared({ n, spec, skip, paints, capture }: NodeSpecCtx): void {
   if (n.asset) return;
   const byEye = (what: string): string => `${what} not compared — check it by eye against the design`;
+  // (a captured frame's or text's shadows and a frame's gradients are compared: expectPaints)
   for (const e of Array.isArray(n.effects) ? n.effects : []) {
-    if (!e || !e.type) continue;
+    if (!e || !e.type || (spec.shadows && (e.type === "drop_shadow" || e.type === "inner_shadow"))) continue;
     const shadow = e.type === "drop_shadow" || e.type === "inner_shadow";
     skip(e.type.replace(/_/g, " "), shadow ? `${e.offset?.x ?? 0} ${e.offset?.y ?? 0} ${e.radius ?? 0} ${e.spread ?? 0} ${e.color ?? ""}`.trim() : "radius" in e && num(e.radius) ? e.radius : null,
       byEye(shadow ? "a shadow (box-shadow, text-shadow, filter) is" : "this effect is"));
@@ -822,7 +840,7 @@ function expectUncompared({ n, spec, skip, paints, capture }: NodeSpecCtx): void
   };
   const shown = paintsShown(paints);
   const first = shown.findIndex((p) => p.type === "solid");
-  shown.forEach((p, i) => { listPaint(p, "fill", i !== first); });
+  shown.forEach((p, i) => { if (!(spec.gradients && p.type === "gradient")) listPaint(p, "fill", i !== first); });
   const st = n.strokes;
   if (st && typeof st === "object") {
     for (const p of Array.isArray(st.paints) ? st.paints : []) if (p && p.visible !== false) listPaint(p, "stroke", true);
