@@ -31,6 +31,12 @@ stack, or by an older probe) is judged by the run whose status is beside it: `in
 <id>` records it). No timestamp decides which run a file belongs to. With no status beside it at all there is no run to
 judge it by: nothing is said, and its interaction rows are agent evidence.
 
+**The page was measured the way the design asks.** The expectation records dark mode and touch (`emulate`, from `--expect
+--color-scheme dark` / `--mobile`), the measured file records what the page was opened with, and `--compare` is `incomplete`
+when the two differ ("the page was measured in light mode, mouse, but the expectation asks for dark mode, touch"): measure
+again. A file that states neither is light, with a mouse. When either is set the headline, the report's first lines and
+`inputs.emulate` name it.
+
 **The code measured is the code on disk.** The probe hashes the files of the screen's plan (`files[]` and every mapped
 module) before it opens the page and again after it closes it (`measured.code`); for a measured file written by hand,
 `--status` does it at `measuring` and at `measured` / `done`. `--compare` is `incomplete` when one of them has other
@@ -59,6 +65,16 @@ scrolled to. A CSS animation is measured at its end, so an entrance that keeps i
 endless or scroll-driven one, and one that waits more than 2 seconds or is paused on a layer that shows without it, is
 taken away and the element's own style is measured. Not held against a layer drawn in a hover/focus state, or one the design
 does not show either (opacity 0 on it or above it).
+
+**A layer drawn hovered, on a touch device.** With `--mobile` nothing of it is compared, not even what is the same at rest: it
+has one row in `fieldsNotMeasured` (`hover state`), as has a hovered layer that states nothing itself, and each keeps the
+verdict `incomplete`. Interactions triggered by hover are `not-probed` whatever the evidence says. Check both in a variant
+without `--mobile`; the user may descope an interaction, not a layer.
+
+**Evidence taken with a mouse, on a touch device.** With `--mobile` an `ok: true` row of any other trigger that itself says
+`activation: "mouse"`, or carries `revealedBy` (a hover showed its opener), is `not-probed` too: tap it, where it shows
+without a hover. A failed row stays a fail, and a descope still removes the row. Not caught: a row that states no
+`activation` and no `revealedBy` passes on its evidence, whatever pressed it.
 
 ## Page overflow at the design width (`overflowX`)
 

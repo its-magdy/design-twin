@@ -2073,7 +2073,7 @@ console.log("map — SLOT props:");
     return fake;
   };
   const sessionOn = (browser: Pick<Browser, "newContext">, timeout: number) =>
-    openSession(browser, { viewport: { w: 100, h: 100 }, timeout, initScript: "", deadline: Date.now() + 180_000, reach: async () => undefined });
+    openSession(browser, { viewport: { w: 100, h: 100 }, emulate: {}, timeout, initScript: "", deadline: Date.now() + 180_000, reach: async () => undefined });
   const [timed, straddle] = await Promise.all([
     driveInteractions(sessionOn({ newContext: () => never() }, 100), { rows: [{ nodeId: "1:1", name: "Open", trigger: "ON_CLICK" }, { nodeId: "1:2", name: "More", trigger: "ON_CLICK" }], budgetMs: 20 })
       .then((r) => ({ ...r, ms: Date.now() - tw })),

@@ -11,6 +11,7 @@ import path from "node:path";
 import { runSync } from "../design-to-code/proc.ts";
 import { reportToMarkdown } from "../design-to-code/verify-report-md.ts";
 import { compare } from "../design-to-code/verify-compare.ts";
+import { judge } from "../design-to-code/probe-drive.ts";
 import { buildExpectation } from "../design-to-code/verify-expect.ts";
 import { STYLE_KEYS } from "../design-to-code/verify-shared.ts";
 import type { CompareOptions } from "../design-to-code/verify-compare.ts";
@@ -202,6 +203,12 @@ console.log("a plan whose interactions changed since --expect:");
     r.verdict === "incomplete" && r.why.some((w) => /the plan's interactions\[\] changed since --expect .*re-run --expect/.test(w)) && r.integrity.length === 0);
   const declares = compare(exp, measured([pass("2:2", "dialog-opened"), ...OTHERS]), { plan: { now: { file: "design/plan/Pantry__1_1.json", plan } } });
   safe("the plan now declares interactions the expectation never merged → incomplete", () => declares.verdict === "incomplete" && declares.why.some((w) => /the expectation merged none/.test(w)));
+}
+
+// ---------------------------------------------------------------- what counts as a real press
+{
+  const by = (activation: InteractionEvidence["activation"]) => judge("overlay", { ...probePass("2:2", "3:1"), ...(activation !== undefined ? { activation } : {}) });
+  safe("a mouse click and a tap are user activations; a synthetic click is not (ok: null)", () => by("mouse").ok === true && by("tap").ok === true && by("synthetic").ok === null && /synthetic click/.test(by("synthetic").missing.join()));
 }
 
 // ---------------------------------------------------------------- evidence precedence by provenance

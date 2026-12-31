@@ -882,6 +882,9 @@ export interface VerifyInteraction { nodeId: string; name: string; trigger: stri
 /** serialize.ts emits a destination root's overlay block only when it differs from the default. */
 export interface VerifyOverlay { position: string; closeOnClickOutside: boolean; background: string | null; from: "export" | "default" }
 export interface NotComparable { nodeId: string; name: string; field: string; value: JsonValue; why: string }
+/** How a page is measured, where it differs from the default (light, with a mouse): `prefers-color-scheme: dark`, and a touch
+ *  device (Playwright's isMobile and hasTouch). `{}` is the default; a file that states none was, or is to be, measured so. */
+export interface Emulation { colorScheme?: "dark"; mobile?: true }
 /** <Screen>.expected.json (verify-expect.ts buildExpectation) */
 export interface VerifyExpectation {
   schema: "designtwin/verify-expectation@2" | (string & {});
@@ -921,6 +924,8 @@ export interface VerifyExpectation {
   referenceImage?: VerifyReferenceImage | VerifyReferenceUnusable;
   /** every exported file by identity: a build that draws one of these on the wrong node shows the wrong asset (absent: no asset manifest) */
   assetIds?: Record<string, string>;
+  /** how the page is to be measured (--expect --color-scheme / --mobile); absent: light, with a mouse */
+  emulate?: Emulation;
 }
 /** expectation.planInteractions: which plan, the hash of its interactions[] (plan-binding.ts),
  *  how many rows were merged and the ones dropped with why. */
@@ -1220,8 +1225,8 @@ export interface InteractionEvidence { nodeId: string; trigger?: string; ok?: bo
   cut?: "budget";
   /** replaying the steps failed in the driving page (the row is not-run) */
   stepsFailed?: string }
-/** how the probe clicked an opener. */
-export type ProbeActivation = "mouse" | "synthetic";
+/** how the probe clicked an opener ("tap": a finger, on a page measured as a touch device). */
+export type ProbeActivation = "mouse" | "tap" | "synthetic";
 /** measured.reach: the steps the probe replayed to reach the screen. */
 export interface ProbeReach { steps: ProbeStep[]; sha256: string; source: string; url: string }
 /** measured.page: the document's horizontal overflow at the measured viewport, read in the measurement pass. */
@@ -1428,6 +1433,8 @@ export interface VerifyMeasured {
   measuredAt?: string;
   renderer?: string;
   viewport?: string | JsonObject;
+  /** how the page was measured; absent: light, with a mouse */
+  emulate?: Emulation;
   theme?: string;
   artifacts?: Array<string | { path?: string }>;
   expectationSha256?: string;
@@ -1550,6 +1557,8 @@ export interface VerifyReport {
     build?: BuildIdentity | "unknown";
     /** the verify run the measured file belongs to */
     runId?: string;
+    /** how the page was measured (measured.emulate); absent: light, with a mouse */
+    emulate?: Emulation;
     /** the steps the probe replayed (measured.reach); matchesPlan = their sha equals the plan's navigate (null: no plan navigate) */
     reach?: { sha256: string; steps: number; source: string; matchesPlan: boolean | null } };
   verdict?: VerifyVerdict | (string & {});

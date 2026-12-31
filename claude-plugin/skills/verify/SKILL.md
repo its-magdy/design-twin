@@ -40,7 +40,7 @@ there).
 | `references/run-protocol.md` | Before step 3 — run ids and status, waiting, the run cache, what writes into the project and when, staging, processes and permission denials. The verifier follows the same file. |
 | `references/probe-driving.md` | Step 3 — `--steps` and which page loads belong to a step, the overlay drive and dialog contract, the evidence rules for interactions, states and inferred rows. |
 | `references/verdict-rules.md` | Step 4/5 — how each input is graded: run integrity, overflow, plan interactions, match caps, `match (size)`, text width, values not compared. |
-| `references/probe-limits.md` | Step 5 — what the behaviour battery and the visual diff cannot see, and why a visual diff did not run. |
+| `references/probe-limits.md` | Step 5 — what the behaviour battery, the visual diff, dark mode and touch cannot see, and why a visual diff did not run. |
 | `${CLAUDE_PLUGIN_ROOT}/skills/build-screen/references/verify.md` | A non-web stack — the per-stack render table (simulator, emulator, `flutter`). |
 
 ## 1. Pin down the inputs
@@ -121,7 +121,7 @@ on without a renderer is the agent's `static-only` mode, which the report marks 
 ```bash
 bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/verify-screen.js" --expect \
   design/export/pages/<Page>/<Screen>__<id>.json \
-  [--out design/verify] [--variant <slug>]
+  [--out design/verify] [--variant <slug>] [--color-scheme light|dark] [--mobile | --no-mobile]
 ```
 
 **The verify set is named by the frame's node, never by you.** `--out` is the verify DIRECTORY (default
@@ -135,6 +135,15 @@ read the variant from the set's name. A slug is lower-case letters and digits, w
 32 characters; a file tail of the set (`diff`, `report`, `measured`, …) is no slug, nor one that extends another
 variant of the node by `-` (`w320` beside `w320-dialog`: `<set>-<state>.png` of one is the other's screenshot) —
 exit 2, with a suggested slug when one fits. There is no `--force`: it is a usage error (exit 2).
+
+**A dark or a touch design says so here.** The probe measures in the light scheme with a mouse, unless the expectation
+records otherwise: `--color-scheme dark` when the page turns dark by `prefers-color-scheme`, `--mobile` when it asks for
+`(pointer: coarse)`, `(hover: none)` or touch events (a phone or tablet design). Every run then uses it, the measured file
+and the report name it, and an earlier run measured another way is refused. A variant's name sets nothing: a `dark`
+variant needs `--color-scheme dark` too. A re-run of `--expect` keeps what is recorded and says so; `--color-scheme light`
+and `--no-mobile` go back. As a touch device nothing is hovered, so a layer the designer drew hovered and an interaction
+triggered by hover are not checked, are listed by name, and keep the verdict `incomplete`: check them in a variant without
+`--mobile`. The limits: `references/probe-limits.md` (*Dark mode and touch: limits*).
 
 **Run it from the project root.** The expectation reads the screen's own export — its index (aliases, exported
 destinations), the reference PNG and `design-system.json` — from `design/export`, and the reference path it records, the

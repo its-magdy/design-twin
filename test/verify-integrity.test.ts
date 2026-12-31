@@ -18,9 +18,9 @@ import type { CompareOptions } from "../design-to-code/verify-compare.ts";
 import { isVerifyReport, readableMeasured } from "../design-to-code/doc-guards.ts";
 import { readJsonOrNull } from "../bridge/src/read-json.ts";
 import { liveStatusFile } from "../design-to-code/verify-run.ts";
-import type { ArtifactCheck, BuildIdentity, CodeInputs, InteractionEvidence, JsonObject, MeasuredNode, MeasuredStyles, VerifyMeasured, VerifyReport, VerifyReportV2, VerifySpec } from "../design-to-code/types.ts";
+import type { ArtifactCheck, BuildIdentity, CodeInputs, Emulation, InteractionEvidence, JsonObject, MeasuredBehaviour, MeasuredNode, MeasuredStyles, VerifyMeasured, VerifyReport, VerifyReportV2, VerifySpec } from "../design-to-code/types.ts";
 import { isJsonObject } from "../design-to-code/types.ts";
-import { screenExport } from "./fixtures.ts";
+import { screenExport, usingPlan } from "./fixtures.ts";
 import type { NodeInput } from "./fixtures.ts";
 import { check, report } from "./assert.ts";
 
@@ -68,6 +68,8 @@ function measure(over: Over = {}, extra: Partial<VerifyMeasured> = {}): VerifyMe
 const run = (m: VerifyMeasured, o: CompareOptions = {}): VerifyReportV2 => compare(exp, m, o);
 const ia = (r: VerifyReportV2, id: string) => r.interactions.find((i) => i.nodeId === id);
 const withEvidence = (rows: InteractionEvidence[]): VerifyMeasured => measure({}, { interactions: [...GOOD.filter((g) => !rows.some((r) => r.nodeId === g.nodeId)), ...rows] });
+// (a report round-trips through JSON on disk)
+const prevReport = (r: VerifyReportV2): VerifyReport => { const v: unknown = JSON.parse(JSON.stringify(r)); if (!isVerifyReport(v)) throw new Error("not a report"); return v; };
 
 console.log("baseline:");
 const base = run(measure());
@@ -130,10 +132,70 @@ console.log("a probe result filed under no designed interaction is named, with a
   safe("the right node, another trigger → hint names the node's designed trigger", () => /designed trigger is `on_click`/.test(u.find((x) => x.nodeId === "2:5")?.hint || ""));
 }
 
+// ---------------------------------------------------------------- dark mode, touch
+console.log("a page measured another way than the expectation asks, and what a touch device cannot show:");
+{
+  const asks = (emulate: Emulation | undefined, m: VerifyMeasured, o: CompareOptions = {}): VerifyReportV2 => compare({ ...exp, ...(emulate ? { emulate } : {}) }, m, o);
+  const dark: Emulation = { colorScheme: "dark" }, touch: Emulation = { mobile: true };
+  const refused = (r: VerifyReportV2, was: string, want: string): boolean => r.verdict === "incomplete" && r.why[0] === `the page was measured in ${was}, but the expectation asks for ${want}: re-measure` && r.integrity.length === 1;
+  const wrong = { "2:4": { backgroundColor: "#ff0000" } };
+  safe("a light run against an expectation of dark mode → incomplete with that reason first, never fail on its colours", () => refused(asks(dark, measure(wrong)), "light mode, mouse", "dark mode"));
+  safe("…a dark run against an expectation of light; the same for touch, both ways", () => refused(asks(undefined, measure({}, { emulate: dark })), "dark mode", "light mode, mouse")
+    && refused(asks(touch, measure()), "light mode, mouse", "touch") && refused(asks(undefined, measure({}, { emulate: touch })), "touch", "light mode, mouse") && refused(asks({ ...dark, ...touch }, measure({}, { emulate: dark })), "dark mode", "dark mode, touch"));
+  safe("…but a run that rendered nothing (static-only) is not told so", () => asks(dark, measure({}, { mode: "static-only" })).integrity.length === 0);
+  const same = asks(dark, measure({}, { emulate: dark })), md = reportToMarkdown(same);
+  safe("measured as asked → pass; the headline ends with it, the inputs, the renderer line and the behaviour section say it", () => same.verdict === "pass" && same.headline.endsWith(" · dark mode") && same.inputs?.emulate?.colorScheme === "dark"
+    && /^renderer playwright-chromium at 1280x800 in dark mode · measured/m.test(md));
+  const ranB: MeasuredBehaviour = { version: 1, ran: true, browser: { name: "chromium", version: "1" }, namesComputedBy: "x", budgetMs: 1, elapsedMs: 1, cut: false, checks: [], landmarks: [], axe: { ran: false, why: "x" }, widths: [], artifacts: [], writeBlock: "x" };
+  safe("…under Behaviour too, when it ran; light with a mouse is not said anywhere", () => /not part of the verdict\n[^#]*\nMeasured in dark mode, touch\.\n/.test(reportToMarkdown(asks({ ...dark, ...touch }, measure({}, { emulate: { ...dark, ...touch }, behaviour: ranB }))))
+    && !/dark mode|light mode|Measured in|touch/.test(base.headline + reportToMarkdown(run(measure({}, { behaviour: ranB })))) && base.inputs !== undefined && !("emulate" in base.inputs));
+
+  // a row drawn hovered with a text in it, a layer that states nothing itself, and one that only names its picture
+  const hovered = buildExpectation([{ doc: screenExport([{ type: "FRAME", id: "7:1", name: "Shed", box: { x: 0, y: 0, w: 390, h: 800 }, fills: [{ type: "solid", color: "#ffffff" }], children: [
+    { type: "FRAME", id: "7:2", name: "Tool Row", props: { State: "Hover" }, fills: [{ type: "solid", color: "#eeeeee" }], children: [{ type: "TEXT", id: "7:3", name: "Tool", text: "Spade", font: { family: "Inter", size: 14, color: "#333333" } }] },
+    { type: "FRAME", id: "7:4", name: "Bare Row", props: { State: "Hover" }, children: [] },
+    { type: "FRAME", id: "7:5", name: "Seed Tray", fills: [{ type: "solid", color: "#dddddd" }], reactions: [{ trigger: "on_hover", actions: [{ type: "NODE", navigation: "change_to", destinationId: "7:9" }] }] },
+  ] }], { exportedAt: "2026-09-30T00:00:00Z", screen: "Shed", sourceFile: "Sample Kit" }), label: "Shed" }]);
+  const gapsOf = (r: VerifyReportV2): string => r.fieldsNotMeasured.map((g) => `${g.nodeId} ${g.field}`).sort().join(", ");
+  const at = (emulate: Emulation | undefined, over: Over = {}, states = false): VerifyMeasured => ({ measuredAt: "2026-09-30T01:00:00Z", renderer: "playwright-chromium", viewport: "390x800", ...(emulate ? { emulate } : {}),
+    nodes: hovered.nodes.filter((n) => over[n.nodeId] !== null).map((n): MeasuredNode => { const m = echo(n), styles: MeasuredStyles = { ...m.styles, ...over[n.nodeId] }; return { ...m, styles, ...(states && n.drawnState ? { states: { [n.drawnState]: { styles } } } : {}) }; }),
+    interactions: [{ ...ev("7:5", "state-changed"), trigger: "on_hover" }] });
+  safe("(the design: two rows drawn hovered, one of them without a row of its own in the expectation)", () => hovered.nodes.filter((n) => n.drawnState === "hover").map((n) => n.nodeId).join() === "7:2,7:3" && (hovered.wrappers ?? []).some((w) => w.nodeId === "7:4" && w.drawnState === "hover"));
+  const mouse = compare(hovered, at(undefined, {}, true));
+  safe("with a mouse, measured hovered: pass, no gap", () => mouse.verdict === "pass" && gapsOf(mouse) === "");
+  const t = compare({ ...hovered, emulate: touch }, at(touch));
+  safe(`as a touch device, every value the same at rest → incomplete: one gap for each layer, the text in the row and the layer without a row too (got ${gapsOf(t)})`, () =>
+    t.verdict === "incomplete" && t.deltas.length === 0 && gapsOf(t) === "7:2 hover state, 7:3 hover state, 7:4 hover state" && t.why.includes("3 layer(s) drawn hovered were not checked: a touch device has no hover"));
+  safe("…each says why and where to check it", () => t.fieldsNotMeasured.every((g) => /^the designer drew this layer hovered.*, and a touch device has no hover: not checked\. Check it in a set without --mobile \(--variant <slug>\)$/.test(g.why)));
+  const other = compare({ ...hovered, emulate: touch }, at(touch, { "7:2": { backgroundColor: "#ff0000" } }, true));
+  safe("…a row that differs, or a hover state in a hand-written file, is the same gap: no delta", () => other.deltas.length === 0 && gapsOf(other) === gapsOf(t));
+  const spec = hovered.nodes.find((n) => n.nodeId === "7:2");
+  const picture = compare({ ...hovered, emulate: touch, nodes: hovered.nodes.map((n) => (n === spec ? { ...n, assetOnly: true } : n)) }, at(touch, { "7:2": null }));
+  safe("…and a picture drawn hovered that no element carries: a gap, not only a value the method cannot read", () => gapsOf(picture) === gapsOf(t) && picture.verdict === "incomplete");
+  const row = t.interactions.find((i) => i.nodeId === "7:5");
+  safe("an interaction triggered by hover, reported ok by the agent → not-probed: a touch device has no hover", () => mouse.interactions[0]?.result === "pass" && row?.result === "not-probed" && /^a touch device has no hover: not checked/.test(row.detail ?? ""));
+  const before = compare(hovered, at(undefined, { "7:2": { backgroundColor: "#ff0000" } }, true));
+  const against = compare({ ...hovered, emulate: touch }, at(touch), { against: { file: "prev.report.json", report: prevReport(before) } }).against?.deltas;
+  safe("a delta of the round with a mouse on a layer not checked now is lost coverage, not fixed", () => before.deltas.length === 1 && against?.fixed === 0 && against.lostCoverage.length === 1 && against.lostCoverage[0]?.nodeId === "7:2");
+
+  // a row of the agent's (or of a hand-written file) that itself says a mouse or a hover took it
+  const tapped = (rows: InteractionEvidence[], emulate: Emulation | null = touch, o: CompareOptions = {}): VerifyReportV2 => asks(emulate ?? undefined, { ...withEvidence(rows), ...(emulate ? { emulate } : {}) }, o);
+  const byMouse = ev("2:4", "dialog-opened", { activation: "mouse" }), shown = ev("3:2", "state-changed", { revealedBy: '[data-dt-node="3:1"]' });
+  const m = tapped([byMouse, shown]), m4 = ia(m, "2:4"), m32 = ia(m, "3:2");
+  safe(`as a touch device, an ok row that says it was taken with a mouse → not-probed, with the reason and what it said (got ${m4?.detail})`, () => m4?.result === "not-probed" && m4.activation === "mouse"
+    && m4.detail === "the evidence was taken with a mouse, and a touch device has neither a mouse nor a hover: not checked. Tap it (Playwright's tap()), where it shows without a hover; agent evidence said: driven");
+  safe(`…and so is one whose opener a hover showed; the verdict is incomplete, never fail (got ${m32?.detail})`, () => m32?.result === "not-probed" && /^the evidence was reached by a hover \(on \[data-dt-node="3:1"\]\), and a touch device has neither/.test(m32.detail ?? "")
+    && m.verdict === "incomplete" && m.coverage.interactionsPassed === 4);
+  safe("…both in one row are both named", () => /^the evidence was taken with a mouse and reached by a hover \(on main\), and /.test(ia(tapped([ev("2:4", "dialog-opened", { activation: "mouse", revealedBy: "main" })]), "2:4")?.detail ?? ""));
+  safe("a row that says it was tapped, or nothing of how it was pressed, passes as before (a silent click cannot be told from a tap)", () => { const r = tapped([ev("2:4", "dialog-opened", { activation: "tap" }), ev("3:2", "state-changed")]); return r.verdict === "pass" && r.coverage.interactionsPassed === 6; });
+  safe("a row that failed with a mouse is still a fail, and one not ok still not-probed in its own words", () => ia(tapped([{ ...byMouse, ok: false }]), "2:4")?.result === "fail" && ia(tapped([{ ...byMouse, ok: null, detail: "not driven" }]), "2:4")?.detail === "not driven");
+  safe("with a mouse the same rows pass: nothing changes without --mobile", () => { const r = tapped([byMouse, shown], null); return r.verdict === "pass" && r.coverage.interactionsPassed === 6 && ia(r, "2:4")?.detail === "driven"; });
+  const descoped = ia(tapped([byMouse], touch, { plan: usingPlan({ descopes: [{ nodeId: "2:4", trigger: "on_click", exportContentSha256: exp.exportContentSha256, reason: "the dialog ships next season", decidedBy: "Sam Doe", decidedAt: "2026-09-30T02:00:00Z" }] }) }), "2:4");
+  safe("an owner's descope still removes such a row, without the note that it works", () => descoped?.result === "descoped" && descoped.note === undefined);
+}
+
 // ---------------------------------------------------------------- lost coverage
 console.log("a previous delta gone only because it was not measured is LOST COVERAGE, not a fix:");
-// (a report round-trips through JSON on disk)
-const prevReport = (r: VerifyReportV2): VerifyReport => { const v: unknown = JSON.parse(JSON.stringify(r)); if (!isVerifyReport(v)) throw new Error("not a report"); return v; };
 {
   const before = run(measure({ "3:3": { color: "#ff0000" }, "2:1": { fontSize: 24 } }));
   safe("two deltas (3:3 color, 2:1 font-size)", () => before.deltas.length === 2);

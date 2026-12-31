@@ -102,7 +102,8 @@ under the evidence — accepted is not "matches".
 Every designed frame you build gets its own expectation and compare: a feature of N frames (a list, its empty state,
 an add form, a dialog, a detail view) is N sets, each named by its node. A frame that lives in another frame's plan (a
 modal in its screen's plan) takes `--plan <that plan>` at `--expect` and `--compare` and that plan as `--steps`; a
-second set of one node (another theme or width) is `--expect --variant <slug>`. A state the probe cannot reach by
+second set of one node (another theme or width) is `--expect --variant <slug>`, with `--color-scheme dark` for a dark theme
+that follows `prefers-color-scheme` and `--mobile` for a touch design (the slug alone changes nothing). A state the probe cannot reach by
 `navigate` steps alone (it never types or chooses) needs a fixture or a deep link the app already offers, recorded in
 the plan; until one exists, report the frame "not verified" with that reason. A shared shell or component is compared
 in every frame that uses it — a delta in one use is a prop the component lacks, never a reason to stop comparing.
@@ -138,7 +139,10 @@ Most false diffs come from the render, not the code:
   A missing font makes every text box differ — fix that first.
 - Animations and transitions off; carets hidden; images decoded; deterministic sample data equal to the
   design's text content.
-- Same theme mode as `resolvedModes`, same locale/direction as the design.
+- Same theme mode as `resolvedModes`, same locale/direction as the design. On web a dark design built with
+  `prefers-color-scheme` is `--expect … --color-scheme dark`, and one built with `(pointer: coarse)`, `(hover: none)` or
+  touch checks is `--expect … --mobile`: the expectation records it and the probe measures so. A theme set by a class or a
+  saved setting is reached with `--steps` or the URL.
 - Remove drawn system chrome from comparison (status bar/home indicator areas) — the build uses real
   insets there.
 
@@ -160,7 +164,7 @@ a login bounce, is still the step's own, and the default `--ready` on the screen
 plan with no `navigate` runs no steps). The plan's `route` is advisory. After measuring, the probe drives the overlay/swap `on_click` /
 `on_press` interactions and plan `expect: "dialog"` rows (`on_click` / `on_press` only) itself — skipping a disabled
 opener (`:disabled` / `[disabled]` / `aria-disabled`, on it or an ancestor) and one that would submit a form (`ok: null`), revealing a hover-hidden opener, clicking with the real
-mouse, watching the dialog contract (`:modal`, `dialog[open]`, `[role=dialog]`, `[role=alertdialog]`,
+mouse (on a touch device a tap, and nothing revealed by hover), watching the dialog contract (`:modal`, `dialog[open]`, `[role=dialog]`, `[role=alertdialog]`,
 `[aria-modal="true"]`, `:popover-open`) with the destination frame's `data-dt-node` on or inside the opened element (or on a newly visible ancestor of it) — and
 records `ok: true` or `ok: null`, never `ok: false`. Do not re-drive those rows, and a detector you write by hand uses
 the same contract, never `[role=dialog]` alone. The probe also reads the page's sideways overflow at the design width

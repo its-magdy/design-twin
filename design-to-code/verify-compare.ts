@@ -34,7 +34,7 @@ import { ifDefined } from "../bridge/src/json-util.ts";
 import { unjoined } from "./text-spacing.ts";
 import { getOrInit } from "./map-util.ts";
 import {
-  ASSET_IDENTITY, CHECK_ORDER, EXPECTATION_SCHEMA, PAD_SIDES, PROPERTIES, REPORT_SCHEMA, RULES, STYLE_KEYS, TEXT_BOX_HEIGHT, TOLERANCE, cssPx, fourSides, normColor, normFamily, num, oneStepColour, pctText, r2, wrappersOf
+  ASSET_IDENTITY, CHECK_ORDER, EXPECTATION_SCHEMA, PAD_SIDES, PROPERTIES, REPORT_SCHEMA, RULES, STYLE_KEYS, TEXT_BOX_HEIGHT, TOLERANCE, cssPx, fourSides, normColor, normFamily, num, oneStepColour, pctText, r2, wrappersOf, emulationText, isEmulated, sameEmulation
 } from "./verify-shared.ts";
 import type { CompareKind, Expectation, Property, PropertyShape, Rule } from "./verify-shared.ts";
 
@@ -494,7 +494,8 @@ function deltaChanges(prev: VerifyDelta[], cur: VerifyDelta[], now: CoverageNow)
     if (!now.specIds.has(d.nodeId)) continue; // the spec left the expectation: neither fixed nor lost
     if (unmeasuredNodes.has(d.nodeId)) { out.lostCoverage.push({ nodeId: d.nodeId, field: d.field, was: was(d), why: "the node was not measured this round" }); continue; }
     if (now.fadesUnread?.(d)) { out.lostCoverage.push({ nodeId: d.nodeId, field: d.field, was: was(d), why: "how see-through it is was not read this round (is its data-dt-node still there?)" }); continue; }
-    const gapRow = now.fieldsNotMeasured.find((g) => sameField(g, d));
+    // (a layer drawn hovered, now measured as a touch device: one gap stands for all its values)
+    const gapRow = now.fieldsNotMeasured.find((g) => sameField(g, d) || (g.nodeId === d.nodeId && g.field === HOVER_STATE));
     const absent = gapRow ? now.absent.has(`${gapRow.nodeId}\u0000${gapRow.field}`) : now.absent.has(k)
       || [...now.absent].some((a) => a.startsWith(`${d.nodeId}\u0000`) && fieldBase(a.slice(d.nodeId.length + 1)) === fieldBase(d.field));
     if (absent) { out.lostCoverage.push({ nodeId: d.nodeId, field: d.field, was: was(d), why: `not measured this round: ${gapRow ? gapRow.why : "the probe did not report this property"}` }); continue; }
@@ -544,7 +545,7 @@ const MEASURED_TOP_KEYS = {
   measuredAt: true, renderer: true, viewport: true, theme: true, artifacts: true, expectationSha256: true, mode: true, reason: true,
   nodes: true, components: true, interactions: true, consoleErrors: true, notMeasured: true, componentsMissing: true, probe: true,
   frame: true, frames: true, navigation: true, matchedByCensus: true, notes: true, runId: true, build: true, code: true,
-  tagsNotInExpectation: true, reach: true, page: true, behaviour: true, visual: true, wrappers: true, controls: true, walk: true,
+  tagsNotInExpectation: true, reach: true, page: true, behaviour: true, visual: true, wrappers: true, controls: true, walk: true, emulate: true,
 } as const satisfies Record<keyof VerifyMeasured, true>;
 // (a hand-written probe's top-level `navEvents` object is its page-wide navigation log — the canonical key is
 // `navigation`; the per-interaction count lives on each interactions[] row, never up here)
@@ -720,6 +721,7 @@ export function compare(expectation: Expectation, measured: VerifyMeasured | nul
   controlRows(cx);
   fontsNotDrawnRows(cx);
   fadedRows(cx);
+  hoveredWrappers(cx);
   const { pageNotes, rootF, pageOverflow } = pageOverflowOf(cx);
   typographyNotes(cx);
   const { measuredIdsNotInExpectation } = idsNotInExpectation(cx);
@@ -882,10 +884,32 @@ function unmeasuredFrames({ expectation, specs, byId, multiFrame, frameMeasured 
   return (expectation.frames || []).flatMap(({ nodeId: id, name }) => (typeof id !== "string" || frameMeasured(id) || byId.has(id)
     || specs.some((s) => (s.frameId ?? first) === id && byId.has(String(s.nodeId))) ? [] : [name ? `${name} (${id})` : id]));
 }
+// ---------------------------------------------------------------- a touch device
+/** the field of the one gap a layer drawn hovered has when the page is measured as a touch device */
+const HOVER_STATE = "hover state";
+const NOT_ON_TOUCH = "a touch device has no hover: not checked. Check it in a set without --mobile (--variant <slug>)";
+const HOVER_TRIGGERS = new Set(["on_hover", "mouse_enter", "mouse_leave"]);
+/** an interaction row whose own words say how it was pressed (`how`): "taken with a mouse", "reached by a hover (on …)" */
+const NOT_BY_MOUSE = (how: string): string => `the evidence was ${how}, and a touch device has neither a mouse nor a hover: not checked. Tap it (Playwright's tap()), where it shows without a hover`;
+/** Nothing of a layer drawn hovered is compared on a touch device: at rest its values are not the ones drawn, and one that is the
+ *  same at rest would pass a state no one looked at. Each such layer is a gap, by name. */
+const undrawnOnTouch = (cx: CompareCtx, l: Pick<VerifySpec, "drawnState">): boolean => cx.expectation.emulate?.mobile === true && l.drawnState === "hover";
+const hoverGap = (cx: CompareCtx, l: Pick<VerifySpec, "nodeId" | "name" | "drawnStateWhy">): void => {
+  cx.gap(l, HOVER_STATE, `the designer drew this layer hovered${l.drawnStateWhy ? ` (${l.drawnStateWhy})` : ""}, and ${NOT_ON_TOUCH}`, true);
+};
+/** …the layers without a row too: nothing else would name them */
+function hoveredWrappers(cx: CompareCtx): void {
+  for (const w of cx.wrappers.values()) if (undrawnOnTouch(cx, w) && !cx.hiddenSet.has(w.nodeId)) hoverGap(cx, w);
+}
 /** One spec against its measurement: matched (or folded / not measured), then every check, then the caps. */
 function compareSpec(cx: CompareCtx, spec: VerifySpec): void {
+  const listed = cx.notMeasured.length;
   const hit = matchSpec(cx, spec);
-  if (!hit) return;
+  if (!hit) {
+    // (folded, or an exported asset no element carries: neither is a reason by itself)
+    if (undrawnOnTouch(cx, spec) && cx.notMeasured.length === listed) hoverGap(cx, spec);
+    return;
+  }
   const n = readNode(cx, spec, hit.m, hit.matchedBy);
   if (!n) return;
   checkProperties(cx, n);
@@ -952,7 +976,8 @@ function matchSpec(cx: CompareCtx, spec: VerifySpec): { m: MeasuredNode; matched
   }
   return { m, matchedBy };
 }
-/** the node's NodeCtx — or null for a node drawn in a state that renders 0×0 at rest (absent by design, listed) */
+/** the node's NodeCtx — or null for a node drawn in a state that renders 0×0 at rest (absent by design, listed), or drawn hovered
+ *  on a touch device (a gap) */
 function readNode(cx: CompareCtx, spec: VerifySpec, m: MeasuredNode, matchedBy: string | null): NodeCtx | null {
   const { deltas, tally, matchedByCensus, typographyOn, matchKind, placementGaps, undrawnStates, gap } = cx;
   cx.nodesMeasured++;
@@ -963,6 +988,13 @@ function readNode(cx: CompareCtx, spec: VerifySpec, m: MeasuredNode, matchedBy: 
   // a null is the probe saying "I could not read this" — listed as not measured with its reason
   // (the shipped probe's unmeasured[key]), never compared, never counted as checked.
   const base: MeasuredStyles = m.styles || m;
+  if (undrawnOnTouch(cx, spec)) {
+    hoverGap(cx, spec);
+    if (spec.assetIdentity) cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: ASSET_IDENTITY, expected: spec.assetIdentity.files[0] ?? null, why: NOT_ON_TOUCH });
+    // (a layer without a row around it may be waiting for the hover: not judged at rest either)
+    if (isFades(base.fades)) seenThrough(cx, base.fades);
+    return null;
+  }
   let got: MeasuredStyles = base, measuredIn = "rest";
   const state = spec.drawnState;
   if (!state && m.states && isJsonObject(m.states)) for (const s of Object.keys(m.states)) undrawnStates.push({ spec, state: s });
@@ -2731,6 +2763,10 @@ function runIntegrity(cx: CompareCtx): Pick<Graded, "st" | "integrity" | "measur
   let otherMeasured: MeasuredReason | undefined;
   if (otherExp) integrity.push(`${measuredText(otherExp)} — re-measure`);
   if (noExp) integrity.push(`${measuredText(noExp)} — nothing ties these numbers to this design; re-measure with the shipped probe`);
+  // measured in another scheme, or with another kind of pointer, than the design is to be checked in (a file that states neither
+  // is light with a mouse: how every probe before measured)
+  if (measured.mode !== "static-only" && !sameEmulation(cx.expectation.emulate, measured.emulate))
+    integrity.push(`the page was measured in ${emulationText(measured.emulate)}, but the expectation asks for ${emulationText(cx.expectation.emulate)}: re-measure`);
   // the code on disk is not (or cannot be shown to be) the code these numbers were read from
   for (const r of opts.codeReasons ?? []) integrity.push(codeText(r));
   // a measured file that names its run, beside no status of that run (none found, a v1 file, another run's) —
@@ -2858,12 +2894,20 @@ function gradeInteractions(
     // whose words a detail quotes — the run-bound probe's, else agent evidence (a measured file's rows that are not run-bound too)
     const saidBy = fromProbe ? "probe said" : "agent evidence said";
     // removed from the graded set before grading; evidence that it works anyway is noted, never graded.
+    const noHover = expectation.emulate?.mobile === true && HOVER_TRIGGERS.has(String(i.trigger).toLowerCase());
+    // …nor a mouse: a row that SAYS it was taken with one, or that a hover showed its opener, is no evidence of a tap
+    // (a row that says nothing of how it was pressed is graded as it is: a click cannot be told from a tap then)
+    const byMouse = expectation.emulate?.mobile === true && !noHover && hit?.ok === true && hit.result !== "not-probed"
+      ? [...(String(hit.activation).toLowerCase() === "mouse" ? ["taken with a mouse"] : []), ...(str(hit.revealedBy) !== undefined ? [`reached by a hover (on ${hit.revealedBy})`] : [])].join(" and ") : "";
     const scoped = scopes.descopeOf(i);
     if (scoped) return Object.assign(row, { result: "descoped" as const, detail: `descoped by ${scoped.decidedBy} (${scoped.decidedAt}): ${scoped.reason}`,
-      ...(worked ? { note: "descoped but works — the probe drove it successfully; drop the descope?" } : {}) });
+      ...(worked && !noHover && !byMouse ? { note: "descoped but works — the probe drove it successfully; drop the descope?" } : {}) });
     // its destination was never exported — nothing designed to arrive at. A probe showing it working still passes.
-    if (i.destinationExported === false && !worked) return Object.assign(row,
+    if (i.destinationExported === false && (!worked || noHover || byMouse)) return Object.assign(row,
       { result: "undesigned" as const, detail: `destination ${i.destinationId} is not in this Figma file's export — nothing designed to check it against${hit && hit.detail ? `; ${saidBy}: ${hit.detail}` : ""}` });
+    // (whatever the evidence says: it was taken with a mouse)
+    if (noHover) return Object.assign(row, { result: "not-probed" as const, detail: `${NOT_ON_TOUCH}${hit && hit.detail ? `; ${saidBy}: ${hit.detail}` : ""}` });
+    if (hit && byMouse) return Object.assign(row, { result: "not-probed" as const, detail: `${NOT_BY_MOUSE(byMouse)}${hit.detail ? `; ${saidBy}: ${hit.detail}` : ""}`, ...ifDefined("selector", hit.selector), ...said });
     if (!hit) return Object.assign(row, { result: "not-probed" as const, detail: "no probe result for this node and trigger" });
     const count = Number(hit.selectorCount);
     if (hit.result === "not-probed" || hit.ok === null || hit.ok === undefined) return Object.assign(row, { result: "not-probed" as const, ...ifDefined("detail", hit.detail), ...(probeBound ? said : {}) });
@@ -3097,6 +3141,7 @@ function evidenceInputs(
     // the build the probe was served — "unknown" when it records none (a hand-written probe, an older one)
     build: buildNow ?? "unknown",
     ...ifDefined("runId", runId),
+    ...(isEmulated(measured.emulate) ? { emulate: measured.emulate } : {}),
     ...ifDefined("reach", reachInput),
   };
   const staticOnly = measured.mode === "static-only";
@@ -3146,7 +3191,8 @@ function verdictOf(
   if (componentsAbsent.length) reasons.push(`${componentsAbsent.length} component set(s) reported ABSENT from the build by the probe`);
   if (interactionsFailed.length) reasons.push(`${interactionsFailed.length} designed interaction(s) failed`);
   if (interactionsNotProbed.length) reasons.push(`${interactionsNotProbed.length} designed interaction(s) were not probed`);
-  const fieldGapsOther = fieldsNotMeasured.length;
+  const hovered = fieldsNotMeasured.filter((f) => f.field === HOVER_STATE).length, fieldGapsOther = fieldsNotMeasured.length - hovered;
+  if (hovered) reasons.push(`${hovered} layer(s) drawn hovered were not checked: a touch device has no hover`);
   if (fieldGapsOther) reasons.push(`${fieldGapsOther} value(s) on measured nodes were not reported by the probe${fieldsReportedNull ? ` (${fieldsReportedNull} reported null — the probe could not read them)` : ""}`);
 
   // Reasons come from OPEN items only. Nothing open, but something accepted or descoped → pass-with-deviations.
@@ -3283,7 +3329,9 @@ function headlineOf(
     (inferredHead ? ` · ${inferredHead} inferred (not designed${inferredUndesigned ? `; the ${inferredUndesigned} undesigned interaction(s) are counted above` : ""})` : "") +
     (lost ? ` · LOST COVERAGE on ${lost} earlier delta(s)` : "") +
     (foreignTags ? ` · ${foreignTags.total} foreign tag(s) (${foreignTags.prefixDrift} prefix drift, ${foreignTags.alias} alias, ${foreignTags.unknown} unknown)` : "") +
-    (sameBuildServed && against ? ` · SAME BUILD SERVED as ${against.report} although the code changed (stale preview/dist?)` : "");
+    (sameBuildServed && against ? ` · SAME BUILD SERVED as ${against.report} although the code changed (stale preview/dist?)` : "") +
+    // (light with a mouse is not said: it is what every other report is)
+    (isEmulated(cx.measured.emulate) ? ` · ${emulationText(cx.measured.emulate)}` : "");
   return { headline };
 }
 /** report.visual, with the plan's "reference" deviations marked illustrative */

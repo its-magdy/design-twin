@@ -5636,8 +5636,14 @@ var CLOSE_STEP_CAP_MS = 5e3;
 var KILL_STEP_CAP_MS = 3e3;
 var WRITE_MARGIN_MS = 2e3;
 var TEARDOWN_RESERVE_MS = CUT_SETTLE_MS + 2 * CLOSE_STEP_CAP_MS + KILL_STEP_CAP_MS + WRITE_MARGIN_MS;
-function contextOptions(viewport, dsf = 1) {
-  return { viewport: { width: viewport.w, height: viewport.h }, deviceScaleFactor: dsf, reducedMotion: "reduce" };
+function contextOptions(viewport, dsf = 1, emulate = {}) {
+  return {
+    viewport: { width: viewport.w, height: viewport.h },
+    deviceScaleFactor: dsf,
+    reducedMotion: "reduce",
+    ...emulate.colorScheme === "dark" ? { colorScheme: "dark" } : {},
+    ...emulate.mobile ? { isMobile: true, hasTouch: true } : {}
+  };
 }
 var KILL_GRACE_MS = 1e3;
 var KILL_CMD_CAP_MS = KILL_STEP_CAP_MS - KILL_GRACE_MS;

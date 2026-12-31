@@ -12,6 +12,9 @@ import {
   contextOptions, openSession, phaseBudget, unitCap,
 } from "../design-to-code/probe-session.ts";
 import type { ReachFailure, SessionOptions, UnitSpec } from "../design-to-code/probe-session.ts";
+import { isVerifyExpectation, readableMeasured } from "../design-to-code/doc-guards.ts";
+import { emulationOf, emulationText, sameEmulation } from "../design-to-code/verify-shared.ts";
+import type { Emulation } from "../design-to-code/types.ts";
 
 const never = <T>(): Promise<T> => new Promise<T>(() => undefined);
 
@@ -59,7 +62,7 @@ function fakeBrowser(o: FakeOpts = {}): Fake {
 }
 const VIEWPORT = { w: 390, h: 844 };
 const sessionOf = (f: Fake, extra: Partial<SessionOptions> = {}) => openSession(f.browser, {
-  viewport: VIEWPORT, timeout: 1234, initScript: "INIT", deadline: 180_000, now: () => 0,
+  viewport: VIEWPORT, emulate: {}, timeout: 1234, initScript: "INIT", deadline: 180_000, now: () => 0,
   reach: async () => { f.log.push("reach"); }, ...extra,
 });
 /** A unit that logs what the session called, around the given act. */
@@ -106,6 +109,45 @@ console.log("the context:");
 check("contextOptions: the viewport, device scale factor 1 by default, reduced motion",
   JSON.stringify(contextOptions(VIEWPORT)) === JSON.stringify({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, reducedMotion: "reduce" })
   && contextOptions(VIEWPORT, 2.5).deviceScaleFactor === 2.5);
+{
+  const today = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, reducedMotion: "reduce" };
+  const is = (e: Emulation, more: object): boolean => JSON.stringify(contextOptions(VIEWPORT, 1, e)) === JSON.stringify({ ...today, ...more });
+  check("contextOptions: dark mode adds colorScheme, touch adds isMobile and hasTouch, both add the three — and neither adds no key at all",
+    is({}, {}) && is({ colorScheme: "dark" }, { colorScheme: "dark" }) && is({ mobile: true }, { isMobile: true, hasTouch: true })
+    && is({ colorScheme: "dark", mobile: true }, { colorScheme: "dark", isMobile: true, hasTouch: true }));
+}
+{
+  const f = fakeBrowser();
+  const both: Emulation = { colorScheme: "dark", mobile: true };
+  const s = sessionOf(f, { emulate: both });
+  await s.unit(spec(f, async () => 1, -1));
+  await s.unit(spec(f, async () => 1, -1, { dsf: 2 }));
+  await s.unit(spec(f, async () => 1, -1));
+  check(`a session in dark mode with touch opens EVERY unit's context with both, and says so to its phases (saw ${JSON.stringify(f.opts)})`,
+    JSON.stringify(f.opts) === JSON.stringify([1, 2, 1].map((dsf) => contextOptions(VIEWPORT, dsf, both))) && f.opts.every((o) => o.colorScheme === "dark" && o.isMobile === true && o.hasTouch === true)
+    && s.emulate === both);
+}
+
+// ---------------------------------------------------------------- the options as the files carry them
+console.log("dark mode and touch, recorded:");
+check("emulationOf: the flags over what is recorded — not given keeps it, light and --no-mobile go back to the default, which has no key",
+  JSON.stringify(emulationOf({})) === "{}" && JSON.stringify(emulationOf({ "color-scheme": "light", "no-mobile": true }, { colorScheme: "dark", mobile: true })) === "{}"
+  && JSON.stringify(emulationOf({ mobile: true }, { colorScheme: "dark" })) === '{"colorScheme":"dark","mobile":true}'
+  && JSON.stringify(emulationOf({ "color-scheme": "light" }, { colorScheme: "dark", mobile: true })) === '{"mobile":true}');
+check("sameEmulation: a file that states nothing is light with a mouse, and differs from dark and from touch",
+  sameEmulation(undefined, {}) && sameEmulation({ colorScheme: "dark" }, { colorScheme: "dark" }) && !sameEmulation(undefined, { colorScheme: "dark" })
+  && !sameEmulation({ mobile: true }, undefined) && !sameEmulation({ colorScheme: "dark", mobile: true }, { colorScheme: "dark" }));
+check("emulationText names each",
+  JSON.stringify([{}, { colorScheme: "dark" as const }, { mobile: true as const }, { colorScheme: "dark" as const, mobile: true as const }].map(emulationText)) === JSON.stringify(["light mode, mouse", "dark mode", "touch", "dark mode, touch"]));
+{
+  const exp = { frame: { nodeId: "1:1" }, nodes: [] };
+  const bad: unknown[] = [null, "dark", { colorScheme: "light" }, { mobile: false }, { mobile: "yes" }, { colorScheme: "dark", reducedMotion: true }];
+  check("an expectation whose emulate is not exactly one or both of the options is refused, never read as light with a mouse",
+    isVerifyExpectation(exp) && isVerifyExpectation({ ...exp, emulate: { colorScheme: "dark", mobile: true } }) && bad.every((emulate) => !isVerifyExpectation({ ...exp, emulate })));
+  const read = bad.map((emulate) => readableMeasured({ nodes: [], emulate }));
+  check("a measured file's malformed emulate is dropped with a note, a good one kept",
+    read.every((r) => r !== null && r.doc.emulate === undefined && r.dropped.join() === "emulate" && r.notes.length === 1) && readableMeasured({ nodes: [], emulate: { mobile: true } })?.doc.emulate?.mobile === true);
+}
 
 // ---------------------------------------------------------------- a unit: fresh context → reach → act → close
 console.log("a unit:");

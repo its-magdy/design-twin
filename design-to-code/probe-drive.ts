@@ -4,12 +4,13 @@
 //   * DRIVES the overlay interactions the expectation lists: each one on a fresh page in a
 //     fresh browser context, after the measurement pass — reach the screen (goto, the --steps), reveal a hover-hidden
 //     opener (hover its nearest visible ancestor), click it with the real mouse, and watch for an element of the dialog
-//     contract to appear.
+//     contract to appear. On a page measured as a touch device (the expectation's emulate.mobile) it is tapped instead, and
+//     nothing is revealed by hovering: an opener only a hover shows is out of a finger's reach.
 //
 // Why: without this an overlay's opener is "not-probed" on every run — the agent would drive it by hand (or not at all), with
 // evidence nothing could check, and a row-action button that only shows when its table row is hovered could
 // not be clicked at all. What the probe records here is evidence, never a verdict: a row is ok:true only when exactly
-// one opener was clicked with the real mouse, something of the dialog contract opened (or the destination frame's tag
+// one opener was clicked with the real mouse (or tapped), something of the dialog contract opened (or the destination frame's tag
 // appeared), the destination's tag is inside what opened, and no document loaded — otherwise ok:null with the
 // missing piece named. The probe never writes ok:false ("nothing detected" is not-probed, never fail).
 //
@@ -23,11 +24,14 @@
 //   - Playwright counts opacity:0 as visible and clicks it, so the opener's opacity is judged in the page.
 //   - locator.click on a hidden or covered target fails with a TimeoutError after its whole timeout; the probe then
 //     clicks in the page (el.click()) and says "synthetic" — never a user activation, so the row stays ok:null.
-//   - (hover: hover) matches in a default desktop context — never set hasTouch / isMobile (the reveal would fail).
+//   - (hover: hover) matches in a default desktop context. With isMobile / hasTouch it does not, but a mouse moved over the page
+//     still turns :hover on, so "no hover" on a touch device is this file's rule, never the browser's.
+//   - A tap (locator.tap, touchscreen.tap) sends a click with pointerType "touch" and leaves :hover on until the pointer is moved
+//     away; a covered or hidden target fails in the same words as click. Its coordinates are CSS px on a zoomed-out page too.
 //   - React commits a dialog opened from a click within a frame or two: the detector polls every 100 ms for 2 s.
 //   - :modal and :popover-open parse in Chromium; an unknown selector throws, so each contract selector is tried alone.
 import { setTimeout as sleep } from "node:timers/promises";
-import type { Page } from "playwright";
+import type { Locator, Page } from "playwright";
 import type { ProbeSession, Reached } from "./probe-session.ts";
 import type { InteractionEvidence, InteractionOutcome, PageOverflow, ProbeActivation, VerifyExpectation, VerifyInteraction } from "./types.ts";
 import { errMsg, firstLine } from "../bridge/src/errmsg.ts";
@@ -743,7 +747,7 @@ export function judge(action: string, e: Pick<InteractionEvidence, "selectorCoun
   if (e.navEvents !== 0) missing.push(`${e.navEvents ?? "?"} document load(s) during the interaction`);
   if (!e.destination) missing.push("no destination frame id to look for");
   else if (!e.destination.inside) missing.push(e.destination.count ? `the destination tag data-dt-node="${e.destination.nodeId}" is not inside the opened element` : `no visible element is tagged with the destination data-dt-node="${e.destination.nodeId}" — tag the dialog's root with it`);
-  if (e.activation !== "mouse") missing.push("synthetic click (headless) — not a user activation");
+  if (e.activation !== "mouse" && e.activation !== "tap") missing.push("synthetic click (headless) — not a user activation");
   return { ok: missing.length ? null : true, missing };
 }
 
@@ -907,7 +911,8 @@ export type OpenRefusal =
   | { kind: "count"; count: number }
   | { kind: "disabled" }
   | { kind: "submits"; what: string }
-  | { kind: "hidden" }
+  /** touch: not looked for by a hover */
+  | { kind: "hidden"; touch?: true }
   | { kind: "not-own"; ctl: string; why?: string }
   /** scroll:false — its click point is off screen at this scroll, or something else is on top there */
   | { kind: "off-screen" }
@@ -915,7 +920,7 @@ export type OpenRefusal =
   | { kind: "click"; what: string }
   /** the key was not pressed (the caller's press said why) */
   | { kind: "key"; what: string };
-/** How the opener was activated: the real mouse, a synthetic click in the page (never a user activation), or a key. */
+/** How the opener was activated: the real mouse, a finger's tap, a synthetic click in the page (never a user activation), or a key. */
 export type OpenActivation = ProbeActivation | "key";
 export interface OpenOverlayOptions {
   activation: "mouse" | "key";
@@ -927,6 +932,9 @@ export interface OpenOverlayOptions {
   /** mouse: when the real click cannot land (hidden, covered), a synthetic click in the page. Default true; false refuses
    *  instead. */
   synthetic?: boolean;
+  /** mouse, on a touch device: a tap for the click, and no hover before it — an opener that shows only on hover is refused
+   *  (hidden), as no finger reaches it. */
+  touch?: boolean;
   /** before each page action (the behaviour unit arms its write block and records the action) */
   act?: () => void;
   /** after every guard, just before the detector is armed (the drive reads its load count, the battery marks the opener) */
@@ -954,6 +962,7 @@ export interface OverlayOpen {
  *  (from that first detection) for the destination tag to land inside it. */
 export const OPEN_POLL_MS = 2_000;
 export const OPEN_GRACE_MS = 500;
+const NO_HOVER = "a touch device has no hover to show it";
 const NO_READ: DetectorRead = { lost: false, detectedBy: null, opened: null, dest: null };
 /** The refusal in words (the behaviour battery's not-run reasons; the drive words its own). */
 export function refusalWhy(r: OpenRefusal, selector: string, revealedBy?: string): string {
@@ -961,13 +970,15 @@ export function refusalWhy(r: OpenRefusal, selector: string, revealedBy?: string
     case "count": return `the opener ${selector} matched ${r.count} element(s) outside a closed dialog`;
     case "disabled": return "the opener is disabled";
     case "submits": return `the opener would submit a form (${r.what})`;
-    case "hidden": return `the opener is not visible even on hover${revealedBy !== undefined ? ` (hovered ${revealedBy})` : " (no visible ancestor to hover)"}`;
+    case "hidden": return r.touch ? `the opener is not visible, and ${NO_HOVER}` : `the opener is not visible even on hover${revealedBy !== undefined ? ` (hovered ${revealedBy})` : " (no visible ancestor to hover)"}`;
     case "not-own": return `the opener's click point is another control inside it (${r.ctl}) — tag that control or the opener's own clickable element${r.why !== undefined ? ` (${r.why})` : ""}`;
     case "off-screen": return "the opener's click point is off screen at this scroll, or something else is on top there";
     case "click": return `the real click could not land (${r.what})`;
     case "key": return r.what;
   }
 }
+/** A real click on it or, on a touch device, a tap (2 s, both fail in the same words when it is hidden or covered). */
+export const pressAt = (loc: Locator, touch: boolean): Promise<void> => (touch ? loc.tap({ timeout: 2000 }) : loc.click({ timeout: 2000 }));
 /** Poll the armed detector: ≤ OPEN_POLL_MS, and ≤ OPEN_GRACE_MS after the first detection for the destination tag. A
  *  replaced document is read as lost; a closed or crashed page, or any other failure, throws. */
 async function detectOpen(page: Page, destId: string | null, contract: readonly string[]): Promise<DetectorRead> {
@@ -993,7 +1004,9 @@ async function detectOpen(page: Page, destId: string | null, contract: readonly 
  * revealed by hovering its nearest visible (tagged) ancestor, the pointer on the click point first (a control revealed on
  * :hover is under it only then), the submit guard again, the click point's own control (clickPointControl, then ownPixels),
  * then the detector armed and the click — a real one with a synthetic fallback (synthetic:false: refused), or with
- * scroll:false a mouse click at the on-screen point only where the opener is on top. Key: the detector armed and the
+ * scroll:false a mouse click at the on-screen point only where the opener is on top. On a touch device (touch) the same with a
+ * tap and without a hover: the pointer is moved away first (a step's click, or the last tap, may have left it on a row), a
+ * hover-hidden opener is refused. Key: the detector armed and the
  * caller's press. Then the poll (OPEN_POLL_MS, OPEN_GRACE_MS after the first detection). Never judges what opened.
  */
 export async function openOverlay(page: Page, row: VerifyInteraction, o: OpenOverlayOptions): Promise<OverlayOpen> {
@@ -1016,7 +1029,10 @@ export async function openOverlay(page: Page, row: VerifyInteraction, o: OpenOve
     const blocked = o.press ? await o.press() : "no key to press";
     return blocked !== null ? refuse({ kind: "key", what: blocked }) : finish("key");
   }
-  const scroll = o.scroll !== false;
+  const scroll = o.scroll !== false, touch = o.touch === true;
+  // off the page, not to (0, 0): what fills that corner (the whole app, often) would be hovered. By way of (0, 0): a pointer that
+  // is off the page already is not moved, and a tap's :hover would stay.
+  if (touch) { act(); await page.mouse.move(0, 0); await page.mouse.move(-1, -1); await raf2(page); }
   let st = await page.evaluate(openerState, { id: row.nodeId });
   selectorCount = st.count;
   if (st.count !== 1 || st.path === null) return refuse({ kind: "count", count: st.count });
@@ -1029,6 +1045,7 @@ export async function openOverlay(page: Page, row: VerifyInteraction, o: OpenOve
   if (submits !== null) return refuse({ kind: "submits", what: submits });
   // what is on screen before the probe's first hover — a tooltip shown before it is not the control's
   await page.evaluate(tipPreMark, null).catch(() => false);
+  if (!st.visible && touch) return refuse({ kind: "hidden", touch: true });
   if (!st.visible) {
     // hover-reveal path: park the pointer, hover the nearest visible (tagged) ancestor, two frames, look again
     if (st.hoverPath !== null) {
@@ -1050,12 +1067,13 @@ export async function openOverlay(page: Page, row: VerifyInteraction, o: OpenOve
   // the pointer goes where the click will put it FIRST — a row action revealed on :hover (by visibility, display or
   // pointer-events) is under the click point only then, and the click would land on it. force: no 2 s actionability wait
   // (a covered opener); two frames for the hover styles; the submit guard looks again
+  // (a finger shows nothing before it lands: on a touch device the pointer stays away)
   act();
-  if (scroll) await loc.hover({ timeout: 2000, force: true }).catch(() => undefined);
+  if (scroll) { if (!touch) await loc.hover({ timeout: 2000, force: true }).catch(() => undefined); }
   else {
     const p = await page.evaluate(pointOn, openerPath);
     if (p === null || !p.onScreen) return refuse({ kind: "off-screen" });
-    await page.mouse.move(p.x, p.y);
+    if (!touch) await page.mouse.move(p.x, p.y);
   }
   await raf2(page);
   const submitsHovered = await loc.evaluate(submitGuard);
@@ -1069,14 +1087,14 @@ export async function openOverlay(page: Page, row: VerifyInteraction, o: OpenOve
   // a container's sole control the DOM check let through — the pixels decide (the pointer parked away, unless the opener
   // only shows while its ancestor is hovered: the hover-reveal path keeps that hover). It may scroll the container in and back.
   act();
-  const px = await ownPixels(page, { park: revealedBy === undefined });
+  const px = await ownPixels(page, { park: revealedBy === undefined && !touch });
   if (px !== null && px.why !== null) return refuse({ kind: "not-own", ctl: px.ctl, why: px.why });
   if (o.beforeActivate) await o.beforeActivate();
   await page.evaluate(armDetector, { destId, contract });
   if (!scroll) {
     // the pointer back on the point (the pixel check may have parked it), two frames, and the opener must be on top there
     let p = await page.evaluate(pointOn, openerPath);
-    if (p !== null && p.onScreen) {
+    if (p !== null && p.onScreen && !touch) {
       act();
       await page.mouse.move(p.x, p.y);
       await raf2(page);
@@ -1084,13 +1102,13 @@ export async function openOverlay(page: Page, row: VerifyInteraction, o: OpenOve
     }
     if (p === null || !p.hits) return refuse({ kind: "off-screen" });
     act();
-    await page.mouse.click(p.x, p.y);
-    return finish("mouse");
+    if (touch) await page.touchscreen.tap(p.x, p.y); else await page.mouse.click(p.x, p.y);
+    return finish(touch ? "tap" : "mouse");
   }
   await loc.evaluate(saveScroll);
   act();
   try {
-    await loc.click({ timeout: 2000 });
+    await pressAt(loc, touch);
   } catch (e) {
     const kind = pwErrorKind(e, page);
     if (kind === "gone") throw e;
@@ -1106,16 +1124,16 @@ export async function openOverlay(page: Page, row: VerifyInteraction, o: OpenOve
       return finish("synthetic", what);
     }
   }
-  return finish("mouse");
+  return finish(touch ? "tap" : "mouse");
 }
 
 /** One row on the screen its unit reached (the session closes the context after it). */
-async function driveRow({ page, loads }: Reached, row: VerifyInteraction, hooks: DriveHooks | undefined): Promise<InteractionEvidence> {
+async function driveRow({ page, loads }: Reached, row: VerifyInteraction, touch: boolean, hooks: DriveHooks | undefined): Promise<InteractionEvidence> {
   const action = row.source === "plan" && row.expect === "dialog" ? "overlay" : String(row.action ?? "overlay").toLowerCase();
   const destId = row.destinationId ?? null;
   const selector = `[data-dt-node="${row.nodeId.replace(/["\\]/g, "\\$&")}"]`;
   let tokenBefore = "", loadsBefore = 0;
-  const r = await openOverlay(page, row, { activation: "mouse", beforeActivate: async () => {
+  const r = await openOverlay(page, row, { activation: "mouse", touch, beforeActivate: async () => {
     tokenBefore = String(await page.evaluate("window.__dtProbeDoc || ''"));
     loadsBefore = loads();
   } });
@@ -1127,6 +1145,7 @@ async function driveRow({ page, loads }: Reached, row: VerifyInteraction, hooks:
     const detail = f.kind === "count" ? `the opener ${selector} matched ${f.count} element(s) outside a closed dialog — not driven`
       : f.kind === "disabled" ? "opener is disabled — not driven"
       : f.kind === "submits" ? `opener would submit a form (${f.what}) — not driven`
+      : f.kind === "hidden" && f.touch ? `opener not visible, and ${NO_HOVER} — not driven`
       : f.kind === "hidden" ? `opener not visible even on hover${revealedBy !== undefined ? ` (hovered ${revealedBy})` : " (no visible ancestor to hover)"} — not driven`
       // the drive has no write block
       : f.kind === "not-own" ? `the opener's click point is another control inside it (${f.ctl}) — tag that control or the opener's own clickable element — not driven${f.why !== undefined ? ` (${f.why})` : ""}`
@@ -1134,7 +1153,7 @@ async function driveRow({ page, loads }: Reached, row: VerifyInteraction, hooks:
     return { ...base, ok: null, ...(f.kind === "count" || f.kind === "disabled" ? {} : revealed), detail };
   }
   const read = r.read;
-  const activation: ProbeActivation = r.activation === "synthetic" ? "synthetic" : "mouse";
+  const activation: ProbeActivation = r.activation === "synthetic" ? "synthetic" : touch ? "tap" : "mouse";
   if (read.lost) await page.waitForLoadState("load", { timeout: 2000 }).catch(() => undefined);
   let tokenAfter = "";
   try { tokenAfter = String(await page.evaluate("window.__dtProbeDoc || ''")); } catch { tokenAfter = ""; }
@@ -1148,7 +1167,7 @@ async function driveRow({ page, loads }: Reached, row: VerifyInteraction, hooks:
     ...(read.opened && !read.lost ? { opened: read.opened } : {}),
   };
   const j = judge(action, ev);
-  const how = `${activation === "mouse" ? "clicked" : `synthetic click (${r.clickWhy ?? ""})`}${revealedBy !== undefined ? ` after hovering ${revealedBy}` : ""}`;
+  const how = `${activation === "mouse" ? "clicked" : activation === "tap" ? "tapped" : `synthetic click (${r.clickWhy ?? ""})`}${revealedBy !== undefined ? ` after hovering ${revealedBy}` : ""}`;
   const saw = read.lost ? "the page loaded a new document" : detectedBy !== undefined ? `${detectedBy === "destination-tag" ? "the destination tag appeared" : `${detectedBy} opened`}` : "nothing opened";
   ev.ok = j.ok;
   ev.detail = j.ok ? `${how}: ${saw}, destination ${destId} inside` : `${how}: ${saw} — ${j.missing.join("; ")}`;
@@ -1174,7 +1193,7 @@ export async function driveInteractions(session: ProbeSession<unknown>, o: Drive
     if (left <= 0) { out.push(notRun(row, "time budget", { cut: "budget" })); continue; }
     const r = await session.unit<InteractionEvidence>({
       ms: left,
-      act: (reached) => driveRow(reached, row, hooks),
+      act: (reached) => driveRow(reached, row, session.emulate.mobile === true, hooks),
       unreached: (f) => notRun(row, f.why, f.steps !== undefined ? { stepsFailed: f.steps } : undefined),
       failed: (e) => {
         if (pwErrorKind(e) === "gone") return notRun(row, `the page or browser closed or crashed while driving — ${pwFirstLine(e)}`);

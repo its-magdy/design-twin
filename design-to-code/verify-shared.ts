@@ -4,7 +4,7 @@
 // A library with no CLI: importing it never loads verify-screen.ts.
 import { colorKey, formatHex, parseCssColor } from "./color.ts";
 import { isJsonObject } from "./types.ts";
-import type { VerifyExpectation, VerifyWrapper } from "./types.ts";
+import type { Emulation, VerifyExpectation, VerifyWrapper } from "./types.ts";
 
 // ---------------------------------------------------------------- tolerances
 //
@@ -398,6 +398,24 @@ export const measuredKeysDoc = (): Record<string, string> => ({
 
 /** A percentage for a headline: 1 decimal, "<0.1" for a non-zero value that rounds to 0 (the probe's stderr line uses it too). */
 export const pctText = (n: number): string => (n > 0 && n < 0.05 ? "<0.1" : (Math.round(n * 10) / 10).toFixed(1));
+
+// ---------------------------------------------------------------- dark mode, touch
+/** The --color-scheme / --mobile / --no-mobile given, over what is recorded already: a flag not given keeps it, `light` and
+ *  --no-mobile go back to the default, which is never recorded. The scheme is checked by the caller (schemeProblem). */
+export function emulationOf(flags: { "color-scheme"?: string | undefined; mobile?: boolean | undefined; "no-mobile"?: boolean | undefined }, recorded: Emulation = {}): Emulation {
+  const dark = flags["color-scheme"] === undefined ? recorded.colorScheme === "dark" : flags["color-scheme"] === "dark";
+  const mobile = flags.mobile ? true : flags["no-mobile"] ? false : recorded.mobile === true;
+  return { ...(dark ? { colorScheme: "dark" as const } : {}), ...(mobile ? { mobile: true as const } : {}) };
+}
+/** Why a --color-scheme value is refused; null: it is one of the two (or not given). */
+export const schemeProblem = (v: string | undefined): string | null => (v === undefined || v === "light" || v === "dark" ? null : `--color-scheme must be light or dark, got '${v}'`);
+/** Whether two runs are measured the same way; a file that states nothing is light, with a mouse. */
+export const sameEmulation = (a: Emulation | undefined, b: Emulation | undefined): boolean => a?.colorScheme === b?.colorScheme && a?.mobile === b?.mobile;
+/** Whether anything differs from the default (light, with a mouse) — only then is it recorded and said. */
+export const isEmulated = (e: Emulation | undefined): e is Emulation => !sameEmulation(e, {});
+/** How a page is measured, in words: "dark mode, touch" | "dark mode" | "touch" | "light mode, mouse". */
+export const emulationText = (e: Emulation | undefined): string =>
+  [...(e?.colorScheme === "dark" ? ["dark mode"] : []), ...(e?.mobile ? ["touch"] : [])].join(", ") || "light mode, mouse";
 
 // a value as a report prints it (a list as a/b/c)
 export const fmt = (v: unknown): string => (Array.isArray(v) ? v.join("/") : String(v));

@@ -57,7 +57,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, Page, Request, Response } from "playwright";
 import { besideSystemCut, fontNotDrawn, onMachine, signFonts, platformFonts, renderedFamilies, drawnWeight, faceStyle, genericPick, markerFamilies, ownFaces, ownFamilies, ownFonts, standInOf, standInWeight, type Rendered } from "./probe-fonts.ts";
 import { signsOf } from "./probe-signs.ts";
-import { collectCandidates, declaredFonts, focusablePath, focusableWithin, focusInfo, freeHoverPoint, installedFonts, measureElements, rawHoverPoint, readFades } from "./probe-page.ts";
+import { collectCandidates, declaredFonts, focusablePath, focusableWithin, focusInfo, freeHoverPoint, installedFonts, layoutViewport, measureElements, rawHoverPoint, readFades } from "./probe-page.ts";
 import { controlsOf, hiddenValues, normalLines, withoutHidden, type Hidden } from "./probe-control.ts";
 import type { ControlRead } from "./probe-control.ts";
 import { measureTextLines } from "./probe-lines.ts";
@@ -71,12 +71,12 @@ import { revealPage } from "./reveal-page.ts";
 import type { Candidate, CollectOutput, FadeItem, FadesRead, MeasureInput, MeasureItem, Rect } from "./probe-page.ts";
 import { buildPool, census, chooseMatch, claimOnce, identifyAssets, isMatch, nameEdges, notShowing, isPaintSpec, ownerHover, positionBoxes, resolveFrame, shapeNode, shows, specText, normText } from "./probe-match.ts";
 import type { Match, NoMatch, ResolvedFrame } from "./probe-match.ts";
-import { STYLE_KEYS, normFamily, normWeight, wrappersOf } from "./verify-shared.ts";
+import { STYLE_KEYS, emulationOf, emulationText, isEmulated, normFamily, normWeight, sameEmulation, schemeProblem, wrappersOf } from "./verify-shared.ts";
 import { isVerifyExpectation } from "./doc-guards.ts";
 import { anyJson, readJson, readJsonOrNull } from "../bridge/src/read-json.ts";
 import { cliParse, scriptCmd, shellArg } from "./cli-args.ts";
 import { isJsonObject } from "./types.ts";
-import type { WalkCount, BuildIdentity, InteractionEvidence, MeasuredBehaviour, MeasuredComponent, MeasuredVisual, MeasuredNode, MeasuredStyles, PageOverflow, ProbeFrame, ProbeIdentity, ProbeNavigation, ProbeNotMeasured, ProbeStep, VerifyMeasured,
+import type { WalkCount, BuildIdentity, Emulation, InteractionEvidence, MeasuredBehaviour, MeasuredComponent, MeasuredVisual, MeasuredNode, MeasuredStyles, PageOverflow, ProbeFrame, ProbeIdentity, ProbeNavigation, ProbeNotMeasured, ProbeStep, VerifyMeasured,
   VerifySpec, JsonValue, MeasuredControl, MeasuredWrapper, TextPart } from "./types.ts";
 import { describeStep, parseSteps, stepsSha256 } from "./probe-steps.ts";
 import { drivable, driveInteractions, raf2, readPageOverflow, submitGuard } from "./probe-drive.ts";
@@ -387,6 +387,8 @@ export interface ProbeOptions {
   /** what every load waits for (--ready, by default the frame's tag) and how a wait that ran out is judged */
   gate?: ScreenGate;
   viewport: { w: number; h: number };
+  /** dark mode and touch, as the expectation asks (`{}`: light, with a mouse) — required, so no caller forgets it */
+  emulate: Emulation;
   position: boolean;
   timeout: number;
   /** replayed after every load, before --ready is waited for */
@@ -789,7 +791,10 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     const navsAtReach = log.docLoads;
     const reachedUrl = page.url();
     const texts = [...new Set(specs.map(specText).filter((t) => t !== null).map((t) => t.text))];
-    const collect = (): Promise<CollectOutput> => page.evaluate(collectCandidates, { frames: frameIn, texts, positions: [], ...(o.tags ? { pathTags: o.tags.list } : {}) });
+    const collect = async (): Promise<CollectOutput> => {
+      const c: CollectOutput = await page.evaluate(collectCandidates, { frames: frameIn, texts, positions: [], ...(o.tags ? { pathTags: o.tags.list } : {}) });
+      return o.emulate.mobile ? { ...c, viewport: { ...c.viewport, ...(await page.evaluate(layoutViewport)) } } : c;
+    };
     let collected = await collect();
     // a tagged layer at opacity 0 or in a collapsed box may be about to appear (an entrance fade the quiet window does not
     // see: it changes no element): waited for, then left to finish, before it is called hidden
@@ -970,6 +975,8 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       const node = nodes.get(spec.nodeId);
       const state = spec.drawnState;
       if (!node || !isMatch(m) || (state !== "hover" && state !== "focus")) continue;
+      // (the browser still matches :hover to a mouse moved over a touch page: measured, it would be a state no finger reaches)
+      if (state === "hover" && o.emulate.mobile) { node.note = `${node.note ? `${node.note}; ` : ""}hover state not measured: a touch device has no hover`; continue; }
       const own = m.hoverVia ?? hoverTarget(m.cand, pool.byTag) ?? m.path;
       let focusPath: string | null = null;
       try {
@@ -1091,7 +1098,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     const png = await page.screenshot({ animations: "disabled", caret: "hide" });
     // the page's sideways overflow at this viewport — before the token check, so a reload re-runs it too
     const { compatMode, ...overflow } = await page.evaluate(readPageOverflow, null);
-    const pageOverflow: PageOverflow = { ...overflow, compatMode };
+    const pageOverflow: PageOverflow = { ...overflow, ...(o.emulate.mobile ? { viewport: await page.evaluate(layoutViewport) } : {}), compatMode };
     // (before the check below: read off the page that was measured, never off one it went to since)
     const hidden = await page.evaluate(hiddenValues);
     const tokenNow = await docToken(page);
@@ -1277,7 +1284,7 @@ async function bodiesRead(reads: readonly BodyRead[], served: ReadonlyMap<string
 
 /** Measure with one automatic full re-run after a reload; a second one is exit 4. */
 export async function runProbe(browser: Browser, o: ProbeOptions): Promise<ProbeRun> {
-  const context = await browser.newContext(contextOptions(o.viewport));
+  const context = await browser.newContext(contextOptions(o.viewport, 1, o.emulate));
   const page = await context.newPage();
   // every Playwright action waits at most --timeout (the default is 30 s, but only for some calls)
   page.setDefaultTimeout(o.timeout);
@@ -1375,6 +1382,7 @@ const USAGE =
   `  ${scriptCmd("verify-probe")} --expected design/verify/<Layer>__<id>.expected.json --url <url> [--out design/verify]\n` +
   "      [--ready <selector> | none] [--viewport WxH] [--project <dir>] [--position] [--timeout <ms>] [--run <id>] [--max-time <ms>]\n" +
   "      [--steps <steps.json | plan.json>] [--behaviour on|off] [--browser-path <executable>] [--tags <tags.json>]\n" +
+  "      [--color-scheme light|dark] [--mobile]\n" +
   "      renders <url> in the PROJECT's Playwright (chromium), matches every expectation row (tag → shared path → alias →\n" +
   "      text → text-ordinal → --position), and writes <out>.measured.json + <out>.png for verify-screen --compare.\n" +
   "      --out is the directory the files go to (default: the expectation's; a new one ends in \"/\"): <out> is <dir>/<the\n" +
@@ -1435,6 +1443,10 @@ const USAGE =
   "      from the capture's page map). document: the capture was the whole page — a frame root on <html> is measured as the\n" +
   "      canvas (the document's scroll extent, at least the viewport; <body>'s background where CSS propagates it). With\n" +
   "      --tags, --ready defaults to none. measured.notes says how many paths named an element and which named none.\n" +
+  "      Dark mode and touch are the expectation's (verify-screen --expect --color-scheme dark / --mobile): every page the probe\n" +
+  "      opens has them, and measured.emulate records them. --color-scheme / --mobile here only confirm what it records; one\n" +
+  "      that differs is refused (exit 2) before a run or a browser starts. As a touch device nothing is hovered: a layer drawn\n" +
+  "      hovered is a gap in the report, openers are tapped, and one that shows only on hover is not driven.\n" +
   "      --browser-path: launch this Chromium executable instead of the one Playwright installed (a cached browser) — only\n" +
   "      guaranteed with the bundled Chromium; on macOS the binary inside the .app (…/Contents/MacOS/…). Not an executable\n" +
   "      file → exit 3. measured.probe.browser.executable says \"custom\"; the path is printed, never written to a file.\n" +
@@ -1514,7 +1526,7 @@ async function probeMain(argv: string[], own: OwnRunGuard, seam?: ProbeTestSeam)
     expected: { type: "string" }, url: { type: "string" }, out: { type: "string" }, ready: { type: "string" }, viewport: { type: "string" },
     project: { type: "string" }, position: { type: "boolean" }, timeout: { type: "string" }, check: { type: "boolean" }, help: { type: "boolean", short: "h" },
     run: { type: "string" }, "max-time": { type: "string" }, steps: { type: "string" }, behaviour: { type: "string" }, "browser-path": { type: "string" },
-    tags: { type: "string" },
+    tags: { type: "string" }, "color-scheme": { type: "string" }, mobile: { type: "boolean" },
   } as const;
   const { values: f } = cliParse("verify-probe", argv, OPTIONS, USAGE, 2, (args) => parseArgs({ args, options: OPTIONS, allowPositionals: false }));
   const project = path.resolve(f.project ?? ".");
@@ -1530,6 +1542,10 @@ async function probeMain(argv: string[], own: OwnRunGuard, seam?: ProbeTestSeam)
   if (f.behaviour === "off" && process.env[BEHAVIOUR_OFF_ENV] !== "1") {
     console.error(`verify-probe: --behaviour off is for the probe's own tests only — a run without the behaviour checks is not a verification\n${USAGE}`); return 2;
   }
+  const emulationFlag = f["color-scheme"] !== undefined ? "--color-scheme" : f.mobile !== undefined ? "--mobile" : null;
+  if (emulationFlag !== null && f.check) { console.error(`verify-probe: ${emulationFlag} does not apply to --check\n${USAGE}`); return 2; }
+  const schemeWhy = schemeProblem(f["color-scheme"]);
+  if (schemeWhy !== null) { console.error(`verify-probe: ${schemeWhy}\n${USAGE}`); return 2; }
   if (f.ready !== undefined && f.ready.trim() === "") { console.error(`verify-probe: --ready must be a selector or none, got '${f.ready}'\n${USAGE}`); return 2; }
   // the test clock (ProbeTestSeam): from a caller in code only, never from the command line or the environment
   const planAhead = seam?.planAheadMs ?? 0;
@@ -1576,12 +1592,23 @@ async function probeMain(argv: string[], own: OwnRunGuard, seam?: ProbeTestSeam)
   }
   let expectation: Expectation | null = null, expBytes: Buffer | null = null;
   let viewport = { w: 1280, h: 800 };
+  let emulate: Emulation = {};
   const notes: string[] = [];
   if (!f.check && f.expected) {
     const r = readJson(f.expected, isVerifyExpectation);
     if ("error" in r) { console.error(`verify-probe: '${f.expected}' ${r.error}`); return 2; }
     expectation = r.doc;
     expBytes = fs.readFileSync(f.expected);
+    // Dark mode and touch are what the expectation records, never what this command says: a run measured another way than
+    // recorded would let the next one, without the option, stand in for it. The options only confirm.
+    const recorded = expectation.emulate ?? {};
+    if (!sameEmulation(emulationOf(f, recorded), recorded)) {
+      const said = [...(f["color-scheme"] !== undefined ? [`--color-scheme ${f["color-scheme"]}`] : []), ...(f.mobile ? ["--mobile"] : [])].join(" ");
+      console.error(`verify-probe: ${said}, but ${f.expected} is to be measured in ${emulationText(recorded)}. The expectation says how the page is measured, so that every run uses the same: ` +
+        `${scriptCmd("verify-screen")} --expect <export> ${said} (add --variant <slug> to keep both)`);
+      return 2;
+    }
+    emulate = recorded;
     const fr = expectation.frame || {};
     if (f.viewport !== undefined) {
       const m = /^(\d+)x(\d+)$/i.exec(f.viewport.trim());
@@ -1641,6 +1668,7 @@ async function probeMain(argv: string[], own: OwnRunGuard, seam?: ProbeTestSeam)
   if (participant?.own) console.error(`run    ${participant.runId} — this probe's own (no --run): it ends it, done with the files or failed on an exit 3/4`);
   if (participant?.measuringRecorded) console.error(`status ${shellArg(liveStatusFile(statusBase))}`);
   if (gate) console.error(gate.startNote);
+  if (!f.check && isEmulated(emulate)) console.error(`emulate ${emulationText(emulate)} (from the expectation)`);
 
   // the screen's code, hashed before the browser starts and again once it has closed: --compare holds these numbers to it
   const before = expectation && f.expected ? codeBefore(f.expected, expectation, f.steps !== undefined ? path.resolve(f.steps) : undefined) : null;
@@ -1669,7 +1697,7 @@ async function probeMain(argv: string[], own: OwnRunGuard, seam?: ProbeTestSeam)
     }
 
     let run: ProbeRun;
-    const probeOpts: ProbeOptions = { expectation, url: f.url, ...(gate !== null ? { gate } : {}), viewport, position: !!f.position, timeout, ...(steps.length ? { steps } : {}),
+    const probeOpts: ProbeOptions = { expectation, url: f.url, ...(gate !== null ? { gate } : {}), viewport, emulate, position: !!f.position, timeout, ...(steps.length ? { steps } : {}),
       ...(tags !== null ? { tags: { ...tags } } : {}) };
     try {
       run = await runProbe(browser, probeOpts);
@@ -1702,7 +1730,7 @@ async function probeMain(argv: string[], own: OwnRunGuard, seam?: ProbeTestSeam)
     }
     // the browser phases share one session: each unit reached like the measurement pass, each phase its share of --max-time
     if (planAhead > 0) notes.push(`${PLAN_AHEAD_NOTE}: the drive, the visual capture and the behaviour checks planned their time as if ${planAhead} ms more of --max-time were spent (a switch for the probe's own tests)`);
-    const session = openSession(browser, { viewport, timeout, initScript: INIT_SCRIPT, deadline: runDeadline, ...(planAhead > 0 ? { now: () => Date.now() + planAhead } : {}),
+    const session = openSession(browser, { viewport, emulate, timeout, initScript: INIT_SCRIPT, deadline: runDeadline, ...(planAhead > 0 ? { now: () => Date.now() + planAhead } : {}),
       reach: async (page) => { await reachPage(page, attachNavLog(page), probeOpts); } });
     // drive the overlay interactions, each on a fresh page, after the measurement pass and before the
     // browser closes — within min(60 s, what --max-time leaves less 15 s). Never blocks the measured file, never exit 4.
@@ -1836,6 +1864,12 @@ async function probeMain(argv: string[], own: OwnRunGuard, seam?: ProbeTestSeam)
   if (prep.ok) ({ visual, diffPng } = finishVisual({ expectation, prep, capture: visualCap, diffPath: diffPath.split(path.sep).join("/"), captureMs }));
   const code = before ? measuredCode(before) : undefined;
   if (code?.changed) notes.push(`the code changed while the screen was being measured: ${code.changed.join(", ")} — the page may show either version; --compare asks for another measurement when the plan it uses lists it`);
+  // (a page that did not react is not looked for: one that is always dark is right too, and one that stayed light fails on its colours)
+  if (emulate.colorScheme === "dark") notes.push("measured with prefers-color-scheme: dark. A page that turns dark by a class, an attribute or a saved setting does not react to it: reach that state with --steps or the URL");
+  if (emulate.mobile) {
+    if (Math.abs(r.page.clientWidth - viewport.w) > 1) notes.push(`as a phone the page is laid out ${r.page.clientWidth} px wide, not ${viewport.w}: usually it has no <meta name="viewport" content="width=device-width">`);
+    notes.push("measured as a touch device, but the user agent is still a desktop one: a page chosen by user agent is the desktop page");
+  }
   const allNotes = [...notes, ...r.notes, ...(driveNote !== null ? [driveNote] : [])];
   // The measured file but its visual part (which says whether the diff image got written), built before the status
   // lock is taken: the git state spawns git (up to its timeout), and the lock is held only for the writes.
@@ -1843,6 +1877,7 @@ async function probeMain(argv: string[], own: OwnRunGuard, seam?: ProbeTestSeam)
     measuredAt: new Date().toISOString(),
     renderer: "playwright-chromium",
     viewport: `${viewport.w}x${viewport.h}`,
+    ...(isEmulated(emulate) ? { emulate } : {}),
     artifacts: [png.split(path.sep).join("/")],
     expectationSha256: sha256Hex(expBytes),
     probe: identity,

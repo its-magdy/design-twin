@@ -104,6 +104,18 @@ list of merged PRs.
 - `tokens` says when the Figma file is Display P3, on stderr and in a comment in each CSS and native file: its colours are
   written as their P3 hex, which code reads as sRGB, so they look more muted than in Figma. `tokens.dtcg.json` has them as
   `display-p3` (#299).
+- Verify measures a page in dark mode or as a touch device (#332). Before, every page was measured light, with a mouse,
+  so a dark design or a phone design could not be checked. A screen with neither is verified as before.
+  - `verify-screen --expect --color-scheme dark` and `--mobile` record it in the expectation. A later `--expect` without
+    them keeps what is recorded and says so; `--color-scheme light` and `--no-mobile` go back.
+  - The probe then opens every page that way: for the measurement, the interactions, the visual diff and the behaviour
+    checks. Its own `--color-scheme` and `--mobile` only confirm, and one the expectation does not record is refused.
+  - As a touch device the probe taps, and shows nothing by a hover. A layer drawn hovered and an interaction triggered
+    by hover are not checked, are listed by name and keep the verdict `incomplete`: check them in a variant without
+    `--mobile`. Evidence that says it was taken with a mouse, or reached by a hover, is not counted.
+  - `--compare` is `incomplete` for a page measured another way than the expectation asks, and says both.
+  - The limits: dark mode is `prefers-color-scheme` only, so a page that turns dark by a class or a saved setting does
+    not react; the user agent stays a desktop one; `capture-page` stays light, with a mouse.
 
 ### Fixed
 

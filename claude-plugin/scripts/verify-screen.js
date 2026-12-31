@@ -427,10 +427,13 @@ function isProposalList(x) {
   return Array.isArray(x) && x.every(isProposal);
 }
 isProposalList.expected = "a list of component proposals: an array of {name, catalog, confirmed, \u2026}";
-function isVerifyExpectation(x) {
-  return isJsonObject(x) && isJsonObject(x.frame) && Array.isArray(x.nodes) && x.nodes.every((n) => isJsonObject(n) && typeof n.nodeId === "string") && optArrayOf(x.instances, anyObject) && optArrayOf(x.interactions, anyObject) && optArrayOf(x.notComparable, anyObject) && optArrayOf(x.frames, anyObject);
+function isEmulation(x) {
+  return isJsonObject(x) && Object.entries(x).every(([k, v]) => k === "colorScheme" && v === "dark" || k === "mobile" && v === true);
 }
-isVerifyExpectation.expected = "a verify expectation (the verify-screen script's --expect output): an object with `frame`, a `nodes` array of {nodeId, \u2026} and, for a flow, a `frames` array";
+function isVerifyExpectation(x) {
+  return isJsonObject(x) && isJsonObject(x.frame) && Array.isArray(x.nodes) && x.nodes.every((n) => isJsonObject(n) && typeof n.nodeId === "string") && optArrayOf(x.instances, anyObject) && optArrayOf(x.interactions, anyObject) && optArrayOf(x.notComparable, anyObject) && optArrayOf(x.frames, anyObject) && (x.emulate === void 0 || isEmulation(x.emulate));
+}
+isVerifyExpectation.expected = 'a verify expectation (the verify-screen script\'s --expect output): an object with `frame`, a `nodes` array of {nodeId, \u2026} and, for a flow, a `frames` array (`emulate`, when present, is {colorScheme: "dark", mobile: true} or one of the two)';
 var isNameVersion = (x) => isJsonObject(x) && typeof x.version === "string" && (typeof x.package === "string" || typeof x.name === "string");
 function isProbeIdentity(x) {
   return isJsonObject(x) && typeof x.name === "string" && (x.version === null || typeof x.version === "string") && typeof x.sha256 === "string" && isNameVersion(x.playwright) && isNameVersion(x.browser);
@@ -485,6 +488,8 @@ var MEASURED_EXTRAS = [
   ["reach", isProbeReach, "the probe's steps {steps[], sha256, source, url}"],
   ["page", isPageOverflow, "a page overflow {viewport:{w,h}, scrollWidth, clientWidth, overflowX, scrollable, offenders[]} \u2014 page overflow not measured"],
   ["behaviour", isMeasuredBehaviour, "a behaviour block {version: 1, ran: true, checks: [{id, status: pass|fail|warn|not-run|unsupported, detail}], \u2026} or {version: 1, ran: false, why} \u2014 behaviour/a11y not reported"],
+  // how it was measured: a malformed one no longer matches an expectation that asks for dark mode or touch
+  ["emulate", isEmulation, 'how the page was measured {colorScheme: "dark", mobile: true} \u2014 read as light, with a mouse'],
   // the visual diff (informational)
   ["visual", isMeasuredVisual, "a visual block {version: 1, ran: true, differingPct, shiftTolerantPct, regions: [\u2026], \u2026} or {version: 1, ran: false, why} \u2014 the visual diff not reported"]
 ];
@@ -2537,6 +2542,15 @@ var measuredKeysDoc = () => ({
   "expectationSha256": "sha256 of the .expected.json you measured against"
 });
 var pctText = (n) => n > 0 && n < 0.05 ? "<0.1" : (Math.round(n * 10) / 10).toFixed(1);
+function emulationOf(flags, recorded = {}) {
+  const dark = flags["color-scheme"] === void 0 ? recorded.colorScheme === "dark" : flags["color-scheme"] === "dark";
+  const mobile = flags.mobile ? true : flags["no-mobile"] ? false : recorded.mobile === true;
+  return { ...dark ? { colorScheme: "dark" } : {}, ...mobile ? { mobile: true } : {} };
+}
+var schemeProblem = (v) => v === void 0 || v === "light" || v === "dark" ? null : `--color-scheme must be light or dark, got '${v}'`;
+var sameEmulation = (a, b) => a?.colorScheme === b?.colorScheme && a?.mobile === b?.mobile;
+var isEmulated = (e) => !sameEmulation(e, {});
+var emulationText = (e) => [...e?.colorScheme === "dark" ? ["dark mode"] : [], ...e?.mobile ? ["touch"] : []].join(", ") || "light mode, mouse";
 var fmt = (v) => Array.isArray(v) ? v.join("/") : String(v);
 
 // design-to-code/owner-decisions.ts
@@ -8488,7 +8502,7 @@ function deltaChanges(prev, cur, now) {
       out.lostCoverage.push({ nodeId: d.nodeId, field: d.field, was: was(d), why: "how see-through it is was not read this round (is its data-dt-node still there?)" });
       continue;
     }
-    const gapRow = now.fieldsNotMeasured.find((g) => sameField(g, d));
+    const gapRow = now.fieldsNotMeasured.find((g) => sameField(g, d) || g.nodeId === d.nodeId && g.field === HOVER_STATE);
     const absent = gapRow ? now.absent.has(`${gapRow.nodeId}\0${gapRow.field}`) : now.absent.has(k) || [...now.absent].some((a) => a.startsWith(`${d.nodeId}\0`) && fieldBase(a.slice(d.nodeId.length + 1)) === fieldBase(d.field));
     if (absent) {
       out.lostCoverage.push({ nodeId: d.nodeId, field: d.field, was: was(d), why: `not measured this round: ${gapRow ? gapRow.why : "the probe did not report this property"}` });
@@ -8580,7 +8594,8 @@ var MEASURED_TOP_KEYS = {
   visual: true,
   wrappers: true,
   controls: true,
-  walk: true
+  walk: true,
+  emulate: true
 };
 var MEASURED_UNTYPED_TOP_KEYS = /* @__PURE__ */ new Set(["inferred"]);
 var TOP_KEY_HINTS = {
@@ -8629,6 +8644,7 @@ function compare(expectation, measured, opts) {
   controlRows(cx);
   fontsNotDrawnRows(cx);
   fadedRows(cx);
+  hoveredWrappers(cx);
   const { pageNotes, rootF, pageOverflow } = pageOverflowOf(cx);
   typographyNotes(cx);
   const { measuredIdsNotInExpectation } = idsNotInExpectation(cx);
@@ -8925,9 +8941,24 @@ function unmeasuredFrames({ expectation, specs, byId, multiFrame, frameMeasured 
   const first = expectation.frame?.nodeId;
   return (expectation.frames || []).flatMap(({ nodeId: id, name }) => typeof id !== "string" || frameMeasured(id) || byId.has(id) || specs.some((s) => (s.frameId ?? first) === id && byId.has(String(s.nodeId))) ? [] : [name ? `${name} (${id})` : id]);
 }
+var HOVER_STATE = "hover state";
+var NOT_ON_TOUCH = "a touch device has no hover: not checked. Check it in a set without --mobile (--variant <slug>)";
+var HOVER_TRIGGERS = /* @__PURE__ */ new Set(["on_hover", "mouse_enter", "mouse_leave"]);
+var NOT_BY_MOUSE = (how) => `the evidence was ${how}, and a touch device has neither a mouse nor a hover: not checked. Tap it (Playwright's tap()), where it shows without a hover`;
+var undrawnOnTouch = (cx, l) => cx.expectation.emulate?.mobile === true && l.drawnState === "hover";
+var hoverGap = (cx, l) => {
+  cx.gap(l, HOVER_STATE, `the designer drew this layer hovered${l.drawnStateWhy ? ` (${l.drawnStateWhy})` : ""}, and ${NOT_ON_TOUCH}`, true);
+};
+function hoveredWrappers(cx) {
+  for (const w of cx.wrappers.values()) if (undrawnOnTouch(cx, w) && !cx.hiddenSet.has(w.nodeId)) hoverGap(cx, w);
+}
 function compareSpec(cx, spec) {
+  const listed4 = cx.notMeasured.length;
   const hit = matchSpec(cx, spec);
-  if (!hit) return;
+  if (!hit) {
+    if (undrawnOnTouch(cx, spec) && cx.notMeasured.length === listed4) hoverGap(cx, spec);
+    return;
+  }
   const n = readNode(cx, spec, hit.m, hit.matchedBy);
   if (!n) return;
   checkProperties(cx, n);
@@ -8996,13 +9027,19 @@ function readNode(cx, spec, m, matchedBy) {
   const bucket = matchedBy && matchedBy.startsWith("shared-component-path") ? "sharedComponentPath" : rawMatch === "" ? "unstated" : MATCH_BUCKET[rawMatch] ?? "other";
   matchedByCensus[bucket] = (matchedByCensus[bucket] ?? 0) + 1;
   const base = m.styles || m;
-  let got = base, measuredIn = "rest";
+  if (undrawnOnTouch(cx, spec)) {
+    hoverGap(cx, spec);
+    if (spec.assetIdentity) cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: ASSET_IDENTITY, expected: spec.assetIdentity.files[0] ?? null, why: NOT_ON_TOUCH });
+    if (isFades(base.fades)) seenThrough(cx, base.fades);
+    return null;
+  }
+  let got = base, measuredIn2 = "rest";
   const state = spec.drawnState;
   if (!state && m.states && isJsonObject(m.states)) for (const s of Object.keys(m.states)) undrawnStates.push({ spec, state: s });
   const st = state && m.states && m.states[state];
   if (st) {
     got = Object.assign({}, base, st.styles || st);
-    measuredIn = state;
+    measuredIn2 = state;
   }
   const stUm = st ? st.unmeasured : void 0;
   const um = {
@@ -9022,7 +9059,7 @@ function readNode(cx, spec, m, matchedBy) {
   };
   const zeroAtRest = num(base.width) && num(base.height) && base.width === 0 && base.height === 0;
   const stateWhy = state ? `the designer drew this ${spec.drawnStateOwn ? "layer" : "layer's container"} in its ${state} state (${spec.drawnStateWhy}) \u2014 measure it ${state === "hover" ? "hovered" : state} and report the values under states.${state}` : "";
-  if (state && measuredIn === "rest" && zeroAtRest) {
+  if (state && measuredIn2 === "rest" && zeroAtRest) {
     for (const { s, want } of statedShapes(spec, spec.type === "TEXT")) {
       tally(s.census, false);
       if (s.spec === "assetIdentity") cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: s.label, expected: want, why: `renders 0\xD70 at rest: ${stateWhy}` });
@@ -9046,7 +9083,7 @@ function readNode(cx, spec, m, matchedBy) {
   const textDiffers = isText && spec.text !== void 0 && typeof got.text === "string" && !renderedText(spec.text, spec.textCase, got.text, got.textTransform, cx.expectation.capture === true ? normText : (t) => normText(dropNoWidth(t))).same;
   const firstDelta = deltas.length;
   const letters = isText && cx.expectation.capture !== true && spec.text !== void 0 ? lettersOf(spec, designBreaks(String(spec.text)), isTextLines(got.textLines) ? got.textLines : void 0, tb) : spec, wideInk = letters === "unread";
-  return { spec: letters === "unread" ? spec : letters, wideInk, looks: isText ? readLooks(cx, spec, got, state !== void 0 && measuredIn === "rest") : null, m, matchedBy, rawMatch, base, got, measuredIn, state, st, um, gapNull, zeroAtRest, stateWhy, isText, container, tb, tagLc, table, onLeaf, assetLeaf, leafWhy, rowTag, inline, textDiffers, firstDelta };
+  return { spec: letters === "unread" ? spec : letters, wideInk, looks: isText ? readLooks(cx, spec, got, state !== void 0 && measuredIn2 === "rest") : null, m, matchedBy, rawMatch, base, got, measuredIn: measuredIn2, state, st, um, gapNull, zeroAtRest, stateWhy, isText, container, tb, tagLc, table, onLeaf, assetLeaf, leafWhy, rowTag, inline, textDiffers, firstDelta };
 }
 var SHAPES_OF = /* @__PURE__ */ new Map();
 for (const p of PROPERTIES) for (const s of p.shapes) getOrInit(SHAPES_OF, s.spec, () => []).push({ p, s });
@@ -9464,7 +9501,7 @@ function fontsNotDrawnRows(cx) {
 var COMPARE = {
   /** one value against one (the stroke and radius as CSS draws them, a background through its painter) */
   field: ({ cx, n, p, s }, want0, { v, four }) => {
-    const { spec, got, base, st, measuredIn } = n;
+    const { spec, got, base, st, measuredIn: measuredIn2 } = n;
     cx.fieldsChecked++;
     let want = want0, have = v;
     let strokeNote;
@@ -9556,7 +9593,7 @@ var COMPARE = {
     cx.push(spec, s.label, oneStep ? "low" : p.high ? "high" : "medium", bad, {
       ...ifDefined("unit", p.unit),
       ...ifDefined("token", tokenFor(spec, s.spec)),
-      ...measuredIn !== "rest" ? { measuredIn } : {},
+      ...measuredIn2 !== "rest" ? { measuredIn: measuredIn2 } : {},
       ...matchedByOf(n),
       ...s.spec === "borderRadius" && spec.borderRadius !== want ? { note: `design radius ${spec.borderRadius} on a ${spec.width}\xD7${spec.height} box draws ${String(want)}` } : {},
       ...over ? { cause: "nominal-overflow" } : {},
@@ -10633,6 +10670,8 @@ function runIntegrity(cx) {
   let otherMeasured;
   if (otherExp) integrity.push(`${measuredText(otherExp)} \u2014 re-measure`);
   if (noExp) integrity.push(`${measuredText(noExp)} \u2014 nothing ties these numbers to this design; re-measure with the shipped probe`);
+  if (measured.mode !== "static-only" && !sameEmulation(cx.expectation.emulate, measured.emulate))
+    integrity.push(`the page was measured in ${emulationText(measured.emulate)}, but the expectation asks for ${emulationText(cx.expectation.emulate)}: re-measure`);
   for (const r of opts.codeReasons ?? []) integrity.push(codeText(r));
   const measuredRun = typeof measured.runId === "string" && measured.runId ? measured.runId : void 0;
   const screen = opts.status?.screen;
@@ -10725,16 +10764,20 @@ function gradeInteractions(cx, g) {
       ...ifDefined("overridden", overridden)
     } : {};
     const saidBy = fromProbe ? "probe said" : "agent evidence said";
+    const noHover = expectation.emulate?.mobile === true && HOVER_TRIGGERS.has(String(i.trigger).toLowerCase());
+    const byMouse = expectation.emulate?.mobile === true && !noHover && hit?.ok === true && hit.result !== "not-probed" ? [...String(hit.activation).toLowerCase() === "mouse" ? ["taken with a mouse"] : [], ...str3(hit.revealedBy) !== void 0 ? [`reached by a hover (on ${hit.revealedBy})`] : []].join(" and ") : "";
     const scoped = scopes.descopeOf(i);
     if (scoped) return Object.assign(row, {
       result: "descoped",
       detail: `descoped by ${scoped.decidedBy} (${scoped.decidedAt}): ${scoped.reason}`,
-      ...worked ? { note: "descoped but works \u2014 the probe drove it successfully; drop the descope?" } : {}
+      ...worked && !noHover && !byMouse ? { note: "descoped but works \u2014 the probe drove it successfully; drop the descope?" } : {}
     });
-    if (i.destinationExported === false && !worked) return Object.assign(
+    if (i.destinationExported === false && (!worked || noHover || byMouse)) return Object.assign(
       row,
       { result: "undesigned", detail: `destination ${i.destinationId} is not in this Figma file's export \u2014 nothing designed to check it against${hit && hit.detail ? `; ${saidBy}: ${hit.detail}` : ""}` }
     );
+    if (noHover) return Object.assign(row, { result: "not-probed", detail: `${NOT_ON_TOUCH}${hit && hit.detail ? `; ${saidBy}: ${hit.detail}` : ""}` });
+    if (hit && byMouse) return Object.assign(row, { result: "not-probed", detail: `${NOT_BY_MOUSE(byMouse)}${hit.detail ? `; ${saidBy}: ${hit.detail}` : ""}`, ...ifDefined("selector", hit.selector), ...said });
     if (!hit) return Object.assign(row, { result: "not-probed", detail: "no probe result for this node and trigger" });
     const count2 = Number(hit.selectorCount);
     if (hit.result === "not-probed" || hit.ok === null || hit.ok === void 0) return Object.assign(row, { result: "not-probed", ...ifDefined("detail", hit.detail), ...probeBound ? said : {} });
@@ -10964,6 +11007,7 @@ function evidenceInputs(cx, g) {
     // the build the probe was served — "unknown" when it records none (a hand-written probe, an older one)
     build: buildNow ?? "unknown",
     ...ifDefined("runId", runId),
+    ...isEmulated(measured.emulate) ? { emulate: measured.emulate } : {},
     ...ifDefined("reach", reachInput)
   };
   const staticOnly = measured.mode === "static-only";
@@ -11010,7 +11054,8 @@ function verdictOf(cx, g) {
   if (componentsAbsent.length) reasons.push(`${componentsAbsent.length} component set(s) reported ABSENT from the build by the probe`);
   if (interactionsFailed.length) reasons.push(`${interactionsFailed.length} designed interaction(s) failed`);
   if (interactionsNotProbed.length) reasons.push(`${interactionsNotProbed.length} designed interaction(s) were not probed`);
-  const fieldGapsOther = fieldsNotMeasured.length;
+  const hovered = fieldsNotMeasured.filter((f) => f.field === HOVER_STATE).length, fieldGapsOther = fieldsNotMeasured.length - hovered;
+  if (hovered) reasons.push(`${hovered} layer(s) drawn hovered were not checked: a touch device has no hover`);
   if (fieldGapsOther) reasons.push(`${fieldGapsOther} value(s) on measured nodes were not reported by the probe${fieldsReportedNull ? ` (${fieldsReportedNull} reported null \u2014 the probe could not read them)` : ""}`);
   const verdict = reasons.length === 0 ? accepted || interactionsDescoped.length ? "pass-with-deviations" : "pass" : integrityFailed ? "incomplete" : high || componentsAbsent.length || interactionsFailed.length ? "fail" : "incomplete";
   return { nodesExpected, reasons, lowConfidence, verdict };
@@ -11143,7 +11188,8 @@ function headlineOf(cx, g) {
   const systemic = fieldsNeverMeasured.filter((f) => f.expectedOn >= NEVER_MEASURED_HEADLINE_MIN || f.probeSent || !keysSeen.has(f.field));
   const headline = `${mark} \u2014 ` + (systemic.length ? `NEVER MEASURED: ${systemic.map((f) => `'${f.field}' present on 0 of ${f.expectedOn} nodes that state it${f.probeSent ? ` (probe sent '${f.probeSent.join("', '")}')` : ""}`).join("; ")} \xB7 ` : "") + `nodes measured ${nodesMeasured}/${nodesExpected}${folded.length ? ` (${folded.length} folded)` : ""}${sharedShell ? ` (shared shell ${sharedShell.measured}/${sharedShell.expected})` : ""} \xB7 ${fieldsChecked} values compared \xB7 ${high} high${highCauses < high ? ` (${highCauses} cause${highCauses === 1 ? "" : "s"})` : ""}, ${medium} medium` + (lowConfidence ? ` (+${lowConfidence} capped on low-confidence matches)` : "") + (accepted ? ` \xB7 ${accepted} accepted` : "") + (reopened.length ? ` \xB7 ${reopened.length} waiver(s) REOPENED` : "") + " \xB7 " + // (not a verdict reason, like ::placeholder colour — but never silent: an <img> icon's fill is not a pass)
   (unverifiable.length ? `${unverifiable.length} value(s) unverifiable by method \xB7 ` : "") + `interactions ${interactionsPassed.length} pass, ${interactionsFailed.length} fail, ${interactionsNotProbed.length} not-probed` + (interactionsUndesigned.length ? `, ${interactionsUndesigned.length} undesigned` : "") + (interactionsDescoped.length ? `, ${interactionsDescoped.length} descoped` : "") + ` of ${interactions.length} \xB7 data-dt-node/component evidence ${coverage.instanceSetsWithEvidence}/${bySet.size} instance sets (tag coverage, not presence)` + (against && fell ? ` \xB7 COVERAGE FELL ${against.nodesMeasured.before}\u2192${against.nodesMeasured.after} vs ${against.report}` : "") + (against && against.probeChanged === true ? " \xB7 probe changed" : "") + // unmatched probe results — informational, never the verdict
-  (unmatchedCount ? ` \xB7 ${unmatchedCount} probe result(s) matched no designed interaction` : "") + (inferredHead ? ` \xB7 ${inferredHead} inferred (not designed${inferredUndesigned ? `; the ${inferredUndesigned} undesigned interaction(s) are counted above` : ""})` : "") + (lost ? ` \xB7 LOST COVERAGE on ${lost} earlier delta(s)` : "") + (foreignTags ? ` \xB7 ${foreignTags.total} foreign tag(s) (${foreignTags.prefixDrift} prefix drift, ${foreignTags.alias} alias, ${foreignTags.unknown} unknown)` : "") + (sameBuildServed && against ? ` \xB7 SAME BUILD SERVED as ${against.report} although the code changed (stale preview/dist?)` : "");
+  (unmatchedCount ? ` \xB7 ${unmatchedCount} probe result(s) matched no designed interaction` : "") + (inferredHead ? ` \xB7 ${inferredHead} inferred (not designed${inferredUndesigned ? `; the ${inferredUndesigned} undesigned interaction(s) are counted above` : ""})` : "") + (lost ? ` \xB7 LOST COVERAGE on ${lost} earlier delta(s)` : "") + (foreignTags ? ` \xB7 ${foreignTags.total} foreign tag(s) (${foreignTags.prefixDrift} prefix drift, ${foreignTags.alias} alias, ${foreignTags.unknown} unknown)` : "") + (sameBuildServed && against ? ` \xB7 SAME BUILD SERVED as ${against.report} although the code changed (stale preview/dist?)` : "") + // (light with a mouse is not said: it is what every other report is)
+  (isEmulated(cx.measured.emulate) ? ` \xB7 ${emulationText(cx.measured.emulate)}` : "");
   return { headline };
 }
 function visualOf(cx, g) {
@@ -11404,14 +11450,16 @@ function probeLine(r) {
   const who = p && p !== "unknown" ? `probe ${p.name} ${p.version ?? "(no version)"} (sha ${p.sha256.slice(0, 12)}\u2026) \xB7 ${p.playwright.package} ${p.playwright.version} \xB7 ${p.browser.name} ${p.browser.version}` : "probe unknown (hand-written \u2014 not comparable round to round)";
   return `${who} \xB7 matched: ${matchedLine(r.coverage && r.coverage.matchedBy)}`;
 }
+var measuredIn = (e) => isEmulated(e) ? [`Measured in ${emulationText(e)}.`, ""] : [];
 var VISUAL_MD_ROWS = 10;
-function visualMarkdown(v) {
+function visualMarkdown(v, emulate) {
   const L = ["## Visual diff \u2014 informational, not part of the verdict", ""];
   L.push("*The pixel diff never changes the fidelity verdict above. Font rasterisation alone differs 1\u20133% on text-heavy screens (Figma's renderer vs Chromium), so read the regions, not the percentage.*", "");
   if (!v.ran) {
     L.push(v.why === VISUAL_NOT_APPLICABLE ? "Not applicable (no web probe)." : `Not run (${mdText(v.why) || "no reason recorded"}).`, "");
     return L;
   }
+  L.push(...measuredIn(emulate));
   L.push(`${pctText(v.shiftTolerantPct ?? 0)}% of the compared pixels differ after the shift tolerance (${pctText(v.differingPct ?? 0)}% before it; anti-aliased edge pixels excluded) \xB7 ${v.regionsTotal ?? v.regions.length} hot region(s).`, "");
   if (v.reference) L.push(`Reference: ${mdText(v.reference.path)} at ${v.scale !== void 0 ? scaleText(v.scale) : "?x"} (geometry from the ${v.reference.from === "index" ? "export index" : "export root, recomputed"}).`, "");
   if (v.grid === "1x") L.push("Grid: **resampled to 1x** \u2014 the capture and the reference crop differ by more than 2 px, so both were resampled to the design size (up or down); resampling can hide a difference.", "");
@@ -11435,13 +11483,14 @@ function visualMarkdown(v) {
 var mdText = (x) => (x ?? "").replace(/\r?\n|\r/g, " ").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/`/g, "\\`");
 var behaviourWhere = (c) => [c.nodeId ? mdText(c.nodeId) : "", c.trigger ? `(${mdText(c.trigger)})` : "", c.target ? mdText(c.target) : ""].filter(Boolean).join(" ");
 var BEHAVIOUR_MD_ROWS = 80;
-function behaviourMarkdown(b) {
+function behaviourMarkdown(b, emulate) {
   const L = ["## Behaviour and accessibility \u2014 not part of the verdict", ""];
   L.push("*These checks never change the fidelity verdict above. A failed check is still a measurable accessibility failure: fix it or raise a designer question.*", "");
   if (!b.ran) {
     L.push(`Not run (${mdText(b.why) || "no reason recorded"}).`, "");
     return L;
   }
+  L.push(...measuredIn(emulate));
   const s = b.summary;
   L.push(`${s.fail} fail \xB7 ${s.warn} warn \xB7 ${s.pass} pass \xB7 ${s.notRun} not run${s.unsupported ? ` \xB7 ${s.unsupported} unsupported` : ""}`, "");
   const fails = b.checks.filter((c) => c.status === "fail");
@@ -11467,8 +11516,8 @@ function reportToMarkdown(r) {
   const L = [];
   L.push(...headMarkdown(r));
   L.push(...coverageMarkdown(r));
-  L.push(...behaviourMarkdown(r.behaviour));
-  L.push(...visualMarkdown(r.visual));
+  L.push(...behaviourMarkdown(r.behaviour, r.inputs?.emulate));
+  L.push(...visualMarkdown(r.visual, r.inputs?.emulate));
   if (r.against) L.push(...againstMarkdown(r, r.against));
   L.push(...matchedMarkdown(r));
   if (r.deltas.length) L.push(...deltasMarkdown(r.deltas));
@@ -11494,7 +11543,7 @@ function headMarkdown(r) {
   L.push(`**${r.headline || r.verdict.toUpperCase()}**`, "");
   L.push(`**${mdText(r.behaviour.headline)}**`, "");
   L.push(mdText(r.visual.headline), "");
-  L.push(`renderer ${r.renderer}${r.viewport ? ` at ${typeof r.viewport === "object" ? JSON.stringify(r.viewport) : r.viewport}` : ""} \xB7 measured ${r.measuredAt}` + (r.inputs && r.inputs.expectationSha256 ? ` \xB7 against expectation ${r.inputs.expectationSha256.slice(0, 12)}\u2026` : "") + (r.inputs && r.inputs.runId ? ` \xB7 run ${r.inputs.runId}` : ""), "");
+  L.push(`renderer ${r.renderer}${r.viewport ? ` at ${typeof r.viewport === "object" ? JSON.stringify(r.viewport) : r.viewport}` : ""}${isEmulated(r.inputs?.emulate) ? ` in ${emulationText(r.inputs.emulate)}` : ""} \xB7 measured ${r.measuredAt}` + (r.inputs && r.inputs.expectationSha256 ? ` \xB7 against expectation ${r.inputs.expectationSha256.slice(0, 12)}\u2026` : "") + (r.inputs && r.inputs.runId ? ` \xB7 run ${r.inputs.runId}` : ""), "");
   const rc = r.inputs && r.inputs.reach;
   if (rc) L.push(`Reached by ${rc.steps} step(s) (sha ${rc.sha256.slice(0, 12)}\u2026, ${rc.source})${rc.matchesPlan === true ? " \u2014 the plan's navigate" : rc.matchesPlan === false ? " \u2014 **not the plan's navigate**" : ""}.`, "");
   const b = r.inputs && r.inputs.build;
@@ -12895,6 +12944,7 @@ var planFor = (flagged, frameId) => choosePlan(flagged, plansFound(process.cwd()
 function main(argv) {
   const USAGE = `usage:
   ${scriptCmd("verify-screen")} --expect <screen.json>... [--out design/verify] [--variant <slug>] [--plan <plan.json>] [--capture]
+      [--color-scheme light|dark] [--mobile | --no-mobile]
       writes <Layer>__<id>.expected.json \u2014 the design's own numbers, as data, for VISIBLE layers only.
       --capture (capture-page --verify passes it): the design is a screen written from the page, so what Figma computed for
       itself is listed as not comparable instead of graded \u2014 an inferred layout's gap and padding, a hugging text's box (its
@@ -12910,9 +12960,15 @@ function main(argv) {
       it). Any other --out basename is refused (exit 2): one node, one set. --variant <slug> writes the variant set
       <Layer>__<id>.<slug> instead (a dark theme, a narrow width): lower-case letters and digits, words joined by single "-",
       at most 32; a file tail of the set is no slug, nor one that extends another variant of the node by "-" (exit 2).
+      --color-scheme dark: the page is to be measured with prefers-color-scheme: dark (a page that turns dark by a class or
+      a saved setting does not react to it: reach that state with the probe's --steps or --url). --mobile: as a touch device
+      (pointer: coarse, hover: none, touch events, a phone's layout viewport). The expectation records them and the probe
+      reads them there, so every measurement of the set uses the same. A re-run without them keeps what is recorded;
+      --color-scheme light and --no-mobile go back to the default (light, with a mouse). A variant's name sets neither, and a
+      new variant starts from the default. Not with --capture: a captured page is checked as it was captured.
       Replacing one that differs keeps the old bytes as
-      <Layer>__<id>.expected.prev.json (one generation) and says why: the export changed, or verify-screen did (same export
-      content). It notes a last run of <Layer>__<id> that failed, was blocked or never finished (its files are partial).
+      <Layer>__<id>.expected.prev.json (one generation) and says why: the export changed, how the page is to be measured
+      did, or verify-screen did (same export content). It notes a last run of <Layer>__<id> that failed, was blocked or never finished (its files are partial).
   ${scriptCmd("verify-screen")} --compare <Layer>__<id>.expected.json <measured.json> [--interactions <file>] [--against <report.json>] [--plan <plan.json>] [--record-plan] [--out <dir>]
       writes <Layer>__<id>.report.json + .md and exits 1 unless the verdict passes (pass / pass-with-deviations). It has NO browser: it compares
       two JSON files. Interaction results come from measured.json's interactions[] and/or --interactions <file>
@@ -13004,6 +13060,9 @@ exit (--migrate): 0 nothing skipped \xB7 1 a set skipped or refused, or an inter
     "all-fields": { type: "boolean" },
     capture: { type: "boolean" },
     drawn: { type: "string" },
+    "color-scheme": { type: "string" },
+    mobile: { type: "boolean" },
+    "no-mobile": { type: "boolean" },
     status: { type: "string" },
     wait: { type: "string" },
     phase: { type: "string" },
@@ -13044,7 +13103,7 @@ exit (--migrate): 0 nothing skipped \xB7 1 a set skipped or refused, or an inter
       console.error("pass --status or --wait, not both\n" + USAGE);
       return 2;
     }
-    const other = ["expect", "compare", "accept", "out", "interactions", "against", "variant", "node", "field", "group", "reason", "all-fields", "record-plan", "capture", "drawn"].filter((k) => flags[k] !== void 0);
+    const other = ["expect", "compare", "accept", "out", "interactions", "against", "variant", "node", "field", "group", "reason", "all-fields", "record-plan", "capture", "drawn", "color-scheme", "mobile", "no-mobile"].filter((k) => flags[k] !== void 0);
     if (other.length || files.length) {
       console.error(`--${flags.status !== void 0 ? "status" : "wait"} takes none of ${[...other.map((k) => `--${k}`), ...files].join(", ")}
 ` + USAGE);
@@ -13089,6 +13148,28 @@ exit (--migrate): 0 nothing skipped \xB7 1 a set skipped or refused, or an inter
   }
   if (flags.variant !== void 0 && !doExpect) {
     console.error("--variant only applies to --expect (the set's name carries it after that)\n" + USAGE);
+    return 2;
+  }
+  const emulationFlags = ["color-scheme", "mobile", "no-mobile"].filter((k) => flags[k] !== void 0);
+  for (const k of emulationFlags) {
+    if (!doExpect) {
+      console.error(`--${k} only applies to --expect (the expectation carries it after that)
+` + USAGE);
+      return 2;
+    }
+    if (flags.capture) {
+      console.error(`--${k} does not apply to --capture: a captured page is checked as it was captured: light, with a mouse
+` + USAGE);
+      return 2;
+    }
+  }
+  const schemeWhy = schemeProblem(flags["color-scheme"]);
+  if (schemeWhy !== null) {
+    console.error(schemeWhy + "\n" + USAGE);
+    return 2;
+  }
+  if (flags.mobile && flags["no-mobile"]) {
+    console.error("pass --mobile or --no-mobile, not both\n" + USAGE);
     return 2;
   }
   if (doAccept) return acceptMain(files, flags, USAGE);
@@ -13254,28 +13335,52 @@ function expectMain(files, flags, USAGE) {
   if (k.legacy.length) console.error(`note  legacy-named verify set(s) ${k.legacy.join(", ")} of node ${nodeId} \u2014 verify-screen --migrate renames them to ${k.name}`);
   const outBase = ob.base;
   const target = setFile(outBase, "expected");
-  const next = JSON.stringify(exp, null, 2) + "\n";
   const prev = fs22.existsSync(target) ? fs22.readFileSync(target, "utf8") : null;
   let prevContent = null;
-  try {
-    if (prev !== null) {
+  let recorded = {}, prevRest = null;
+  if (prev !== null) {
+    recorded = null;
+    try {
       const prevDoc = JSON.parse(prev);
-      prevContent = isJsonObject(prevDoc) ? prevDoc.exportContentSha256 : null;
+      if (isJsonObject(prevDoc)) {
+        prevContent = prevDoc.exportContentSha256;
+        const { emulate: had, ...rest } = prevDoc;
+        if (had === void 0) recorded = {};
+        else if (isEmulation(had)) recorded = had;
+        prevRest = JSON.stringify(rest, null, 2) + "\n";
+      } else prevContent = null;
+    } catch {
     }
-  } catch {
   }
+  const emulate = flags.capture ? {} : emulationOf(flags, recorded ?? {});
+  const schemeOpen = flags["color-scheme"] === void 0, touchOpen = flags.mobile === void 0 && flags["no-mobile"] === void 0;
+  if (!flags.capture) {
+    const kept = { ...schemeOpen && recorded?.colorScheme ? { colorScheme: recorded.colorScheme } : {}, ...touchOpen && recorded?.mobile ? { mobile: recorded.mobile } : {} };
+    if (isEmulated(kept)) console.error(`note  kept from the expectation on disk: ${emulationText(kept)} (--color-scheme light / --no-mobile to change it)`);
+    if (recorded === null && (schemeOpen || touchOpen)) console.error(`warn  ${target} cannot be read for how the page is to be measured \u2014 nothing kept from it: ${emulationText(emulate)} now (--color-scheme dark / --mobile if it was)`);
+    if (variant !== void 0 && prev === null && schemeOpen && touchOpen) {
+      const base = readJsonOrNull(setFile(path23.join(ob.dir, k.name), "expected"), isJsonObject)?.emulate;
+      if (isEmulation(base) && isEmulated(base)) console.error(`note  the set ${k.name} is to be measured in ${emulationText(base)}, this new variant is not: ${emulationText(emulate)} (--color-scheme dark / --mobile if it should be)`);
+    }
+  }
+  const doc = isEmulated(emulate) ? { ...exp, emulate } : exp;
+  const next = JSON.stringify(doc, null, 2) + "\n";
   const onlyExportedAt = prev !== null && prev !== next && !!prevContent && prevContent === exp.exportContentSha256 && prev.replace(/"exportedAt": "[^"]*"/, "") === next.replace(/"exportedAt": "[^"]*"/, "");
   const h = sha256Hex(onlyExportedAt && prev !== null ? prev : next);
   const prevFile = setFile(outBase, "expectedPrev");
   if (prev !== null && prev !== next && !onlyExportedAt) writeFileAtomic(prevFile, prev);
-  if (!onlyExportedAt) write(true, outBase, exp);
+  if (!onlyExportedAt) write(true, outBase, doc);
   const runNote = runStatusNote(outBase);
   if (runNote) console.error(`note  ${runNote}`);
   if (prev !== null && prev === next) console.error(`note  ${target} is byte-identical to the expectation on disk (same export inputs, sha256 ${h.slice(0, 12)}\u2026) \u2014 unchanged; this says nothing about the build: re-measure to check the code`);
   else if (onlyExportedAt) {
     console.error(`note  ${target}: only exportedAt changed (export content sha256 ${exp.exportContentSha256.slice(0, 12)}\u2026 unchanged) \u2014 kept as it is; existing measurements and report still apply`);
   } else if (prev !== null) {
-    const why = typeof prevContent === "string" && prevContent === exp.exportContentSha256 ? "same export content \u2014 the expectation generator changed (verify-screen upgrade)" : typeof prevContent === "string" ? `the export changed (content sha ${prevContent.slice(0, 12)}\u2026 \u2192 ${exp.exportContentSha256.slice(0, 12)}\u2026)` : `the expectation recorded no export hash (exportContentSha256) \u2014 cannot tell whether the export or the expectation generator changed`;
+    const remeasured = recorded !== null && sameEmulation(recorded, emulate) ? null : `measured in ${recorded === null ? "a way that cannot be read" : emulationText(recorded)} \u2192 ${emulationText(emulate)}`;
+    const undated = (s) => s.replace(/"exportedAt": "[^"]*"/, "");
+    const onlyRemeasured = remeasured !== null && prevRest !== null && undated(prevRest) === undated(JSON.stringify(exp, null, 2) + "\n");
+    const other = typeof prevContent === "string" && prevContent === exp.exportContentSha256 ? "same export content \u2014 the expectation generator changed (verify-screen upgrade)" : typeof prevContent === "string" ? `the export changed (content sha ${prevContent.slice(0, 12)}\u2026 \u2192 ${exp.exportContentSha256.slice(0, 12)}\u2026)` : `the expectation recorded no export hash (exportContentSha256) \u2014 cannot tell whether the export or the expectation generator changed`;
+    const why = remeasured === null ? other : onlyRemeasured ? remeasured : `${remeasured}; ${other}`;
     console.error(`note  REPLACED an existing ${target} that differed (sha256 ${sha256Hex(prev).slice(0, 12)}\u2026 \u2192 ${h.slice(0, 12)}\u2026): ${why}; the previous one is kept as ${prevFile}`);
     const stale = ["measured", "report", "reportMd"].map((k2) => setFile(outBase, k2)).filter((f) => fs22.existsSync(f));
     if (stale.length) console.error(`warn  ${stale.join(", ")} ${stale.length > 1 ? "were" : "was"} computed against the PREVIOUS expectation \u2014 re-measure and re-compare before reading ${stale.length > 1 ? "them" : "it"}.`);
@@ -13283,6 +13388,7 @@ function expectMain(files, flags, USAGE) {
   const hc = exp.counts.hidden;
   const lineBoxes = exp.notComparable.filter((g) => g.field === TEXT_BOX_HEIGHT).length;
   console.error(`${exp.counts.nodes} node spec(s), ${exp.counts.instances} instance(s), ${exp.counts.interactions} designed interaction(s) \u2014 visible layers only; skipped ${hc.layers} hidden layer(s) (${hc.specsSkipped} spec(s), ${hc.instancesSkipped} instance(s), ${hc.interactionsSkipped} interaction(s)); ${exp.counts.notComparable} design value(s) excluded by method (listed in notComparable${lineBoxes ? `; ${lineBoxes} a line box taller than its fixed text box \u2014 the build chooses its line-height` : ""}) \xB7 expectation sha256 ${h.slice(0, 12)}\u2026`);
+  if (isEmulated(emulate)) console.error(`to be measured in ${emulationText(emulate)}`);
   const ri = exp.referenceImage;
   if (ri) console.error(ri.usable ? `reference ${ri.path} ${ri.png.w}\xD7${ri.png.h} at ${scaleText(ri.scale)} (${ri.from})${ri.offset.x || ri.offset.y ? `, offset ${ri.offset.x},${ri.offset.y}` : ""}${ri.colorProfile ? ` \u2014 ${ri.colorProfile}: colours are compared without colour management` : ""}` : `note  no visual diff for this screen: ${ri.why}`);
   if (!exp.counts.interactions) console.error("note  this export declares no `reactions` on visible layers \u2014 interaction coverage cannot be checked, and the report will say so rather than passing.");

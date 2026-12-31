@@ -39,7 +39,8 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, BrowserContext, Page } from "playwright";
 import type { BehaviourAxe, BehaviourCheck, BehaviourCheckId, BehaviourLandmark, BehaviourStatus, BehaviourWidth, InteractionEvidence, JsonObject, MeasuredBehaviour, PageOverflow, VerifyExpectation, VerifyInteraction } from "./types.ts";
-import { drivable, openOverlay, ownPixels, raf2, readPageOverflow, submitGuard, tipPreMark } from "./probe-drive.ts";
+import { layoutViewport } from "./probe-page.ts";
+import { drivable, openOverlay, ownPixels, pressAt, raf2, readPageOverflow, submitGuard, tipPreMark } from "./probe-drive.ts";
 import type { DetectorRead } from "./probe-drive.ts";
 import { unitCap } from "./probe-session.ts";
 import type { ProbeSession } from "./probe-session.ts";
@@ -983,7 +984,7 @@ export function focusReturnRead(_arg: null): { connected: boolean; openerVisible
   };
 }
 /** dialog.scroll-open: where the dialog (its destination-tagged element inside, else itself) is, in viewport coordinates. SELF-CONTAINED. */
-function dialogGeometry(arg: { destId: string | null }): { rect: { x: number; y: number; w: number; h: number }; vw: number; vh: number; position: string; scrollY: number; via: string } {
+function dialogGeometry(arg: { destId: string | null; touch: boolean }): { rect: { x: number; y: number; w: number; h: number }; vw: number; vh: number; position: string; scrollY: number; via: string } {
   const st = window.__dtBeh;
   const d = st ? st.dialog : null;
   let el: PageElement | null = st && st.box ? st.box : d;
@@ -993,7 +994,8 @@ function dialogGeometry(arg: { destId: string | null }): { rect: { x: number; y:
     const inner = d.matches(sel) ? d : Array.from(d.querySelectorAll(sel)).find((e) => e.getClientRects().length > 0) ?? null;
     if (inner) { el = inner; via = `the destination-tagged element (data-dt-node="${arg.destId}")`; }
   }
-  const { w: vw, h: vh } = window.__dt.viewport();
+  // (a touch device places a fixed box in the window, which grows with content wider than the screen; the page's width does not)
+  const { w: vw, h: vh } = arg.touch ? { w: innerWidth, h: innerHeight } : window.__dt.viewport();
   // the effective scroll — a position:fixed body/html (a scroll lock) keeps the page where it was at top:-y
   let eff = scrollY;
   for (const e of [document.body, document.documentElement]) {
@@ -1171,7 +1173,9 @@ const unitEndWhy = (e: unknown): string => {
   if (kind === "gone") return `the page or browser closed or crashed — ${pwFirstLine(e)}`;
   return `the check could not run — ${firstLine(e)}`;
 };
-const park = async (page: Page): Promise<void> => { await page.mouse.move(0, 0); await raf2(page); };
+/** The pointer away from the page's controls. On a touch device off the page, by way of (0, 0), as the drive does
+ *  (probe-drive.ts openOverlay): what fills that corner (the whole app, often) would be hovered, and a touch device has no hover. */
+const park = async (page: Page, touch: boolean): Promise<void> => { await page.mouse.move(0, 0); if (touch) await page.mouse.move(-1, -1); await raf2(page); };
 /** markOpener, then — when it took a container's sole control that this page has not judged yet — the SAME
  *  pixel check as the drive's (probe-drive.ts ownPixels): content of the container's own drops the control (no key is
  *  pressed on it). The pointer stays where it is (a hover-revealed opener stays revealed); the check may scroll the container
@@ -1191,17 +1195,17 @@ async function markOpenerSeen(page: Page, id: string, act: () => void, o: { tips
 }
 /** The battery's mouse open: the drive's own sequence (probe-drive.ts openOverlay — scroll in, guards, hover reveal, the
  *  pointer on the click point, the click point's own control), by a REAL click only (a synthetic open is never judged: refused
- *  instead), the opener marked for the later checks (markOpener) just before the click. A document load ends the unit. */
-async function mouseOpenOn(page: Page, row: VerifyInteraction, act: () => void): Promise<{ opened: DetectorRead["opened"]; why?: string }> {
-  const r = await openOverlay(page, row, { activation: "mouse", synthetic: false, act, beforeActivate: async () => { await markOpenerSeen(page, row.nodeId, act, { tips: false }); } });
+ *  instead; a tap on a touch device), the opener marked for the later checks (markOpener) just before the click. A document load ends the unit. */
+async function mouseOpenOn(page: Page, row: VerifyInteraction, act: () => void, touch: boolean): Promise<{ opened: DetectorRead["opened"]; why?: string }> {
+  const r = await openOverlay(page, row, { activation: "mouse", synthetic: false, touch, act, beforeActivate: async () => { await markOpenerSeen(page, row.nodeId, act, { tips: false }); } });
   if (r.read.lost) throw new UnitNavigated("the page loaded a new document");
   return r.why !== null ? { opened: null, why: r.why } : { opened: r.opened };
 }
 /** Close the open dialog with its SAFE close control (a button / [role=button] named Cancel, Close, ×…, never a
- *  navigating link, never a submit) — by a mouse click (an Enter on it would also fire a dialog's own "Enter =
+ *  navigating link, never a submit) — by a mouse click, or a tap on a touch device (an Enter on it would also fire a dialog's own "Enter =
  *  confirm" handler; known miss: an opener revealed only on its own :focus-visible then reads as invisible after this close).
  *  A close that changed the URL is reported as navigated, never as closed. */
-async function safeCloseOn(page: Page, closedAfter: () => Promise<boolean>, act: () => void): Promise<{ closed: boolean; name: string; why: string }> {
+async function safeCloseOn(page: Page, closedAfter: () => Promise<boolean>, act: () => void, touch: boolean): Promise<{ closed: boolean; name: string; why: string }> {
   const cands = await page.evaluate(closeCandidates, null);
   for (const c of cands) {
     if (!safeCloseName(c.name, c.ariaLabel)) continue;
@@ -1209,7 +1213,7 @@ async function safeCloseOn(page: Page, closedAfter: () => Promise<boolean>, act:
     if ((await loc.evaluate(submitGuard)) !== null) continue;
     const before = page.url();
     act();
-    await loc.click({ timeout: 2000 });
+    await pressAt(loc, touch);
     const closed = await closedAfter();
     if (page.url() !== before) return { closed: false, name: c.name, why: `the close control "${c.name}" navigated (${before} → ${page.url()})` };
     return closed ? { closed: true, name: c.name, why: "" } : { closed: false, name: c.name, why: `the close control "${c.name}" did not close it` };
@@ -1511,6 +1515,7 @@ async function runUnitInner(ctx: UnitCtx, unit: Unit): Promise<void> {
 /** P1 (a11y): landmarks, axe, the Tab walk. */
 function a11yUnit(ctx: UnitCtx): Unit {
   const { o, end } = ctx;
+  const touch = ctx.session.emulate.mobile === true;
   const exp = o.expectation;
   const hidden = new Set((exp.hidden && exp.hidden.ids) || []);
   const subjectIds = [...new Set((exp.interactions || []).filter((r) => !hidden.has(r.nodeId) && /^on_(click|press)$/i.test(String(r.trigger))).map((r) => r.nodeId))];
@@ -1519,7 +1524,7 @@ function a11yUnit(ctx: UnitCtx): Unit {
     declared: [{ id: "a11y.landmarks" }, { id: "a11y.axe" }, { id: "keyboard.reachable" }, { id: "keyboard.focus-visible" }, { id: "a11y.name" }],
     run: async (u) => {
       const { page } = u;
-      await park(page);
+      await park(page, touch);
       u.phase("a11y.landmarks");
       let yaml: string | null = null;
       // (without the characters the page masks: a landmark can be named by such a text)
@@ -1555,7 +1560,7 @@ function a11yUnit(ctx: UnitCtx): Unit {
       u.guard();
       // the Tab walk from a focused sentinel: it ends back on the sentinel, on body after a stop, or at 150 Tab
       // presses (a repeated element — a date input's fields, a shadow host, an iframe's content — is skipped, never a loop)
-      await park(page);
+      await park(page, touch);
       u.phase("keyboard.reachable", "keyboard.focus-visible", "a11y.name");
       const walkStarted = await page.evaluate(sentinelInsert, null);
       let walkEnd: "sentinel" | "body" | "cap" | "start" = walkStarted ? "cap" : "start";
@@ -1729,7 +1734,7 @@ function renderUnit(ctx: UnitCtx): Unit {
       ...(narrow ? [{ id: "overflow.narrow" as const }, { id: "layout.subpixel" as const, variant: `320x${designH}` }] : [])],
     run: async (u) => {
       const { page } = u;
-      await park(page);
+      await park(page, ctx.session.emulate.mobile === true);
       // forced-colors.visible
       u.phase("forced-colors.visible");
       if ((o.browserName ?? "chromium") !== "chromium") u.add({ id: "forced-colors.visible", status: "unsupported", detail: "forced colours are emulated in Chromium only" });
@@ -1783,14 +1788,15 @@ function renderUnit(ctx: UnitCtx): Unit {
         if (rows.length) for (const c of perElement("layout.subpixel", rows, 0, 0, "", variant)) u.add(c);
         else u.add({ id: "layout.subpixel", status: "pass", variant, detail: "no table cell or text renders under 1px wide" });
       };
-      const overflowOf = (ov: PageOverflow & { compatMode: string }): PageOverflow => {
-        const { compatMode, ...rest } = ov;
-        return { ...rest, ...(compatMode !== "CSS1Compat" ? { compatMode } : {}) };
+      const touch = ctx.session.emulate.mobile === true;
+      const overflowNow = async (): Promise<PageOverflow> => {
+        const { compatMode, ...rest } = await page.evaluate(readPageOverflow, null);
+        return { ...rest, ...(touch ? { viewport: await page.evaluate(layoutViewport) } : {}), ...(compatMode !== "CSS1Compat" ? { compatMode } : {}) };
       };
       u.act();
       await page.evaluate(scrollToY, { y: 0 });
       const designSub = await page.evaluate(subpixelRead, null);
-      widths.push({ role: "design", overflow: overflowOf(await page.evaluate(readPageOverflow, null)), subpixel: designSub });
+      widths.push({ role: "design", overflow: await overflowNow(), subpixel: designSub });
       subRows("design", designSub);
       const settleResize = async (w: number): Promise<void> => {
         u.act();
@@ -1812,11 +1818,18 @@ function renderUnit(ctx: UnitCtx): Unit {
         u.guard();
         await settleResize(w);
         u.guard();
-        const ov = overflowOf(await page.evaluate(readPageOverflow, null));
+        const ov = await overflowNow();
         const sub = await page.evaluate(subpixelRead, null);
         widths.push({ role, overflow: ov, subpixel: sub });
         const variant = `${w}x${designH}`;
         const id: BehaviourCheckId = role === "mid" ? "overflow.mid" : "overflow.narrow";
+        // a phone lays a page without a viewport meta tag out 980 px wide at any width: nothing was tried at this one
+        if (touch && ov.clientWidth > w + 1) {
+          const why = `not-run: at ${w} px the page is laid out ${ov.clientWidth} px wide (no viewport meta): its reflow was not tested`;
+          u.add({ id, status: "not-run", variant, detail: why });
+          u.add({ id: "layout.subpixel", status: "not-run", variant, detail: why });
+          return;
+        }
         const note = "live resize: load-time-only layouts not reproduced";
         const evidence: JsonObject = { viewport: variant, scrollWidth: ov.scrollWidth, clientWidth: ov.clientWidth, overflowX: ov.overflowX, offenders: ov.offenders.map((x) => ({ path: x.path, dt: x.dt, right: x.right })), note };
         if (ov.scrollable) {
@@ -1860,6 +1873,7 @@ async function runBattery(ctx: UnitCtx): Promise<void> {
 /** R-key: keyboard activation, focus on open, focus trap, Escape closes, focus return, nested Escape. */
 function keyUnit(ctx: UnitCtx, b: BatteryRow): Unit {
   const { keyOpens, nonModal } = ctx;
+  const touch = ctx.session.emulate.mobile === true;
   const { row, key, base, destId, uses } = b;
   return {
     name: `keyboard ${key}`, battery: true, uses,
@@ -1868,7 +1882,7 @@ function keyUnit(ctx: UnitCtx, b: BatteryRow): Unit {
     run: async (u) => {
       const { page } = u;
       const add = (c: Omit<BehaviourCheck, "nodeId" | "trigger">): void => u.add({ ...c, ...base });
-      await park(page);
+      await park(page, touch);
       /** null opened + blocked: the key was never pressed */
       const keyOpen = async (key: "Enter" | " "): Promise<{ opened: DetectorRead["opened"]; blocked: string | null }> => {
         const r = await openOverlay(page, row, { activation: "key", press: () => pressOnOpener(page, key, u.act), act: u.act });
@@ -1876,7 +1890,7 @@ function keyUnit(ctx: UnitCtx, b: BatteryRow): Unit {
         return r.why !== null ? { opened: null, blocked: r.why } : { opened: r.opened, blocked: null };
       };
       /** the drive's mouse open (probe-drive.ts openOverlay) — a real click only, never the synthetic fallback */
-      const mouseOpen = async (): Promise<{ opened: DetectorRead["opened"]; why?: string }> => mouseOpenOn(page, row, u.act);
+      const mouseOpen = async (): Promise<{ opened: DetectorRead["opened"]; why?: string }> => mouseOpenOn(page, row, u.act, touch);
       // keyboard.activation: Tab from a sentinel to the opener, Enter (then Space)
       u.phase("keyboard.activation");
       const marked = await markOpenerSeen(page, row.nodeId, u.act);
@@ -1943,7 +1957,7 @@ function keyUnit(ctx: UnitCtx, b: BatteryRow): Unit {
       const modal = kind.modal || kind.ariaModal;
       // dialog.focus-on-open
       u.phase("dialog.focus-on-open");
-      await park(page);
+      await park(page, touch);
       // (a dialog may move focus once its entrance is over: waited for, up to 1 s)
       let f0 = await page.evaluate(focusVsDialog, { destId });
       for (const until = Date.now() + 1000; !f0.inside && Date.now() < until;) { await sleep(50); f0 = await page.evaluate(focusVsDialog, { destId }); }
@@ -1995,14 +2009,14 @@ function keyUnit(ctx: UnitCtx, b: BatteryRow): Unit {
         : { id: "dialog.escape-closes", status: modal ? "fail" : "warn", detail: `Escape left the ${modal ? "modal " : ""}dialog open — close it on Escape (showModal() does; a div dialog needs a keydown handler)` });
       let closedBy = "";
       const focusReturn = async (variant: "escape" | "close"): Promise<void> => {
-        await park(page);
+        await park(page, touch);
         const r = await page.evaluate(focusReturnRead, null);
         const s = focusReturnStatus(r);
         add({ id: "dialog.focus-return", status: s.status, variant, detail: `after ${variant === "escape" ? "Escape" : `the close control "${closedBy}"`}: ${s.detail}`,
           evidence: { active: r.activeDesc, openerVisible: r.openerVisible, opacity0: r.opacity0, connected: r.connected, ...(variant === "close" ? { closedBy } : {}) } });
       };
       const safeClose = async (): Promise<{ closed: boolean; why: string }> => {
-        const r = await safeCloseOn(page, closedAfter, u.act);
+        const r = await safeCloseOn(page, closedAfter, u.act, touch);
         closedBy = r.name;
         return r;
       };
@@ -2047,8 +2061,8 @@ function keyUnit(ctx: UnitCtx, b: BatteryRow): Unit {
           else {
             u.guard();
             u.act();
-            await loc.click({ timeout: 2000 });
-            if (!(await opens())) whyNot.push(`${x.desc} never reported aria-expanded="true" within 1 s of a click`);
+            await pressAt(loc, touch);
+            if (!(await opens())) whyNot.push(`${x.desc} never reported aria-expanded="true" within 1 s of a ${touch ? "tap" : "click"}`);
             else {
               await raf2(page);
               popup = await page.evaluate(expanderPopup, null);
@@ -2097,6 +2111,7 @@ function keyUnit(ctx: UnitCtx, b: BatteryRow): Unit {
 /** R-scroll: scroll-open (y = 0 / 150 / max), scrim, click-outside. */
 function scrollUnit(ctx: UnitCtx, b: BatteryRow): Unit {
   const { keyOpens, nonModal } = ctx;
+  const touch = ctx.session.emulate.mobile === true;
   const { row, key, base, destId, uses } = b;
   return {
     name: `scroll ${key}`, battery: true, uses,
@@ -2108,14 +2123,14 @@ function scrollUnit(ctx: UnitCtx, b: BatteryRow): Unit {
       const ov = row.overlay;
       const centre = overlayCentred(ov);
       const keyVia = keyOpens.get(key) ?? null;
-      await park(page);
+      await park(page, touch);
       /** open WITHOUT scrolling: the drive's mouse open at this scroll (probe-drive.ts openOverlay scroll:false — the
        *  pointer moves to a hover-hidden opener's ancestor and to the click point, never locator.hover, which scrolls; a real
        *  click where the opener is on top), else focus({preventScroll})+the key that opened it in keyboard.activation */
       const openStill = async (): Promise<{ opened: DetectorRead["opened"]; how: string } | { why: string }> => {
-        const m = await openOverlay(page, row, { activation: "mouse", scroll: false, synthetic: false, act: u.act, beforeActivate: async () => { await markOpenerSeen(page, row.nodeId, u.act, { tips: false }); } });
+        const m = await openOverlay(page, row, { activation: "mouse", scroll: false, synthetic: false, touch, act: u.act, beforeActivate: async () => { await markOpenerSeen(page, row.nodeId, u.act, { tips: false }); } });
         if (m.read.lost) throw new UnitNavigated("the page loaded a new document");
-        if (m.refused === null) return { opened: m.opened, how: "a mouse click at its on-screen point" };
+        if (m.refused === null) return { opened: m.opened, how: `${touch ? "a tap" : "a mouse click"} at its on-screen point` };
         const f = m.refused;
         // never pressed instead: an opener that is not there, is disabled, would submit, or whose point is another control
         if (f.kind === "count") return { why: "the opener is not on the page" };
@@ -2128,7 +2143,7 @@ function scrollUnit(ctx: UnitCtx, b: BatteryRow): Unit {
           if (k.why !== null) return { why: `the opener is off screen at this scroll and the key is not pressed there (${k.why})` };
           return { opened: k.opened, how: `focus({preventScroll}) + ${keyVia === " " ? "Space" : "Enter"}` };
         }
-        return { why: "the opener is off screen at this scroll and opens only by mouse (keyboard.activation did not pass)" };
+        return { why: `the opener is off screen at this scroll and opens only by ${touch ? "tap" : "mouse"} (keyboard.activation did not pass)` };
       };
       const closedAfter = async (): Promise<boolean> => {
         const t = Date.now();
@@ -2139,7 +2154,7 @@ function scrollUnit(ctx: UnitCtx, b: BatteryRow): Unit {
           await sleep(100);
         }
       };
-      const closeAny = async (): Promise<boolean> => (await safeCloseOn(page, closedAfter, u.act)).closed;
+      const closeAny = async (): Promise<boolean> => (await safeCloseOn(page, closedAfter, u.act, touch)).closed;
       // dialog.scroll-open
       const size = await page.evaluate(docSize, null);
       const max = Math.max(0, size.sh - size.vh);
@@ -2160,7 +2175,7 @@ function scrollUnit(ctx: UnitCtx, b: BatteryRow): Unit {
         if (k.found && !(k.modal || k.dialogOpen || k.ariaModal)) throw new BatteryStop(`the opened element is not a modal dialog — ${NOT_MODAL}`);
         // an entrance animation (Web Animations run under the probe's CSS animation:none) ends before the rect is read
         const settled = await page.evaluate(settleDialog, null);
-        const g = await page.evaluate(dialogGeometry, { destId });
+        const g = await page.evaluate(dialogGeometry, { destId, touch });
         const problems: string[] = [];
         if (Math.abs(g.scrollY - y0) > 1) problems.push(`opening it scrolled the page from y=${Math.round(y0)} to y=${Math.round(g.scrollY)}`);
         const rect = { x: Math.round(g.rect.x), y: Math.round(g.rect.y), w: Math.round(g.rect.w), h: Math.round(g.rect.h) };
@@ -2214,12 +2229,12 @@ function scrollUnit(ctx: UnitCtx, b: BatteryRow): Unit {
       else {
         u.phase("dialog.click-outside");
         u.act();
-        await page.mouse.click(pt.x, pt.y);
+        if (touch) await page.touchscreen.tap(pt.x, pt.y); else await page.mouse.click(pt.x, pt.y);
         const closed = await closedAfter();
         const want2 = ov.closeOnClickOutside;
         const hint = closed ? "" : kd.native ? " (a native <dialog>: close it on a click whose event.target is the dialog)" : " (close it from the scrim's click)";
-        add(closed === want2 ? { id: "dialog.click-outside", status: "pass", detail: `a click on the backdrop (${pt.x},${pt.y}) ${closed ? "closed" : "did not close"} it, as designed (closeOnClickOutside ${String(want2)})` }
-          : { id: "dialog.click-outside", status: "warn", detail: `a click on the backdrop (${pt.x},${pt.y}) ${closed ? "closed" : "did not close"} it — the design says closeOnClickOutside ${String(want2)}${ov.from === "default" ? " (Figma's default)" : ""}${hint}`, evidence: { x: pt.x, y: pt.y, closed, designed: want2 } });
+        add(closed === want2 ? { id: "dialog.click-outside", status: "pass", detail: `a ${touch ? "tap" : "click"} on the backdrop (${pt.x},${pt.y}) ${closed ? "closed" : "did not close"} it, as designed (closeOnClickOutside ${String(want2)})` }
+          : { id: "dialog.click-outside", status: "warn", detail: `a ${touch ? "tap" : "click"} on the backdrop (${pt.x},${pt.y}) ${closed ? "closed" : "did not close"} it — the design says closeOnClickOutside ${String(want2)}${ov.from === "default" ? " (Figma's default)" : ""}${hint}`, evidence: { x: pt.x, y: pt.y, closed, designed: want2 } });
       }
     },
   };
