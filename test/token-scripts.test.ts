@@ -201,6 +201,10 @@ const COLOURS: Array<[hex: string, tokensCss: string, themeCss: string]> = [
   check("a name Sass puts together", built.makes("--颜色-主要") && built.makes("--颜色-größe") && !built.makes("--颜色-次要") && built.like("--颜色-次要")?.name === "--颜色-#{$n}");
   const names = builtCustomProps([{ rel: "t.scss", text: "$größen: (klein: 1px);\n$grün: (hell: 2px);\n:root { @each $größe, $v in $größen { --g-#{$größe}: #{$v}; } }" }, { rel: "t.less", text: "@größen: { klein: 1px; };\n:root { each(@größen, { --l-@{key}: @value; }); }\n@größe: mitte;\n:root { --m-@{größe}: 1px; }" }]);
   check("…with variables whose own names are not in English, each its own", names.makes("--g-klein") && !names.makes("--g-hell") && names.makes("--l-klein") && names.makes("--m-mitte") && !names.makes("--m-klein"));
+  const counted = builtCustomProps([{ rel: "t.scss", text: ":root { @for $größe from 1 through 3 { --stufe-#{$größe}: red; } @for $i from 1 through 2 { --grau-#{$i}: red; } }" }]);
+  check("a counted loop over such a variable", counted.makes("--stufe-3") && !counted.makes("--stufe-4") && counted.makes("--grau-2"));
+  const times = builtCustomProps([{ rel: "t.scss", text: ":root { @for $größe from 1 through 3 { --grau-#{$größe * 100}: red; } }" }]);
+  check("…and one that is multiplied", times.makes("--grau-300") && !times.makes("--grau-3") && !times.makes("--grau-350"));
 }
 {
   // `_` is a space in an arbitrary property, whatever its script; elsewhere it is part of a name
