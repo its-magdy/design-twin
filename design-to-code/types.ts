@@ -1225,8 +1225,8 @@ export interface InteractionEvidence { nodeId: string; trigger?: string; ok?: bo
   cut?: "budget";
   /** replaying the steps failed in the driving page (the row is not-run) */
   stepsFailed?: string }
-/** how the probe clicked an opener. */
-export type ProbeActivation = "mouse" | "synthetic";
+/** how the probe clicked an opener ("tap": a finger, on a page measured as a touch device). */
+export type ProbeActivation = "mouse" | "tap" | "synthetic";
 /** measured.reach: the steps the probe replayed to reach the screen. */
 export interface ProbeReach { steps: ProbeStep[]; sha256: string; source: string; url: string }
 /** measured.page: the document's horizontal overflow at the measured viewport, read in the measurement pass. */

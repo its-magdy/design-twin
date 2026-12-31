@@ -9553,7 +9553,7 @@ function judge(action, e) {
   if (e.navEvents !== 0) missing.push(`${e.navEvents ?? "?"} document load(s) during the interaction`);
   if (!e.destination) missing.push("no destination frame id to look for");
   else if (!e.destination.inside) missing.push(e.destination.count ? `the destination tag data-dt-node="${e.destination.nodeId}" is not inside the opened element` : `no visible element is tagged with the destination data-dt-node="${e.destination.nodeId}" \u2014 tag the dialog's root with it`);
-  if (e.activation !== "mouse") missing.push("synthetic click (headless) \u2014 not a user activation");
+  if (e.activation !== "mouse" && e.activation !== "tap") missing.push("synthetic click (headless) \u2014 not a user activation");
   return { ok: missing.length ? null : true, missing };
 }
 var raf2 = (page) => page.evaluate("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))");
@@ -9676,6 +9676,7 @@ function pointOn(path18) {
 }
 var OPEN_POLL_MS = 2e3;
 var OPEN_GRACE_MS = 500;
+var NO_HOVER = "a touch device has no hover to show it";
 var NO_READ = { lost: false, detectedBy: null, opened: null, dest: null };
 function refusalWhy(r, selector, revealedBy) {
   switch (r.kind) {
@@ -9686,7 +9687,7 @@ function refusalWhy(r, selector, revealedBy) {
     case "submits":
       return `the opener would submit a form (${r.what})`;
     case "hidden":
-      return `the opener is not visible even on hover${revealedBy !== void 0 ? ` (hovered ${revealedBy})` : " (no visible ancestor to hover)"}`;
+      return r.touch ? `the opener is not visible, and ${NO_HOVER}` : `the opener is not visible even on hover${revealedBy !== void 0 ? ` (hovered ${revealedBy})` : " (no visible ancestor to hover)"}`;
     case "not-own":
       return `the opener's click point is another control inside it (${r.ctl}) \u2014 tag that control or the opener's own clickable element${r.why !== void 0 ? ` (${r.why})` : ""}`;
     case "off-screen":
@@ -9697,6 +9698,7 @@ function refusalWhy(r, selector, revealedBy) {
       return r.what;
   }
 }
+var pressAt = (loc, touch) => touch ? loc.tap({ timeout: 2e3 }) : loc.click({ timeout: 2e3 });
 async function detectOpen(page, destId, contract) {
   const t0 = Date.now();
   let read2 = NO_READ;
@@ -9753,7 +9755,13 @@ async function openOverlay(page, row, o) {
     const blocked = o.press ? await o.press() : "no key to press";
     return blocked !== null ? refuse({ kind: "key", what: blocked }) : finish("key");
   }
-  const scroll = o.scroll !== false;
+  const scroll = o.scroll !== false, touch = o.touch === true;
+  if (touch) {
+    act();
+    await page.mouse.move(0, 0);
+    await page.mouse.move(-1, -1);
+    await raf2(page);
+  }
   let st = await page.evaluate(openerState, { id: row.nodeId });
   selectorCount = st.count;
   if (st.count !== 1 || st.path === null) return refuse({ kind: "count", count: st.count });
@@ -9765,6 +9773,7 @@ async function openOverlay(page, row, o) {
   const submits = await byPath(page, st.path).first().evaluate(submitGuard);
   if (submits !== null) return refuse({ kind: "submits", what: submits });
   await page.evaluate(tipPreMark, null).catch(() => false);
+  if (!st.visible && touch) return refuse({ kind: "hidden", touch: true });
   if (!st.visible) {
     if (st.hoverPath !== null) {
       revealedBy = st.hoverDt !== null ? `[data-dt-node="${st.hoverDt}"]` : st.hoverPath;
@@ -9783,11 +9792,12 @@ async function openOverlay(page, row, o) {
   const openerPath = st.path;
   const loc = byPath(page, openerPath).first();
   act();
-  if (scroll) await loc.hover({ timeout: 2e3, force: true }).catch(() => void 0);
-  else {
+  if (scroll) {
+    if (!touch) await loc.hover({ timeout: 2e3, force: true }).catch(() => void 0);
+  } else {
     const p = await page.evaluate(pointOn, openerPath);
     if (p === null || !p.onScreen) return refuse({ kind: "off-screen" });
-    await page.mouse.move(p.x, p.y);
+    if (!touch) await page.mouse.move(p.x, p.y);
   }
   await raf2(page);
   const submitsHovered = await loc.evaluate(submitGuard);
@@ -9798,13 +9808,13 @@ async function openOverlay(page, row, o) {
     return refuse({ kind: "not-own", ctl: inner, ...why !== null ? { why } : {} });
   }
   act();
-  const px = await ownPixels(page, { park: revealedBy === void 0 });
+  const px = await ownPixels(page, { park: revealedBy === void 0 && !touch });
   if (px !== null && px.why !== null) return refuse({ kind: "not-own", ctl: px.ctl, why: px.why });
   if (o.beforeActivate) await o.beforeActivate();
   await page.evaluate(armDetector, { destId, contract });
   if (!scroll) {
     let p = await page.evaluate(pointOn, openerPath);
-    if (p !== null && p.onScreen) {
+    if (p !== null && p.onScreen && !touch) {
       act();
       await page.mouse.move(p.x, p.y);
       await raf2(page);
@@ -9812,13 +9822,14 @@ async function openOverlay(page, row, o) {
     }
     if (p === null || !p.hits) return refuse({ kind: "off-screen" });
     act();
-    await page.mouse.click(p.x, p.y);
-    return finish("mouse");
+    if (touch) await page.touchscreen.tap(p.x, p.y);
+    else await page.mouse.click(p.x, p.y);
+    return finish(touch ? "tap" : "mouse");
   }
   await loc.evaluate(saveScroll);
   act();
   try {
-    await loc.click({ timeout: 2e3 });
+    await pressAt(loc, touch);
   } catch (e) {
     const kind = pwErrorKind(e, page);
     if (kind === "gone") throw e;
@@ -9830,14 +9841,14 @@ async function openOverlay(page, row, o) {
       return finish("synthetic", what);
     }
   }
-  return finish("mouse");
+  return finish(touch ? "tap" : "mouse");
 }
-async function driveRow({ page, loads }, row, hooks) {
+async function driveRow({ page, loads }, row, touch, hooks) {
   const action = row.source === "plan" && row.expect === "dialog" ? "overlay" : String(row.action ?? "overlay").toLowerCase();
   const destId = row.destinationId ?? null;
   const selector = `[data-dt-node="${row.nodeId.replace(/["\\]/g, "\\$&")}"]`;
   let tokenBefore = "", loadsBefore = 0;
-  const r = await openOverlay(page, row, { activation: "mouse", beforeActivate: async () => {
+  const r = await openOverlay(page, row, { activation: "mouse", touch, beforeActivate: async () => {
     tokenBefore = String(await page.evaluate("window.__dtProbeDoc || ''"));
     loadsBefore = loads();
   } });
@@ -9846,11 +9857,11 @@ async function driveRow({ page, loads }, row, hooks) {
   const revealed = revealedBy !== void 0 ? { revealedBy } : {};
   if (r.refused !== null) {
     const f = r.refused;
-    const detail = f.kind === "count" ? `the opener ${selector} matched ${f.count} element(s) outside a closed dialog \u2014 not driven` : f.kind === "disabled" ? "opener is disabled \u2014 not driven" : f.kind === "submits" ? `opener would submit a form (${f.what}) \u2014 not driven` : f.kind === "hidden" ? `opener not visible even on hover${revealedBy !== void 0 ? ` (hovered ${revealedBy})` : " (no visible ancestor to hover)"} \u2014 not driven` : f.kind === "not-own" ? `the opener's click point is another control inside it (${f.ctl}) \u2014 tag that control or the opener's own clickable element \u2014 not driven${f.why !== void 0 ? ` (${f.why})` : ""}` : `${r.why ?? "not activated"} \u2014 not driven`;
+    const detail = f.kind === "count" ? `the opener ${selector} matched ${f.count} element(s) outside a closed dialog \u2014 not driven` : f.kind === "disabled" ? "opener is disabled \u2014 not driven" : f.kind === "submits" ? `opener would submit a form (${f.what}) \u2014 not driven` : f.kind === "hidden" && f.touch ? `opener not visible, and ${NO_HOVER} \u2014 not driven` : f.kind === "hidden" ? `opener not visible even on hover${revealedBy !== void 0 ? ` (hovered ${revealedBy})` : " (no visible ancestor to hover)"} \u2014 not driven` : f.kind === "not-own" ? `the opener's click point is another control inside it (${f.ctl}) \u2014 tag that control or the opener's own clickable element \u2014 not driven${f.why !== void 0 ? ` (${f.why})` : ""}` : `${r.why ?? "not activated"} \u2014 not driven`;
     return { ...base, ok: null, ...f.kind === "count" || f.kind === "disabled" ? {} : revealed, detail };
   }
   const read2 = r.read;
-  const activation = r.activation === "synthetic" ? "synthetic" : "mouse";
+  const activation = r.activation === "synthetic" ? "synthetic" : touch ? "tap" : "mouse";
   if (read2.lost) await page.waitForLoadState("load", { timeout: 2e3 }).catch(() => void 0);
   let tokenAfter = "";
   try {
@@ -9871,7 +9882,7 @@ async function driveRow({ page, loads }, row, hooks) {
     ...read2.opened && !read2.lost ? { opened: read2.opened } : {}
   };
   const j = judge(action, ev);
-  const how = `${activation === "mouse" ? "clicked" : `synthetic click (${r.clickWhy ?? ""})`}${revealedBy !== void 0 ? ` after hovering ${revealedBy}` : ""}`;
+  const how = `${activation === "mouse" ? "clicked" : activation === "tap" ? "tapped" : `synthetic click (${r.clickWhy ?? ""})`}${revealedBy !== void 0 ? ` after hovering ${revealedBy}` : ""}`;
   const saw = read2.lost ? "the page loaded a new document" : detectedBy !== void 0 ? `${detectedBy === "destination-tag" ? "the destination tag appeared" : `${detectedBy} opened`}` : "nothing opened";
   ev.ok = j.ok;
   ev.detail = j.ok ? `${how}: ${saw}, destination ${destId} inside` : `${how}: ${saw} \u2014 ${j.missing.join("; ")}`;
@@ -9894,7 +9905,7 @@ async function driveInteractions(session, o, hooks) {
     }
     const r = await session.unit({
       ms: left,
-      act: (reached) => driveRow(reached, row, hooks),
+      act: (reached) => driveRow(reached, row, session.emulate.mobile === true, hooks),
       unreached: (f) => notRun(row, f.why, f.steps !== void 0 ? { stepsFailed: f.steps } : void 0),
       failed: (e) => {
         if (pwErrorKind(e) === "gone") return notRun(row, `the page or browser closed or crashed while driving \u2014 ${pwFirstLine(e)}`);
@@ -10961,7 +10972,7 @@ function dialogGeometry(arg) {
       via = `the destination-tagged element (data-dt-node="${arg.destId}")`;
     }
   }
-  const { w: vw, h: vh } = window.__dt.viewport();
+  const { w: vw, h: vh } = arg.touch ? { w: innerWidth, h: innerHeight } : window.__dt.viewport();
   let eff = scrollY;
   for (const e of [document.body, document.documentElement]) {
     if (!e || getComputedStyle(e).getPropertyValue("position") !== "fixed") continue;
@@ -11136,14 +11147,14 @@ async function markOpenerSeen(page, id, act, o = { tips: true }) {
   await page.evaluate(ownDecide, { own, why });
   return { ...r, why };
 }
-async function mouseOpenOn(page, row, act) {
-  const r = await openOverlay(page, row, { activation: "mouse", synthetic: false, act, beforeActivate: async () => {
+async function mouseOpenOn(page, row, act, touch) {
+  const r = await openOverlay(page, row, { activation: "mouse", synthetic: false, touch, act, beforeActivate: async () => {
     await markOpenerSeen(page, row.nodeId, act, { tips: false });
   } });
   if (r.read.lost) throw new UnitNavigated("the page loaded a new document");
   return r.why !== null ? { opened: null, why: r.why } : { opened: r.opened };
 }
-async function safeCloseOn(page, closedAfter, act) {
+async function safeCloseOn(page, closedAfter, act, touch) {
   const cands = await page.evaluate(closeCandidates, null);
   for (const c of cands) {
     if (!safeCloseName(c.name, c.ariaLabel)) continue;
@@ -11151,7 +11162,7 @@ async function safeCloseOn(page, closedAfter, act) {
     if (await loc.evaluate(submitGuard) !== null) continue;
     const before = page.url();
     act();
-    await loc.click({ timeout: 2e3 });
+    await pressAt(loc, touch);
     const closed = await closedAfter();
     if (page.url() !== before) return { closed: false, name: c.name, why: `the close control "${c.name}" navigated (${before} \u2192 ${page.url()})` };
     return closed ? { closed: true, name: c.name, why: "" } : { closed: false, name: c.name, why: `the close control "${c.name}" did not close it` };
@@ -11741,14 +11752,15 @@ function renderUnit(ctx) {
         if (rows.length) for (const c of perElement("layout.subpixel", rows, 0, 0, "", variant)) u.add(c);
         else u.add({ id: "layout.subpixel", status: "pass", variant, detail: "no table cell or text renders under 1px wide" });
       };
-      const overflowOf = (ov) => {
-        const { compatMode, ...rest } = ov;
-        return { ...rest, ...compatMode !== "CSS1Compat" ? { compatMode } : {} };
+      const touch = ctx.session.emulate.mobile === true;
+      const overflowNow = async () => {
+        const { compatMode, ...rest } = await page.evaluate(readPageOverflow, null);
+        return { ...rest, ...touch ? { viewport: await page.evaluate(layoutViewport) } : {}, ...compatMode !== "CSS1Compat" ? { compatMode } : {} };
       };
       u.act();
       await page.evaluate(scrollToY, { y: 0 });
       const designSub = await page.evaluate(subpixelRead, null);
-      widths.push({ role: "design", overflow: overflowOf(await page.evaluate(readPageOverflow, null)), subpixel: designSub });
+      widths.push({ role: "design", overflow: await overflowNow(), subpixel: designSub });
       subRows("design", designSub);
       const settleResize = async (w) => {
         u.act();
@@ -11769,11 +11781,17 @@ function renderUnit(ctx) {
         u.guard();
         await settleResize(w);
         u.guard();
-        const ov = overflowOf(await page.evaluate(readPageOverflow, null));
+        const ov = await overflowNow();
         const sub = await page.evaluate(subpixelRead, null);
         widths.push({ role, overflow: ov, subpixel: sub });
         const variant = `${w}x${designH}`;
         const id = role === "mid" ? "overflow.mid" : "overflow.narrow";
+        if (touch && ov.clientWidth > w + 1) {
+          const why = `not-run: at ${w} px the page is laid out ${ov.clientWidth} px wide (no viewport meta): its reflow was not tested`;
+          u.add({ id, status: "not-run", variant, detail: why });
+          u.add({ id: "layout.subpixel", status: "not-run", variant, detail: why });
+          return;
+        }
         const note = "live resize: load-time-only layouts not reproduced";
         const evidence = { viewport: variant, scrollWidth: ov.scrollWidth, clientWidth: ov.clientWidth, overflowX: ov.overflowX, offenders: ov.offenders.map((x) => ({ path: x.path, dt: x.dt, right: x.right })), note };
         if (ov.scrollable) {
@@ -11809,6 +11827,7 @@ async function runBattery(ctx) {
 }
 function keyUnit(ctx, b) {
   const { keyOpens, nonModal } = ctx;
+  const touch = ctx.session.emulate.mobile === true;
   const { row, key, base, destId, uses } = b;
   return {
     name: `keyboard ${key}`,
@@ -11832,7 +11851,7 @@ function keyUnit(ctx, b) {
         if (r.read.lost) throw new UnitNavigated("the page loaded a new document");
         return r.why !== null ? { opened: null, blocked: r.why } : { opened: r.opened, blocked: null };
       };
-      const mouseOpen = async () => mouseOpenOn(page, row, u.act);
+      const mouseOpen = async () => mouseOpenOn(page, row, u.act, touch);
       u.phase("keyboard.activation");
       const marked = await markOpenerSeen(page, row.nodeId, u.act);
       const walkStarted = await page.evaluate(sentinelInsert, null);
@@ -11958,7 +11977,7 @@ function keyUnit(ctx, b) {
         });
       };
       const safeClose = async () => {
-        const r = await safeCloseOn(page, closedAfter, u.act);
+        const r = await safeCloseOn(page, closedAfter, u.act, touch);
         closedBy = r.name;
         return r;
       };
@@ -12003,8 +12022,8 @@ function keyUnit(ctx, b) {
           else {
             u.guard();
             u.act();
-            await loc.click({ timeout: 2e3 });
-            if (!await opens()) whyNot.push(`${x.desc} never reported aria-expanded="true" within 1 s of a click`);
+            await pressAt(loc, touch);
+            if (!await opens()) whyNot.push(`${x.desc} never reported aria-expanded="true" within 1 s of a ${touch ? "tap" : "click"}`);
             else {
               await raf2(page);
               popup = await page.evaluate(expanderPopup, null);
@@ -12054,6 +12073,7 @@ function keyUnit(ctx, b) {
 }
 function scrollUnit(ctx, b) {
   const { keyOpens, nonModal } = ctx;
+  const touch = ctx.session.emulate.mobile === true;
   const { row, key, base, destId, uses } = b;
   return {
     name: `scroll ${key}`,
@@ -12069,11 +12089,11 @@ function scrollUnit(ctx, b) {
       const keyVia = keyOpens.get(key) ?? null;
       await park(page);
       const openStill = async () => {
-        const m = await openOverlay(page, row, { activation: "mouse", scroll: false, synthetic: false, act: u.act, beforeActivate: async () => {
+        const m = await openOverlay(page, row, { activation: "mouse", scroll: false, synthetic: false, touch, act: u.act, beforeActivate: async () => {
           await markOpenerSeen(page, row.nodeId, u.act, { tips: false });
         } });
         if (m.read.lost) throw new UnitNavigated("the page loaded a new document");
-        if (m.refused === null) return { opened: m.opened, how: "a mouse click at its on-screen point" };
+        if (m.refused === null) return { opened: m.opened, how: `${touch ? "a tap" : "a mouse click"} at its on-screen point` };
         const f = m.refused;
         if (f.kind === "count") return { why: "the opener is not on the page" };
         if (f.kind !== "hidden" && f.kind !== "off-screen") return { why: m.why ?? "the opener was not clicked" };
@@ -12085,7 +12105,7 @@ function scrollUnit(ctx, b) {
           if (k.why !== null) return { why: `the opener is off screen at this scroll and the key is not pressed there (${k.why})` };
           return { opened: k.opened, how: `focus({preventScroll}) + ${keyVia === " " ? "Space" : "Enter"}` };
         }
-        return { why: "the opener is off screen at this scroll and opens only by mouse (keyboard.activation did not pass)" };
+        return { why: `the opener is off screen at this scroll and opens only by ${touch ? "tap" : "mouse"} (keyboard.activation did not pass)` };
       };
       const closedAfter = async () => {
         const t = Date.now();
@@ -12096,7 +12116,7 @@ function scrollUnit(ctx, b) {
           await sleep5(100);
         }
       };
-      const closeAny = async () => (await safeCloseOn(page, closedAfter, u.act)).closed;
+      const closeAny = async () => (await safeCloseOn(page, closedAfter, u.act, touch)).closed;
       const size = await page.evaluate(docSize, null);
       const max = Math.max(0, size.sh - size.vh);
       const ys = max > 1 ? max > 150 ? [{ y: 150, variant: "y=150" }, { y: max, variant: "y=max" }] : [{ y: max, variant: "y=max" }] : [{ y: 0, variant: "y=0" }];
@@ -12124,7 +12144,7 @@ function scrollUnit(ctx, b) {
         const k = await page.evaluate(markDialog, { path: op2.opened.selector });
         if (k.found && !(k.modal || k.dialogOpen || k.ariaModal)) throw new BatteryStop(`the opened element is not a modal dialog \u2014 ${NOT_MODAL}`);
         const settled = await page.evaluate(settleDialog, null);
-        const g = await page.evaluate(dialogGeometry, { destId });
+        const g = await page.evaluate(dialogGeometry, { destId, touch });
         const problems = [];
         if (Math.abs(g.scrollY - y0) > 1) problems.push(`opening it scrolled the page from y=${Math.round(y0)} to y=${Math.round(g.scrollY)}`);
         const rect = { x: Math.round(g.rect.x), y: Math.round(g.rect.y), w: Math.round(g.rect.w), h: Math.round(g.rect.h) };
@@ -12188,11 +12208,12 @@ function scrollUnit(ctx, b) {
       else {
         u.phase("dialog.click-outside");
         u.act();
-        await page.mouse.click(pt.x, pt.y);
+        if (touch) await page.touchscreen.tap(pt.x, pt.y);
+        else await page.mouse.click(pt.x, pt.y);
         const closed = await closedAfter();
         const want2 = ov.closeOnClickOutside;
         const hint = closed ? "" : kd.native ? " (a native <dialog>: close it on a click whose event.target is the dialog)" : " (close it from the scrim's click)";
-        add(closed === want2 ? { id: "dialog.click-outside", status: "pass", detail: `a click on the backdrop (${pt.x},${pt.y}) ${closed ? "closed" : "did not close"} it, as designed (closeOnClickOutside ${String(want2)})` } : { id: "dialog.click-outside", status: "warn", detail: `a click on the backdrop (${pt.x},${pt.y}) ${closed ? "closed" : "did not close"} it \u2014 the design says closeOnClickOutside ${String(want2)}${ov.from === "default" ? " (Figma's default)" : ""}${hint}`, evidence: { x: pt.x, y: pt.y, closed, designed: want2 } });
+        add(closed === want2 ? { id: "dialog.click-outside", status: "pass", detail: `a ${touch ? "tap" : "click"} on the backdrop (${pt.x},${pt.y}) ${closed ? "closed" : "did not close"} it, as designed (closeOnClickOutside ${String(want2)})` } : { id: "dialog.click-outside", status: "warn", detail: `a ${touch ? "tap" : "click"} on the backdrop (${pt.x},${pt.y}) ${closed ? "closed" : "did not close"} it \u2014 the design says closeOnClickOutside ${String(want2)}${ov.from === "default" ? " (Figma's default)" : ""}${hint}`, evidence: { x: pt.x, y: pt.y, closed, designed: want2 } });
       }
     }
   };
