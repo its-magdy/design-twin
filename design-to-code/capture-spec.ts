@@ -35,18 +35,23 @@
 //   - borders → strokes inside (per-side weights when the sides differ), a ring → the stroke the probe read; radius
 //     (a button the browser draws itself: the border and corners it draws);
 //     opacity; overflow hidden → clip; images → image paints by file;
+//   - shadows → effects, but for the one read as a ring (its stroke); a spread is drawn by Figma only on a frame that clips, so
+//     one that nothing in it sticks out of clips its content (sticksOut), any other is counted (`shadow-spread`); gradients that
+//     fill their box once → gradient paints, in their place among the images (css-paint.ts makes both);
 //   - an element with no paint, stroke, clip or padding and exactly one child of the same box is that child; an empty
 //     unpainted leaf is left out (in an auto-layout parent it is kept: it takes space).
 //   - an element the component map names → an INSTANCE (`component`, `props`, the component's name, its box and place);
 //     nothing inside it is written. A --root element the map names is the instance inside the keyed root frame.
-// Shadows, gradients, pseudo-element content, transforms and filters are not captured (CSS shadows are not mapped to effects yet):
-// they are counted under `dropped`.
+// Pseudo-element content, transforms and filters are not captured, nor the shadows and gradients Figma cannot draw (a tiled or
+// repeating gradient, the shadow of a box that paints nothing, …): they are counted under `dropped`, those two with why
+// (CaptureResult.why).
 import type { TextOf } from "./probe-runs.ts";
 import { ALIGNED, ARROW, HANDLE, WORDS } from "./verify-shared.ts";
 import type { DrawnLook } from "./capture-button.ts";
 import type { ControlWords } from "./probe-control.ts";
 import type { TreeFill, TreeFont, TreeLayout, TreeNodeSpec, TreeRun, TreeRunFont, TreeStrokes } from "../bridge/src/tree-spec.ts";
 import { MAX_TEXT_RUNS, MAX_TREE_DEPTH, MAX_TREE_NODES } from "../bridge/src/tree-spec.ts";
+import { UNWRITTEN_WORDS, type CssGradient, type CssShadow, type Unwritten } from "./css-paint.ts";
 import { checkTree } from "../bridge/src/tree-check.ts";
 import { mapImagePaints } from "../bridge/src/image-spec.ts";
 import { formatHex } from "../bridge/src/hex-color.ts";
@@ -123,6 +128,10 @@ export interface CapText {
   marker?: boolean;
   /** which of the page's words it is (the page map's: probe-runs.ts) */
   of?: TextOf;
+  /** its text-shadow, bottom to top */
+  effects?: CssShadow[];
+  /** one it has is not in `effects`: its words have several ("mixed"), or a colour of it is not read ("color") */
+  shade?: "mixed" | "color";
 }
 /** An image saved under <out>/images: its path relative to the project, its id and size, and how it fills its node. */
 export interface CapImage {
@@ -191,11 +200,18 @@ export interface CapEl {
   backgroundImage: CapImage | null;
   /** the background images under that one, top to bottom (absent: it has one, or none) */
   moreBackgroundImages?: CapImage[];
+  /** its background images and the gradients Figma can draw, top to bottom, when there is a gradient (then in place of
+   *  `backgroundImage` and `moreBackgroundImages`, which are the images alone) */
+  layers?: Array<CapImage | CssGradient>;
+  /** its shadows, bottom to top, but for the one that is its border */
+  effects?: CssShadow[];
+  /** the shadows and gradients it has that are not in `effects` and `layers`, and why */
+  unwritten?: Array<{ kind: "shadow" | "gradient" | "text-shadow"; why: Unwritten }>;
   /** the arrow the browser draws on a <select>, or a <textarea>'s resize handle (capture-control.ts): its picture and where it is on the page */
   arrow?: { image: CapImage; rect: CapRect };
   /** its text, when its content is text and inline elements only */
   text: CapText | null;
-  /** what cannot be written on it (`shadow`, `gradient`, `pseudo-element`, `transform`, `filter`, `image`,
+  /** what cannot be written on it (`pseudo-element`, `transform`, `filter`, `image`,
    *  `list-marker`, `button-label`, `select-arrow`, `resize-handle`) */
   dropped: string[];
   /** what is written otherwise than it is drawn (`border-style`, `border-colors`, `fieldset-legend`, `text-indent`, `writing-mode`) */
@@ -241,6 +257,10 @@ export interface CaptureStats {
  *  element it was made from (the root's: the captured element), null for a text that is no element of its own (a run of
  *  text beside other children, a painted element's text inside its frame) — what verify after write pairs the written layers with. */
 export type CaptureResult = { ok: true; spec: TreeNodeSpec; stats: CaptureStats; candidates: Candidate[]; paths: Array<string | null>;
+  /** the reasons (UNWRITTEN_WORDS) of what `stats.dropped` counts as a shadow or a gradient, each with how many elements it is on */
+  why: Record<string, Record<string, number>>;
+  /** the elements whose picture shows the background they have */
+  shots: string[];
   /** …and for a TEXT that is part of what an element says, which part (as `paths`, one for every node) */
   textOf: Array<TextOf | null> } | { ok: false; error: string; stats: CaptureStats };
 
@@ -333,6 +353,15 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
   };
   const drop = (kind: string, at: string): void => tally(stats.dropped, kind, at);
   const approx = (kind: string, at: string): void => tally(stats.approximated, kind, at);
+  const why: Record<string, Record<string, number>> = {}, shots: string[] = [];
+  /** A shadow or gradient of an element that is not written: counted once for each kind, with every reason. */
+  const unwritten = (list: NonNullable<CapEl["unwritten"]>, at: string): void => {
+    for (const kind of new Set(list.map((u) => u.kind))) {
+      drop(kind, at);
+      const by = (why[kind] ??= {});
+      for (const w of new Set(list.flatMap((u) => (u.kind === kind ? [UNWRITTEN_WORDS[u.why]] : [])))) by[w] = (by[w] ?? 0) + 1;
+    }
+  };
   const fontSeen = new Set<string>();
   /** the page path of the element each frame and instance of the spec was made from (a candidate's sample paths) */
   const pagePaths = new Map<TreeNodeSpec, string>();
@@ -399,7 +428,7 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
     return { box, over };
   };
   /** It paints, strokes, clips or fills: a frame it must stay. */
-  const hasLook = (el: CapEl): boolean => el.background !== null || el.border !== null || el.image !== null || el.backgroundImage !== null || el.clip || el.opacity < 1;
+  const hasLook = (el: CapEl): boolean => el.background !== null || el.border !== null || el.image !== null || el.backgroundImage !== null || el.layers !== undefined || el.clip || el.opacity < 1;
   const padded = (el: CapEl): boolean => el.padding.some((p) => p > 0);
 
   /** Where text-align puts a line, the writing direction read into start and end. */
@@ -693,7 +722,8 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
     const t = ended(hyphened(as.space?.outer ? { ...as, rect: { ...as.rect, ...as.space.outer } } : as));
     stats.texts++;
     // (a colour the spec cannot say, or none, leaves the word in the text's own)
-    if (t.mixed || (t.runs && (t.runs.length > MAX_TEXT_RUNS || t.runs.some((r) => r.font && r.font.color !== t.font.color && r.text.trim() !== "" && hexOf(r.font.color) === null)))) approx("mixed-inline", at);
+    if (t.mixed || (t.runs && (t.runs.length > MAX_TEXT_RUNS || t.runs.some((r) => r.font && r.font.color !== t.font.color && r.text.trim() !== "" && hexOf(r.font.color) === null))) || t.shade === "mixed") approx("mixed-inline", at);
+    if (t.shade === "color") unwritten([{ kind: "text-shadow", why: "color" }], at);
     // Figma sets each line's baseline one line height below the last one's; the page adds up what is under one line and over
     // the next (seen live, #441): with a bigger word in one of several lines, some lie a few px off
     const highest = Math.max(t.font.lineHeight ?? 0, ...(t.runs ?? []).map((r) => r.font?.lineHeight ?? 0));
@@ -734,7 +764,7 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
     // (what a line has at its start is measured from there too)
     const from0 = off > 0 && side === "left" && !rtl ? t.space?.joins?.flatMap(([i, by]): Array<[number, number]> => (by - off > 0.1 ? [[i, by - off]] : [])) : undefined;
     const joins = fit.ends ? [...(from0 ?? t.space?.joins ?? []), ...fit.ends.map((i): [number, number] => [i, 0])] : from0;
-    const { text, ...styled } = fontsOf(joins ? { ...t, space: { ...t.space, joins } } : t, at, indents, fit.tuned), n: TreeNodeSpec = { text, ...styled };
+    const { text, ...styled } = fontsOf(joins ? { ...t, space: { ...t.space, joins } } : t, at, indents, fit.tuned), n: TreeNodeSpec = { text, ...styled, ...(t.effects?.length ? { effects: t.effects } : {}) };
     if (long) wide.add(n);
     if (t.control) {
       // a control's string: its content box, centred, cut off at the end
@@ -784,16 +814,49 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
     if (img.scaleMode === "tile" && img.scale !== undefined && img.scale > 0) p.scale = r2(img.scale);
     return p;
   };
-  /** The frame's own look: fills (its colour, then its images on top), strokes, radius, opacity, clip. */
-  const look = (n: TreeNodeSpec, el: CapEl, at: string): void => {
+  /** Whether something in `el` is painted outside its box, or over its round corners: a frame that clips would cut it off. */
+  const sticksOut = (el: CapEl): boolean => {
+    const box = el.rect, most = Math.min(box.w, box.h) / 2, of = (r: CapEl["radius"]): [number, number, number, number] => (Array.isArray(r) ? r : [r ?? 0, r ?? 0, r ?? 0, r ?? 0]);
+    const round = of(el.drawn?.radius ?? el.radius).map((v) => Math.min(v, most));
+    /** a point (from a corner of the box, into it) that is not in the box, by more than half a px */
+    const off = (x: number, y: number, r: number): boolean => x < -0.5 || y < -0.5 || (x < r && y < r && Math.hypot(r - x, r - y) > r + 0.5);
+    const outside = (r: CapRect, corners: readonly number[]): boolean => {
+      const [l, t, rt, b] = [r.x - box.x, r.y - box.y, box.x + box.w - r.x - r.w, box.y + box.h - r.y - r.h];
+      return ([[l, t], [rt, t], [rt, b], [l, b]] as const).some(([x, y], i) => {
+        const own = Math.min(corners[i] ?? 0, Math.min(r.w, r.h) / 2);
+        // (along the arc of its own corner)
+        return [0, 15, 30, 45, 60, 75, 90].some((d) => { const a = (d * Math.PI) / 180; return off(x + own * (1 - Math.cos(a)), y + own * (1 - Math.sin(a)), round[i] ?? 0); });
+      });
+    };
+    const shaded = (r: CapRect, corners: readonly number[], effects: readonly CssShadow[] | undefined): boolean => outside(r, corners) || (effects ?? []).some((e) => {
+      const by = e.radius + (e.spread ?? 0);
+      return e.type === "drop_shadow" && outside({ x: r.x + e.offset.x - by, y: r.y + e.offset.y - by, w: r.w + 2 * by, h: r.h + 2 * by }, corners.map((c) => Math.max(0, c + by)));
+    });
+    const text = (t: CapText): boolean => shaded(t.space?.outer ? { ...t.rect, ...t.space.outer } : t.rect, [], t.effects) || (t.paints ?? []).some((p) => outside(p.rect, p.radius)) || (t.letter !== undefined && outside(t.letter.rect, of(t.letter.radius)));
+    const inside = (c: CapEl): boolean => {
+      const own = of(c.drawn?.radius ?? c.radius), ring = c.border && c.border.from !== "border" && c.border.align !== "inside" ? Math.max(...c.border.widths) / (c.border.align === "center" ? 2 : 1) : 0;
+      if ((c.background !== null || c.border !== null || c.image !== null || c.backgroundImage !== null || c.layers !== undefined || c.media !== null || c.instance !== undefined || (c.clip && c.children.length > 0)) &&
+        shaded({ x: c.rect.x - ring, y: c.rect.y - ring, w: c.rect.w + 2 * ring, h: c.rect.h + 2 * ring }, own.map((v) => (v ? v + ring : 0)), c.effects)) return true;
+      if (c.instance) return (c.sticking ?? []).some((r) => outside(r, []));
+      return !c.clip && holds(c);
+    };
+    const holds = (c: CapEl): boolean => (c.text !== null && c.text.cut === undefined && !c.text.control && text(c.text)) || c.children.some((k) => (isEl(k) ? inside(k) : text(k)));
+    return holds(el);
+  };
+  /** The frame's own look: fills (its colour, then its images and gradients on top), strokes, radius, opacity, clip, effects.
+   *  `top`: it is the root, which clips; of the whole document, where the page's box is not the element's. */
+  const look = (n: TreeNodeSpec, el: CapEl, at: string, top: "document" | "element" | null): void => {
     const shot = (el.image && el.image.from === "screenshot") || (el.backgroundImage && el.backgroundImage.from === "screenshot");
     const under = el.moreBackgroundImages || [];
     const fills: TreeFill[] = [];
     const bg = hexOf(el.background);
     // a screenshot shows the element's own background and border: they are in the picture
     if (bg && !shot) fills.push({ type: "solid", color: bg });
-    for (const b of [...under].reverse()) fills.push(imagePaint(b, at));
-    if (el.backgroundImage) fills.push(imagePaint(el.backgroundImage, at));
+    if (el.layers) for (const b of [...el.layers].reverse()) fills.push("type" in b ? b : imagePaint(b, at));
+    else {
+      for (const b of [...under].reverse()) fills.push(imagePaint(b, at));
+      if (el.backgroundImage) fills.push(imagePaint(el.backgroundImage, at));
+    }
     if (el.image) fills.push(imagePaint(el.image, at));
     if (fills.length) n.fills = fills;
     if (el.border && !shot) {
@@ -815,6 +878,19 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
     }
     if (el.opacity < 1) n.opacity = r2(Math.max(0, el.opacity));
     if (el.clip) n.clip = true;
+    const lost = [...(el.unwritten ?? [])];
+    if (shot) shots.push(at);
+    if (el.effects?.length) {
+      // (an inset shadow is in the picture of its element; under one the page loaded it does not show, where Figma draws it over it)
+      const drawn = el.effects.filter((e) => e.type === "drop_shadow" || !(shot || el.media));
+      if (drawn.length < el.effects.length && !shot) lost.push({ kind: "shadow", why: "under-picture" });
+      if (drawn.length && (!fills.length || top === "document")) lost.push({ kind: "shadow", why: "no-fill" });
+      else if (drawn.length) {
+        n.effects = drawn;
+        if (drawn.some((e) => e.spread) && !el.clip && top === null) { if (sticksOut(el)) approx("shadow-spread", at); else n.clip = true; }
+      }
+    }
+    unwritten(lost, at);
     for (const d of el.dropped) drop(d, at);
     // (a picture of the element has its border as it is)
     for (const a of el.approximated ?? []) if (!shot || !/^border-/.test(a)) approx(a, at);
@@ -907,7 +983,7 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
   };
   /** `c`, or a block in it, paints something at `r` that a float there covers. */
   const under = (c: CapEl | CapText, r: CapRect): boolean => isEl(c) && !c.float && !overFloats(c) &&
-    ((overlap(c.rect, r) && (c.background !== null || c.border !== null || c.image !== null || c.backgroundImage !== null || c.media !== null || c.instance !== undefined)) || c.children.some((k) => under(k, r)));
+    ((overlap(c.rect, r) && (c.background !== null || c.border !== null || c.image !== null || c.backgroundImage !== null || c.layers !== undefined || c.media !== null || c.instance !== undefined)) || c.children.some((k) => under(k, r)));
   /** List markers written over a float, out of their items. */
   const raised = new Set<CapText>();
   /** The texts in `c` the page draws over a float, and its list markers, which can be. */
@@ -1031,7 +1107,7 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
     let el = outer;
     for (;;) {
       const only = el.children.length === 1 ? el.children[0] : undefined;
-      if (!only || !isEl(only) || hasLook(el) || padded(el) || el.text || el.media || !sameBox(only.rect, el.rect) || el.dropped.length) return el;
+      if (!only || !isEl(only) || hasLook(el) || padded(el) || el.text || el.media || !sameBox(only.rect, el.rect) || el.dropped.length || el.unwritten?.length || el.effects?.length) return el;
       el = only;
     }
   };
@@ -1236,6 +1312,7 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
       const n: TreeNodeSpec = { component: el.instance.component, name: el.instance.name, box: { w: r2(Math.max(0.01, el.rect.w)), h: r2(Math.max(0.01, el.rect.h)) } };
       if (Object.keys(el.instance.props).length) n.props = { ...el.instance.props };
       if (el.opacity < 1) n.opacity = r2(Math.max(0, el.opacity));
+      unwritten(el.unwritten ?? [], at);
       pagePaths.set(n, at);
       if (parent) return place(n, outer, parent, false);
       // the --root element is one: the keyed screen frame (named and filled below) holds its instance, at its corner
@@ -1260,6 +1337,7 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
       if (n !== t && el.text.of) texts.set((n.children ?? []).find((c) => c.text !== undefined) ?? n, el.text.of);
       pagePaths.set(n, at);
       if (el.opacity < 1) n.opacity = r2(el.opacity);
+      unwritten([...(el.unwritten ?? []), ...(el.effects?.length ? [{ kind: "shadow" as const, why: "no-fill" as const }] : [])], at);
       for (const d of el.dropped) drop(d, at);
       // (an item higher than its words, stretched beside a higher one say, keeps the height the page gives it)
       const lh = Math.max(el.text.font.lineHeight ?? 0, ...(el.text.runs ?? []).map((q) => q.font?.lineHeight ?? 0)), tall = n.heightMode === "hug" && el.rect.h > (lh > 0 ? lh * Math.max(1, el.text.lines) : lineBox(el.text).h) + 1;
@@ -1269,7 +1347,7 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
     const n: TreeNodeSpec = { name: el.name, box: { w: r2(Math.max(0.01, el.rect.w)), h: r2(Math.max(0.01, el.rect.h)) } };
     stats.frames++;
     pagePaths.set(n, at);
-    look(n, el, at);
+    look(n, el, at, parent ? null : doc.document ? "document" : "element");
     if (el.media && !el.image) drop("image", at);
     // (a control's words with more room than its content box are placed by hand: an auto-layout would start them at its padding)
     // the whole document is placed as it lies (its <body>'s own layout is not the page's box)
@@ -1406,7 +1484,7 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
     for (const c of n.children || []) pre(c, pagePaths.get(c));
   };
   pre(root, doc.root.path);
-  return { ok: true, spec: root, stats, candidates: candidatesOf(root, doc.name, (n) => pagePaths.get(n)), paths, textOf };
+  return { ok: true, spec: root, stats, candidates: candidatesOf(root, doc.name, (n) => pagePaths.get(n)), paths, textOf, why, shots };
 }
 
 // ---------------------------------------------------------------- candidate components

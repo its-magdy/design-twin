@@ -5918,6 +5918,11 @@ var CLONE_RULES = {
   alignSelf: NODE_RULES.alignSelf
 };
 
+// design-to-code/css-paint.ts
+var NUMBER = "-?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[+-]?\\d+)?";
+var PX = new RegExp(`^${NUMBER}(?:px)?$`, "i");
+var ONE = new RegExp(`^(${NUMBER})(px|%|deg|grad|rad|turn)?$`, "i");
+
 // bridge/src/patch-spec.ts
 var bool = (v) => typeof v === "boolean" ? null : "must be true or false";
 var PATCH_LAYOUT_RULES = {

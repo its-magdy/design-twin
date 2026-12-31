@@ -10,6 +10,7 @@
 // runtime, window.__dt (page-runtime.ts, installed by the init script). The DOM is typed by page-dom.ts (types only).
 // test/capture-page.test.ts runs it in a real chromium against a fixture page.
 
+import type { PaintStrings } from "./css-paint.ts";
 import type { PageDocument, PageElement, PageNode, PageRange, PageRect, PageShadowRoot, PageSheet, PageStyle, PageWindow } from "./page-dom.ts";
 
 declare const document: PageDocument;
@@ -142,6 +143,8 @@ export interface WalkRun {
    *  `styled`: the page gives the marker a font of its own, which is not kept (dropped: marker-style) — but where none of
    *  the item's words are in the item's font, the marker is written in the family and face it is drawn in */
   marker?: { of: string; color: string; styled?: true };
+  /** its characters' computed text-shadow, when they have one (null: not all of them the same) */
+  textShadow?: string | null;
 }
 /** One url() layer of background-image, with its own size and repeat. */
 export interface WalkBackground { url: string; size: string; repeat: string }
@@ -183,6 +186,11 @@ export interface WalkEl {
   objectFit: string;
   /** the url() layers of background-image, in order (the first is on top) */
   backgroundImages: WalkBackground[];
+  /** the computed box-shadow and text-shadow (inherited), when it has one, and its backgrounds when a gradient is among them:
+   *  css-paint.ts reads them */
+  boxShadow?: string;
+  textShadow?: string;
+  backgrounds?: PaintStrings;
   fontStyle: string;
   textAlign: string;
   textDecoration: string;
@@ -193,7 +201,7 @@ export interface WalkEl {
    *  none) — the measured `text` (the verify runtime's shownText) counts that content; absent, the measured text is it. `cut`: it is cut off with an ellipsis (text-overflow, line-clamp),
    *  after this many lines. `unwrapped`, `room`, `fit`, `paints`, `unsure`, `over`: as a run's. A text that a float beside only some of its lines divides
    *  is not here: it is the element's children, a run for each width */
-  text: { rect: WalkRect; lines: number; unwrapped?: true; room?: LineRoom; fit?: LineFit; paints?: InlineBox[]; styles?: WalkStyles; mixed?: true; space?: WalkSpace; own?: string[]; drawn?: string; cut?: number; unsure?: true; over?: true } | null;
+  text: { rect: WalkRect; lines: number; unwrapped?: true; room?: LineRoom; fit?: LineFit; paints?: InlineBox[]; styles?: WalkStyles; mixed?: true; space?: WalkSpace; own?: string[]; drawn?: string; cut?: number; unsure?: true; over?: true; textShadow?: string | null } | null;
   /** a text field, a textarea, a select or an option of a list box: the string it shows (its value, its label, or its
    *  placeholder; dots for one it hides); `multiline`: a textarea, whose line breaks and spaces show
    *  (`unwrapped`: it wraps none); `hint`: what the ::placeholder's own style says */
@@ -248,6 +256,9 @@ export interface WalkOutput {
   /** the paths of <html> and <body> (their backgrounds paint the page) */
   htmlPath: string;
   bodyPath: string | null;
+  /** the whole document's, when <html> or <body> has a gradient: where the two are, <html>'s backgrounds when a gradient is
+   *  among them, and which of the two paints the page (CSS hands <body>'s backgrounds to it when <html> has none) */
+  canvas?: { from: "html" | "body"; html: WalkRect; body: WalkRect; backgrounds?: PaintStrings };
 }
 
 /** In the page: the visible element tree under the root. SELF-CONTAINED — see the file header. */
@@ -1265,9 +1276,35 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const x = w >= right - left ? (rtl ? right - w : left) : /center/.test(align) ? (left + right - w) / 2 : /right/.test(align) || (align === "end" ? !rtl : !/left/.test(align) && rtl) ? right - w : left;
     count++;
     if (count > input.maxElements) return;
-    into.push({ kind: "run", text, rect: { x: r2(x + scrollX), y: r2(top + scrollY), w: r2(w), h: r2(h) }, lines: 1, unwrapped: true });
+    const shade = cs.getPropertyValue("text-shadow").trim();
+    into.push({ kind: "run", text, rect: { x: r2(x + scrollX), y: r2(top + scrollY), w: r2(w), h: r2(h) }, lines: 1, unwrapped: true, ...(/^(none|)$/.test(shade) ? {} : { textShadow: shade }) });
   };
 
+  /** An element's backgrounds when a gradient is among them, as computed; a gradient's px as they are drawn (sizes). */
+  const gradientsOf = (e: PageElement, cs: PageStyle): PaintStrings | undefined => {
+    const get = (p: string): string => cs.getPropertyValue(p).trim(), image = get("background-image"), k = sizes.of(e), sides = ["top", "right", "bottom", "left"];
+    if (!/gradient\(/.test(image)) return undefined;
+    const scaled = k === 1 ? image : listOf(image).map((l) => (/^url\(/.test(l) ? l : l.replace(/-?[\d.]+(?:e-?\d+)?(?=px)/g, (n) => String(Math.round(Number(n) * k * 1000) / 1000)))).join(", ");
+    const see = sides.some((s) => parseFloat(get(`border-${s}-width`)) > 0 && (get(`border-${s}-style`) !== "solid" || /^rgba\(|\//.test(get(`border-${s}-color`))));
+    return {
+      image: scaled, size: get("background-size"), repeat: get("background-repeat"), position: get("background-position"), origin: get("background-origin"), clip: get("background-clip") || get("-webkit-background-clip"),
+      attachment: get("background-attachment"), blend: get("background-blend-mode"), border: sides.map((s) => px(cs, `border-${s}-width`)), padding: sides.map((s) => px(cs, "padding-" + s)), ...(see ? { seeThrough: true as const } : {}),
+    };
+  };
+  /** The text-shadow of the characters in `nodes` that show, words of `e` (`own` its style). */
+  const shadeOf = (e: PageElement, own: PageStyle, nodes: readonly PageNode[]): { textShadow?: string | null } => {
+    const seen = new Set<string>(), get = (s: PageStyle): string => s.getPropertyValue("text-shadow").trim() || "none";
+    const read = (n: PageNode, s: PageStyle): void => {
+      if (n.nodeType === 3) { if ((n.nodeValue || "").trim() && s.getPropertyValue("visibility").trim() !== "hidden") seen.add(get(s)); return; }
+      if (n.nodeType !== 1) return;
+      const by = getComputedStyle(n as PageElement);
+      if (!fades(by)) for (const c of inner(n)) read(c, by);
+    };
+    for (const n of nodes) read(n, own);
+    for (const rule of ["::first-letter", "::first-line"]) { const v = getComputedStyle(e, rule).getPropertyValue("text-shadow").trim(); if (v && v !== get(own)) seen.add(v); }
+    const [one] = seen;
+    return seen.size > 1 ? { textShadow: null } : one !== undefined && one !== "none" ? { textShadow: one } : {};
+  };
   const element = (e: PageElement, cs: PageStyle): WalkEl => {
     const tag = e.tagName.toLowerCase();
     const get = (p: string): string => cs.getPropertyValue(p).trim();
@@ -1332,6 +1369,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
       ...(tag === "textarea" && parseFloat(get("text-indent")) !== 0 ? ["text-indent"] : []),
       ...(tag === "fieldset" && edges.length && Array.from(e.children).some((c) => c.tagName.toLowerCase() === "legend" && c.getClientRects().length > 0) ? ["fieldset-legend"] : []),
     ];
+    const boxShadow = get("box-shadow"), textShadow = get("text-shadow"), backgrounds = gradientsOf(e, cs);
     const z = parseInt(get("z-index"), 10);
     const lifted = parseFloat(get("opacity")) < 1 || get("isolation") === "isolate" || ["transform", "translate", "scale", "rotate", "filter", "backdrop-filter", "perspective", "clip-path", "mask-image"].some((p) => !/^(none|)$/.test(get(p))) ||
       !/^(normal|)$/.test(get("mix-blend-mode")) || /transform|opacity|filter|perspective/.test(get("will-change")) || /paint|layout|strict|content/.test(get("contain"));
@@ -1349,6 +1387,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
       rowGap: pxOrNull(get("row-gap")), columnGap: pxOrNull(get("column-gap")),
       clip: /hidden|clip|auto|scroll/.test(ov) && tag !== "html" && tag !== "body",
       objectFit: get("object-fit"), backgroundImages: backgroundsOf(bgImage, get("background-size"), get("background-repeat")),
+      ...(drawsShadow(boxShadow) ? { boxShadow } : {}), ...(/^(none|)$/.test(textShadow) ? {} : { textShadow }), ...(backgrounds ? { backgrounds } : {}),
       fontStyle: get("font-style"), textAlign: get("text-align"), textDecoration: get("text-decoration-line"), direction: get("direction"),
       text: null, control, ...(ownLabel ? { ownLabel: true as const } : {}), ...(arrow ? { arrow } : {}), media,
       src: tag === "img" ? (e.currentSrc || e.src || null) : tag === "video" ? e.getAttribute("poster") : null,
@@ -1520,7 +1559,8 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const y = line ? line.top : r.top + px(cs, "border-top-width") + px(cs, "padding-top");
     count++;
     if (count > input.maxElements) return;
-    into.push({ kind: "run", text: m.text.trim(), rect: { x: r2(x + scrollX), y: r2(y + scrollY), w: r2(Math.max(1, glyphs)), h: r2(h) }, lines: 1, marker: { of: el.path, color: ms.getPropertyValue("color").trim(), ...(styled ? { styled: true as const } : {}) } });
+    const shade = ms.getPropertyValue("text-shadow").trim();
+    into.push({ kind: "run", text: m.text.trim(), rect: { x: r2(x + scrollX), y: r2(y + scrollY), w: r2(Math.max(1, glyphs)), h: r2(h) }, lines: 1, marker: { of: el.path, color: ms.getPropertyValue("color").trim(), ...(styled ? { styled: true as const } : {}) }, ...(/^(none|)$/.test(shade) ? {} : { textShadow: shade }) });
   };
 
   /** The element (or, for display: contents and a zero-size box, its children) as nodes of its parent. */
@@ -1600,7 +1640,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
             : { rect: box.rect, room: box.lines === 1 && cutAt === null ? besideFloat(cs, box.rect, only?.room) : null, fit: undefined };
           // (what an ellipsis cuts off is not drawn)
           const paints = inlineBoxes(nodes).filter((q) => cutAt === null || (q.rect.x < r.x + r.w && q.rect.y + q.rect.h / 2 < r.y + r.h)).map((q) => (cutAt === null ? q : { ...q, rect: { ...q.rect, w: r2(Math.min(q.rect.w, r.x + r.w - q.rect.x)) } }));
-          el.text = { rect, lines: box.lines, ...(wrapped ? {} : { unwrapped: true as const }), ...(room ? { room } : {}), ...(fit ? { fit } : {}), ...(paints.length ? { paints } : {}), ...spacedBy(stylesOf(e, nodes, cs, drawn === null ? null : start, null, tabbed ?? shown, said && { lead: said.lead, by: said.indent }), said?.indent ?? 0), ...(drawn !== null || (tabbed !== null && tabbed !== shown) ? { drawn: tabbed ?? shown } : {}), ...(cutAt !== null ? { cut: cutAt } : {}), ...(beside?.unsure ? { unsure: true as const } : {}), ...(beside?.over || only?.over ? { over: true as const } : {}) };
+          el.text = { rect, lines: box.lines, ...shadeOf(e, cs, nodes), ...(wrapped ? {} : { unwrapped: true as const }), ...(room ? { room } : {}), ...(fit ? { fit } : {}), ...(paints.length ? { paints } : {}), ...spacedBy(stylesOf(e, nodes, cs, drawn === null ? null : start, null, tabbed ?? shown, said && { lead: said.lead, by: said.indent }), said?.indent ?? 0), ...(drawn !== null || (tabbed !== null && tabbed !== shown) ? { drawn: tabbed ?? shown } : {}), ...(cutAt !== null ? { cut: cutAt } : {}), ...(beside?.unsure ? { unsure: true as const } : {}), ...(beside?.over || only?.over ? { over: true as const } : {}) };
         }
       } else if (!el.control) kids(e, el.children);
     }
@@ -2516,7 +2556,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
     // (a text of the same nodes above or below it has its own lines' boxes)
     const lineTop = box.rect.y, lineEnd = lineTop + box.rect.h, paints = inlineBoxes(nodes).filter((q) => { const mid = q.rect.y + q.rect.h / 2; return mid >= lineTop && mid < lineEnd; });
     const styles = stylesOf(e, nodes, own, start, to, text, { lead: part.lead, by: part.indent }), out: WalkRun = {
-      kind: "run", text, rect, lines: box.lines, ...(styles.styles ? {} : ownOf(e, nodes, start, to)), ...(wrapped ? {} : { unwrapped: true as const }), ...(room ? { room } : {}), ...(fit ? { fit } : {}), ...(paints.length ? { paints } : {}), ...spacedBy(styles, part.indent ?? 0),
+      kind: "run", text, rect, lines: box.lines, ...shadeOf(e, own, nodes), ...(styles.styles ? {} : ownOf(e, nodes, start, to)), ...(wrapped ? {} : { unwrapped: true as const }), ...(room ? { room } : {}), ...(fit ? { fit } : {}), ...(paints.length ? { paints } : {}), ...spacedBy(styles, part.indent ?? 0),
       ...(part.spread ? { spread: true as const } : {}), ...(part.hyphen ? { hyphen: true as const } : {}), ...(by.unsure ? { unsure: true as const } : {}), ...(part.over || by.over ? { over: true as const } : {}),
     };
     // cut off by its parent's ellipsis: the part of the line that shows
@@ -2535,10 +2575,10 @@ export function walkCapture(input: WalkInput): WalkOutput {
     const s = getComputedStyle(cap.rule, "::first-letter"), own = getComputedStyle(e), get = (p: string): string => s.getPropertyValue(p).trim();
     const high = cap.rect ? cap.rect.h : parseFloat(get("line-height")) || null, lines = get("text-decoration-line").split(" ").filter((l) => l === "underline" || l === "line-through").join(" ");
     const face = ["font-family", "font-weight", "font-style"].some((p) => get(p) !== own.getPropertyValue(p).trim());
-    const box = cap.taking.drawn ?? { left: rect.x, right: rect.x + rect.w, top: rect.y, bottom: rect.y + rect.h }, back = get("background-color");
+    const shade = get("text-shadow"), box = cap.taking.drawn ?? { left: rect.x, right: rect.x + rect.w, top: rect.y, bottom: rect.y + rect.h }, back = get("background-color");
     const [t = 0, r = 0, b = 0, l = 0] = ["top", "right", "bottom", "left"].map((k) => (get(`border-${k}-style`) === "none" ? 0 : px(s, `border-${k}-width`)));
     return {
-      kind: "run", text, rect, lines: 1, unwrapped: true,
+      kind: "run", text, rect, lines: 1, unwrapped: true, ...(/^(none|)$/.test(shade) ? {} : { textShadow: shade }),
       letter: {
         rect: { x: r2(box.left), y: r2(box.top), w: r2(box.right - box.left), h: r2(box.bottom - box.top) }, background: transparent(back) || back === "" ? null : back,
         border: t + r + b + l > 0 ? { widths: [t, r, b, l], color: get(`border-${t ? "top" : r ? "right" : b ? "bottom" : "left"}-color`) } : null, radius: px(s, "border-top-left-radius"),
@@ -2631,7 +2671,10 @@ export function walkCapture(input: WalkInput): WalkOutput {
     else if (id.codeName) root.codeName = id.codeName;
   }
   if (!root.component) kids(rootEl, root.children);
-  return { root, doc, elements: count, skipped, htmlPath, bodyPath };
+  const hs = getComputedStyle(de), page = input.root ? undefined : gradientsOf(de, hs);
+  const canvas = !input.root && (page || root.backgrounds) ? { from: !transparent(hs.getPropertyValue("background-color").trim()) || !/^(none|)$/.test(hs.getPropertyValue("background-image").trim()) ? "html" as const : "body" as const,
+    html: pageRect(de.getBoundingClientRect()), body: pageRect(rootEl.getBoundingClientRect()), ...(page ? { backgrounds: page } : {}) } : undefined;
+  return { root, doc, elements: count, skipped, htmlPath, bodyPath, ...(canvas ? { canvas } : {}) };
 }
 
 /** In the page: make every lazy image load now (the capture takes the whole height, not the first screen), and say how

@@ -38,6 +38,7 @@ import { measureElements, type MeasureItem, type MeasureResult, type PValue } fr
 import { byPath } from "./page-runtime.ts";
 import { contextOptions } from "./probe-session.ts";
 import { STYLE_KEYS } from "./verify-shared.ts";
+import { backgroundsOf, isGradientLayer, ringOf, shadowsOf, textShadowsOf } from "./css-paint.ts";
 import { drawnLooks, type DrawnLook } from "./capture-button.ts";
 import { arrowPng, arrowSize, readArrow, type ArrowShape } from "./capture-control.ts";
 import { fadedColor } from "./color.ts";
@@ -93,7 +94,9 @@ const USAGE =
   "      in it; one left empty keeps its default, warned). --map: the map (default design/codeconnect.local.json, then\n" +
   "      ./codeconnect.local.json; none: no instances); --no-instances reads none. The ops carry bind:true, so the file's\n" +
   "      variables and text styles that equal a raw value are bound when the spec lands; --no-bind leaves it off.\n" +
-  "      Shadows, gradients, pseudo-element content, transforms and filters are not captured (CSS shadows are not mapped to effects yet).\n" +
+  "      Shadows (box-shadow, text-shadow) become effects, gradients that fill their box once gradient paints. Not captured, and\n" +
+  "      counted as dropped: a gradient that repeats, is tiled or is in the letters of a text, the shadow of a box that paints\n" +
+  "      nothing, pseudo-element content, transforms and filters (the report's notes say which and why).\n" +
   `      A capture over ${MAX_TREE_NODES} nodes is refused (exit 5): capture part of the page with --root <selector>.\n` +
   "      --browser-path: launch this Chromium executable instead of the one Playwright installed (a cached browser).\n" +
   `  ${scriptCmd(TOOL)} --verify <the written screen's export.json> [--name <slug> [--width <px>]] [--url <url>] [--out design/capture]\n` +
@@ -365,7 +368,7 @@ function bgFitOf(size: string, repeat: string, img: Kept, box: { w: number; h: n
 /** What one width's instances say: how many by component, and what their props could not say (the first few). */
 export interface InstanceReport { count: number; byComponent: Record<string, number>; warnings: string[]; moreWarnings: number }
 export interface WidthResult {
-  doc: CaptureDoc; spec: TreeNodeSpec; paths: Array<string | null>; stats: CaptureStats; textOf: Array<TextOf | null>; walk: WalkCount & { components: string[] | null }; images: Kept[]; skipped: Record<string, number>; notes: string[]; outRel: string;
+  doc: CaptureDoc; spec: TreeNodeSpec; paths: Array<string | null>; stats: CaptureStats; textOf: Array<TextOf | null>; shots: string[]; walk: WalkCount & { components: string[] | null }; images: Kept[]; skipped: Record<string, number>; notes: string[]; outRel: string;
   instances: InstanceReport; namedUnmapped: Record<string, number>; candidates: Candidate[];
 }
 export interface CaptureOptions {
@@ -601,8 +604,14 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       if (drawn(t.font) === t.font && !(t.runs ?? []).some((r) => r.font && drawn(r.font) !== r.font)) return t;
       return { ...t, font: drawn(t.font), ...(t.runs ? { runs: t.runs.map((r) => (r.font ? { ...r, font: drawn(r.font) } : r)) } : {}) };
     };
+    /** a text's shadow, as CapText has it */
+    const shaded = (v: string | null | undefined): Pick<CapText, "effects" | "shade"> => {
+      if (v === null) return { shade: "mixed" };
+      const { effects, lost } = textShadowsOf(v);
+      return { ...(effects.length ? { effects } : {}), ...(lost.length ? { shade: "color" as const } : {}) };
+    };
     const runText = (r: WalkRun, parent: WalkEl): CapText => {
-      const t: CapText = { kind: "text", text: r.text, rect: r.rect, lines: r.lines, ...(r.unwrapped ? { unwrapped: true as const } : {}), ...(r.room ? { room: r.room } : {}), ...(r.fit ? { fit: r.fit } : {}), ...(r.paints ? { paints: r.paints } : {}), font: fontOf(parent), ...styled(r, parent, r.text), ...(r.spread ? { spread: true } : {}), ...(r.unsure ? { unsure: true } : {}), ...(r.over ? { over: true } : {}), ...(r.hyphen ? { hyphen: true } : {}), ...(r.letter ? { letter: r.letter } : {}), ...(r.cut !== undefined ? { cut: r.cut } : {}) };
+      const t: CapText = { kind: "text", text: r.text, rect: r.rect, lines: r.lines, ...(r.unwrapped ? { unwrapped: true as const } : {}), ...(r.room ? { room: r.room } : {}), ...(r.fit ? { fit: r.fit } : {}), ...(r.paints ? { paints: r.paints } : {}), font: fontOf(parent), ...styled(r, parent, r.text), ...(r.spread ? { spread: true } : {}), ...(r.unsure ? { unsure: true } : {}), ...(r.over ? { over: true } : {}), ...(r.hyphen ? { hyphen: true } : {}), ...(r.letter ? { letter: r.letter } : {}), ...(r.cut !== undefined ? { cut: r.cut } : {}), ...shaded(r.textShadow) };
       const m = r.marker;
       const item = m ? parent.children.find((c): c is WalkEl => c.kind === "el" && c.path === m.of) : undefined;
       if (!m || !item) return handed(t);
@@ -620,7 +629,8 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       const radius = s.borderRadius;
       const border = borderOf(s);
       const look = border ? drawn.get(e.path) : undefined;
-      const dropped = e.dropped.filter((d) => !(d === "shadow" && border !== null && border.from === "box-shadow"));
+      // (shadows and gradients are written, or said with why: `effects`, `layers`, `unwritten`; a text's shadow with the text)
+      const dropped = e.dropped.filter((d) => d !== "shadow" && d !== "gradient" && d !== "text-shadow");
       // (an untouched control's border is even, whatever its style says)
       const approximated = (e.approximated ?? []).filter((a) => (/^border-/.test(a) ? border !== null && border.from === "border" && look?.width === undefined : a !== "fieldset-legend" || border !== null));
       const el: CapEl = {
@@ -645,6 +655,8 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
           for (const [k, v] of e.component.slots ?? []) Object.defineProperty(given, k, { value: v, enumerable: true, writable: true, configurable: true });
           const u = figmaUsageOf(hit.entry, codeProps, e.component.text, e.component.name, { given, index: o.map });
           el.instance = { component: u.component, props: u.props, name: hit.entry.figma.name };
+          const of = [...(shadowsOf(e.boxShadow, ringOf(border)).effects.length ? ["shadow" as const] : []), ...(e.dropped.includes("gradient") ? ["gradient" as const] : []), ...(e.component.text.trim() && textShadowsOf(e.textShadow).effects.length ? ["text-shadow" as const] : [])];
+          if (of.length) el.unwritten = of.map((kind) => ({ kind, why: "instance" }));
           instances.count++;
           instances.byComponent[hit.entry.figma.name] = (instances.byComponent[hit.entry.figma.name] ?? 0) + 1;
           for (const w of u.warnings) noteInstance(`${e.path}: ${w.message}`);
@@ -659,11 +671,11 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       if (e.text) {
         // the walk's drawn characters when part of the content is not drawn (the measured text counts it), else the measured text
         const text = e.text.drawn ?? str(s.text);
-        el.text = { kind: "text", text, rect: e.text.rect, lines: e.text.lines, ...(e.text.unwrapped ? { unwrapped: true as const } : {}), ...(e.text.room ? { room: e.text.room } : {}), ...(e.text.fit ? { fit: e.text.fit } : {}), ...(e.text.paints ? { paints: e.text.paints } : {}), font: fontOf(e), ...styled(e.text, e, text), ...(e.text.unsure ? { unsure: true } : {}), ...(e.text.over ? { over: true } : {}), ...(e.text.cut !== undefined ? { cut: e.text.cut } : {}), of: { path: e.path } };
+        el.text = { kind: "text", text, rect: e.text.rect, lines: e.text.lines, ...(e.text.unwrapped ? { unwrapped: true as const } : {}), ...(e.text.room ? { room: e.text.room } : {}), ...(e.text.fit ? { fit: e.text.fit } : {}), ...(e.text.paints ? { paints: e.text.paints } : {}), font: fontOf(e), ...styled(e.text, e, text), ...(e.text.unsure ? { unsure: true } : {}), ...(e.text.over ? { over: true } : {}), ...(e.text.cut !== undefined ? { cut: e.text.cut } : {}), ...shaded(e.text.textShadow), of: { path: e.path } };
         el.text = el.text.text ? handed(el.text) : null;
       }
       const words = wordsOf.get(e.path);
-      if (e.control && e.control.text) el.text = handed({ kind: "text", text: controlText(e.control, e.tag, words), rect: e.rect, lines: 1, font: fontOf(e, e.control.placeholder), control: e.control.multiline ? "lines" : true, ...(e.control.unwrapped ? { unwrapped: true as const } : {}), ...(words ? { words } : {}) });
+      if (e.control && e.control.text) el.text = handed({ kind: "text", text: controlText(e.control, e.tag, words), rect: e.rect, lines: 1, font: fontOf(e, e.control.placeholder), control: e.control.multiline ? "lines" : true, ...(e.control.unwrapped ? { unwrapped: true as const } : {}), ...(words ? { words } : {}), ...shaded(e.textShadow) });
       if (e.arrow !== undefined) { const arrow = await arrowOf(e, str(s.color)); if (arrow) el.arrow = arrow; else el.dropped.push(e.tag === "textarea" ? "resize-handle" : "select-arrow"); }
       // what the element draws itself: an <img> as the page loaded it (else a screenshot), anything else a screenshot
       if (e.media) {
@@ -676,6 +688,11 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
         if (!k) { k = await images.screenshot(e.path, false); from = "screenshot"; }
         if (k) el.image = { file: images.fileOf(k), sha256: k.sha, w: k.w, h: k.h, from, ...(from === "source" ? fitOf(e.objectFit, k, e.rect) : { scaleMode: "fill" as const }) };
       }
+      // (<body>'s are the page's, over the whole canvas, when <html> has none)
+      const page = isRoot ? walked.canvas : undefined;
+      const back = e.backgrounds && (page ? (page.from === "html" ? backgroundsOf(e.backgrounds, page.body) : backgroundsOf(e.backgrounds, e.rect, page.html)) : backgroundsOf(e.backgrounds, e.rect));
+      const shot = el.image?.from === "screenshot";
+      if (back && !shot) el.unwritten = back.lost.map((why) => ({ kind: "gradient", why }));
       if (e.backgroundImages.length && !e.media) {
         // each url() layer as the page loaded it; one Figma does not take and the element's whole background is a screenshot
         const layers: CapImage[] = [];
@@ -693,10 +710,23 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
           if (shot) {
             el.backgroundImage = { file: images.fileOf(shot), sha256: shot.sha, w: shot.w, h: shot.h, from: "screenshot", scaleMode: "fill" };
             // its gradients are in the picture
-            el.dropped = el.dropped.filter((d) => d !== "gradient");
+            delete el.unwritten;
           } else el.dropped.push("image");
         }
       }
+      if (back && !shot && el.backgroundImage?.from !== "screenshot" && back.layers.some(isGradientLayer)) {
+        const pictures = [...(el.backgroundImage ? [el.backgroundImage] : []), ...(el.moreBackgroundImages ?? [])];
+        el.layers = back.layers.flatMap((l) => { const p = isGradientLayer(l) ? l : pictures.shift(); return p ? [p] : []; });
+        el.layers.push(...pictures);
+        if (back.approx.length) el.approximated = [...(el.approximated ?? []), ...back.approx];
+      }
+      if (e.boxShadow !== undefined) {
+        // (a ring outside an element that is a picture is no stroke of it)
+        const { effects, lost } = shadowsOf(e.boxShadow, el.image?.from === "screenshot" || el.backgroundImage?.from === "screenshot" ? null : ringOf(border));
+        if (effects.length) el.effects = effects;
+        if (lost.length) el.unwritten = [...(el.unwritten ?? []), ...lost.map((why) => ({ kind: "shadow" as const, why }))];
+      }
+      if (!el.unwritten?.length) delete el.unwritten;
       let run = 0;
       for (const c of e.children) el.children.push(c.kind === "el" ? await convert(c, false) : { ...runText(c, e), of: { path: e.path, run: run++ } });
       return el;
@@ -716,12 +746,24 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
     // <html> and <body> each with a background (<html>'s is the page's, and <body> a box on it), or a <body> with a border: a
     // layer for each
     const box = byPathM.get("page:" + (walked.bodyPath ?? ""))?.styles, at = box ? { x: num(box.x) + rootRect.x, y: num(box.y) + rootRect.y, w: num(box.width), h: num(box.height) } : null;
-    const onHtml: CapEl | null = o.root === null && ((htmlBg !== null && bodyBg !== null && htmlBg !== bodyBg) || root.border !== null) && at && at.w > 0 && at.h > 0 && !root.instance
-      ? { ...root, path: walked.htmlPath, tag: "html", name: "html", display: "block", padding: [0, 0, 0, 0], background: null, border: null, radius: null, opacity: 1, image: null, backgroundImage: null, text: null, dropped: [],
-        children: [{ ...root, rect: at, background: bodyBg, clip: false }] } : null;
-    const doc: CaptureDoc = { name: o.name, width, url: o.url, document: o.root === null, background: shownBg ?? htmlBg ?? bodyBg, root: onHtml ?? root };
+    // (a gradient of <html>'s, or of <body>'s on its behalf, is on the page's own layer)
+    const canvas = walked.canvas, ownHtml = canvas?.from === "html", htmlBack = canvas?.backgrounds && backgroundsOf(canvas.backgrounds, root.rect, canvas.html);
+    const onPage: Pick<CapEl, "layers" | "unwritten"> = { ...(htmlBack?.layers.some(isGradientLayer) ? { layers: htmlBack.layers.filter(isGradientLayer) } : {}), ...(htmlBack?.lost.length ? { unwritten: htmlBack.lost.map((why) => ({ kind: "gradient" as const, why })) } : {}) };
+    const { layers, unwritten: _unwritten, effects: _effects, ...bare } = root, { layers: _layers, ...own } = root, bodyPaints = ownHtml && (bodyBg !== null || layers !== undefined || root.backgroundImage !== null);
+    // (a picture of <html>'s beside its gradient)
+    const htmlDropped = htmlBack?.layers.some((l) => !isGradientLayer(l)) ? ["image"] : [], htmlApprox = htmlBack?.approx.length ? { approximated: htmlBack.approx } : {};
+    const onHtml: CapEl | null = o.root === null && ((htmlBg !== null && bodyBg !== null && htmlBg !== bodyBg) || root.border !== null || bodyPaints) && at && at.w > 0 && at.h > 0 && !root.instance
+      ? { ...bare, path: walked.htmlPath, tag: "html", name: "html", display: "block", padding: [0, 0, 0, 0], background: null, border: null, radius: null, opacity: 1, image: null, backgroundImage: null, text: null, dropped: htmlDropped,
+        ...(canvas ? (ownHtml ? { ...onPage, ...htmlApprox } : layers ? { layers } : {}) : {}),
+        children: [{ ...(canvas && !ownHtml && layers ? { ...own, backgroundImage: null, moreBackgroundImages: [] } : root), rect: at, background: bodyBg, clip: false }] } : null;
+    if (!onHtml && ownHtml) Object.assign(root, onPage, htmlApprox, { dropped: [...root.dropped, ...htmlDropped] });
+    const doc: CaptureDoc = { name: o.name, width, url: o.url, document: o.root === null, background: ownHtml ? htmlBg : shownBg ?? htmlBg ?? bodyBg, root: onHtml ?? root };
     const r = captureSpec(doc);
     if (!r.ok) throw new CaptureError(`${r.error} — capture part of the page with --root <selector> (a section, the main column)`, 5);
+    for (const [kind, by] of Object.entries(r.why)) {
+      const n = r.stats.dropped[kind]?.count ?? 0;
+      notes.push(`${kind.replace("-", " ")} not written on ${n} element(s): ${Object.entries(by).map(([w, c]) => `${w} (${c})`).join("; ")}`);
+    }
     const ids = new Map<string, string>([...images.kept.values()].map((k) => [images.fileOf(k), k.sha]));
     const problems = checkCaptured(r.spec, (f) => ids.get(f) ?? null);
     if (problems.length) throw new Error(`the spec for ${width} px fails the tree spec's own check — a bug in the capture, nothing written:\n${problems.slice(0, 10).join("\n")}`);
@@ -732,7 +774,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
     // the whole document's root is the document: <html>, at the page's origin and (the verify probe measures it so) the
     // canvas, at least the viewport — not the <body> it was walked from
     const paths = o.root === null ? [walked.htmlPath, ...r.paths.slice(1)] : r.paths;
-    return { doc, spec: r.spec, paths, textOf: r.textOf, walk, stats: r.stats, images: [...images.kept.values()], skipped: walked.skipped, notes, outRel: o.outRel, instances, namedUnmapped, candidates: r.candidates };
+    return { doc, spec: r.spec, paths, textOf: r.textOf, shots: r.shots, walk, stats: r.stats, images: [...images.kept.values()], skipped: walked.skipped, notes, outRel: o.outRel, instances, namedUnmapped, candidates: r.candidates };
   } finally {
     // bounded too: a page stuck in a script must not keep the capture from returning
     await within(context.close(), Date.now() + CLOSE_MS, "closing the page").catch(() => undefined);
@@ -884,7 +926,7 @@ export async function main(argv: string[]): Promise<number> {
   const readySel = f.ready === undefined || f.ready === "none" ? null : f.ready;
   results.forEach((r, i) => {
     const pm: PageMap = { schema: PAGE_MAP_SCHEMA, name, width: r.doc.width, spec: ops[i]?.treeFile ?? "", url, root: f.root ?? null, ready: readySel,
-      viewport: { w: r.doc.width, h: height }, ...(Object.keys(lostOf(r.stats)).length ? { lost: lostOf(r.stats) } : {}), walk: r.walk, tree: pageMapTree(r.spec, r.paths, drawnButtons(r.doc.root), r.textOf) };
+      viewport: { w: r.doc.width, h: height }, ...(Object.keys(lostOf(r.stats)).length ? { lost: lostOf(r.stats) } : {}), walk: r.walk, tree: pageMapTree(r.spec, r.paths, drawnButtons(r.doc.root), r.textOf, r.shots) };
     writeFileAtomic(fileOf(pageMapRel(r.doc.width)), JSON.stringify(pm) + "\n");
   });
   // each width's candidate components, in a directory of their own: one an earlier capture wrote is not left beside them
@@ -914,7 +956,7 @@ export async function main(argv: string[]): Promise<number> {
     })),
     candidatesNote: "a candidate is a part repeated with no component: send its specFile as figma_write {op:\"createTree\", treeFile} to make it a component. That does not replace its occurrences in the screen: map the new component to its code component (design/codeconnect.local.json), then capture again",
     images: [...imageFiles],
-    notWritten: "shadows, gradients, pseudo-element content (::before/::after), transforms and filters, and a button label, a select's arrow or a textarea's resize handle that could not be read: not captured (CSS shadows are not mapped to effects yet)",
+    notWritten: "a gradient that Figma cannot draw (one that repeats, is tiled, stays with the window or is in the letters of a text) and the shadow of a box that paints nothing (each width's notes say how many of which), pseudo-element content (::before/::after), transforms and filters, and a button label, a select's arrow or a textarea's resize handle that could not be read: not captured",
     ops,
   };
   writeFileAtomic(fileOf(reportRel), JSON.stringify(report, null, 2) + "\n");

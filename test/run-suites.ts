@@ -114,6 +114,9 @@ const SUITE_FILES: readonly string[] = [
   "capture-page.test.ts",
   // what the capture keeps and where it puts it (#287): small pages in chromium
   "capture-content.test.ts",
+  // its shadows and gradients (#298): the conversion of the CSS (pure), the converter, and each gradient against the browser's pixels
+  "css-paint.test.ts",
+  "capture-paint.test.ts",
   "capture-controls.test.ts",
   // text and blocks beside floats (#530, #531): each layout drawn back from its spec and compared with the page, in chromium
   "capture-floats.test.ts",
