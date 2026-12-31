@@ -89,6 +89,10 @@ server re-resolves the owner per call, so it takes the bridge over when the owni
 A one-shot command shares its bridge for as long as it runs. When it ends, reads that other processes had in flight
 are sent again on the next bridge, and a change to a file is waited for. A process that finds the port held and no
 socket yet looks again for 3 seconds (`SHARE_WAIT_MS`), so two that start together end up on one bridge.
+**Only within one version.** The owner says its dtwin version in `__ping` and `__status`; a process that finds another
+version there (none at all from an owner older than 0.4.0) sends nothing through it and stops nothing: it fails with
+what is running and the command that stops it (`staleness.ts` `holderVersionProblem`, raised in `bridge-holder.ts`),
+and `dtwin doctor` shows the same. That is what a daemon or MCP server left running across an update looks like.
 **Several bridges are used as one.** Two can still run, on two of the three ports: different `FIGMA_BRIDGE_PORT` values. Each file is connected to one of them, so `bridge/src/all-bridges.ts` puts the files of all of them behind
 one `Upstream`, on the asking side only (it asks the other sockets for their status). A bridge on another port is used
 only when it proves that it has the same token (`__prove` on its socket, `daemon-auth.ts` `peerProof`: an HMAC over a

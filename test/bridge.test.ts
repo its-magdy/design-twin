@@ -3785,14 +3785,18 @@ void (async () => {
   // cost — every pull without one starts its own bridge and waits out the plugin's full reconnect
   // window. Never a `fail` (no daemon really is the normal, unconfigured
   // state), but a `warn` that names `dtwin serve` as the fix.
+  const sameVersion = BRIDGE_VERSION ? { version: BRIDGE_VERSION } : {};
   ok("[doctor] daemon: none running is a warn naming `dtwin serve`, not a plain ok",
     doctor.checkDaemon(null, 8787).status === "warn" && /dtwin serve/.test(doctor.checkDaemon(null, 8787).next || ""));
   ok("[doctor] daemon: a running one reports its connected file names",
-    doctor.checkDaemon({ daemon: true, pid: 1, port: 8787, pluginConnected: true, clients: [clientRow({ file: "App — Base", identified: true })] }, 8787).detail.includes("App — Base"));
+    doctor.checkDaemon({ daemon: true, pid: 1, port: 8787, pluginConnected: true, clients: [clientRow({ file: "App — Base", identified: true })], ...sameVersion }, 8787).detail.includes("App — Base"));
+  ok("[doctor] daemon: one that says no version (a dtwin older than 0.4.0, left running across an update) is a failure naming `dtwin --stop`, not a daemon that is up",
+    (() => { const c = doctor.checkDaemon({ daemon: true, pid: 1, port: 8787, pluginConnected: true, clients: [] }, 8787); return c.status === "fail" && /^an older dtwin \(from before 0\.4\.0, pid 1\) is still running/.test(c.detail) && /`dtwin --stop`/.test(c.next ?? ""); })());
   ok("[doctor] port: unset → 8787; an allowed value is kept", doctor.resolvePort(undefined).port === 8787 && doctor.resolvePort("8789").port === 8789);
   ok("[doctor] port: a value outside the manifest's three is a failure", doctor.resolvePort("9999").problem?.status === "fail");
   ok("[doctor] port: free is ok; held by our daemon is ok; held by a ws server is a note; by anything else a failure",
-    doctor.checkPort(8787, { free: true }, null).status === "ok" && doctor.checkPort(8787, { free: false, holder: "websocket" }, { daemon: true, pid: 7 }).status === "ok"
+    doctor.checkPort(8787, { free: true }, null).status === "ok" && doctor.checkPort(8787, { free: false, holder: "websocket" }, { daemon: true, pid: 7, ...sameVersion }).status === "ok"
+    && doctor.checkPort(8787, { free: false, holder: "websocket" }, { daemon: true, pid: 7 }).status === "warn" // another version: nothing routes through it
     && doctor.checkPort(8787, { free: false, holder: "websocket" }, null).status === "warn"
     && doctor.checkPort(8787, { free: false, holder: "http", detail: "x" }, null).status === "fail");
   const wrongTok = doctor.checkPlugin({ clients: [], badToken: { at: 0, fingerprint: "11111111" }, expected: "22222222" }, 10);

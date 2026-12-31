@@ -31,6 +31,10 @@ function versionOlder(a: Version, b: Version): boolean {
   if (aPatch !== bPatch) return aPatch < bPatch;
   return false;
 }
+/** What follows the number of a prerelease ("alpha.1" of 0.4.1-alpha.1), "" for a release. */
+function prerelease(v: string): string {
+  return /^\d+\.\d+\.\d+-([0-9A-Za-z.-]+)/.exec(v)?.[1] ?? "";
+}
 /** Whether `version` is newer than this package's. An unreadable one is not. */
 export function newerThanBridge(version: unknown): boolean {
   const v = parseVersion(version), b = parseVersion(BRIDGE_VERSION);
@@ -80,4 +84,52 @@ export function daemonRowStalenessNote(row: unknown): string | null {
     return "the `dtwin serve` daemon in front of this connection predates plugin-version reporting — restart it (`dtwin serve --stop` then `dtwin serve`) to pick up recent fixes";
   }
   return null;
+}
+
+// A third kind: the dtwin that HOLDS the bridge (a `dtwin serve` daemon, an MCP session, a command at work) is another
+// version than the one that asks. Found after an update: the daemon, or Claude Code's MCP server, started before it
+// goes on running the old code, and every later command would run through that — the read, the checks and the write
+// plane of the version the user just replaced — with nothing saying so. So the asking side compares (bridge-holder.ts)
+// and refuses with this text; doctor shows it as its Daemon line. A holder says its version in `__ping` and `__status`
+// (served-session.ts) from 0.4.0 on: one that says none is older than that, whatever this package's version is.
+/** What a dtwin from before it reported its version is called. */
+const BEFORE_VERSIONS = "from before 0.4.0";
+/** The update commands, as the plugin window names them (figma-plugin/ui.template.html). */
+const UPDATE_DTWIN = "bun add -g @design-twin/dtwin@latest, or brew upgrade dtwin";
+
+/** The dtwin that holds the bridge. `version`: what it reported, absent from one older than 0.4.0. `own`: false when
+ *  `port` is not the one this dtwin is set to, so that a plain `dtwin --stop` would not reach that holder. */
+export interface BridgeHolderSeen { version: unknown; pid?: number | null | undefined; port: number; own?: boolean }
+
+/** `h` is another version than this dtwin: what is the case and what to do, each a sentence without its full stop —
+ *  or null when it is the same version (or this package's own cannot be read). `own` is this dtwin's version, given by
+ *  the tests only. */
+export function holderVersion(h: BridgeHolderSeen, own: string | null = BRIDGE_VERSION): { what: string; fix: string } | null {
+  const mine = parseVersion(own);
+  if (!mine || own === null || h.version === own) return null;
+  const theirs = parseVersion(h.version);
+  // With the same number, a release is newer than its prereleases, and a later prerelease than an earlier one.
+  const pre = prerelease(own), theirPre = theirs ? prerelease(String(h.version)) : "";
+  const newer = !!theirs && (versionOlder(mine, theirs)
+    || (!versionOlder(theirs, mine) && pre !== "" && (theirPre === "" || pre.localeCompare(theirPre, "en", { numeric: true }) < 0)));
+  const pid = typeof h.pid === "number" ? `, pid ${h.pid}` : "";
+  const stop = h.own === false ? `FIGMA_BRIDGE_PORT=${h.port} dtwin --stop` : "dtwin --stop";
+  const claude = "A Claude Code that has been open since before dtwin was updated still runs the earlier one as its MCP server, and takes the bridge again: quit and reopen it too";
+  const here = `this one is v${own} and does not work through another version`;
+  if (newer) {
+    return {
+      what: `a newer dtwin (v${String(h.version)}${pid}) is running and holds the bridge on port ${h.port}; ${here}`,
+      fix: `Update this one (${UPDATE_DTWIN}). Or, to use this one, stop the other first: \`${stop}\`. ${claude}`,
+    };
+  }
+  return {
+    what: `an older dtwin (${theirs ? "v" + String(h.version) : BEFORE_VERSIONS}${pid}) is still running and holds the bridge on port ${h.port}; ${here}`,
+    fix: `Stop the older one: \`${stop}\`, then run this again. ${claude}`,
+  };
+}
+
+/** holderVersion as one text: why the dtwin that holds the bridge is not used by this one, and what to do. */
+export function holderVersionProblem(h: BridgeHolderSeen): string | null {
+  const v = holderVersion(h);
+  return v && `${v.what}. ${v.fix}.`;
 }

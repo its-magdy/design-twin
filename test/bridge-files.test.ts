@@ -735,28 +735,28 @@ part("token", async () => {
   }
   {
     await start();
-    // What 0.3.x answers: no run, no proof, and ids that start at c1.
+    // What 0.3.x answers: no run, no proof, no version, and ids that start at c1.
     const old = createBridge(settingsAt(8788), { bindPort: at(8788), settleMs: 0, firstConnId: 1 });
     const { request, isConnected, close } = servedBridge(old);
-    const h = await daemonSide(settingsAt(8788)).serve({ port: 8788, request, isConnected, close, listClients: () => old.listClients(), connectionInfo: () => old.connectionInfo() }, { idleMs: 0, signals: false, log: () => {} });
+    const h = await daemonSide(settingsAt(8788)).serve({ port: 8788, request, isConnected, close, listClients: () => old.listClients(), connectionInfo: () => old.connectionInfo() }, { idleMs: 0, signals: false, log: () => {}, version: null });
     const a = proc("session", 8787, { settleMs: 0 });
     await a.h.upstream();
     await file(8787, "Alpha").opened;
     check("an older bridge with no file on it does not get in the way", await write(a) === "" && landed.join() === "Alpha");
     await file(8788, "Beta").opened;
     const err = await write(a);
-    if (posix) {
-      check("with one, a request that names no file is refused, saying how to use that bridge (#314)", landed.join() === "Alpha" && /not certain/.test(err) && /older version/.test(err) && /FIGMA_BRIDGE_PORT=8788/.test(err));
-      check("the file that is here is reached by name; the other is not used", await write(a, "Alpha") === "" && /older version/.test(await write(a, "Beta")) && landed.join() === "Alpha,Alpha");
-    } else {
-      // An older bridge proves the token there too, before it answers anything: its files are used like any other's.
-      check("with one, a request that names no file is refused and lists both (Windows)", landed.join() === "Alpha" && /2 Figma files are connected/.test(err) && /"Alpha"/.test(err) && /"Beta"/.test(err));
-      check("each file is reached by its name and its id (Windows)", await write(a, "Alpha") === "" && await write(a, await idOf(a, "Beta")) === "" && landed.join() === "Alpha,Alpha,Beta" && await write(a, "Beta") === "" && landed.length === 4);
-    }
+    // Another dtwin version is not worked through, whether or not it can show its token (it can on Windows, where the
+    // pipe proves it): the refusal names it and how to stop it.
+    const older = /An older dtwin \(from before 0\.4\.0, pid \d+\) is still running and holds the bridge on port 8788/;
+    check(`with one, a request that names no file is refused, saying what that bridge is and how to stop it (#314) (${err})`, landed.join() === "Alpha" && /not certain/.test(err) && older.test(err) && err.includes("`FIGMA_BRIDGE_PORT=8788 dtwin --stop`"));
+    check("the file that is here is reached by name; the other is not used", await write(a, "Alpha") === "" && older.test(await write(a, "Beta")) && landed.join() === "Alpha,Alpha");
     landed = [];
+    // On its own port too (the 0.3.1 → 0.4.0 upgrade: the daemon left running was used, by its old code, without a word).
     const b = proc("session", 8788);
-    check("a session on that bridge's own port uses it, as before", await write(b, "Beta") === "" && landed.join() === "Beta");
-    check("…and it is still running", (await daemonSide(settingsAt(8788)).status())?.daemon === true);
+    const refused = await write(b, "Beta");
+    check(`a session on that bridge's own port does not use it either, and says how to stop it (${refused})`,
+      /^an older dtwin \(from before 0\.4\.0, pid \d+\) is still running and holds the bridge on port 8788; this one is v/.test(refused) && refused.includes("Stop the older one: `dtwin --stop`") && landed.length === 0 && b.h.held().kind === "none");
+    check("…and it is still running: nothing was stopped", (await daemonSide(settingsAt(8788)).status())?.daemon === true);
     h.shutdown();
   }
 });
