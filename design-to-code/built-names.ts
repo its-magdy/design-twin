@@ -5,6 +5,7 @@
 import { extOf, isSourceFile, scanText, withoutStrings } from "./code-scanner.ts";
 import type { FileText } from "./code-scanner.ts";
 import { getOrInit } from "./map-util.ts";
+import { NAME_CHAR } from "./token-naming.ts";
 
 /** A name put together in the source: its spelling there (`--color-#{$name}`) and the file. */
 export interface BuiltName { name: string; rel: string }
@@ -24,10 +25,11 @@ interface Asked extends Source { level: number }
 interface Built extends BuiltName { parts: string[]; heads: Heads }
 
 const isPreprocessed = (rel: string): boolean => ["scss", "sass", "less"].includes(extOf(rel));
-const HOLE = /(#\{[^{}]*\}|@\{[^{}]*\})/, PROPERTY = /^\s*(--(?:[\w-]|[#@]\{[^{}]*\})+)\s*:/;
+const HOLE = /(#\{[^{}]*\}|@\{[^{}]*\})/, PROPERTY = /^\s*(--(?:[\w-]|[^\x00-\x7f]|[#@]\{[^{}]*\})+)\s*:/;
 // Sass reads `$my_name` and `$my-name` as one variable.
 const varName = (v: string): string => (v.startsWith("$") ? v.replace(/_/g, "-") : v.replace(/[{}]/g, "")).toLowerCase();
-const VARIABLE = /(?<!\w)(?:\$[\w-]+|@\{[\w-]+\}|@[\w-]+)/g;
+const VARIABLE = new RegExp(String.raw`(?<!\w)(?:\$${NAME_CHAR}+|@\{${NAME_CHAR}+\}|@${NAME_CHAR}+)`, "g");
+const TIMES = new RegExp(String.raw`^#\{\s*\$${NAME_CHAR}+\s*\*\s*(\d+)\s*\}$`); // `#{$i * 100}`
 const variablesIn = (text: string): string[] => (text.match(VARIABLE) ?? []).map(varName);
 
 // Indented Sass as SCSS: with the braces and semicolons it leaves out, and `=tok(…)`, `+tok(…)` spelled out. An open bracket carries a line on.
@@ -68,7 +70,9 @@ function argumentsAt(text: string, open: number): string[] {
   const inside = text.slice(open + 1, end), byLess = splitTop(inside, ";");
   return byLess.length > 1 ? byLess : splitTop(inside, ",");
 }
-const ASSIGNED = /^\s*([$@][\w-]+)\s*:([^]*)$/;
+const ASSIGNED = new RegExp(String.raw`^\s*([$@]${NAME_CHAR}+)\s*:([^]*)$`), LESS_MAP = new RegExp(String.raw`^\s*@${NAME_CHAR}+\s*:\s*$`), FOR = new RegExp(String.raw`^\s*@for\s+(\$${NAME_CHAR}+)\s+from\s+(\d+)\s+(through|to)\s+(\d+)\s*$`);
+// What readValue goes through: an empty string, a word, a variable, a bracket, a comma.
+const PARTS = new RegExp(String.raw`""|''|(?<![\w$@.#!\u0080-\uffff-])${NAME_CHAR}{1,200}(?![\w(.\u0080-\uffff-])|${VARIABLE.source}|[#@]\{|[(){}[\],]`, "g");
 
 // Maps nested deeper than this are not followed: a mixin that calls itself with a map's values would ask one level more each time.
 const DEEPEST = 8;
@@ -84,7 +88,7 @@ function readValue(whole: string, level: number): { words: string[]; variables: 
   // the open brackets. `call`: a function's or a lookup's (`@map[key]`). `skip`: the levels `map.get($m, a, b)` goes down; `past`: its first argument is read
   const stack: Array<{ map: boolean; call: boolean; skip: number; past: boolean }> = [];
   let depth = 0, keyed = false;
-  for (const m of text.matchAll(/""|''|(?<![\w$@.#!-])[\w-]{1,200}(?![\w(.-])|(?<!\w)(?:\$[\w-]+|@\{[\w-]+\}|@[\w-]+)|[#@]\{|[(){}[\],]/g)) {
+  for (const m of text.matchAll(PARTS)) {
     const t = m[0], end = m.index + t.length;
     if (t === ",") { const top = stack.at(-1); if (top?.skip) top.past = true; continue; }
     if (t === ")" || t === "}" || t === "]") { if (stack.pop()?.map) depth--; continue; }
@@ -124,7 +128,7 @@ function statementsOf(text: string, visit: (statement: string, heads: Heads, bod
     if (c === "(") top.parens++;
     else if (c === ")") top.parens = Math.max(0, top.parens - 1);
     else if (c === "{") {
-      const head = text.slice(top.from, i), map = /^\s*@[\w-]+\s*:\s*$/.test(head); // a Less map, `@colors: { … }`: a value
+      const head = text.slice(top.from, i), map = LESS_MAP.test(head); // a Less map, `@colors: { … }`: a value
       if (!map) visit(head, top.heads, true);
       stack.push({ from: i + 1, parens: 0, heads: map ? top.heads : [...top.heads, head], map });
     } else if (c === ";" || c === "}" || c === "") {
@@ -145,7 +149,7 @@ function statementsOf(text: string, visit: (statement: string, heads: Heads, bod
 export function builtCustomProps(files: readonly FileText[]): BuiltNames {
   const built: Built[] = [], values = new Map<string, Source[]>(), calls = new Map<string, Source[]>();
   const sources = [...new Map(files.filter((f) => isPreprocessed(f.rel) && isSourceFile(f.rel)).map((f) => [f.rel, f])).values()];
-  if (!sources.some((f) => /(?<![\w-])--[\w-]*[#@]\{/.test(f.text))) return { makes: () => false, like: () => undefined };
+  if (!sources.some((f) => /(?<![\w-])--(?:[\w-]|[^\x00-\x7f])*[#@]\{/.test(f.text))) return { makes: () => false, like: () => undefined };
   for (const f of sources) {
     const code = scanText(f.rel, f.text), less = extOf(f.rel) === "less";
     statementsOf(extOf(f.rel) === "sass" ? braced(code) : code, (statement, heads, body) => {
@@ -172,7 +176,7 @@ export function builtCustomProps(files: readonly FileText[]): BuiltNames {
       const list: Source = { text: loop[2] ?? "", heads: outer };
       return [(loop[1] ?? "").includes(",") ? { ...list, of: at === 0 ? "key" : "value" } : list];
     }
-    const count = /^\s*@for\s+(\$[\w-]+)\s+from\s+(\d+)\s+(through|to)\s+(\d+)\s*$/.exec(head);
+    const count = FOR.exec(head);
     if (count) {
       if (varName(count[1] ?? "") !== variable) return null;
       const a = Number(count[2]), b = Number(count[4]), step = a <= b ? 1 : -1, n = Math.min(1000, Math.abs(b - a) + (count[3] === "through" ? 1 : 0));
@@ -214,7 +218,7 @@ export function builtCustomProps(files: readonly FileText[]): BuiltNames {
         for (const s of from) queue.push({ text: s.text, heads: s.heads, level: s.of === "key" ? 1 : s.of === "value" && v.level ? v.level + 1 : v.level });
       }
     }
-    const times = /^#\{\s*\$[\w-]+\s*\*\s*(\d+)\s*\}$/.exec(hole)?.[1]; // `#{$i * 100}`
+    const times = TIMES.exec(hole)?.[1]; // `#{$i * 100}`
     return times === undefined ? words : new Set([...words].filter((w) => /^\d+$/.test(w)).map((w) => String(Number(w) * Number(times))));
   };
 

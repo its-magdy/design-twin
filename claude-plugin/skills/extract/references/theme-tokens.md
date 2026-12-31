@@ -66,11 +66,33 @@ Two collections with one name: in `tokens.resolver.json` each is a set (and a mo
 `Spacing (<key>)`, with its own modes and default. In a native file they become `SpacingTokens` and `SpacingTokens2`, in the export's order, each with its own
 variables (by `collectionKey`; a variable of an older export without one is in both). One with no variables gets no type.
 
-A `--native` file also carries the design system's **text and effect styles**: `tokens.js` reads `styles.text.json`
-and `styles.effect.json` from the
+Every CSS and native file also carries the design system's **text and effect styles**: `tokens.js` reads
+`styles.text.json` and `styles.effect.json` from the
 directory of the `tokens.json` it is given (`design-system/` and `libraries/<dir>/` both keep it there; a
 `variables.json` or `.vars.json` has none beside it, so feed the design system's `tokens.json` when the screen needs
-its type scale). Each style becomes that platform's text style — Compose `TextStyle` (each Figma family a `FontFamily`
+its type scale or shadows). The JSON files (`tokens.dtcg.json`, `tokens.resolver.json`, `tokens/`) hold variables only.
+
+On the web a style is custom properties after the variables' (`Heading/Large`, `Card/Raised` here):
+
+| | `tokens.css` | `theme.css` (Tailwind class) |
+|---|---|---|
+| text style | `--text-Heading-Large`, a whole `font:` value, and one property per value: `--text-Heading-Large-font-size`, `-font-family`, `-font-weight`, `-font-style`, `-line-height`, `-letter-spacing`, `-text-transform`, `-font-variant-caps`, `-text-decoration-line`, `-text-indent`, `-text-wrap` (those the style has) | `text-figma-heading-large` (size, line height, letter spacing, weight) + `font-figma-heading-large` (family) |
+| shadows | `--shadow-Card-Raised`, a `box-shadow` list, inner ones `inset`, in reverse of `effects[]` (its last is on top, the first in CSS is) | `shadow-figma-card-raised` |
+| layer / background blur | `--blur-Card-Raised`, `--backdrop-blur-Card-Raised`, for `filter` / `backdrop-filter: blur(var(…))` (half of Figma's radius) | `blur-figma-card-raised`, `backdrop-blur-figma-card-raised` |
+
+- Italic, case, underline, indent and wrap have no Tailwind theme key: the comment at the top of `theme.css` lists each
+  style's classes, those to add included (`italic`, `uppercase`, `text-balance`, …). Use that line as it is.
+- A value bound to a variable is `var()` of it, so the style follows modes and brands. One that cannot be (a percent
+  line height, a weight bound by its name, a variable with another unit or not in the catalog) is the value Figma
+  exported, with a warning when the variable differs between modes, is not in the catalog, or aliases one that is not.
+- Two different styles on one name are both written, under their keys. A style on a variable's name gets `-style`; so does one in
+  `theme.css` whose class a colour already gives (`text-figma-x`, `shadow-figma-x`: Tailwind applies only one of them). Each is said.
+- The styles stand between two comments, the second with their count. Do not add lines there or move the comments: `seedTokens` and
+  the Stop hook tell a style from your own variable by them, and take any line they are not sure of for yours.
+- Shadows are in the form `box-shadow` takes. `text-shadow` has no spread and no `inset`: write that one from the export, several in reverse too.
+- Said and not written: paragraph and list spacing, leading trim, a shadow's blend mode, a progressive blur, noise, glass, texture and shaders.
+
+In a `--native` file each style becomes that platform's text style — Compose `TextStyle` (each Figma family a `FontFamily`
 constructor parameter the app fills), SwiftUI a `TextStyleToken` applied with `.textStyle(_:)`, Flutter `TextStyle`,
 React Native a style object — in a `TypographyTokens` type. Effect styles go in `EffectTokens`: each style's drop
 shadows (`card`), inner shadows (`cardInner`), layer and background blur (`cardBlur`, `cardBackgroundBlur`) as the
@@ -86,8 +108,10 @@ attempt (an on-colour role such as `On Primary`, or all four required roles); an
 
 ## Is the generated file current? Which variable is this colour?
 
-Each CSS / native file starts with a `designtwin-source: <dir>/<input> · <n> variables · sha256 <12>` line (a native
-file's adds ` · <n> styles · sha256 <12>` for the style files it read, so a changed style makes it stale too).
+Each CSS / native file starts with a `designtwin-source: <dir>/<input> · <n> variables · sha256 <12>` line (with
+` · <n> styles · sha256 <12>` for the style files it read, so a changed style makes it stale too; a CSS file's only when
+there were styles). A CSS file made before that, or with no styles then, is checked on its variables alone, and a `note`
+says that there are styles it does not hold: run `tokens.js` again to add them.
 `bun --no-install --no-env-file "<scripts>/tokens.js" <tokens.json> --check <generated file>` writes nothing and
 says whether the file is still current (exit 0), stale after a re-pull (1) or has no such line (2: move it away, then
 regenerate once) — also 2 when it was generated from a different file (it names that file: check against it,
@@ -107,6 +131,49 @@ Modules or vanilla CSS; `--web tailwind` writes a Tailwind v4 `theme.css`; `--na
 writes one native token file. Import the result as the app's theme. Generate it rather than hand-writing a theme
 from bound token names: hand-writing is the per-screen re-mapping this step exists to stop.
 
+## Names that are not in English
+
+| In Figma | `tokens.css` | `theme.css` | native |
+|---|---|---|---|
+| `Größe/klein` | `--Größe-klein` | `--spacing-figma-grosse-klein` | `grosseKlein` |
+| `Цвет/Основной` | `--Цвет-Основной` | `--color-figma-tsvet-osnovnoy` | `tsvetOsnovnoy` |
+| `颜色/主要` | `--颜色-主要` | `--color-figma-u989c8272-u4e3b8981` | `u989c8272U4e3b8981` |
+| `主要100` | `--主要100` | `--color-figma-u4e3b8981-100` | `u4e3b8981_100` |
+| `★/◆` | `--u2605-u25c6` | `--color-figma-u2605-u25c6` | `u2605U25c6` |
+
+- `tokens.css` keeps the letters and digits of every script. Copy the name; do not retype or translate it, and serve the
+  file as UTF-8. Signs CSS does not allow in a name (`²`, `º`, `①`) and emoji become `-`.
+- `theme.css`, the native files, `data-theme-<collection>` and the files in `tokens/` are ASCII. Latin letters lose their marks
+  and Cyrillic is spelled in Latin letters. Any other script (Arabic, Chinese, Greek, …) is `u` and the code points in hex. The comment at the
+  top of `theme.css`, and the one on each native token, gives the Figma name: read it there, never guess.
+- A name with no letter or digit is its code points everywhere.
+- Two names that meet once they are in ASCII (`Größe` and `Grosse`) are both written, and said, as any two are (below).
+- A name in English letters is what it always was, an emoji beside the letters included, except for a key at its end (below).
+
+Up to 0.4.0 all these letters were folded away: `Größe/klein` was `--Gr--e-klein`, `颜色/主要` was `token`. A run that
+replaces such a file prints `N name(s) in '<file>' changed` with every old name and its new one. Do what it says before
+you build: change them in the app's code, in `codeToken` in the plans (`design/plan/`) and in `code-map.json`, whole names
+only and in the order given (names that take each other's place are said to be: change those in one step). It also lists an
+English name whose key at its end goes, because only a name that lost its letters met it, or comes, because a name meets it
+now (`Grosse (M)` beside `Größe/M`). An old name that stood for several tokens (`token`) cannot be replaced by a search: the
+note gives each one's Figma name, so look at each place. The note is printed once: after that run the file has the new names.
+Run it before the catalog changes: with another catalog it lists only what the earlier file shows. A native token's old name
+is the one that has its Figma name beside it, in its own type, in that file, so it is also found when the variables are in
+another order. Four things in the native files are not covered:
+
+- Two tokens with names in English letters that only trade the key at their end, because their order changed, are not listed.
+- A token added since, with the earlier name of another and its value in every mode (`a` beside `é/a`, which was `a`), is
+  listed with it as two tokens that had one name. Only the other had it.
+- Types that had one earlier name with a counter (`TokenTokens`, `TokenTokens2`), when their collections are in another
+  order now or one was added before them: the types and their modes are listed under each other's earlier name, and a line
+  can name a type the earlier file never had. Of their tokens, one whose Figma name is in both types can be listed under
+  the other type's name, and the others are not listed.
+- A text or effect style that had a key at its end, and has the name without it now because the style before it is gone or
+  comes after it, is not listed.
+
+`--check` on a file with the earlier names says `current`, with a note that a new run changes N names; for the list, that
+run has to write over the file.
+
 ## Read the warnings
 
 Nothing is dropped, but one warning changes names: `N
@@ -114,10 +181,15 @@ different Figma variables share the name 'X' … resolve DIFFERENTLY` means both
 suffixed with the first 8 characters of its key, and the warning lists each key's values and the
 screens it came from. Pick the one the screen binds (by key, via the screen's `.vars.json`) — or
 regenerate from that screen's own `.vars.json`, where the plain name usually survives. `… resolve
-identically in every mode — emitted ONCE` and the rest — a name sanitised for CSS, a resolver file
+identically in every mode — emitted ONCE` and the rest — a name sanitised for CSS or spelled in ASCII, a resolver file
 renamed to avoid a collision — are informational. `contains CSS-structural characters; escaped for safety` means a
 text token's value was rewritten with CSS escapes so that it cannot end its declaration. A font family that was only
 put in quotes (`"Inter Display 2", sans-serif`) is not rewritten and gets no such warning.
+
+`this Figma file is Display P3` means the CSS and native files hold its P3 colours as plain hex, which a browser or
+device reads as sRGB: they look more muted than in Figma. A comment under the source line says it too. The hex is what
+Figma shows and what verify compares, so keep it; `tokens.dtcg.json` has each colour as `display-p3`. Only a design system's or
+library's `tokens.json` says its profile: a run on a `variables.json` or `.vars.json` cannot tell.
 
 `extended collection 'X' overrides N value(s) under [data-theme-x="<mode>"]` names the attribute a brand's section
 takes. When it goes on with `each mode of it also has the values of the mode of '<parent>' it belongs to in Figma
@@ -132,8 +204,7 @@ plugin and run `tokens.js` again, or set the parent's `data-theme` on the same e
 ## Wiring it into the app
 
 The file is generated: say where it landed and how to wire it in (its header comment shows the one
-line), leave it unedited, and re-run it after the next token pull. The CSS and Tailwind files (and the generic DTCG
-set) hold variables only: text styles and shadows are not emitted there yet. A `--native` file has the
-ones its platform can hold, read from the style files beside its input (see Generate). If the project already has a theme file, keep it and its names, and add no second
+line), leave it unedited, and re-run it after the next token pull. Text styles and
+shadows are in it when the style files are beside its input (see Generate): use them, and retype no size or shadow that has a name. If the project already has a theme file, keep it and its names, and add no second
 one beside it; show the user the difference and ask which is the source of truth. A new file moves into the app's
 source tree (ask where), is listed in the plan's `files[]`, and every screen imports it.

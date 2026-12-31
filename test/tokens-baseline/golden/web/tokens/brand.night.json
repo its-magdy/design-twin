@@ -1,0 +1,16 @@
+{
+  "Surface": {
+    "Base": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.1255,
+          0.0627,
+          0.1882
+        ],
+        "hex": "#201030"
+      }
+    }
+  }
+}

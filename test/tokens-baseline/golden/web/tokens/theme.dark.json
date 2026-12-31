@@ -1,0 +1,39 @@
+{
+  "Surface": {
+    "Base": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.0627,
+          0.0627,
+          0.0627
+        ],
+        "hex": "#101010"
+      }
+    }
+  },
+  "Text": {
+    "Primary": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.9333,
+          0.9333,
+          0.9333
+        ],
+        "hex": "#eeeeee"
+      }
+    },
+    "Muted": {
+      "$type": "color",
+      "$value": "{Text.Primary}",
+      "$extensions": {
+        "figma.com": {
+          "opacity": 60
+        }
+      }
+    }
+  }
+}

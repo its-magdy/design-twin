@@ -1,0 +1,30 @@
+{
+  "exportedAt": "2026-10-01T00:00:00.000Z",
+  "collections": [
+    { "name": "Primitives", "key": "prim00000000", "modes": ["Mode 1"], "default": "Mode 1", "theming": false },
+    { "name": "Theme", "key": "theme0000000", "modes": ["Light", "Dark"], "default": "Light", "theming": true },
+    { "name": "Density", "key": "density00000", "modes": ["Roomy", "Tight"], "default": "Roomy", "theming": true },
+    { "name": "Brand", "key": "brand0000000", "modes": ["Sunny", "Night"], "default": "Sunny", "theming": true, "extended": true, "parent": "Theme", "parentKey": "theme0000000", "parentModes": { "Sunny": "Light", "Night": "Dark" } }
+  ],
+  "variables": [
+    { "name": "Gray/100", "type": "COLOR", "tier": "primitive", "collection": "Primitives", "collectionKey": "prim00000000", "key": "aaaa1111bbbb", "values": { "Mode 1": "#f5f5f5" } },
+    { "name": "gray/100", "type": "COLOR", "tier": "primitive", "collection": "Primitives", "collectionKey": "prim00000000", "key": "aaaa2222bbbb", "values": { "Mode 1": "#f0f0f0" } },
+    { "name": "Space 3", "type": "FLOAT", "tier": "primitive", "collection": "Primitives", "collectionKey": "prim00000000", "key": "aaaa3333bbbb", "scopes": ["GAP"], "values": { "Mode 1": 16 } },
+    { "name": "(Space 3)", "type": "FLOAT", "tier": "primitive", "collection": "Primitives", "collectionKey": "prim00000000", "key": "aaaa4444bbbb", "scopes": ["GAP"], "values": { "Mode 1": 12 } },
+    { "name": "default", "type": "COLOR", "tier": "primitive", "collection": "Primitives", "collectionKey": "prim00000000", "key": "aaaa5555bbbb", "values": { "Mode 1": "#336699" } },
+    { "name": "2xl", "type": "FLOAT", "tier": "primitive", "collection": "Primitives", "collectionKey": "prim00000000", "key": "aaaa6666bbbb", "scopes": ["CORNER_RADIUS"], "values": { "Mode 1": 24 } },
+    { "name": "🔥 Hot", "type": "COLOR", "tier": "primitive", "collection": "Primitives", "collectionKey": "prim00000000", "key": "aaaa7777bbbb", "values": { "Mode 1": "#ff4400" } },
+    { "name": "Font/Body", "type": "STRING", "tier": "primitive", "collection": "Primitives", "collectionKey": "prim00000000", "key": "aaaa8888bbbb", "scopes": ["FONT_FAMILY"], "values": { "Mode 1": "Example Sans Display" } },
+    { "name": "Label/Weight", "type": "STRING", "tier": "primitive", "collection": "Primitives", "collectionKey": "prim00000000", "key": "aaaa9999bbbb", "values": { "Mode 1": "Semi Bold" } },
+    { "name": "Opacity/Muted", "type": "FLOAT", "tier": "primitive", "collection": "Primitives", "collectionKey": "prim00000000", "key": "aaaaaaaabbbb", "scopes": ["OPACITY"], "values": { "Mode 1": 40 } },
+    { "name": "Weight/Bold", "type": "FLOAT", "tier": "primitive", "collection": "Primitives", "collectionKey": "prim00000000", "key": "aaaabbbbbbbb", "scopes": ["FONT_WEIGHT"], "values": { "Mode 1": 700 } },
+    { "name": "Size/Body", "type": "FLOAT", "tier": "primitive", "collection": "Primitives", "collectionKey": "prim00000000", "key": "aaaaccccbbbb", "scopes": ["FONT_SIZE"], "values": { "Mode 1": 16 } },
+    { "name": "Flag/Dense", "type": "BOOLEAN", "tier": "primitive", "collection": "Primitives", "collectionKey": "prim00000000", "key": "aaaaddddbbbb", "values": { "Mode 1": true } },
+    { "name": "Surface/Base", "type": "COLOR", "tier": "semantic", "collection": "Theme", "collectionKey": "theme0000000", "key": "cccc1111dddd", "values": { "Light": { "aliasOf": "Gray/100" }, "Dark": "#101010" }, "extensions": [{ "collection": "Brand", "collectionKey": "brand0000000", "values": { "Night": "#201030" }, "overrides": ["Night"] }] },
+    { "name": "Text/Primary", "type": "COLOR", "tier": "semantic", "collection": "Theme", "collectionKey": "theme0000000", "key": "cccc2222dddd", "values": { "Light": "#111111", "Dark": "#eeeeee" } },
+    { "name": "Text/Muted", "type": "COLOR", "tier": "semantic", "collection": "Theme", "collectionKey": "theme0000000", "key": "cccc3333dddd", "values": { "Light": { "composed": { "color": { "aliasOf": "Text/Primary" }, "opacity": { "aliasOf": "Opacity/Muted" } } }, "Dark": { "composed": { "color": { "aliasOf": "Text/Primary" }, "opacity": 60 } } } },
+    { "name": "Card/Surface", "type": "COLOR", "tier": "semantic", "collection": "Primitives", "collectionKey": "prim00000000", "key": "aaaaeeeebbbb", "values": { "Mode 1": { "aliasOf": "Surface/Base" } } },
+    { "name": "Gap/Stack", "type": "FLOAT", "tier": "semantic", "collection": "Density", "collectionKey": "density00000", "key": "eeee1111ffff", "scopes": ["GAP"], "values": { "Roomy": { "aliasOf": "Space 3" }, "Tight": 8 } },
+    { "name": "Radius/Pill", "type": "FLOAT", "tier": "semantic", "collection": "Density", "collectionKey": "density00000", "key": "eeee2222ffff", "scopes": ["CORNER_RADIUS"], "values": { "Roomy": 1000000000, "Tight": 4 } }
+  ]
+}

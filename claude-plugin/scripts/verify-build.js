@@ -845,6 +845,7 @@ function listPlans(dir) {
 
 // design-to-code/map-util.ts
 var alnumKey = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+var nameKey = (s) => String(s || "").normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, "").normalize("NFC");
 function getOrInit(m, k, init) {
   const have = m.get(k);
   if (have !== void 0) return have;
@@ -2231,9 +2232,140 @@ isCodeConnectMap.expected = "a valid component map (the map-validate script list
 import fs12 from "node:fs";
 import path12 from "node:path";
 
+// bridge/src/css-styles.ts
+var COMMENTS = /\/\* (?:Figma text and effect styles, not variables \(from the style files beside the catalog\)\.|End of the Figma styles: (\d{1,9}) lines\.) \*\//g;
+function cssStylesParts(css) {
+  const out = [];
+  let open = null;
+  for (const m of css.matchAll(COMMENTS)) {
+    if (open) {
+      open.end = m.index;
+      if (m[1] !== void 0) open.lines = Number(m[1]);
+      open = null;
+    }
+    if (m[1] === void 0) out.push(open = { start: m.index + m[0].length, end: css.length, lines: null });
+  }
+  return out;
+}
+var VAR = "var\\(--[^\\s()]+\\)";
+var NUM2 = "-?\\d+(?:\\.\\d+)?";
+var LEN = `(?:0|${NUM2}px|${VAR})`;
+var SHADOW = `(?:inset )?${LEN} ${LEN} ${LEN} ${LEN} (?:#[0-9a-f]{6}(?:[0-9a-f]{2})?|${VAR})`;
+var whole = (re) => new RegExp(`^(?:${re})$`);
+var LENGTH = whole(LEN);
+var WEIGHT = whole(`${NUM2}|${VAR}`);
+var LINE_HEIGHT = whole(`normal|${NUM2}|${LEN}`);
+var SPACING = whole(`${NUM2}em|${LEN}`);
+var ANY = /\S/;
+var SHADOWS = whole(`${SHADOW}(?:, ${SHADOW})*`);
+var BLUR = whole(`${LEN}|calc\\(${VAR} / 2\\)`);
+var LINES = [
+  [/^text-figma-.+--line-height$/, LINE_HEIGHT],
+  [/^text-figma-.+--letter-spacing$/, SPACING],
+  [/^text-figma-.+--font-weight$/, WEIGHT],
+  [/^text-.+-font-family$/, ANY],
+  [/^text-.+-font-size$/, LENGTH],
+  [/^text-.+-font-weight$/, WEIGHT],
+  [/^text-.+-font-style$/, /^italic$/],
+  [/^text-.+-line-height$/, LINE_HEIGHT],
+  [/^text-.+-letter-spacing$/, SPACING],
+  [/^text-.+-text-transform$/, /^(?:uppercase|lowercase|capitalize)$/],
+  [/^text-.+-font-variant-caps$/, /^(?:all-)?small-caps$/],
+  [/^text-.+-text-decoration-line$/, /^(?:underline|line-through)$/],
+  [/^text-.+-text-indent$/, LENGTH],
+  [/^text-.+-text-wrap$/, /^(?:balance|pretty)$/],
+  [/^font-figma-./, ANY],
+  [/^shadow-./, SHADOWS],
+  [/^(?:backdrop-)?blur-./, BLUR]
+];
+var THEME_SIZE = /^text-figma-./;
+var SHORTHAND = whole(`(?:${VAR} ){1,3}${VAR}|${VAR}/${VAR} ${VAR}|(?:${VAR} ){1,2}${VAR}/${VAR} ${VAR}`);
+function isCssStyleLine(name, value) {
+  const v = value.trim().replace(/\s+/g, " ");
+  const row = LINES.find(([re]) => re.test(name));
+  if (row && row[1].test(v)) return true;
+  return THEME_SIZE.test(name) && LENGTH.test(v) || /^text-./.test(name) && SHORTHAND.test(v);
+}
+
 // design-to-code/token-naming.ts
 var KEY_TAG_LEN = 8;
 var SUFFIX_SEP = { css: "-", native: "_" };
+var CSS_IDENT = "\\u{c0}-\\u{d6}\\u{d8}-\\u{f6}\\u{f8}-\\u{37d}\\u{37f}-\\u{1fff}\\u{2070}-\\u{218f}\\u{2c00}-\\u{2fef}\\u{3001}-\\u{d7ff}\\u{f900}-\\u{fdcf}\\u{fdf0}-\\u{fffd}\\u{10000}-\\u{10ffff}";
+var LETTER = `(?![\\p{Extended_Pictographic}\\p{Default_Ignorable_Code_Point}])(?=[${CSS_IDENT}])[\\p{L}\\p{N}]`;
+var MARK = `(?!\\p{Default_Ignorable_Code_Point})(?=[${CSS_IDENT}])[\\p{Mn}\\p{Mc}]`;
+var UNITS = new RegExp(`((?:[A-Za-z0-9]|${LETTER})(?:${MARK})*(?:[\\u200c\\u200d](?=${LETTER}))?)|[\\s\\S]`, "gu");
+var HAS_LETTER = new RegExp(`[A-Za-z0-9]|${LETTER}`, "u");
+var LATIN = new Map(Object.entries({
+  \u00DF: "ss",
+  \u00E6: "ae",
+  \u0153: "oe",
+  \u00F8: "o",
+  \u0142: "l",
+  \u0111: "d",
+  \u00F0: "d",
+  \u00FE: "th",
+  \u0131: "i",
+  \u014B: "ng",
+  \u0127: "h",
+  \u0167: "t",
+  \u0259: "e",
+  "\u02BB": "",
+  "\u02BC": "",
+  "\xB7": "",
+  \u0430: "a",
+  \u0431: "b",
+  \u0432: "v",
+  \u0433: "g",
+  \u0434: "d",
+  \u0435: "e",
+  \u0451: "yo",
+  \u0436: "zh",
+  \u0437: "z",
+  \u0438: "i",
+  \u0439: "y",
+  \u043A: "k",
+  \u043B: "l",
+  \u043C: "m",
+  \u043D: "n",
+  \u043E: "o",
+  \u043F: "p",
+  \u0440: "r",
+  \u0441: "s",
+  \u0442: "t",
+  \u0443: "u",
+  \u0444: "f",
+  \u0445: "kh",
+  \u0446: "ts",
+  \u0447: "ch",
+  \u0448: "sh",
+  \u0449: "shch",
+  \u044A: "",
+  \u044B: "y",
+  \u044C: "",
+  \u044D: "e",
+  \u044E: "yu",
+  \u044F: "ya",
+  \u0456: "i",
+  \u0457: "yi",
+  \u0454: "ye",
+  \u0491: "g",
+  \u045E: "u",
+  \u0452: "dj",
+  \u0458: "j",
+  \u0459: "lj",
+  \u045A: "nj",
+  \u045B: "c",
+  \u045F: "dz",
+  \u0455: "dz",
+  \u04D9: "a",
+  \u0493: "g",
+  \u049B: "q",
+  \u04A3: "ng",
+  \u04E9: "o",
+  \u04B1: "u",
+  \u04AF: "u",
+  \u04BB: "h"
+}));
 var TW_NAMESPACE = { color: "color", dimension: "spacing", radius: "radius", fontSize: "text", fontFamily: "font" };
 var TW_PREFIX = "figma-";
 var RESERVED = new Set("default,class,object,in,is,as,do,if,else,for,while,return,var,val,let,func,fun,import,package,switch,case,break,continue,true,false,null,nil,self,super,this,new,static,final,const,enum,struct,extension,protocol,init,internal,public,private,open,operator,typealias,interface,when,try,catch,throw,void,with,get,set,dynamic,external,factory,mixin,part,required,show,hide,on,type,function,delete,export,yield,await,async,inout,repeat,guard,defer,where,any,some,lerp,copyWith,hashCode,toString,description,typeof,assert,extends,finally,rethrow,runtimeType,noSuchMethod,double,bool,lerpDouble,associatedtype,deinit,fallthrough,fileprivate,precedencegroup,rethrows,subscript,throws".split(","));
@@ -2281,21 +2413,26 @@ var CATEGORY_PREFIXES = [.../* @__PURE__ */ new Set([
 ])].sort((a, b) => b.length - a.length);
 var CATEGORY = new RegExp(`^(${CATEGORY_PREFIXES.join("|")})-`);
 var KEY_TAG = new RegExp(`[${Object.values(SUFFIX_SEP).join("")}][0-9a-f]{${KEY_TAG_LEN}}$`);
+var NAME_CHAR = String.raw`[\w\u0080-\uffff-]`;
+var CUSTOM_PROPERTY = `--${NAME_CHAR}+`;
+var VAR_WITH_FALLBACK = new RegExp(String.raw`var\(\s*(${CUSTOM_PROPERTY})\s*,[^)]*\)`, "g");
+var VAR_CALL = new RegExp(String.raw`^var\((${CUSTOM_PROPERTY})\)$`);
+var V4_PROPERTY = new RegExp(String.raw`^[a-z-]+-\((${CUSTOM_PROPERTY})\)$`);
 function tokenCore(x) {
   let s = String(x || "").toLowerCase().replace(/^--/, "").replace(/^var\(--|\)$/g, "");
   s = s.replace(CATEGORY, "");
   s = s.replace(new RegExp(`^${TW_PREFIX}`), "").replace(KEY_TAG, "");
-  return alnumKey(s);
+  return nameKey(s);
 }
 var COLOUR_UTILITY = /^(bg|text|border|ring|fill|stroke|outline|divide|placeholder|decoration|accent|caret|from|via|to|shadow)-(.+)$/;
 var TW_PALETTE = /^(slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3}$/;
 var TW_KEYWORD = /* @__PURE__ */ new Set(["white", "black", "transparent", "current", "inherit"]);
 function tokenParts(codeToken) {
   const out = [];
-  for (const raw of codeToken.replace(/var\(\s*(--[\w-]+)\s*,[^)]*\)/g, "var($1)").split(/[\s,]+/)) {
+  for (const raw of codeToken.replace(VAR_WITH_FALLBACK, "var($1)").split(/[\s,]+/)) {
     let t = raw.trim().toLowerCase().replace(/!$/, "");
     if (!t || t === "/") continue;
-    const v = /^var\((--[\w-]+)\)$/.exec(t);
+    const v = VAR_CALL.exec(t);
     if (v && v[1]) {
       out.push({ text: v[1], prop: v[1], builtin: false });
       continue;
@@ -2306,7 +2443,7 @@ function tokenParts(codeToken) {
       continue;
     }
     t = t.slice(t.lastIndexOf(":") + 1).replace(/^!/, "").replace(/\/[\w.[\]%]+$/, "");
-    const v4 = /^[a-z-]+-\((--[\w-]+)\)$/.exec(t);
+    const v4 = V4_PROPERTY.exec(t);
     if (v4 && v4[1]) {
       out.push({ text: t, prop: v4[1], builtin: false });
       continue;
@@ -2329,7 +2466,7 @@ function memberRefs(codeToken) {
     const dot = part.lastIndexOf(".");
     const member = part.slice(dot + 1);
     if (dot <= 0 || !IDENT.test(member) || /(^|[^\w])\d+\.\w+$/.test(part)) continue;
-    if (STYLE_PROPERTY.test(alnumKey(member.toLowerCase().replace(KEY_TAG, "")))) continue;
+    if (STYLE_PROPERTY.test(nameKey(member.toLowerCase().replace(KEY_TAG, "")))) continue;
     const path21 = part.slice(0, dot).replace(/\([^()]*\)/g, "()");
     const containers = [...path21.matchAll(/[A-Za-z_$][\w$]*/g)].map((m) => m[0]).filter((n) => n.length >= 3 && /[A-Z]/.test(n));
     if (containers.length) out.push({ member, containers });
@@ -2354,13 +2491,22 @@ function tokenCandidates(codeToken) {
   }
   return [...new Set(out)];
 }
+var spellingsCache = /* @__PURE__ */ new Map();
+function tokenSpellings(codeToken) {
+  let v = spellingsCache.get(codeToken);
+  if (v === void 0) {
+    const all = tokenCandidates(codeToken);
+    spellingsCache.set(codeToken, v = { exact: new Set(all.map(nameKey)), core: new Set(all.map(tokenCore)) });
+  }
+  return v;
+}
 function namesToken(declared, codeToken, opts) {
   if (opts.stylesheet && !declared.startsWith("--")) return false;
-  const exact = alnumKey(declared), core = tokenCore(declared);
+  const exact = nameKey(declared), core = tokenCore(declared);
   if (!exact) return false;
-  const same = (c) => exact === alnumKey(c) || !!core && core === tokenCore(c);
-  if (tokenCandidates(codeToken).some(same)) return true;
-  const refs = opts.enclosing ? memberRefs(codeToken).filter((m) => same(m.member)) : [];
+  const token = tokenSpellings(codeToken);
+  if (token.exact.has(exact) || core && token.core.has(core)) return true;
+  const refs = opts.enclosing ? memberRefs(codeToken).filter((m) => exact === nameKey(m.member) || !!core && core === tokenCore(m.member)) : [];
   if (!refs.length || !opts.enclosing) return false;
   const heads = opts.enclosing();
   return refs.some((m) => m.containers.some((c) => {
@@ -2467,7 +2613,10 @@ function scanText(rel, text) {
   return out;
 }
 var withoutStrings = (text) => text.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, (s) => s.charAt(0) + " ".repeat(s.length - 2) + s.charAt(0));
-var codeOf = (files) => files.filter((f) => isSourceFile(f.rel)).map((f) => ({ rel: f.rel, text: scanText(f.rel, f.text) }));
+var codeOf = (files) => files.filter((f) => isSourceFile(f.rel)).map((f) => {
+  const text = scanText(f.rel, f.text), styleShadows = styleShadowsOf(f, text);
+  return { rel: f.rel, text, ...styleShadows.length ? { styleShadows } : {} };
+});
 function inArbitraryValue(text, index) {
   let closed = 0;
   for (let i = index - 1; i >= Math.max(0, index - 2e3); i--) {
@@ -2475,7 +2624,7 @@ function inArbitraryValue(text, index) {
     if (/\s/.test(c)) return false;
     if (c === "]") closed++;
     else if (c === "[" && closed > 0) closed--;
-    else if (c === "[") return text.charAt(i - 1) === "-" || /["'`]/.test(text.charAt(i - 1)) && !text.slice(i, index).includes("=") || !/[\w$)\]]/.test(text.charAt(i - 1)) && /^\[[\w-]+:/.test(text.slice(i, index));
+    else if (c === "[") return text.charAt(i - 1) === "-" || /["'`]/.test(text.charAt(i - 1)) && !text.slice(i, index).includes("=") || !/[\w$)\]]/.test(text.charAt(i - 1)) && /^\[(?:[\w-]|[^\x00-\x7f])+:/.test(text.slice(i, index));
   }
   return false;
 }
@@ -2569,10 +2718,10 @@ function arbitraryPx(source) {
   }
   return found;
 }
-var DECLARATION = /(^|[\s;{,(])(--[\w-]+|[\w$][\w$-]*)\s*[:=]\s*[^;,}\n]*$/;
+var DECLARATION = new RegExp(String.raw`(^|[\s;{,(])(${CUSTOM_PROPERTY}|[\w$][\w$-]*)\s*[:=]\s*[^;,}\n]*$`);
 var QUOTED_KEY = /^\s*(["'])([\w$-]+)\1\s*:\s*["'`]?[^;,}\n"'`[\]]*$/;
-var SASS_VARIABLE = /^[$@]([\w-]+)\s*:[^;,}\n]*$/;
-var INLINE_PROPERTY = /(?:^|[\s;{,("'`[])(--[\w-]+)(?:["'`]\s*:\s*["'`]?|\s*:\s*)(?:[^;,}\n"'`\]]*|light-dark\((?:[^();}\n"'`]|\([^()\n]*\))*)$/;
+var SASS_VARIABLE = new RegExp(String.raw`^[$@](${NAME_CHAR}+)\s*:[^;,}\n]*$`);
+var INLINE_PROPERTY = new RegExp(String.raw`(?:^|[\s;{,("'\x60[])(${CUSTOM_PROPERTY})(?:["'\x60]\s*:\s*["'\x60]?|\s*:\s*)(?:[^;,}\n"'\x60\]]*|light-dark\((?:[^();}\n"'\x60]|\([^()\n]*\))*)$`);
 var CLOSER = { "(": ")", "[": "]", "{": "}" };
 var blockCache = /* @__PURE__ */ new Map();
 function blocksOf(text) {
@@ -2638,6 +2787,31 @@ function isDefinitionAt(file, index, codeToken) {
   const sass = stylesheet ? SASS_VARIABLE.exec(before)?.[1] : void 0;
   return sass !== void 0 ? names("--" + sass, 0) && !inParens(file.text, lineStart) : !stylesheet && !inTernary(lineStart) && names(QUOTED_KEY.exec(before)?.[2], before.search(/\S/));
 }
+var SOURCE_LINE = /^\uFEFF?\/\* designtwin-source: [^\n]*? · \d+ variables · sha256 [0-9a-f]{12} · [1-9]\d* styles · sha256 [0-9a-f]{12} \*\/\r?\n/;
+var MODE = /\[data-[\w-]+=(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\]/.source;
+var MODES_PRELUDE = new RegExp(`^${MODE}(?:,\\s*${MODE})*$`);
+function styleShadowsOf(f, code) {
+  if (extOf(f.rel) !== "css" || code.length !== f.text.length || !SOURCE_LINE.test(f.text)) return [];
+  const [part, more] = cssStylesParts(f.text);
+  if (part === void 0 || more !== void 0 || part.lines === null) return [];
+  const all = blocksOf(code).filter((b) => code.charAt(b.open) === "{");
+  const top = all.filter((b) => !all.some((o) => o.open < b.open && b.open < o.close));
+  const bare = withoutStrings(code);
+  const prelude = (b) => code.slice(Math.max(...["{", "}", ";"].map((c) => bare.lastIndexOf(c, b.open - 1))) + 1, b.open).trim();
+  const root = top.find((b) => b.open < part.start && part.end < b.close);
+  if (!root || !/^(?::root|@theme)$/.test(prelude(root))) return [];
+  const linesIn = (start, end) => [...code.slice(start, end).matchAll(/(?<=^|;)\s*--([^\s:;{}]+)\s*:([^;{}]*)(?=;|$)/g)].map((m) => {
+    const to = start + m.index + m[0].length, value = m[2] ?? "";
+    return { name: m[1] ?? "", value: value.trim().replace(/\s+/g, " "), range: [to - value.length, to] };
+  });
+  const own = linesIn(part.start, part.end).filter((l) => isCssStyleLine(l.name, l.value));
+  if (own.length > part.lines) return [];
+  const shadows = new Map(own.filter((l) => l.name.startsWith("shadow-")).map((l) => [l.name, l]));
+  if (!shadows.size) return [];
+  const again = top.filter((b) => b !== root && MODES_PRELUDE.test(prelude(b))).flatMap((b) => linesIn(b.open + 1, b.close)).filter((l) => shadows.get(l.name)?.value === l.value);
+  return [...shadows.values(), ...again].map((l) => l.range);
+}
+var isShadowDefinition = (file, index) => (file.styleShadows ?? []).some(([start, end]) => start <= index && index < end);
 var isUse = (file, index, codeTokens) => !codeTokens.some((t) => isDefinitionAt(file, index, t));
 function literalUses(code, literal, codeTokens, exempt = []) {
   let found = false;
@@ -2659,14 +2833,14 @@ function colorUses(code, codeTokensOf, exempt = []) {
   for (const f of code) {
     if (exempt.includes(f.rel)) continue;
     for (const { key, literal, index } of colorHits(f.text)) {
-      if (uses.get(key)?.get(literal)?.includes(f.rel) || !isUse(f, index, getOrInit(tokens, key, () => codeTokensOf(key)))) continue;
+      if (uses.get(key)?.get(literal)?.includes(f.rel) || isShadowDefinition(f, index) || !isUse(f, index, getOrInit(tokens, key, () => codeTokensOf(key)))) continue;
       getOrInit(getOrInit(uses, key, () => /* @__PURE__ */ new Map()), literal, () => []).push(f.rel);
     }
   }
   return uses;
 }
-var CUSTOM_PROP = /(--[\w-]+)\s*:/g;
-var PREPROCESSED_PROP = /(?<![\w$@&-]|[#@]\{[^{}]*\})(--[\w-]+)\s*:/g;
+var CUSTOM_PROP = new RegExp(String.raw`(${CUSTOM_PROPERTY})\s*:`, "g");
+var PREPROCESSED_PROP = new RegExp(String.raw`(?<![\w$@&-]|[^\x00-\x7f]|[#@]\{[^{}]*\})(${CUSTOM_PROPERTY})\s*:`, "g");
 function declaredCustomProps(files) {
   const out = /* @__PURE__ */ new Set();
   for (const f of files) {
@@ -2864,9 +3038,10 @@ function projectScan(cwd, limit = 2e3) {
 // design-to-code/built-names.ts
 var isPreprocessed2 = (rel) => ["scss", "sass", "less"].includes(extOf(rel));
 var HOLE = /(#\{[^{}]*\}|@\{[^{}]*\})/;
-var PROPERTY = /^\s*(--(?:[\w-]|[#@]\{[^{}]*\})+)\s*:/;
+var PROPERTY = /^\s*(--(?:[\w-]|[^\x00-\x7f]|[#@]\{[^{}]*\})+)\s*:/;
 var varName = (v) => (v.startsWith("$") ? v.replace(/_/g, "-") : v.replace(/[{}]/g, "")).toLowerCase();
-var VARIABLE = /(?<!\w)(?:\$[\w-]+|@\{[\w-]+\}|@[\w-]+)/g;
+var VARIABLE = new RegExp(String.raw`(?<!\w)(?:\$${NAME_CHAR}+|@\{${NAME_CHAR}+\}|@${NAME_CHAR}+)`, "g");
+var TIMES = new RegExp(String.raw`^#\{\s*\$${NAME_CHAR}+\s*\*\s*(\d+)\s*\}$`);
 var variablesIn = (text) => (text.match(VARIABLE) ?? []).map(varName);
 function braced(text) {
   const lines = text.split("\n").filter((l) => l.trim());
@@ -2915,18 +3090,21 @@ function argumentsAt(text, open) {
   const inside2 = text.slice(open + 1, end), byLess = splitTop(inside2, ";");
   return byLess.length > 1 ? byLess : splitTop(inside2, ",");
 }
-var ASSIGNED = /^\s*([$@][\w-]+)\s*:([^]*)$/;
+var ASSIGNED = new RegExp(String.raw`^\s*([$@]${NAME_CHAR}+)\s*:([^]*)$`);
+var LESS_MAP = new RegExp(String.raw`^\s*@${NAME_CHAR}+\s*:\s*$`);
+var FOR = new RegExp(String.raw`^\s*@for\s+(\$${NAME_CHAR}+)\s+from\s+(\d+)\s+(through|to)\s+(\d+)\s*$`);
+var PARTS = new RegExp(String.raw`""|''|(?<![\w$@.#!\u0080-\uffff-])${NAME_CHAR}{1,200}(?![\w(.\u0080-\uffff-])|${VARIABLE.source}|[#@]\{|[(){}[\],]`, "g");
 var DEEPEST = 8;
 function unwrapped(text) {
   const t = text.trim(), inside2 = t.slice(1, -1);
   return t.startsWith("(") && t.endsWith(")") && argumentsAt(t, 0).join().length === inside2.length && [":", ","].every((c) => splitTop(inside2, c).length === 1) ? unwrapped(inside2) : t;
 }
-function readValue(whole, level) {
-  const text = level ? unwrapped(whole) : whole;
+function readValue(whole2, level) {
+  const text = level ? unwrapped(whole2) : whole2;
   const all = [], keys = [], variables = [];
   const stack = [];
   let depth = 0, keyed = false;
-  for (const m of text.matchAll(/""|''|(?<![\w$@.#!-])[\w-]{1,200}(?![\w(.-])|(?<!\w)(?:\$[\w-]+|@\{[\w-]+\}|@[\w-]+)|[#@]\{|[(){}[\],]/g)) {
+  for (const m of text.matchAll(PARTS)) {
     const t = m[0], end = m.index + t.length;
     if (t === ",") {
       const top = stack.at(-1);
@@ -2975,7 +3153,7 @@ function statementsOf(text, visit) {
     if (c === "(") top.parens++;
     else if (c === ")") top.parens = Math.max(0, top.parens - 1);
     else if (c === "{") {
-      const head = text.slice(top.from, i), map = /^\s*@[\w-]+\s*:\s*$/.test(head);
+      const head = text.slice(top.from, i), map = LESS_MAP.test(head);
       if (!map) visit(head, top.heads, true);
       stack.push({ from: i + 1, parens: 0, heads: map ? top.heads : [...top.heads, head], map });
     } else if (c === ";" || c === "}" || c === "") {
@@ -2994,7 +3172,7 @@ function statementsOf(text, visit) {
 function builtCustomProps(files) {
   const built = [], values = /* @__PURE__ */ new Map(), calls = /* @__PURE__ */ new Map();
   const sources = [...new Map(files.filter((f) => isPreprocessed2(f.rel) && isSourceFile(f.rel)).map((f) => [f.rel, f])).values()];
-  if (!sources.some((f) => /(?<![\w-])--[\w-]*[#@]\{/.test(f.text))) return { makes: () => false, like: () => void 0 };
+  if (!sources.some((f) => /(?<![\w-])--(?:[\w-]|[^\x00-\x7f])*[#@]\{/.test(f.text))) return { makes: () => false, like: () => void 0 };
   for (const f of sources) {
     const code = scanText(f.rel, f.text), less = extOf(f.rel) === "less";
     statementsOf(extOf(f.rel) === "sass" ? braced(code) : code, (statement, heads, body) => {
@@ -3019,7 +3197,7 @@ function builtCustomProps(files) {
       const list = { text: loop[2] ?? "", heads: outer };
       return [(loop[1] ?? "").includes(",") ? { ...list, of: at2 === 0 ? "key" : "value" } : list];
     }
-    const count = /^\s*@for\s+(\$[\w-]+)\s+from\s+(\d+)\s+(through|to)\s+(\d+)\s*$/.exec(head);
+    const count = FOR.exec(head);
     if (count) {
       if (varName(count[1] ?? "") !== variable) return null;
       const a = Number(count[2]), b = Number(count[4]), step = a <= b ? 1 : -1, n = Math.min(1e3, Math.abs(b - a) + (count[3] === "through" ? 1 : 0));
@@ -3062,7 +3240,7 @@ function builtCustomProps(files) {
         for (const s of from) queue.push({ text: s.text, heads: s.heads, level: s.of === "key" ? 1 : s.of === "value" && v.level ? v.level + 1 : v.level });
       }
     }
-    const times = /^#\{\s*\$[\w-]+\s*\*\s*(\d+)\s*\}$/.exec(hole)?.[1];
+    const times = TIMES.exec(hole)?.[1];
     return times === void 0 ? words : new Set([...words].filter((w) => /^\d+$/.test(w)).map((w) => String(Number(w) * Number(times))));
   };
   const matches = (b, prop, fits) => {

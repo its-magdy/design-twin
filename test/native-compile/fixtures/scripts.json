@@ -1,0 +1,31 @@
+{
+  "file": "Names in other scripts (invented)",
+  "colorProfile": "srgb",
+  "collections": [
+    { "name": "颜色", "modes": ["浅色", "深色", "Größer 2"], "default": "浅色", "theming": true },
+    { "name": "Größen", "modes": ["Wert"], "default": "Wert" },
+    { "name": "100", "modes": ["Wert"], "default": "Wert" }
+  ],
+  "variables": [
+    { "name": "Größe/groß", "type": "FLOAT", "collection": "Größen", "key": "aa000001", "scopes": ["GAP"], "values": { "Wert": 24 } },
+    { "name": "Grosse/gross", "type": "FLOAT", "collection": "Größen", "key": "aa000002", "scopes": ["GAP"], "values": { "Wert": 20 } },
+    { "name": "Łódź/œuvre", "type": "FLOAT", "collection": "Größen", "key": "aa000003", "scopes": ["CORNER_RADIUS"], "values": { "Wert": 8 } },
+    { "name": "Отступ/Большой", "type": "FLOAT", "collection": "Größen", "key": "aa000004", "scopes": ["GAP"], "values": { "Wert": 32 } },
+    { "name": "Вар", "type": "FLOAT", "collection": "Größen", "key": "aa000005", "scopes": ["GAP"], "values": { "Wert": 1 } },
+    { "name": "ın", "type": "FLOAT", "collection": "Größen", "key": "aa000006", "scopes": ["GAP"], "values": { "Wert": 2 } },
+    { "name": "مسافة/٥", "type": "FLOAT", "collection": "Größen", "key": "aa000007", "scopes": ["GAP"], "values": { "Wert": 5 } },
+    { "name": "רווח", "type": "FLOAT", "collection": "Größen", "key": "aa000008", "scopes": ["GAP"], "values": { "Wert": 6 } },
+    { "name": "Μέγεθος", "type": "FLOAT", "collection": "Größen", "key": "aa000009", "scopes": ["FONT_SIZE"], "values": { "Wert": 14 } },
+    { "name": "５", "type": "FLOAT", "collection": "100", "key": "aa000010", "scopes": ["GAP"], "values": { "Wert": 7 } },
+    { "name": "颜色/主要", "type": "COLOR", "collection": "颜色", "key": "bb000001", "values": { "浅色": "#ff3b30", "深色": "#ff453a", "Größer 2": "#ff0000" } },
+    { "name": "主要100", "type": "COLOR", "collection": "颜色", "key": "bb000002", "values": { "浅色": "#ffeeee", "深色": "#330000", "Größer 2": "#ffffff" } },
+    { "name": "主要/100", "type": "COLOR", "collection": "颜色", "key": "bb000003", "values": { "浅色": "#ffeeef", "深色": "#330001", "Größer 2": "#fffffe" } },
+    { "name": "メイン/ダーク", "type": "COLOR", "collection": "颜色", "key": "bb000004", "values": { "浅色": "#111111", "深色": "#222222", "Größer 2": "#333333" } },
+    { "name": "강조", "type": "COLOR", "collection": "颜色", "key": "bb000005", "values": { "浅色": "#0a84ff", "深色": "#0a84ff", "Größer 2": "#0000ff" } },
+    { "name": "हिन्दी", "type": "COLOR", "collection": "颜色", "key": "bb000006", "values": { "浅色": "#444444", "深色": "#555555", "Größer 2": "#666666" } },
+    { "name": "ไทย", "type": "COLOR", "collection": "颜色", "key": "bb000007", "values": { "浅色": "#777777", "深色": "#888888", "Größer 2": "#999999" } },
+    { "name": "★/◆", "type": "COLOR", "collection": "颜色", "key": "bb000008", "values": { "浅色": "#aaaaaa", "深色": "#bbbbbb", "Größer 2": "#cccccc" } },
+    { "name": "🔥", "type": "COLOR", "collection": "颜色", "key": "bb000009", "values": { "浅色": "#ff6600", "深色": "#ff7700", "Größer 2": "#ff8800" } },
+    { "name": "深色", "type": "COLOR", "collection": "颜色", "key": "bb000010", "values": { "浅色": "#000000", "深色": "#111111", "Größer 2": "#222222" } }
+  ]
+}
