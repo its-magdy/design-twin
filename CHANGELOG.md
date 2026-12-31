@@ -79,6 +79,9 @@ list of merged PRs.
 - `tokens` no longer calls letters outside English "illegal in a CSS custom property" (#299).
 - Cross-check took any two Chinese (or other non-Latin) token or text style names for one name spelled two ways, and
   could block a build for it (#299).
+- **The docs and the skills say what 0.4.0 does.** Every guide, reference and skill was checked against the code.
+  About a hundred statements were corrected or completed: which writes wait for review, what a dry run returns, the
+  files a pull writes, the `display_p3` colour profile value, audit finding codes, quoted error messages and limits.
 
 ## [0.4.0] - 2026-12-30
 

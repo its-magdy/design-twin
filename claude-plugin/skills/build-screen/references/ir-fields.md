@@ -110,6 +110,7 @@ Read these before writing ANY script against an export JSON (field names guessed
 - **`variableModes`** — this subtree is pinned to a theme mode (e.g. Dark) → emit under that theme.
 - **`resolvedModes`** (root only) — the **effective** theme inherited from page/ancestors. Use it when
   a single-node export has no `variableModes` of its own, or you'll build Light for a Dark design.
+  In both, two collections with one name are each written `Name (key)`, the key being the collection's own `key`.
 - **`parent`** (root of a `--node` / selection pull only) — what holds the pulled layer in the file, which the pull
   does not carry: `{id, type, name}`. `type` `PAGE` or `SECTION` means it lies on the canvas, and its `x`/`y` are only
   where the designer parked it; any other holder is a layer it is placed in. `space` is the layer its `x`/`y` are
@@ -117,9 +118,8 @@ Read these before writing ANY script against an export JSON (field names guessed
   (`index` is then its place among that holder's layers, 0 the first),
   and `faded: true` means a layer above it is at 0% opacity, so nothing in it shows. Nothing to build from: `design-diff`
   reads it. Absent on a whole-page export's layers and on older exports.
-  In both, two collections with one name are each written `Name (key)`, the key being the collection's own `key`.
 - **Color profile**: `design-system.json` `colorProfile`. Hex values are always 8-bit sRGB-clamped; if
-  the file is `display-p3`, use the stack's P3 color API where exactness matters.
+  the file is `display_p3`, use the stack's P3 color API where exactness matters.
 
 ## Text
 
@@ -364,8 +364,8 @@ Read these before writing ANY script against an export JSON (field names guessed
 ## Interaction states (always check this)
 
 Before shipping any interactive element (button, input, link, row, card), check that component's
-variant `options` in `design/export/design-system/components.local.json` (or `components.library.json`, whose
-props are only a sample). States are usually **variant option values, not separate nodes** — and
+variant `options` in `design/export/design-system/components.local.json` (or `components.library.json`, where a
+`derivedFrom:"instances"` entry lists only a sample, under `observed`). States are usually **variant option values, not separate nodes** — and
 often under a property literally named "Property 1" (`["Default","hover","Pressed"]`). Boolean props
 like `Disabled`/`Loading` also carry states.
 
@@ -427,7 +427,8 @@ Undesigned states use the audit's default (derived from tokens) and are reported
   A vector at 0% opacity (its own `opacity: 0`, or that of a layer above it) has `geometry` too: Figma gives no SVG for a
   layer that does not show. Nothing failed there (`manifest.assetsGeometryFaded` counts these), the reference picture
   does not show it, and the paths are what to draw it from in the state where it fades in.
-- **`assetSkipped`** — the graphic exists in Figma but wasn't exported. `true`: a `--no-assets` run.
+- **`assetSkipped`** — the graphic exists in Figma but wasn't exported. `true`: a `--no-assets` run, or a catalog
+  variant tree (`variantsFile`/`nodeFile`), which never has asset files.
   A graphic that draws nothing (no width or height, no visible paint) has no mark in a screen's tree, and neither has a
   shown icon frame at 0% opacity, its own or a parent's.
   `"hidden"`: the graphic is hidden itself or under a hidden ancestor (check the ancestors' `hidden` —
@@ -487,12 +488,12 @@ Undesigned states use the audit's default (derived from tokens) and are reported
 | Component visuals | `components.local.json` entry `visuals {fills, strokes, effects, radius, radiusFull, opacity, blendMode}` — the same values a page pull writes on that node |
 | Per-variant trees | entry `variantsFile` / `nodeFile` (opt-in `--variant-visuals`) |
 | Slot rules | `components.local.json` `props[*]` with `type:"SLOT"` → `slotSettings {minChildren, maxChildren, allowPreferredValuesOnly, stretchChildOnInsert, displayEmptyByDefault}` (each only as set; no min/max = unlimited) |
-| Library components | `components.library.json` — props SAMPLED from instances in this file |
-| Token catalog | `design-system/tokens.json` — `collections[] {name, modes, default, theming}`, `variables[] {name, type, collection, collectionKey, tier, values{mode: hex \| number \| {aliasOf}}, scopes, codeSyntax{WEB,ANDROID,iOS}, key}` — `collectionKey` is the collection's own key (collection NAMES repeat: two collections can both be "Spacing"); absent on an older export |
+| Library components | `components.library.json` — `derivedFrom:"definitions"`: the full `props`; `derivedFrom:"instances"`: props SAMPLED from instances in this file (`observed[]`, no `options`) |
+| Token catalog | `design-system/tokens.json` — `collections[] {name, modes, default, theming}`, `variables[] {name, type, collection, collectionKey, tier, values{mode: hex \| number \| string \| boolean \| {aliasOf} \| {composed:{color, opacity 0–100}}}, scopes, codeSyntax{WEB,ANDROID,iOS}, key}` — `collectionKey` is the collection's own key (collection NAMES repeat: two collections can both be "Spacing"); absent on an older export |
 | Extended collections (brands) | `tokens.json` `collections[]` with `extended:true` also carry `parent`, `parentKey`, `root`, `rootKey`, `parentModes{mode: parentMode}` and `remote` (`true`: from a library, `false`: defined in this file; absent on an older export); each inherited variable carries `extensions[] {collection, collectionKey, values{mode: value}, overrides[]}` — `values` is every mode as that collection sees it, `overrides` names the modes it changes (the rest inherit). Generated tokens scope overrides under `[data-theme-<collection>="<mode>"]`. Two brands with one name are told apart by key: `[data-theme-<collection>-<first 8 of its key>="<mode>"]` in CSS, `<name> (<key>)` in `extensionOverrides` and as the resolver's modifier (its files are `tokens/<name>-<first 8>.<mode>.json`), `<Name><First 8>Tokens` in native files |
 | Text/paint/effect/grid/animation styles | `design-system/styles.{text,paint,effect,grid,animation}.json` — one file per style kind, each `styles[]`; a `remote:true` row is a library style a pulled layer used, with its values (never imported into the file) |
 | Smells | `design-system/hygiene.json` `hygiene[]` — ALL_SCOPES, raw semantic values, broken aliases, variant explosion (>30), unnamed/duplicate components. It does NOT check per-node unbound values — `audit.js` does. |
-| Color profile | `design-system.json` `colorProfile` (`srgb`/`display-p3`/`legacy`) — hex is always 8-bit sRGB-clamped |
+| Color profile | `design-system.json` `colorProfile` (`srgb`/`display_p3`/`legacy`) — hex is always 8-bit sRGB-clamped |
 
 ## Not in the export at all
 

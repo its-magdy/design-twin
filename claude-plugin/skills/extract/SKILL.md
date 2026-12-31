@@ -80,7 +80,7 @@ dtwin list libraries          # which design libraries this file draws on — SL
 
 Every command answers `--help` with its own page (`dtwin screenshot --help`, `dtwin whoami --help`,
 `dtwin list --help`), and none of them does anything else while doing so. The output directory is
-positional and defaults to `design/export` (`dtwin pull` writes there; never `--out`, and never bare
+positional and defaults to `design/export` (`FIGMA_EXPORT_DIR` moves that default; `dtwin pull` writes there; never `--out`, and never bare
 `design`, which makes a parallel export tree nothing else reads); the port is chosen only by `FIGMA_BRIDGE_PORT`
 (8787/8788/8789). A direct run ends with `done in Xs — waited Ys for the plugin to connect · export Zs ·
 write Ws`: a long "waited" is the plugin re-dialling a fresh bridge, not a slow export, and
@@ -191,7 +191,9 @@ short one isn't found; under another registration the prefix differs.
   and the result's `note` says so, but asking for it up front is cheaper than discovering it — and asset bytes are
   never returned inline at all, so it's the only way to get `assets/`. The inline cap is also never above 48,000
   characters.
-- Every export result (written or inline) carries `sourceFile` — the Figma file it came from — and `durationMs`.
+- Every export result carries `durationMs`. `sourceFile` — the Figma file it came from — is on an inline JSON result
+  (`file="…"` in an outline's first line) and in
+  the screen files written to disk.
 - When an implicit spill replaces a file whose content differs (the `exportedAt`/`generatedAt` stamps aside), the
   old one is kept one level and the `note` names it:
   - a screen spill keeps ONLY `<screen>.json.prev` (`wrote.prev`; its `.vars.json`/`.assets.json`,
@@ -234,17 +236,18 @@ rewritten only when its text changes, and a `SCHEMA.md` you wrote yourself is ne
 
 - Every pull that writes to disk also leaves **`design/export/SCHEMA.md`** (the scripting quick keys).
 - `--node <id>` / a selection → `design/export/pages/<Page>/<Screen>__<node-id>.json` (keys:
-  `exportedAt`, `screen`, `page`, `pageId`, `nodeId`, `nodes[]`, `manifest`, `sourceFile`), plus three siblings:
+  `exportedAt`, `screen`, `page`, `pageId`, `nodeId`, `nodes[]`, `manifest`, `sourceFile`, and `pageSettings` when
+  the page's background is not a default), plus three siblings:
   `…__<id>.vars.json` (the tokens THIS screen binds), `…__<id>.assets.json` (which assets it uses,
   with content hashes), and a row in `design/export/pages/index.json`. Also
   `design/export/variables.json` and `design/export/assets/`. **No `design/export/design-system/`** —
   that directory needs its own pull, and its absence here is normal, not a failed export.
-- `--page <id>` / `--all-pages` → the same `pages/` tree, one file per top-level layer. Screens pulled before keep their
-  rows in the indexes.
+- `--page <id>` / `--all-pages` → the same `pages/` tree, one file per top-level layer, plus `design-system.json` and
+  `design-system/`. Screens pulled before keep their rows in the indexes.
 - `--design-system` → `design/export/design-system.json` (a slim pointer manifest — every entry under
   `files` resolves to something on disk) + `design/export/design-system/`: `tokens.json`,
   `components.local.json`, `components.library.json` (components this file *consumes* from
-  elsewhere), `styles.{paint,text,effect,grid}.json`, `hygiene.json`. No page walk, no assets.
+  elsewhere), `styles.{paint,text,effect,grid,animation}.json`, `hygiene.json`. No page walk, no assets.
 
 The filename carries the node id because frame names do not identify a frame: two `Popup`s on one
 page are two different screens, and a name ending in a space sanitises to a trailing `_`. Read the
@@ -285,7 +288,7 @@ root (no `pages/index.json`) prints `not an export root` and the root to pass in
 
 `--design-system` counts and `dtwin list libraries` counts legitimately differ: the export includes
 variables this file merely *references* from a published library, flagged `remote: true`, and
-`hygiene.json`'s first line says how many. Both numbers are right; they are answering different
+a line in `hygiene.json` says how many. Both numbers are right; they are answering different
 questions.
 
 **`design/export/variables.json` accumulates — it is not per-pull state.** Each single-screen pull
@@ -297,8 +300,8 @@ not unique across the union: two different variables (two keys) can both be call
 different values. Such a pair, and a variable two pulls resolve differently, is recorded under
 `_conflicts` and as a `CONFLICT` line in `hygiene` — read those before generating a theme. Brands (a variable's
 `extensions`) merge one by one: a brand this pull did not read keeps the values last read, so pull a screen that uses it to refresh them.
-`variables.json` holds only variables bound by pulled nodes — look up library colours with `--lookup` on
-the library catalog (see below).
+Of a library, `variables.json` holds only variables bound by pulled nodes, those this file's own variables point at, and what either aliases — look up library
+colours with `--lookup` on the library catalog (see below).
 
 **Read the `warn` lines of a pull** (MCP: `wrote.warnings`). They carry the plugin's own warnings and what the write
 replaced: `STALE:` screens that left the page in Figma (their files are kept, so delete them if they are not needed),

@@ -432,7 +432,7 @@ our own `code.js` / `profiles/*.md` / skills. Our `build-screen` skill stays the
   per-platform token names, the Code-Connect data model (property `#uid` key + type + `defaultValue` +
   `componentPropertyReferences`) for a richer `components.json`, and the `figma-swiftui` structural rules
   (recognize `List`/`NavigationStack`/`TabView`; HIG semantic colors → dark mode; SF Symbols by name).
-- **Typings:** ✅ pulled from **npm `@figma/plugin-typings`** (properly licensed, ^1.142.0) — not the
+- **Typings:** ✅ pulled from **npm `@figma/plugin-typings`** (properly licensed, ^1.143.0) — not the
   unlicensed vendored copy in mcp-server-guide. The plugin source is TypeScript checked against it, so there is
   no hand-maintained API list.
 - **Community skills (third-party, MIT/CC0):** `export-tokens-figma`, `design-react-api`, the a11y set
@@ -613,7 +613,8 @@ our own `code.js` / `profiles/*.md` / skills. Our `build-screen` skill stays the
 - The designer reviews the agent's writes (`figma-plugin/src/review.ts`, spec decision 18), on top of Allow edits.
   A batch waits on a card in the window when **Review each change first** is ticked (on when never set, saved like
   Allow edits, set only from the window), or — whatever the box says — when it edits a source (a variable, a style, a
-  main component or a layer inside one, by any op: `WRITE_OPS` `source`), is a bulk change by rule (`patchWhere`, recounted on Apply), deletes a layer this session did not
+  main component or a layer inside one, by any op: `WRITE_OPS` `source`), is a bulk change by rule (`patchWhere`, recounted on Apply), changes a
+  locked layer or one inside it (spec decision 27), deletes a layer this session did not
   create (spec decision 24), or takes the existing layers changed since the last approval over 25
   (`bridge/src/review-policy.ts`, pure; layers this session created do not count). It waits once the batch has
   resolved and before anything touches the file. The card lists the batch in plain words with old → new values

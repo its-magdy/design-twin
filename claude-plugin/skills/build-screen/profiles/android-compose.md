@@ -181,7 +181,7 @@ edge (no layout space). The colour is the stroke's own bound token (`tokens.stro
 **Fills & images** — gradients → `Brush.linearGradient`/`radialGradient`/`sweepGradient` (angle from
 `transform`); `GRADIENT_DIAMOND` → asset. Image `scaleMode` `fill` → `ContentScale.Crop`, `fit` →
 `ContentScale.Fit`, `tile` → `ImageShader(..., TileMode.Repeated)`. Hex is 8-bit sRGB; if `colorProfile` is
-display-p3 → `Color(r, g, b, a, ColorSpaces.DisplayP3)`.
+`display_p3` → `Color(r, g, b, a, ColorSpaces.DisplayP3)`.
 
 **Safe area & insets** — edge-to-edge is enforced on Android 15+ once the app targets SDK 35; the
 `windowOptOutEdgeToEdgeEnforcement` escape hatch is **deprecated and disabled** for apps targeting SDK 36

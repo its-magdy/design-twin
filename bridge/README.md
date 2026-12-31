@@ -124,7 +124,7 @@ directory outright — for a container, a CI runner, or a test.
 
 **Precedence** — first match wins:
 
-1. `--token-file <path>`
+1. `--token-file <path>`, or the path in `FIGMA_BRIDGE_TOKEN_FILE`
 2. `FIGMA_BRIDGE_TOKEN` (the CI / ephemeral escape hatch)
 3. the saved file
 4. otherwise: generate one, save it, print it once
@@ -135,7 +135,7 @@ machine for as long as the command runs. A *path* is not a secret; the file it p
 
 `FIGMA_BRIDGE_TOKEN` works and wins over the file. It is not the recommended setup, for two reasons: exported environment variables
 propagate to every child process and leak into logs, and it has to be re-exported in every shell.
-When both are present `--token-status` says so explicitly — a saved token silently shadowed by an
+When both are present and differ, `--token-status` says so explicitly — a saved token silently shadowed by an
 env var is otherwise a genuinely confusing state to debug.
 
 **How the plugin uses it.** It never sends it. The plugin dials ports 8787–8789 in turn, and any program on
@@ -258,7 +258,7 @@ It needs no bridge, plugin or free port. It never overwrites: an existing `targe
 unparseable `.mcp.json` are all left alone and reported. The one exception is an entry of **ours** that
 can no longer start — its `bun` or `figma-mcp.ts` is gone (a deleted clone, a `brew upgrade` that removed
 the versioned bun it named), or it is a Node-era entry (`node …/bridge/dist/figma-mcp.js`), or bun runs it
-without `--no-install --no-env-file`, or it runs the package by name (`bunx @design-twin/dtwin mcp`, which fetches it
+without `--no-install --no-env-file`, or it names a versioned Homebrew folder that the next `brew upgrade` deletes, or it runs the package by name (`bunx @design-twin/dtwin mcp`, which fetches it
 from the registry or Bun's cache at every start): `--mcp` re-points that entry, under its own key and keeping its other
 fields, at this install, and prints `REPAIRED …` with what was wrong (`--dry-run` only prints it). The entry
 names the bun on your PATH when that is the bun running init (`~/.bun/bin/bun`, Homebrew's
@@ -345,7 +345,8 @@ Figma's menu. `dtwin plugin import` does everything around it: it installs the c
 uses the checkout's own manifest and installs nothing), puts the manifest's path on the clipboard (`pbcopy`;
 PowerShell's `Set-Clipboard` on Windows; `wl-copy`, `xclip` or `xsel` on Linux), opens Figma desktop (`open -a Figma`;
 `%LOCALAPPDATA%\Figma\Figma.exe` on Windows; Figma has no Linux app), and prints the four clicks left, numbered.
-A missing clipboard tool or Figma app is reported, never an error. `--print-only` prints the steps alone, and `--json`
+A missing clipboard tool or Figma app is reported, never an error. `--print-only` still installs the copy and prints the
+steps, but leaves the clipboard and Figma alone, and `--json`
 returns `{manifest, from, install, copied, figmaOpened, steps}`. The MCP server's `figma_status` returns the same
 steps as `setup` when nothing is connected, with no side effects.
 
@@ -414,8 +415,8 @@ dtwin doctor --wait 30  # wait up to 30s for the plugin to connect (default 10s;
 dtwin doctor --json     # { ok, checks: [{ id, title, status, detail, next, skipped }] }
 ```
 
-`ok` is false when a check is ✗ **or** `skipped` (a check that could not run — the plugin probe while something
-else holds the port, or before a token exists — is a ! marked `skipped: true`, since nothing it would have verified was).
+`ok` is false when a check is ✗ **or** `skipped` (a check that could not run is marked `skipped: true`, since nothing it
+would have verified was: the plugin probe is a ! while something else holds the port, and a ✗ before a token exists).
 
 When `dtwin serve` or the MCP server holds the bridge, doctor asks it about the plugin and answers at once. With `--wait`
 it asks again every second until a plugin connects or the time is up. A plugin that has just connected gets up to 2 s to
@@ -444,7 +445,7 @@ open file is seen), then each file's `hello` (so it is named).
    (`design/codeconnect.local.json`, or the older repo-root location), and the `.mcp.json`
    registration (a legacy `figma` key still works; new setups use `designtwin`). A registered entry that
    cannot start — its command or `figma-mcp.ts` missing, Node-shaped (`node`, a `bridge/dist` script), bun
-   without `--no-install --no-env-file`, a script in a `bunx` cache, or the package run by name
+   without `--no-install --no-env-file`, a path in a versioned Homebrew folder, a script in a `bunx` cache, or the package run by name
    (`bunx @design-twin/dtwin mcp`) — is a ✗ naming `dtwin init --mcp`,
    which repairs it. `${VAR}` and `${VAR:-default}` in the entry are expanded the way Claude Code does it; a variable not
    set in this shell is a note, and `init --mcp` leaves such an entry as it is. `DT_TEST_EPHEMERAL_PORT` (a test-only seam) set in the environment is a note too.
@@ -521,7 +522,7 @@ nodes (`--node`, `--page`, `--selection`, `--all-pages` or a plain `dtwin pull`)
 | `--timeout N` | Seconds to allow; see "`--timeout <seconds>`" below |
 | `--client <connId\|fileKey\|name>` | Which file, when several are connected; see `--list-clients` below |
 
-The list commands (`list`, `list pages`, `list children`, `list clients`, `list libraries`, `whoami`) take
+The list commands (`list`, `list pages`, `list children`, `list clients`, `list libraries`, `whoami`, `changes`) take
 none of the read options: they are refused rather than ignored. `list clients` and `list libraries` print a
 table; add `--json` for machine output (the other list commands already print JSON and accept it as a no-op).
 
@@ -557,8 +558,9 @@ Every command that needs Figma first waits for the plugin to connect:
 `--timeout <seconds>` bounds that wait as well as the command itself. Without the flag it is 10
 minutes at a terminal and 90 seconds when stderr is not a TTY (an agent's shell, CI) — then
 `no Figma plugin connected within Ns`, exit 1, with the next step. Once connected, the command has its
-own budget: 300 s for a plain pull, `--page` or `--node`, 900 s with `--all-pages`, 120 s for `--selection`,
-and 300 s for the list commands. `--timeout N` replaces both the connect wait and that budget with N seconds.
+own budget: 300 s for a pull or a screenshot, 900 s with `--all-pages`, 120 s for `--selection`,
+and 300 s for the list commands. `--timeout N` replaces both the connect wait and that budget with N seconds
+(`whoami` always has 120 s once connected).
 `--timeout` takes at most 2147483 seconds (about 24 days, the longest delay one JavaScript timer holds);
 `Infinity`, `0`, a negative or a larger number is refused with a usage error rather than run as an
 export that times out at once.
@@ -622,6 +624,8 @@ the ones hidden themselves carry `hidden:true`). A root that is hidden itself or
 hidden ancestor is exported with a warning (its graphics are not rendered, its reference may be blank), and
 so is one at 0% opacity, itself or through a layer above it (its vectors have no SVG, its reference may be
 blank). A whole-page pull prints the geometry lines too.
+A layer Figma cannot read stays in the tree as a stub marked `unreadable`, and an instance whose component set has errors
+is exported without its `props` (marked `propsUnreadable`): a `warn` line names them.
 A layer pulled on its own (`--node`, a selection) records what holds it in the file as `parent` on its root:
 `{id, type, name}`, plus `space` (the layer its `x`/`y` are measured in, when the parent is a group or a
 boolean operation), `auto: true` (the holder's auto layout places it) and `faded: true` (a layer above it
@@ -758,11 +762,12 @@ and the page that is open now:
 2 Figma files connected:
 
   c482136001  "App — Base"
-        page "Home" · fileKey KEYBASE · up 12m
+        page "Home" · fileKey KEYBASE · up 12m · plugin v0.4.0
   c482136002  "Acme UI Library"
-        page "Tokens" · no fileKey (private-plugin API not in effect) · up 3m
+        page "Tokens" · no fileKey (private-plugin API not in effect) · up 3m · plugin v0.4.0
 
 Address one with --client <connId | fileKey | part of the file name>, e.g. --client "App".
+Note: a connId lasts as long as its connection: without `dtwin serve` every command gives new ones. Use the file name or fileKey in the next command.
 ```
 
 **A connId belongs to one connection.** Every bridge starts its ids at a number of its own, so an id from an earlier
@@ -839,7 +844,7 @@ omitting it is an error** that lists your choices:
 2 Figma files are connected to the bridge — say which one to use.
   c482136001  "App — Base"  fileKey KEYBASE
   c482136002  "Acme UI Library"
-Pass the connId, the fileKey, or part of the file name (CLI: --client <id|name>; MCP: client: "<id|name>").
+Pass the connId, the fileKey or part of the file name (CLI: --client <id|name>; MCP: client: "<id|name>"); `dtwin list clients` lists them.
 ```
 
 That refusal is deliberate. An export pulled from the wrong file is indistinguishable from a correct
@@ -855,7 +860,7 @@ dtwin --whoami
 ```
 Prints both halves of the connection (`connection` is the **addressed** file's socket — the one `--client`
 picked — not whichever connected first): what the **plugin** says it is (`instanceId` minted per plugin
-run, `file`, `page`, and whether `figma.fileKey` is available) and what the **socket** did
+run, `file`, `page`, `pluginVersion`, `editsAllowed`, and whether `figma.fileKey` is available) and what the **socket** did
 (`connId`, uptime, `connectionsThisRun`, `takeovers`).
 
 Use `--list-clients` to see *which* files are connected; use `--whoami` to interrogate **one** of them
@@ -1048,7 +1053,7 @@ bind) — never the library's catalog. For that, open the LIBRARY file and run `
 (CLI only); the tell is `remote: true` on the variables and `hygiene.json`'s count line. It shares
 `--selection`/`--all-pages`/`--page`/`--as-library`'s scope slot (pass only one) and, like `--list`/`--list-libraries`,
 refuses the read-option flags (`--css`/`--measurements`/…) since there is no node walk for them to apply to.
-It waits for the plugin to connect, pulls, writes files to `design/`, and exits. The agent then
+It waits for the plugin to connect, pulls, writes files to `design/export/`, and exits. The agent then
 Reads those files — big payloads live on disk, not in the context window.
 
 **`visuals`.** Every catalogued component/variant carries its own paint under `visuals` on each
@@ -1148,11 +1153,12 @@ Behaviour worth knowing:
   and writes run one at a time, in arrival order; the selection and the listings (`list pages` / `list` /
   `list children`, `list libraries`) wait for the run ahead of them, because they read layers and an
   export's catalogue walk briefly hides hidden layers inside instances (`skipInvisibleInstanceChildren`);
-  the identity reads (`ping`, `whoami`) answer at once, even during an export. Two files are two plugins,
+  the identity reads (`ping`, `whoami`) and `changes` answer at once, even during an export. Two files are two plugins,
   so a pull of one file never waits on another file's export.
 - Every request id is unique per bridge (`r<nonce>-<seq>`) and a reply only settles the request on the
   connection it was sent to, so a late reply from an abandoned earlier request cannot answer the
-  next one. When the plugin is connected but sends nothing the stall message says so ("the plugin is
+  next one. When the plugin is connected but sends nothing for 20 s to a one-shot pull or screenshot
+  (`FIGMA_BRIDGE_STALL_MS`, in milliseconds, changes that), the stall message says so ("the plugin is
   connected but sent nothing for '<cmd>' … it is busy"): an earlier export is still running in that file,
   or a long cold first read of a large page. Retry, or use a warm plugin (`dtwin serve`).
   The plugin sends a `start` frame when a bridge run begins and a `queued` frame when it arrives behind
@@ -1222,7 +1228,7 @@ catalog it builds is exactly what that flag enriches.
 
 **Parameters.** An argument a tool does not take is refused by name before anything runs, never dropped: `dry_run` for
 `dryRun` cannot turn a preview into a write. Every `figma_*` tool also takes an optional `client` (a connId, fileKey or part of the file name;
-needed only when several files are connected), except `figma_list_clients`, which takes nothing. Every export tool
+needed only when several files are connected, and not then for a pasted link that one of them matches, by its `fileKey`, else as the only connected file with the link's file name), except `figma_list_clients`, which takes nothing. Every export tool
 and `figma_screenshot` also take the optional `writeToDisk` and `outDir` (see `writeToDisk` below). "Walk options" are the optional
 booleans `css`, `measurements`, `pluginData`, `motion`, `sharedData`, `variantVisuals`, `fallbacks` and `skipAssets` (the
 `dtwin pull` flags of the same meaning).
@@ -1241,8 +1247,8 @@ booleans `css`, `measurements`, `pluginData`, `motion`, `sharedData`, `variantVi
 | `figma_export_design_system` | — | `variantVisuals` | variables, styles, components, hygiene |
 | `figma_export_selection` | — | `format` (`outline` default, `json`), walk options | the selection's outline; with `format: "json"`, its node JSON, variables, assets |
 | `figma_export_url` | `url` (a figma.com URL with `?node-id=`, or a bare id) | `format` (`outline` default, `json`), walk options | that node's outline; with `format: "json"`, its node JSON, variables, assets |
-| `figma_screenshot` | `nodeId` (an id or a URL) | `scale` (> 0) | a PNG of one node (the bytes only with `writeToDisk`) |
-| `figma_write` | `ops` (at most 50, applied in order, checked whole and put back on a failure as far as it can be), or `ticket` (a write waiting for the designer's review) | `dryRun` (never with `ticket`: refused, nothing asked); with `ticket`, `cancel` | `{pending, ticket}` while the designer has not answered (see the designer's review below; the hold counts from when the call arrives), `{cancelled: true}` when a `cancel` withdrew it, a refusal `unreviewed` (with `unreviewed`: `withdrawn`, `expired` or `timed-out`) when it had ended unanswered, else the ids of applied ops (a `createTree`: the root id, counts, the ids of nodes with a `handle` and the `unbound` count, or with `bind` what was bound, instanced and left raw; a component: its name and its properties' keys; a keyed or component re-send: only what changed), any `warnings`, the images made from files (`images`: file, hash, size); with `dryRun`, a preview, `editsAllowed`, `wouldWait` / `waitReason` (and, with a plugin connected, what a source edit carries to: `affects`, what a create table would make or update: `plan`, and what a `bind` spec would bind: `bind`) |
+| `figma_screenshot` | `nodeId` (an id or a URL) | `scale` (above 0, at most 4) | a PNG of one node (the bytes only with `writeToDisk`) |
+| `figma_write` | `ops` (at most 50, applied in order, checked whole and put back on a failure as far as it can be), or `ticket` (a write waiting for the designer's review) | `dryRun` (never with `ticket`: refused, nothing asked); with `ticket`, `cancel` | `{pending, ticket}` while the designer has not answered (see the designer's review below; the hold counts from when the call arrives), `{cancelled: true}` when a `cancel` withdrew it, an error when it had ended unanswered (its text says how: withdrawn, not asked about in time, or out of time), else the ids of applied ops (a `createTree`: the root id, counts, the ids of nodes with a `handle` and the `unbound` count, or with `bind` what was bound, instanced and left raw; a component: its name and its properties' keys; a keyed or component re-send: only what changed), any `warnings`, the images made from files (`images`: file, hash, size); with `dryRun`, a preview, `editsAllowed`, `wouldWait` / `waitReason` (and, with a plugin connected, what a source edit carries to: `affects`, what a create table would make or update: `plan`, what a `bind` spec would bind: `bind`, the slots a spec's instances leave at their default: `slotsLeft`, and how many existing layers a keyed re-send would change: `changedLayers`) |
 | `design_get_component` | `handle` (publish key, node id or exact name) | `exportDir`, `diff` | one catalog entry and its variant node trees; with `diff: true`, how each variant differs from the default one instead of the trees |
 | `design_drift_lint` | — | `map`, `maxAgeHours`, `catalogs`, `screens`, `exportDir` | drift findings, snapshot age, and `screenCoverage` with `screens` |
 
@@ -1265,7 +1271,7 @@ the current page):
 | `patchWhere` | `where` (a rule: `text`, `fill`, `variable`, `instanceOf`, `name`; every one given must hold), `set` (as a patch's) | `scope` (`"selection"`, `"page"` — the current page, the default — `"file"`, or page names or ids), `token` (the dry run's, needed above 25 matches; below) |
 | `move` | `nodeId`, `parentId` (a layer, and its new parent; limits below) | `index` (its place among the new parent's children, 0 first; last when absent) |
 | `delete` | `nodeId` (a layer, with everything inside it; limits below) | — |
-| `replaceWithInstance` | `nodeId` (a frame or group built by hand as a copy of a component), `component` (the component's exact name, key or id; a set or a variant) | `props` (property values by name, as an instance spec's; they win over what is carried over). In a batch that holds only swaps (below) |
+| `replaceWithInstance` | `nodeId` (a frame or group built by hand as a copy of a component), `component` (the component's exact name, key or id; a set or a variant) | `props` (property values by name, as an instance spec's, except an instance-swap property, which is refused; they win over what is carried over). In a batch that holds only swaps (below) |
 | `setVariable` | `variable` (a local variable's exact name, key or id), and `values` (mode name or modeId → value) or `value` (a collection with one mode) | — |
 | `setStyle` | `style` (a local paint, text or effect style's exact name, key or id), `set` (the fields to change, below) | — |
 | `createVariables` | `collection` (a local collection's exact name or id; made when the file has none), `variables` (rows `[name, type, …a value per mode]`, below) | `modes` (the mode names, in the order of each row's values; leave it out for a collection with one mode) |
@@ -1330,8 +1336,8 @@ not read the file, so it names the new mode only). If a later op of the batch fa
 with the rest of the batch, as far as it can be (see above).
 
 `setReactions` wires a prototype: what a layer does when it is clicked, hovered, or pressed, after a timeout,
-on a mouse event or a key (`timeout` and `delay` in seconds, as Figma's plugin API takes them; `on_drag` is refused, Figma refusing it from a plugin; a page with no flow gets one from Figma with its first connection, named in the reply as `flowAdded`). `reactions` is the read export's `reactions` list, so a reaction read from a file (bar a reaction with no actions, a node action with no destination, a key trigger with no key codes) is sent back
-as it is. It replaces the layer's reactions (`[]` removes them). Each reaction has a `trigger` (`on_click` when absent)
+on a mouse event or a key (`timeout` and `delay` in seconds, as Figma's plugin API takes them; `on_drag` is refused, Figma refusing it from a plugin, and so is the op on a layer that has a drag interaction now, which could not be put back; a page with no flow gets one from Figma with its first connection, named in the reply as `flowAdded`). `reactions` is the read export's `reactions` list, so a reaction read from a file (bar a reaction with no actions, a node action with no destination, a key trigger with no key codes) is sent back
+as it is. It replaces the layer's reactions (`[]` removes them); a layer takes at most 50 in one op, each with at most 10 actions. Each reaction has a `trigger` (`on_click` when absent)
 and its `actions`: `back`, `close` (the overlay), `url`, or `node`, which goes to a `destination`. Its `navigation` is
 `navigate` (the default), `overlay`, `swap`, `scroll_to` or `change_to`, with an optional `transition` (type, direction,
 duration in seconds, easing). A destination is a node's exact id or an exact name, resolved before the batch runs and
@@ -1375,7 +1381,7 @@ node: the same field names and values, defaults left out, no ids and no parent r
 | `href`, `list`, `indent` | a TEXT without `runs`: the link the whole text opens, the list every paragraph of it is in, its nesting level |
 | `font` | `{family, weight (the style name, e.g. "Semi Bold"), size, color, align, valign, lineHeight: {unit, value} or {unit: "auto"}, letterSpacing: {unit, value}, case, decoration, variationSettings: {wght: 560, …}}`; Inter Regular when left out. A `variationSettings` axis the family lacks is refused before the build; the read's `weightValue` is accepted and follows `weight` |
 | `autoResize`, `truncate`, `maxLines` | as read; a text with `box` and no `autoResize` keeps a fixed box, one with neither grows with its text; `maxLines` needs `truncate: true` (else a warning) |
-| `renderBox`, `reference` | the read's render bounds and its reference-image path: accepted, and they set nothing |
+| `renderBox`, `reference`, `fallback`, `parent` | the read's render bounds, its image paths and what held a layer pulled on its own: accepted, and they set nothing |
 | `children` | the child nodes, in order |
 | `component`, `props` | an `INSTANCE`: the component (a component set or component by exact name, or a component's key or id) and its property values by name — a variant's value, a text, a boolean (`{Size: "Large", Label: "Pay", Icon: true}`; a property's full `name#id` key works too). An instance takes `name`, `handle`, `hidden`, `box`, `x`/`y`, its place in an auto-layout parent and `opacity`; its content comes from the component, so `children`, `fills` and the rest are refused on it |
 | `svg`, `svgFile`, `color` | an `SVG` node (inferred from either): a drawing by Figma's own SVG import, a frame of vectors. `svg` is the markup, `svgFile` the path of an .svg file in the project (read by the server like an image file: inside its directory, by real path; UTF-8; at most 1 MB). The markup is checked before anything runs (at most 262,144 characters and 5,000 elements as written, 5,000 drawn with every `<use>` expanded, 50,000 with patterns, masks, clips and markers followed too; 2,097,152 characters a batch) and refused, by path, when it holds a script, an `on…` handler, `<foreignObject>`, `<image>`, an animation, a DOCTYPE or entity, a processing instruction other than the leading `<?xml …?>`, a link or `url()` to anything but an `#id` of the drawing, a CSS `@import`, image function or escape, `xml:base`, an element inside a `<style>`, a reference that draws itself, or is not well-formed XML. `color` recolours every solid fill and stroke of it (each keeping its opacity), `tokens.color` binds them to a colour variable; `box` (or `fill` sizing) scales it. It takes `name`, `handle`, `hidden`, `opacity`, `x`/`y`, its place in an auto-layout parent and, inside a component, `propRefs.visible`; never the root, and `children`, `fills` and the rest are refused on it. A keyed re-send redraws it when its markup, colour or size changed |
@@ -1394,9 +1400,9 @@ value it does not have, or an instance that hugs when its component has no auto-
 refusal, each with up to three candidates, before anything runs. Importing a library item is itself a write: it runs
 only after the whole batch resolved, with "Allow edits" still on, and a key no enabled library publishes refuses the
 batch then (an item already imported stays available in the file; nothing is built). Raw values still work: the reply
-counts them as `unbound` (each raw colour, spacing, radius and stroke weight, and each text without a text style).
+counts them as `unbound` (each raw colour, spacing, radius, stroke weight and effect, and each text without a text style).
 
-Every other field of the read export (`effects`, `textTokens`, `mainComponent`, `runs`, …) is refused by name, saying
+Every other field of the read export (`textTokens`, `mainComponent`, `rotation`, `blendMode`, …) is refused by name, saying
 why; a key the read export does not have is refused with the closest field names. Everything is checked before the file
 is touched: the spec itself (by the dry run, the bridge and the plugin alike), then the `page` and `section` names, every font and
 every design-system name against the file, with up to three candidates for each miss — and a bad spec, page, section, font or
@@ -1428,12 +1434,12 @@ section side the designer resized after the batch grew it keeps their size (thro
 that side), said the same way. A file in a
 Starter-plan team holds at most 3 pages (drafts are not held to it); there Figma refuses a fourth, and the batch is put
 back.
-The reply is small: `{id, created: {frames, texts, instances, clones}, handles, unbound}` for the tree (`instances`,
-`clones`, `handles` and `unbound` only when there are any), plus `warnings` for anything that had no effect (an `x`/`y` inside auto-layout,
+The reply is small: `{id, created: {frames, texts, instances, svgs, clones}, handles, unbound}` for the tree (`instances`,
+`svgs`, `clones`, `handles` and `unbound` only when there are any), plus `warnings` for anything that had no effect (an `x`/`y` inside auto-layout,
 `strokesInLayout` without auto-layout, `maxLines` without `truncate`, a `font` field a text style sets). So a
 read node can be fed back in: what the read writes on an ordinary frame or text is accepted. The dry run says the change in one sentence: the frame, its size and layout,
 the node counts, where it lands, the handles, the fonts, the components, variables and text styles it names, and how
-many raw values stay unbound (it does not read the file, so the names are checked when applied). A spec holds at most 500 nodes.
+many raw values stay unbound (it does not read the file, so the names are checked when applied). A spec holds at most 500 nodes, nested at most 40 deep.
 
 **Binding to the file (`bind: true`).** The plugin rewrites the spec's raw values into references before anything
 resolves (`bridge/src/bind-values.ts`, its table gathered by `figma-plugin/src/bind.ts`), then builds it like any spec: a
@@ -1441,7 +1447,8 @@ solid paint's colour (a text's `font.color` through `tokens.fills`), the stroke 
 the wrapped tracks' gap, each padding side and a radius bind to the one colour or number variable equal to them, and a
 text's font to the one text style whose family, style, size, line height, letter spacing, case and decoration all equal
 it and which sets no paragraph indent, paragraph or list spacing, leading trim or variable-font axis value (a text with a run in another
-family, size, line height, spacing or case keeps its own font: over a style that run would lose it). A colour is
+family, size, line height, spacing or case keeps its own font: over a style that run would lose it; where a run differs in its line height or letter spacing alone,
+the style goes on the other runs instead). A colour is
 equal by its 8-bit RGBA, a number within 0.01; a variable's value is its collection's default mode's, through its
 aliases (a broken or looping chain has none). Candidates are the file's local variables and text styles (by name when
 the name is theirs alone, else by id) and what a create table earlier in the batch makes (by name: `seedTokens` then
@@ -1470,7 +1477,7 @@ an unchanged file replies `unchanged`. No Figma call is added, so the batch stay
 
 - **A copy with its differences.** A node `{clone: "12:34", …}` is a copy of the existing node with that id, with every
   layer and value it has (a nested main component is copied as an instance of it). Its other fields are a `patch` of
-  the copy (`name`, `hidden` (not on a root copy), `opacity`, `text`, `fills`, `strokes`, `radius`, `layout`, `box`, `widthMode`/`heightMode`,
+  the copy (`name`, `hidden` (not on a root copy), `opacity`, `text`, `runs`, `fills`, `strokes`, `effects`, `radius`, `layout`, `box`, `widthMode`/`heightMode`,
   `autoResize`, `styles`, `tokens`, `props`), plus its place (`x`, `y`, `absolute`, `grow`, `alignSelf`) and a `handle`.
   `edits` maps a layer of the source — its id from the read, or its exact name when that is unique in the source — to a
   patch of the same layer in the copy: `{clone: "12:34", name: "Order 2", edits: {"12:40": {text: "Shipped"}, "Total":
@@ -1607,7 +1614,7 @@ names them, and only the fields given change; each is checked with the rule the 
 | `strokes` | any of `{colors, weight, weights: {top, right, bottom, left}, align}`; only the parts given change (`colors: []` removes them) |
 | `effects` | shadows and blurs as in a tree spec, replacing the node's (`[]` for none); put back, with the effect style it had, if a later op fails |
 | `radius` | a number, or any of `{tl, tr, br, bl}` |
-| `layout` | any of the tree spec's `layout` fields, only those given change (`display: "flex"` turns auto-layout on; on a frame that has it, `{gap: 12}` alone is enough); `flexWrap: "nowrap"`, `alignContent: "auto"` and `reverseZ: false` turn those off; `{mode: "absolute"}` removes auto-layout |
+| `layout` | any of the tree spec's `layout` fields but `width` and `height` (the size is `box`), only those given change (`display: "flex"` turns auto-layout on; on a frame that has it, `{gap: 12}` alone is enough); `flexWrap: "nowrap"`, `alignContent: "auto"` and `reverseZ: false` turn those off; `{mode: "absolute"}` removes auto-layout |
 | `box` | `{w, h}` or either one: a fixed size (a TEXT's box is fixed: its `autoResize` becomes `none`, or `height` when only `w` is given) |
 | `widthMode`, `heightMode` | `fill` (in an auto-layout parent) \| `hug` (with auto-layout, or a TEXT) \| `fixed` |
 | `tokens` | as in a tree spec, a field → a variable; `null` unbinds the field and keeps its value |
@@ -1618,13 +1625,14 @@ frame, a gap on a frame without auto-layout, `fill` in a parent without auto-lay
 variable, text style, property and variant value resolves exactly as in a tree spec (a library variable named in a
 patch is imported only once the whole batch resolved), and that the fonts a text change needs load. Any other field
 (`font`, `x`, `children`, …) is refused by name. The reply is `{id}` per patch (with `unbound` when raw colours,
-spacing, radii or stroke weights were set where a variable could stand). The dry run shows one row per field
+spacing, radii, stroke weights or effects were set where a variable could stand). The dry run shows one row per field
 (`fields: [{field, to}]`) and the change in one sentence.
 
 `patchWhere` is a patch by rule: the same `set` on every layer its `where` matches within its `scope`, one op however
 many match. The kinds: `text` (a text's characters equal), `fill` (a visible solid fill of that hex colour, its alpha
 pair the paint's opacity), `variable` (bound to that variable, by name, id or key), `instanceOf` (an instance of that
-component or set) and `name` (`*` is any run of characters). Layers inside an instance, a main component or a set are
+component or set) and `name` (`*` is any run of characters). `fill` and `variable` go by the colour a text shows, which
+can be other than its layer's own. Layers inside an instance, a main component or a set are
 never matched (patch the main component). A page, variable or component name is never guessed. A rule picks from the
 file as it is before the batch runs (an earlier op of the batch does not change its matches). The dry run's step
 carries `match: {total, pages: [{page, count}], samples (3), token, needsToken}`, never the full list; a real run over
@@ -1666,7 +1674,8 @@ detached instance) for an instance of that component, where the layer was: the s
 siblings, its position, and its size where the component's differs. It carries over what matches: the variant values
 the layer's name spells (then `props`), the texts and the shown or hidden layers that pair with the component's by
 their place in the tree (through the component's property when it has one for them, else as an override), and the
-layer's own visibility, opacity and prototype links. What has no counterpart goes with the layer. A batch with a swap
+layer's own visibility, opacity and prototype links. What has no counterpart goes with the layer, and so do the
+links to it, the links on layers inside it, the flow it starts and a link that starts on drag. A batch with a swap
 holds only swaps, each layer once: the layers are removed after every instance has landed, as deletes are, and a swap
 of a layer this session did not create **always waits for the designer's review**, like a delete. Refused before
 anything runs: a layer that is not a frame or a group, a locked layer or one inside an instance, one that holds a main
@@ -1734,7 +1743,10 @@ that two tables make, is refused for the op that names it, since the name would 
   whose name the collection has with another type is refused. A new mode beyond the file plan's limit is refused by
   Figma; the error names the mode and the plan, and the batch is put back. A new variable takes its first value in an
   existing mode the table leaves out; the variables the table does not list keep their values (and, in an added mode,
-  start with the default mode's, as Figma does). New variables keep Figma's default scopes. The reply is
+  start with the default mode's, as Figma does). New variables keep Figma's default scopes. A name with
+  `.`, `{` or `}`, an empty part between slashes, or a part that starts with `$` is refused before anything runs
+  (Figma's own variables panel refuses all but the empty part, which it joins: `a//b` becomes `a/b`). A
+  table takes at most 1,000 rows (`createStyles` too). The reply is
   `{id, result, modesAdded?, rows}`: the collection's id, `created` / `updated` (it gained modes) / `unchanged`, the
   modes it gained, and per row, in table order, `[variable id, "created" | "updated" | "unchanged"]`.
 - `createStyles` rows are `{name, kind, set}`: `set` takes setStyle's fields for that kind (the table under source
@@ -1936,22 +1948,24 @@ the designer clears it; saved per user like Allow edits, and only the window can
 resolves against the file then waits on a card in the window instead of running. Even with the box clear, a batch
 **always** waits when it:
 
-- edits a source — `setVariable`, `setStyle`, or any change to a main component or a layer inside one (a `patch`, a
-  variable mode, prototype interactions, a layer made, moved, deleted or swapped inside it): other layers follow it;
+- edits a source — `setVariable`, `setStyle`, a create table that changes a variable or style the file has, or any
+  change to a main component or a layer inside one (a `patch`, a variable mode, prototype interactions, a layer made,
+  moved, deleted or swapped inside it): other layers follow it;
 - is a bulk change by rule (`patchWhere`); on Apply its matches are counted again, and the batch is refused when they
   are not the ones the card showed;
 - changes a locked layer, or one inside a locked layer: the card's first line names them;
 - deletes a layer this plugin session did not create (with everything inside it): only the designer's Undo in Figma
   brings it back, so the card says how many layers go and how many are theirs;
-- takes the existing layers changed since the designer's last approval over **25** (patched, moved or deleted — a delete counts every layer it takes — plus the
+- takes the existing layers changed since the designer's last approval over **25** (patched, moved, deleted or changed by a keyed re-send — a delete counts every layer it takes — plus the
   layers and instances that follow a source edit; layers this plugin session created do not count; an approval starts
   the count again).
 
 The card lists the batch in plain words with old → new values ("30 layers: radius 6 → 20", "Variable 'color/accent':
 #3b82f6 → #16a34a — 40 layers follow"; a colour with its opacity, a value with the variable it is bound to), says how
 many layers a keyed re-send removes, says why it waited, and has **Show me** per line, **Details** (the dry run's
-sentences), **Apply**, and **Reject** with an optional reason. For a source edit or a large batch it also offers
-**Preview on canvas**: the batch is applied for real (everyone in the file sees it), then **Keep** leaves it applied and
+sentences), **Apply**, and **Reject** with an optional reason. For a source edit, a `patchWhere` or a batch
+that changes more than 25 existing layers it also offers **Preview on canvas** (not with a delete or a keyed re-send,
+which cannot be put back), with a picture of the screens before and after: the batch is applied for real (everyone in the file sees it), then **Keep** leaves it applied and
 **Put back** restores it (that leaves two undo entries). It restores only what still is as the preview left it: words, a
 colour, a width, a section side or anything else the designer changed while the preview was up stays as they made it, which
 ends the review, and the window and the agent's reply both name what was kept; a preview left up when the plugin window closes cannot be put
@@ -1969,15 +1983,15 @@ If the designer has not answered by then, it returns:
   result (or a refusal). Tell the user the change waits for them in the plugin window.
 - `figma_write {ticket, cancel: true}` withdraws it: the card comes down, nothing is applied (a preview is put back),
   and the answer is `{cancelled: true, ticket}`. Only a withdrawal that took answers so: a ticket that had already
-  ended is answered with that end (applied, rejected, or refused `unreviewed` as `expired` / `timed-out`).
+  ended is answered with that end (applied, rejected, or refused as expired or out of time).
 - `dryRun` never acts on a ticket: `figma_write {ticket, dryRun: true}` (with or without `cancel`) is refused and the
   waiting write is left as it is.
 - If no call asks within **2 min** of the last pending answer, the card is withdrawn ("the agent stopped waiting");
   no card stays up longer than **15 min**. A late poll is answered with that refusal, which says nothing changed.
-- The plugin keeps the ticket and the outcome, so asking again after an answer, or after the MCP server restarted,
+- The plugin keeps the ticket and the outcome (the last 20, for 30 min), so asking again after an answer, or after the MCP server restarted,
   answers at once. An unknown ticket is an error (closing the plugin window or reloading Figma drops a waiting card
   and applies nothing).
-- One card at a time: a new batch while one waits is refused at once (`refused: "waiting"`), naming its ticket; a
+- One card at a time: a new batch while one waits is refused at once, naming its ticket; a
   Figma toast tells the designer, and the waiting card stays as it is.
 - `figma_status` reports `lastFigmaWrite`: how the last write ended, or the ticket waiting now; `unseen: true` when the
   designer answered after the agent stopped asking.
@@ -1995,8 +2009,8 @@ How a card ends:
   > The designer rejected this write in the Design Twin plugin window. Nothing in the file was changed. Their reason: "…"
 
   Act on the reason; don't resend the same batch.
-- **Withdrawn, expired or out of time**: refused `unreviewed`, nothing changed; the reply's `unreviewed` says which
-  (`withdrawn`, `expired`: no call asked within 2 min, `timed-out`: up 15 min).
+- **Withdrawn, expired or out of time**: refused, nothing changed; the error says which (withdrawn by the agent, no
+  call asked within 2 min, or up 15 min).
 - **"Allow edits" is unticked while the card is up**: refused at once as edits-off. "Allow edits" off is still checked
   first, before any card.
 
@@ -2038,8 +2052,9 @@ Use it for anything past a quick look. Two things make it not optional:
   `writeToDisk: false` opts out of that — an oversized result is then an error naming the size,
   never a payload cut off mid-JSON (a screen's outline still comes back, unless you asked for `format: "json"`).
 
-Every export result (written or inline) carries `sourceFile` (the Figma file it came from) and
-`durationMs {total, request, write}`. When an implicit spill replaces a file whose content differs (the stamps
+Every export result returned as JSON (written or inline) carries `durationMs {total, request, write}`; a screen's
+outline carries the total in its first line (`durationMs=…`). `sourceFile` (the Figma file it came from) is on an
+inline JSON result (`file="…"` in an outline's first line) and in the screen files written to disk. When an implicit spill replaces a file whose content differs (the stamps
 `exportedAt`/`generatedAt` aside), the previous one is kept one level as `<file>.prev` and the note names it. A screen
 spill (`figma_export_url`/`figma_export_selection`) keeps ONLY `<screen>.json.prev` (`wrote.prev`) — its `.vars.json`,
 `.assets.json`, `pages/index.json` and the merged `variables.json` are replaced with no copy, so a restored `.prev` is
@@ -2058,8 +2073,8 @@ client's. `page`, `screens` and `catalogs` arguments accept an array, a JSON-enc
 with its warnings, `catalogs: string[]` (the CLI's `--catalog`) adds catalogs the map may point into, both under the
 working directory. A file the CLI would refuse (exit 2: a missing or non-catalog file, a broken `catalogs` entry, a
 non-screen) is a tool error with the CLI's message; an unreadable discovered catalog is a `catalog-unreadable` warning. An interrupted tool call (Claude Code's cancel,
-or the session ending) cancels the in-flight read in the plugin; `figma_write` is never cancelled, since a
-write cannot be un-applied (a write waiting for the designer is withdrawn only by `figma_write {ticket, cancel: true}`, or
+or the session ending) cancels the in-flight read in the plugin; a `figma_write` that has started is never cancelled, since a
+write cannot be un-applied, but one still queued behind another run is dropped (a write waiting for the designer is withdrawn only by `figma_write {ticket, cancel: true}`, or
 by nobody asking about its ticket for 2 min).
 
 **An answer that is too long is shortened, never cut off.** Claude Code shows at most about 48,000 characters of an answer
@@ -2156,7 +2171,10 @@ you: here's the header — https://figma.com/design/KEY/App?node-id=123-456 — 
 → Claude calls figma_export_url(url); the plugin exports node 123:456 live.
 ```
 It reads the **live open file** — it can't fetch a link cold. The file the link points to must be
-open in the Figma desktop app with the plugin running. A URL carries `node-id` in dash form
+open in the Figma desktop app with the plugin running. With only another file connected, the call is refused and
+names both files, since the same id there can be another layer (a branch link, or one with no file name in it, can be
+told apart only when the plugin reports a `fileKey`, and is else read from the connected file). A link copied before the file was renamed is refused
+too: pass the bare id, or name the file with `client`. A URL carries `node-id` in dash form
 (`123-456`); the plugin normalises it to Plugin-API colon form (`123:456`). A read by id leaves your
 selection, viewport and current page alone (so an agent reading between two of its writes adds no undo step);
 to see the node, open the link or select it yourself.

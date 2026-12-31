@@ -74,7 +74,7 @@ plan row's) or `{"file": "…", "reason": "…"}` for a generated token file.
 ## Run it by hand
 
 Run it the same way the Stop hook does: `bun --no-install --no-env-file "<scripts>/verify-build.js" <plan.json>` (the plan
-path is a positional argument; a plan keeps the name it was written under, and a NEW one is `design/plan/<Layer>__<id>.json`). It reads the hook's JSON from stdin only when fd 0 is not a TTY; a piped payload
+path is a positional argument; a plan keeps the name it was written under, and a NEW one is `design/plan/<Layer>__<id>.json`). Given a plan path it reads no stdin. Without one it reads the hook's JSON from stdin only when fd 0 is not a TTY; a piped payload
 that delivers nothing within 1 s is treated as "no payload"; the whole read is capped at 60 s naming what it was
 still waiting on. A manual run from a terminal never blocks on stdin at all.
 
