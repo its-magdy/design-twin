@@ -295,6 +295,9 @@ console.log("web styles — beside the variables' lines, and what reads them:");
   check("one added among the styles that is no style line is seeded, said", minus(among.names, plain.names) === "my-brand,shadow-tint" && /my-brand.*stands among the Figma styles/.test(among.partly) && !/"E"/.test(among.partly));
   const alike = seeded(withThem.css.replace(END, "  --blur-mine: 3px;\n" + END));
   check("one more style-like line than the command wrote: none can be told apart, so all are seeded, said", minus(alike.names, plain.names).includes("blur-mine") && minus(alike.names, plain.names).includes("text-T-font-size") && /blur-mine.*5 .*4/.test(alike.partly));
+  // one of theirs in the place of a style's: the count still fits, and nothing tells the two apart, so each one left out is named
+  const swapped = seeded(withThem.css.replace(/ {2}--text-T-font-size: .*\n/g, "").replace(END, "  --blur-mine: 3px;\n" + END));
+  check("a style's line replaced by one of the project's: every property left out is named, with what to do", swapped.names.join() === plain.names.join() && swapped.left.includes(`"text-T-font-family, text-T, shadow-E, blur-mine"`) && /yours.*below/.test(swapped.left));
   const open = seeded(withThem.css.replace(END, ""));
   check("no end comment: the same, said", minus(open.names, plain.names).includes("text-T-font-size") && /text-T-font-size.*comment that ends the Figma styles/.test(open.partly));
 

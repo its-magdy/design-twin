@@ -1782,7 +1782,7 @@ tables' own. It goes first in a batch, like them; the 50-op limit counts the tab
   token inside another token (a token cannot also be a group; DTCG puts a group's own token in `$root`; a `$root`
   with no `$value` is read as the group itself), a `$value` on the document root (a token needs a name), a name that is
   empty or has `.`, `{` or `}` in it, and every token under such a name. A description is not carried. A collection over 1,000 variables is refused.
-- From a CSS file (the Figma text and effect styles in a `tokens.css` / `theme.css` that `tokens.js` wrote are left out, in one `unmapped` entry: they are styles, not variables; a line of yours beside them is seeded, and one that could be either is seeded and listed in `partly`): each custom property is a token, named as written without its `--` (`--color-bg` is `color-bg`; CSS
+- From a CSS file (the Figma text and effect styles in a `tokens.css` / `theme.css` that `tokens.js` wrote are left out, in one `unmapped` entry that names each: they are styles, not variables; a line of yours beside them is seeded, and one that could be either is seeded and listed in `partly`): each custom property is a token, named as written without its `--` (`--color-bg` is `color-bg`; CSS
   has no groups, so write `\/` in a name to keep one: `--color\/bg` is `color/bg`). `:root`, `html` and Tailwind's
   `@theme` (and `@layer` around them) give the base values. A theme selector gives a mode: `[data-theme="dark"]`
   (alone, or on `:root` or `html`), `.dark` or `.light`, a class on `:root` or `html` (`html.sepia`), and

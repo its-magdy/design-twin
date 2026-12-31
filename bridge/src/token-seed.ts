@@ -1155,7 +1155,8 @@ export function seedFromCss(text: string, opts: { collection?: string | undefine
   // Our own file's Figma styles (a text style's `--text-…-font-size`, a `--shadow-…`) are no variables: seeded, each
   // would come back as one. They are left out wherever the file says them, but only what is surely one (css-styles.ts):
   // a line between their two comments that the command could have written, when there are no more of those than it
-  // wrote. Any other line there may be the project's own, so it is seeded, and said.
+  // wrote. Any other line there may be the project's own, so it is seeded, and said. A line of the project's put in the
+  // place of a style's cannot be told from one: every name left out is in the report, not only the first few.
   const styleNames = new Set<string>(), unsure = new Map<string, string>();
   // the lines as cssDeclarations counts them
   const lined = text.replace(/\r\n?|\f/g, "\n");
@@ -1192,7 +1193,7 @@ export function seedFromCss(text: string, opts: { collection?: string | undefine
   if (filed > MAX_SEED_WORK) return { error: source + " sets " + filed + " values (a declaration once per theme selector of its rule), more than the " + MAX_SEED_WORK + " a seed reads: split it into smaller files" };
   const base = opts.collection || DEFAULT_SEED_COLLECTION;
   const g = new Gather();
-  if (styleNames.size) g.unmapped.push({ token: [...styleNames].slice(0, 3).join(", ") + (styleNames.size > 3 ? ", … (" + styleNames.size + " properties)" : ""), reason: "a value of a Figma text or effect style, not a variable (the file's own comment says so)" });
+  if (styleNames.size) g.unmapped.push({ token: [...styleNames].join(", "), reason: "a value of a Figma text or effect style, not a variable (the file's own comment says so); if one of these is yours, move it below the comment that ends the Figma styles" });
   for (const [n, why] of unsure) g.part(n, why, true);
   /** One declaration, the specificity of the selector it is set under, and its bare selectors' (0: none). */
   interface At { d: CssDecl; spec: number; bareSpec: number }
