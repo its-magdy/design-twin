@@ -12,7 +12,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { check, report } from "./assert.ts";
 import { runAsync, runSync } from "../design-to-code/proc.ts";
-import { bunOptions, command, shardParts, type Lane } from "./run-suites.ts";
+import { bunOptions, command, defaultJobs, shardParts, type Lane } from "./run-suites.ts";
 import { killBrowsers } from "./drive-e2e-fixture.ts";
 import { killPidTree, killTree, limit, poolSize, runNode, type KillHost } from "./pool.ts";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -353,9 +353,9 @@ fs.appendFileSync(${JSON.stringify(LOG)}, "end ${n}\\n");
   const wholeBlocks = (out: string, names: string[]): boolean => names.every((n) => new RegExp(`^=== ${n} =+\\n  ✓ ${n}-check-a\\n  ✓ ${n}-check-b\\n\\n2/2 checks passed\\n\\[runner\\] ${n}: pass`, "m").test(out));
   const names7 = LANES.map(([n]) => n);
   fs.rmSync(LOG, { force: true });
-  const two = runner([], { DT_RUN_SUITES_LIST: laneList, DT_SUITE_JOBS: "" });
+  const two = runner(["--jobs=2"], { DT_RUN_SUITES_LIST: laneList });
   const twoSeen = overlaps(read(LOG));
-  check("[lanes] by default one browser suite runs beside one main suite (m1 with b1), and all seven pass", two.status === 0 && /7 suites: 7 passed/.test(two.out) && twoSeen.some((on) => on.includes("m1") && on.includes("b1")));
+  check("[lanes] --jobs=2: one browser suite runs beside one main suite (m1 with b1), and all seven pass", two.status === 0 && /7 suites: 7 passed/.test(two.out) && twoSeen.some((on) => on.includes("m1") && on.includes("b1")));
   check("[lanes] never two suites of one lane at once, never more than two suites", twoSeen.length === 7 && twoSeen.every((on) => on.length <= 2 && new Set(on.map((n) => laneOfName.get(n))).size === on.length));
   check("[lanes] an `alone` suite runs with nothing beside it, and nothing listed after it starts before it has ended", (() => {
     const log = lines(read(LOG)).filter(Boolean), sa = log.indexOf("start a1"), ea = log.indexOf("end a1");
@@ -372,6 +372,12 @@ fs.appendFileSync(${JSON.stringify(LOG)}, "end ${n}\\n");
   check("[lanes] --jobs=1 runs strictly one at a time, in list order", one.status === 0 && /7 suites: 7 passed/.test(one.out) && wholeBlocks(one.out, names7)
     && lines(read(LOG)).filter(Boolean).join() === names7.flatMap((n) => [`start ${n}`, `end ${n}`]).join());
   fs.rmSync(LOG, { force: true });
+  check("[lanes] the default is one at a time under CI or with fewer than 8 cores, else two (a browser suite beside a wall-clock check fails it on a 4-vCPU runner)",
+    defaultJobs({}, 8) === 2 && defaultJobs({}, 7) === 1 && defaultJobs({ CI: "true" }, 16) === 1 && defaultJobs({ CI: "1" }, 16) === 1 && defaultJobs({ CI: "false" }, 16) === 2 && defaultJobs({ CI: "" }, 10) === 2);
+  fs.rmSync(LOG, { force: true });
+  const ciRun = runner([], { DT_RUN_SUITES_LIST: laneList, DT_SUITE_JOBS: "", CI: "true" });
+  check("[lanes] …a run under CI=true with no --jobs is one at a time", ciRun.status === 0 && overlaps(read(LOG)).length === 7 && overlaps(read(LOG)).every((on) => on.length === 1));
+  fs.rmSync(LOG, { force: true });
   const oneEnv = runner([], { DT_RUN_SUITES_LIST: laneList, DT_SUITE_JOBS: "1" });
   check("[lanes] DT_SUITE_JOBS=1 is the same, and --jobs wins over it", oneEnv.status === 0 && overlaps(read(LOG)).every((on) => on.length === 1)
     && (() => { fs.rmSync(LOG, { force: true }); const r = runner(["--jobs=2"], { DT_RUN_SUITES_LIST: laneList, DT_SUITE_JOBS: "1" }); return r.status === 0 && overlaps(read(LOG)).some((on) => on.length === 2); })());
@@ -379,7 +385,7 @@ fs.appendFileSync(${JSON.stringify(LOG)}, "end ${n}\\n");
     && runner([], { DT_RUN_SUITES_LIST: laneList, DT_SUITE_JOBS: "9" }).status === 2);
   const laneFail = path.join(tmp, "list-lanes-fail.json");
   fs.writeFileSync(laneFail, JSON.stringify([{ name: "m1", file: fake("lane-m1", slowSrc("m1")), lane: "main" }, { name: "bad", file: suite.failing, lane: "browser" }, { name: "m2", file: fake("lane-m2", slowSrc("m2")), lane: "main" }]));
-  const laneFailRun = runner([], { DT_RUN_SUITES_LIST: laneFail });
+  const laneFailRun = runner(["--jobs=2"], { DT_RUN_SUITES_LIST: laneFail });
   check("[lanes] a suite that fails in the background is still FAILED, its output printed whole, and the others run", laneFailRun.status === 1 && /^FAILED: bad$/m.test(laneFailRun.out) && /3 suites: 2 passed, 1 FAILED/.test(laneFailRun.out)
     && /^=== bad =+\n  ✓ failing-check-a\n  ✗ FAIL failing-check-b\n\n1\/2 checks passed\n\[runner\] bad: FAIL/m.test(laneFailRun.out) && wholeBlocks(laneFailRun.out, ["m1", "m2"]));
   const realLanes = new Map(realLines.filter(Boolean).map((l) => { const w = l.split(/\s+/); return [w[0] ?? "", /\[(browser|alone)\]$/.exec(l)?.[1] ?? "main"] as const; }));
@@ -424,7 +430,7 @@ fs.appendFileSync(${JSON.stringify(LOG)}, "end ${n}\\n");
 
   // CI splits the run over a matrix (.github/workflows/test.yml). Its `leg:` axis is the machines the quick suites run on —
   // `fast` is the primary Bun and OS, every other one has an `include:` entry giving it a `bun:` or an `os:` — and its `shard:`
-  // axis splits each into parts: part k runs `--fast --shard=k/N`. The `include:` entries with `suites:` are jobs of their own
+  // axis splits each into parts: part k runs `--fast --shard=k/N` (one suite at a time: the runner's default under CI). The `include:` entries with `suites:` are jobs of their own
   // on the primary machine, and name exactly what --fast leaves out. So on the primary machine every suite runs exactly once,
   // every other machine runs the quick suites exactly once, and every job blocks: none is `allow-failure`, and the job has no
   // continue-on-error, so any job's failure fails `test result`.
@@ -446,6 +452,7 @@ fs.appendFileSync(${JSON.stringify(LOG)}, "end ${n}\\n");
   check(`[ci] the workflow's Test step runs the runner with the job's suites, else its part of the quick ones (\`matrix.suites || format('--fast --shard={0}/${N}', matrix.shard)\`)`,
     N >= 2 && wf.split("\n").some((l) => l.trim() === `run: bun test/run-suites.ts \${{ matrix.suites || format('--fast --shard={0}/${N}', matrix.shard) }}`) && [...wf.matchAll(/run-suites\.ts /g)].length === 1);
   check(`[ci] the \`shard:\` axis is 1 to ${N}, each once (every part of the quick suites has a job)`, shardAxis.join() === Array.from({ length: N }, (_, i) => String(i + 1)).join());
+  check("[ci] no job runs two suites at once: the workflow passes no --jobs and sets no DT_SUITE_JOBS", !/--jobs|DT_SUITE_JOBS/.test(wf));
   check("[ci] every `suites:` line in the workflow is one `include:` entry's, and none of those is a leg of the axis (it would turn that leg's parts into one named run)",
     namedJobs.length > 0 && namedJobs.length === [...wf.matchAll(/^\s+suites: /gm)].length && namedJobs.every((l) => !legAxis.includes(l.leg)));
   check("[ci] on the primary Bun and OS the quick suites are the `fast` leg of the axis alone: no `include:` entry gives it a `bun:` or `os:`", legAxis.includes("fast") && legs.every((l) => l.leg !== "fast")

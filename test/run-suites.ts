@@ -4,7 +4,7 @@
 //   bun test/run-suites.ts --list         print the order and exit (the coverage guard still runs); a lane other than `main` is in brackets
 //   bun test/run-suites.ts --fast         everything except the four slow probe e2e suites (`bun run test:fast`, ~3 min vs ~20)
 //   bun test/run-suites.ts --fast --list  what --fast would run
-//   bun test/run-suites.ts --jobs=1       strictly one suite at a time (the default is 2: see the lanes below)
+//   bun test/run-suites.ts --jobs=1       strictly one suite at a time; --jobs=2 one browser suite beside one other (see the lanes below)
 //   bun test/run-suites.ts --fast --shard=2/4   the second of four parts of what --fast would run (CI's matrix legs)
 // (Not a bare `bun test`: that is Bun's own jest-style runner, which would take every test/*.test.ts for a bun:test file —
 // bunfig.toml's [test] root points it at test/spawn-stress/, the only bun:test files, instead.)
@@ -23,10 +23,13 @@
 // Lanes: a suite is in one of three. `browser` (BROWSER_LANE) is the suites that only drive chromium against a server of
 // their own on an ephemeral port, in temp directories; `alone` is the four probe e2e suites (FAST_SKIP: their Budget
 // checks are load-sensitive); `main` is every other suite and both lints. At most ONE suite of a lane runs at a time, in
-// list order, so the suites that bind fixed ports (all in `main`) still never overlap. With --jobs=2 (the default; also
-// DT_SUITE_JOBS) one browser suite runs beside one main suite; an `alone` suite waits for both lanes to be idle and nothing
-// starts beside it. --jobs=1 is the old strictly-one-at-a-time run. Never more than 2: two browser suites at once would
-// put four chromiums on a 4-vCPU runner, and a spawn can fail with EAGAIN when too many children are alive.
+// list order, so the suites that bind fixed ports (all in `main`) still never overlap. With --jobs=2 (also DT_SUITE_JOBS=2)
+// one browser suite runs beside one main suite; an `alone` suite waits for both lanes to be idle and nothing starts beside
+// it. --jobs=1 is strictly one suite at a time. Never more than 2: two browser suites at once would put four chromiums on
+// a 4-vCPU runner, and a spawn can fail with EAGAIN when too many children are alive.
+// The default (defaultJobs) is 1 under CI and on a machine with fewer than 8 cores, else 2. Many `main` suites check a
+// wall-clock time, and on a 4-vCPU CI runner a browser suite beside one stretched a 650 ms loop past its 3 s limit
+// (token-seed); CI gets its speed from --shard instead, with one suite at a time on each runner.
 // While two suites run, the one that started first is forwarded live; the other's output is held and printed as one
 // block when the first ends (then it goes live itself), so two suites' lines never interleave.
 //
@@ -71,6 +74,7 @@
 // `command()` and `bunOptions()` are exported for the self-test (the runner itself only runs when executed directly).
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { isCI } from "./pool.ts";
 import { goneOrZombie, installQueuedConsole } from "../design-to-code/proc.ts";
@@ -91,6 +95,8 @@ const RETRY_MS = num(process.env.DT_SPAWN_RETRY_MS, 5_000);
 const KILL_GRACE_MS = num(process.env.DT_KILL_GRACE_MS, 10_000);
 const DRAIN_MS = num(process.env.DT_DRAIN_MS, 2_000);
 const JOBS_MAX = 2; // see the header: one `browser` suite beside one `main` suite, never more
+/** How many suites run at once when neither --jobs nor DT_SUITE_JOBS says: 1 under CI or with fewer than 8 cores, else 2. */
+export const defaultJobs = (env: NodeJS.ProcessEnv = process.env, cores: number = os.availableParallelism()): number => (isCI(env) || cores < 8 ? 1 : JOBS_MAX);
 const POLL_MS = 250, LOST_AFTER = 8; // the liveness poll: 8 strikes × 250 ms with the pid gone and no exit event
 const DROP_EXIT = process.env.DT_RUNNER_DROP_EXIT === "1"; // test seam: never listen for exit/close (as if the runtime lost them)
 const CI = isCI(process.env); // the same rule as the probe pool (test/pool.ts)
@@ -399,7 +405,7 @@ async function main(): Promise<number> {
   if (bad.length) { console.error(`run-suites: unknown option ${bad.join(" ")}\n${USAGE}`); return 2; }
   const jobsEnv = process.env.DT_SUITE_JOBS;
   const jobsRaw = valued("jobs") ?? (jobsEnv === undefined || jobsEnv === "" ? undefined : jobsEnv);
-  const jobs = jobsRaw === undefined ? JOBS_MAX : Number(jobsRaw);
+  const jobs = jobsRaw === undefined ? defaultJobs() : Number(jobsRaw);
   if (!Number.isInteger(jobs) || jobs < 1 || jobs > JOBS_MAX) { console.error(`run-suites: jobs must be 1 or ${JOBS_MAX}, not ${JSON.stringify(jobsRaw)}\n${USAGE}`); return 2; }
   const shardRaw = valued("shard");
   const shardM = shardRaw === undefined ? null : /^([1-9]\d*)\/([1-9]\d*)$/.exec(shardRaw);

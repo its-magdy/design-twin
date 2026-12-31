@@ -21,11 +21,13 @@ jobs:
   # spawn-stress.yml) and Windows (`fast-windows` — where the dtwin daemon is a named pipe behind a token handshake:
   # daemon-sock drives it end to end; the raw-socket daemon checks in bridge / mcp-lifecycle are POSIX's).
   # Run whole they take 25-31 min each, so every one is split over four runners: `shard` k runs `--fast --shard=k/4`, and
-  # the four parts cover the quick suites exactly once (run-suites' own split). On each runner one browser suite runs
-  # beside one other suite (run-suites' lanes), so a part takes 4-6 min. The repo checks ride on `fast` part 1.
+  # the four parts cover the quick suites exactly once (run-suites' own split), 7-9 min a job. On each runner the suites
+  # still run one at a time (run-suites' default under CI): many check a wall-clock time, and a browser suite beside
+  # one fails it on these 4-vCPU machines. The repo checks ride on `fast` part 1.
   # The probe e2e suites keep a runner each, alone on it: their Budget checks are load-sensitive.
   # test/run-suites.test.ts holds this matrix to the runner's FAST_SKIP and split, so a suite cannot drop out of CI.
-  # 16 + 3 jobs: under the 20 that run at once on a free plan, so none waits for another.
+  # 16 + 3 jobs: under the 20 that run at once on a free plan, so none waits for another (a fifth part would: at most
+  # five macOS jobs run at once, and 23 jobs are over the 20).
   test:
     name: test (${{ matrix.leg }}${{ matrix.shard && format(' {0}/4', matrix.shard) || '' }})
     # pinned, not ubuntu-latest: the Budget checks' margins were measured on this image

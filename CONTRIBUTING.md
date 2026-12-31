@@ -31,8 +31,8 @@ only (the spawn-stress workflow's bun:test files). The type and lint gates (`lin
 request; CI runs the same suites, split across several runners.
 
 - `bun run test` runs every suite in order and ends with a summary: one row per suite, exit 1 if any failed, and no
-  suite is skipped after a failure. One browser suite runs beside one other suite; `--jobs=1` runs them strictly one
-  at a time (see [TESTING.md](TESTING.md)).
+  suite is skipped after a failure. On a machine with 8 or more cores one browser suite runs beside one other suite;
+  `--jobs=1` runs them strictly one at a time (see [TESTING.md](TESTING.md)).
 - `bun run test:fast` skips four of the slow browser (probe e2e) suites and says so loudly at the end; CI's other
   matrix legs run them.
 - One suite runs on its own too: `bun test/harness.ts` (the Figma plugin extractor, against a mock `figma`),
