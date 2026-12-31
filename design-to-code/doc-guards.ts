@@ -14,7 +14,7 @@ import type { JsonObject, PlanVerificationRecord } from "./types.ts";
 import { isStringArray } from "../bridge/src/json-util.ts";
 import type { VariableComposedColor } from "../bridge/src/doc-types.ts";
 import type {
-  AuditOverridesDoc, VariableAlias, AuditReport, BehaviourCheck, BehaviourStatus, BuildIdentity, CatalogComponent, ComponentDetailFile, ComponentProposal, ComponentsCatalog, InteractionEvidence, MeasuredComponent, Plan,
+  AuditOverridesDoc, VariableAlias, AuditReport, BehaviourCheck, BehaviourStatus, BuildIdentity, CatalogComponent, ComponentDetailFile, ComponentProposal, ComponentsCatalog, Emulation, InteractionEvidence, MeasuredComponent, Plan,
   PageOverflow, PlanDescope, PlanWaiver, ProbeFrame, ProbeReach, ProbeIdentity, MeasuredBehaviour, MeasuredVisual, Rect4, ReportBehaviour, ScreenAssetsDoc, EffectStylesDoc, TextStylesDoc, TokensDoc, Variable, VariableCollection, VerifyMeasured, VerifyReferenceImage, VerifyReferenceUnusable, VerifyReport, VisualRegion,
 } from "./types.ts";
 import type { Expectation } from "./verify-shared.ts";
@@ -129,12 +129,18 @@ isProposalList.expected = "a list of component proposals: an array of {name, cat
 // pages/index.json and pages/<Page>/index.json are guarded by their one reader, bridge/src/export-reader.ts.
 
 // ---------------------------------------------------------------- verify-screen's documents
+/** expectation.emulate / measured.emulate: what differs from light with a mouse, and nothing else — an option this reader does
+ *  not know is one it cannot apply or compare. */
+export function isEmulation(x: unknown): x is Emulation {
+  return isJsonObject(x) && Object.entries(x).every(([k, v]) => (k === "colorScheme" && v === "dark") || (k === "mobile" && v === true));
+}
 /** <Screen>.expected.json — what --expect wrote: a `frame` and the `nodes` specs (each with a nodeId). */
 export function isVerifyExpectation(x: unknown): x is Expectation {
   return isJsonObject(x) && isJsonObject(x.frame) && Array.isArray(x.nodes) && x.nodes.every((n) => isJsonObject(n) && typeof n.nodeId === "string")
-    && optArrayOf(x.instances, anyObject) && optArrayOf(x.interactions, anyObject) && optArrayOf(x.notComparable, anyObject) && optArrayOf(x.frames, anyObject);
+    && optArrayOf(x.instances, anyObject) && optArrayOf(x.interactions, anyObject) && optArrayOf(x.notComparable, anyObject) && optArrayOf(x.frames, anyObject)
+    && (x.emulate === undefined || isEmulation(x.emulate));
 }
-isVerifyExpectation.expected = "a verify expectation (the verify-screen script's --expect output): an object with `frame`, a `nodes` array of {nodeId, …} and, for a flow, a `frames` array";
+isVerifyExpectation.expected = "a verify expectation (the verify-screen script's --expect output): an object with `frame`, a `nodes` array of {nodeId, …} and, for a flow, a `frames` array (`emulate`, when present, is {colorScheme: \"dark\", mobile: true} or one of the two)";
 
 const isNameVersion = (x: unknown): boolean => isJsonObject(x) && typeof x.version === "string" && (typeof x.package === "string" || typeof x.name === "string");
 /** measured.probe — the shipped probe's identity (verify-probe.ts). */
@@ -226,6 +232,8 @@ const MEASURED_EXTRAS: ReadonlyArray<readonly [key: string, ok: (x: unknown) => 
   ["reach", isProbeReach, "the probe's steps {steps[], sha256, source, url}"],
   ["page", isPageOverflow, "a page overflow {viewport:{w,h}, scrollWidth, clientWidth, overflowX, scrollable, offenders[]} — page overflow not measured"],
   ["behaviour", isMeasuredBehaviour, "a behaviour block {version: 1, ran: true, checks: [{id, status: pass|fail|warn|not-run|unsupported, detail}], …} or {version: 1, ran: false, why} — behaviour/a11y not reported"],
+  // how it was measured: a malformed one no longer matches an expectation that asks for dark mode or touch
+  ["emulate", isEmulation, "how the page was measured {colorScheme: \"dark\", mobile: true} — read as light, with a mouse"],
   // the visual diff (informational)
   ["visual", isMeasuredVisual, "a visual block {version: 1, ran: true, differingPct, shiftTolerantPct, regions: […], …} or {version: 1, ran: false, why} — the visual diff not reported"],
 ];

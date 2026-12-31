@@ -4,7 +4,8 @@
 // Order in verify-probe: launch (recordLaunchPid) → the measurement pass (its own context, contextOptions) → openSession →
 // the interaction drive → the visual capture → the behaviour checks → endBrowser. Each phase after the measurement takes
 // its share of what --max-time leaves (session.budget) and runs its work as units (session.unit): every unit on a fresh
-// page in a fresh context, reached like the measurement pass, raced against its share, its context closed after it — and
+// page in a fresh context, reached like the measurement pass and opened with its options (dark mode and touch too: a phase
+// cannot measure another variant of the page), raced against its share, its context closed after it — and
 // when the share runs out, closed under it (whatever the unit waits on in it then ends), with a short settle window that
 // tells a browser that stopped answering (a cut that did not settle) from a slow one. A phase supplies only its own work
 // (act), what to make of a screen not reached (unreached) or of a throw (failed), and what its context needs before the
@@ -17,6 +18,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { firstLine } from "../bridge/src/errmsg.ts";
+import type { Emulation } from "./types.ts";
 import { PROC_HOST, killChildTree, parentPid, taskkillCapped, type ProcHost } from "./kill-tree.ts";
 
 /** A --steps step that failed while the screen was reached (the probe's reach throws it). */
@@ -51,9 +53,13 @@ export function unitCap(leftMs: number, unitsLeft: number, floorMs = UNIT_FLOOR_
 
 // ---------------------------------------------------------------- the context
 /** Every probe context's options — the measurement pass's and each unit's: the viewport, a device scale factor (1 but for
- *  the visual capture, which renders at the reference's own scale), reduced motion. No hasTouch / isMobile. */
-export function contextOptions(viewport: { w: number; h: number }, dsf = 1): { viewport: { width: number; height: number }; deviceScaleFactor: number; reducedMotion: "reduce" } {
-  return { viewport: { width: viewport.w, height: viewport.h }, deviceScaleFactor: dsf, reducedMotion: "reduce" };
+ *  the visual capture, which renders at the reference's own scale), reduced motion — and, only when the expectation asks for
+ *  them, the dark colour scheme and a touch device (isMobile with hasTouch). With `{}` neither key is there: Playwright's
+ *  default, light with a mouse. */
+export function contextOptions(viewport: { w: number; h: number }, dsf = 1, emulate: Emulation = {}): { viewport: { width: number; height: number }; deviceScaleFactor: number; reducedMotion: "reduce";
+  colorScheme?: "dark"; isMobile?: true; hasTouch?: true } {
+  return { viewport: { width: viewport.w, height: viewport.h }, deviceScaleFactor: dsf, reducedMotion: "reduce",
+    ...(emulate.colorScheme === "dark" ? { colorScheme: "dark" as const } : {}), ...(emulate.mobile ? { isMobile: true as const, hasTouch: true as const } : {}) };
 }
 
 // ---------------------------------------------------------------- the race
@@ -122,6 +128,8 @@ export interface UnitSpec<T> {
 }
 export interface SessionOptions {
   viewport: { w: number; h: number };
+  /** what the measurement pass was opened with (`{}`: light, with a mouse) — required, so no caller forgets it */
+  emulate: Emulation;
   /** per-action timeout (the probe's --timeout) */
   timeout: number;
   /** the probe's init script (no transitions/animations; the per-document token window.__dtProbeDoc) */
@@ -136,6 +144,7 @@ export interface SessionOptions {
 export interface ProbeSession<B> {
   readonly browser: B;
   readonly viewport: { w: number; h: number };
+  readonly emulate: Emulation;
   readonly timeout: number;
   /** the phase's share of what the run's deadline leaves now (phaseBudget) */
   budget(phase: Phase): number;
@@ -152,7 +161,7 @@ export function openSession<B extends Pick<Browser, "newContext">>(browser: B, o
   /** a fresh context + page, reached; the context is held BEFORE the screen is reached, so a cut can close it while reach is
    *  still waiting */
   const open = async <T>(spec: UnitSpec<T>, held: Held): Promise<{ context: BrowserContext; reached: Reached }> => {
-    const context = await browser.newContext(contextOptions(o.viewport, spec.dsf));
+    const context = await browser.newContext(contextOptions(o.viewport, spec.dsf, o.emulate));
     holdContext(held, context);
     let loads = 0;
     try {
@@ -170,7 +179,7 @@ export function openSession<B extends Pick<Browser, "newContext">>(browser: B, o
     }
   };
   return {
-    browser, viewport: o.viewport, timeout: o.timeout,
+    browser, viewport: o.viewport, emulate: o.emulate, timeout: o.timeout,
     budget: (phase) => phaseBudget(phase, now(), o.deadline),
     unit: async <T>(spec: UnitSpec<T>): Promise<Raced<T>> => {
       const held: Held = {};

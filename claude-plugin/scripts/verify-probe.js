@@ -8222,10 +8222,13 @@ function isProposalList(x) {
   return Array.isArray(x) && x.every(isProposal);
 }
 isProposalList.expected = "a list of component proposals: an array of {name, catalog, confirmed, \u2026}";
-function isVerifyExpectation(x) {
-  return isJsonObject(x) && isJsonObject(x.frame) && Array.isArray(x.nodes) && x.nodes.every((n) => isJsonObject(n) && typeof n.nodeId === "string") && optArrayOf(x.instances, anyObject) && optArrayOf(x.interactions, anyObject) && optArrayOf(x.notComparable, anyObject) && optArrayOf(x.frames, anyObject);
+function isEmulation(x) {
+  return isJsonObject(x) && Object.entries(x).every(([k, v]) => k === "colorScheme" && v === "dark" || k === "mobile" && v === true);
 }
-isVerifyExpectation.expected = "a verify expectation (the verify-screen script's --expect output): an object with `frame`, a `nodes` array of {nodeId, \u2026} and, for a flow, a `frames` array";
+function isVerifyExpectation(x) {
+  return isJsonObject(x) && isJsonObject(x.frame) && Array.isArray(x.nodes) && x.nodes.every((n) => isJsonObject(n) && typeof n.nodeId === "string") && optArrayOf(x.instances, anyObject) && optArrayOf(x.interactions, anyObject) && optArrayOf(x.notComparable, anyObject) && optArrayOf(x.frames, anyObject) && (x.emulate === void 0 || isEmulation(x.emulate));
+}
+isVerifyExpectation.expected = 'a verify expectation (the verify-screen script\'s --expect output): an object with `frame`, a `nodes` array of {nodeId, \u2026} and, for a flow, a `frames` array (`emulate`, when present, is {colorScheme: "dark", mobile: true} or one of the two)';
 var isNameVersion = (x) => isJsonObject(x) && typeof x.version === "string" && (typeof x.package === "string" || typeof x.name === "string");
 function isProbeIdentity(x) {
   return isJsonObject(x) && typeof x.name === "string" && (x.version === null || typeof x.version === "string") && typeof x.sha256 === "string" && isNameVersion(x.playwright) && isNameVersion(x.browser);
@@ -8279,6 +8282,8 @@ var MEASURED_EXTRAS = [
   ["reach", isProbeReach, "the probe's steps {steps[], sha256, source, url}"],
   ["page", isPageOverflow, "a page overflow {viewport:{w,h}, scrollWidth, clientWidth, overflowX, scrollable, offenders[]} \u2014 page overflow not measured"],
   ["behaviour", isMeasuredBehaviour, "a behaviour block {version: 1, ran: true, checks: [{id, status: pass|fail|warn|not-run|unsupported, detail}], \u2026} or {version: 1, ran: false, why} \u2014 behaviour/a11y not reported"],
+  // how it was measured: a malformed one no longer matches an expectation that asks for dark mode or touch
+  ["emulate", isEmulation, 'how the page was measured {colorScheme: "dark", mobile: true} \u2014 read as light, with a mouse'],
   // the visual diff (informational)
   ["visual", isMeasuredVisual, "a visual block {version: 1, ran: true, differingPct, shiftTolerantPct, regions: [\u2026], \u2026} or {version: 1, ran: false, why} \u2014 the visual diff not reported"]
 ];
@@ -10035,8 +10040,14 @@ var UNIT_FLOOR_MS = 15e3;
 function unitCap(leftMs, unitsLeft, floorMs = UNIT_FLOOR_MS) {
   return Math.max(0, Math.min(leftMs, Math.max(floorMs, leftMs / Math.max(1, unitsLeft))));
 }
-function contextOptions(viewport, dsf = 1) {
-  return { viewport: { width: viewport.w, height: viewport.h }, deviceScaleFactor: dsf, reducedMotion: "reduce" };
+function contextOptions(viewport, dsf = 1, emulate = {}) {
+  return {
+    viewport: { width: viewport.w, height: viewport.h },
+    deviceScaleFactor: dsf,
+    reducedMotion: "reduce",
+    ...emulate.colorScheme === "dark" ? { colorScheme: "dark" } : {},
+    ...emulate.mobile ? { isMobile: true, hasTouch: true } : {}
+  };
 }
 var CUT = /* @__PURE__ */ Symbol("cut");
 var UNSETTLED = /* @__PURE__ */ Symbol("unsettled");
@@ -10068,7 +10079,7 @@ async function raceBudget(work, ms, held, onCut) {
 function openSession(browser, o) {
   const now = o.now ?? Date.now;
   const open = async (spec, held) => {
-    const context = await browser.newContext(contextOptions(o.viewport, spec.dsf));
+    const context = await browser.newContext(contextOptions(o.viewport, spec.dsf, o.emulate));
     holdContext(held, context);
     let loads = 0;
     try {
@@ -10090,6 +10101,7 @@ function openSession(browser, o) {
   return {
     browser,
     viewport: o.viewport,
+    emulate: o.emulate,
     timeout: o.timeout,
     budget: (phase) => phaseBudget(phase, now(), o.deadline),
     unit: async (spec) => {
@@ -15273,7 +15285,7 @@ async function bodiesRead(reads, served) {
   };
 }
 async function runProbe(browser, o) {
-  const context = await browser.newContext(contextOptions(o.viewport));
+  const context = await browser.newContext(contextOptions(o.viewport, 1, o.emulate));
   const page = await context.newPage();
   page.setDefaultTimeout(o.timeout);
   await page.addInitScript({ content: INIT_SCRIPT });
@@ -15705,6 +15717,7 @@ ${USAGE}`);
       url: f.url,
       ...gate !== null ? { gate } : {},
       viewport,
+      emulate: {},
       position: !!f.position,
       timeout,
       ...steps.length ? { steps } : {},
@@ -15739,6 +15752,7 @@ ${USAGE}`);
     if (planAhead > 0) notes.push(`${PLAN_AHEAD_NOTE}: the drive, the visual capture and the behaviour checks planned their time as if ${planAhead} ms more of --max-time were spent (a switch for the probe's own tests)`);
     const session = openSession(browser, {
       viewport,
+      emulate: probeOpts.emulate,
       timeout,
       initScript: INIT_SCRIPT,
       deadline: runDeadline,

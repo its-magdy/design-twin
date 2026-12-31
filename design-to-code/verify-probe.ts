@@ -76,7 +76,7 @@ import { isVerifyExpectation } from "./doc-guards.ts";
 import { anyJson, readJson, readJsonOrNull } from "../bridge/src/read-json.ts";
 import { cliParse, scriptCmd, shellArg } from "./cli-args.ts";
 import { isJsonObject } from "./types.ts";
-import type { WalkCount, BuildIdentity, InteractionEvidence, MeasuredBehaviour, MeasuredComponent, MeasuredVisual, MeasuredNode, MeasuredStyles, PageOverflow, ProbeFrame, ProbeIdentity, ProbeNavigation, ProbeNotMeasured, ProbeStep, VerifyMeasured,
+import type { WalkCount, BuildIdentity, Emulation, InteractionEvidence, MeasuredBehaviour, MeasuredComponent, MeasuredVisual, MeasuredNode, MeasuredStyles, PageOverflow, ProbeFrame, ProbeIdentity, ProbeNavigation, ProbeNotMeasured, ProbeStep, VerifyMeasured,
   VerifySpec, JsonValue, MeasuredControl, MeasuredWrapper, TextPart } from "./types.ts";
 import { describeStep, parseSteps, stepsSha256 } from "./probe-steps.ts";
 import { drivable, driveInteractions, raf2, readPageOverflow, submitGuard } from "./probe-drive.ts";
@@ -387,6 +387,8 @@ export interface ProbeOptions {
   /** what every load waits for (--ready, by default the frame's tag) and how a wait that ran out is judged */
   gate?: ScreenGate;
   viewport: { w: number; h: number };
+  /** dark mode and touch, as the expectation asks (`{}`: light, with a mouse) — required, so no caller forgets it */
+  emulate: Emulation;
   position: boolean;
   timeout: number;
   /** replayed after every load, before --ready is waited for */
@@ -1277,7 +1279,7 @@ async function bodiesRead(reads: readonly BodyRead[], served: ReadonlyMap<string
 
 /** Measure with one automatic full re-run after a reload; a second one is exit 4. */
 export async function runProbe(browser: Browser, o: ProbeOptions): Promise<ProbeRun> {
-  const context = await browser.newContext(contextOptions(o.viewport));
+  const context = await browser.newContext(contextOptions(o.viewport, 1, o.emulate));
   const page = await context.newPage();
   // every Playwright action waits at most --timeout (the default is 30 s, but only for some calls)
   page.setDefaultTimeout(o.timeout);
@@ -1669,7 +1671,7 @@ async function probeMain(argv: string[], own: OwnRunGuard, seam?: ProbeTestSeam)
     }
 
     let run: ProbeRun;
-    const probeOpts: ProbeOptions = { expectation, url: f.url, ...(gate !== null ? { gate } : {}), viewport, position: !!f.position, timeout, ...(steps.length ? { steps } : {}),
+    const probeOpts: ProbeOptions = { expectation, url: f.url, ...(gate !== null ? { gate } : {}), viewport, emulate: {}, position: !!f.position, timeout, ...(steps.length ? { steps } : {}),
       ...(tags !== null ? { tags: { ...tags } } : {}) };
     try {
       run = await runProbe(browser, probeOpts);
@@ -1702,7 +1704,7 @@ async function probeMain(argv: string[], own: OwnRunGuard, seam?: ProbeTestSeam)
     }
     // the browser phases share one session: each unit reached like the measurement pass, each phase its share of --max-time
     if (planAhead > 0) notes.push(`${PLAN_AHEAD_NOTE}: the drive, the visual capture and the behaviour checks planned their time as if ${planAhead} ms more of --max-time were spent (a switch for the probe's own tests)`);
-    const session = openSession(browser, { viewport, timeout, initScript: INIT_SCRIPT, deadline: runDeadline, ...(planAhead > 0 ? { now: () => Date.now() + planAhead } : {}),
+    const session = openSession(browser, { viewport, emulate: probeOpts.emulate, timeout, initScript: INIT_SCRIPT, deadline: runDeadline, ...(planAhead > 0 ? { now: () => Date.now() + planAhead } : {}),
       reach: async (page) => { await reachPage(page, attachNavLog(page), probeOpts); } });
     // drive the overlay interactions, each on a fresh page, after the measurement pass and before the
     // browser closes — within min(60 s, what --max-time leaves less 15 s). Never blocks the measured file, never exit 4.
