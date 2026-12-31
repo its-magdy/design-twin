@@ -3103,18 +3103,22 @@ function renamesOf(before, now, old, text, sameCatalog = false) {
     return n && b && text.has(wordOf(n)) ? [{ b, n, changed: b.name !== n.name }] : [];
   });
   const changed = rows.filter((r) => r.changed);
-  if (sameCatalog && changed.every((r) => old.has(wordOf(r.n)))) return [];
-  const spellings = (r) => [wordOf(r.b), ...sameCatalog ? [] : r.b.also ?? []];
-  const owners = /* @__PURE__ */ new Map(), called = /* @__PURE__ */ new Map();
-  for (const r of rows) {
-    getOrInit(owners, wordOf(r.n), () => []).push(r);
-    for (const x of [wordOf(r.n), ...spellings(r)]) getOrInit(called, x, () => /* @__PURE__ */ new Set()).add(r);
-  }
   const isOf = (r, word) => {
     const said = old.get(word) ?? [], name = commentText(r.n.figma).trim();
     return r.n.commented ? said.some((c) => c === name || c.startsWith(name + " \u2014 ") || c.startsWith(name + " \xB7 ")) : said[0] !== void 0 && said[0] === text.get(wordOf(r.n))?.[0];
   };
-  const matches = /* @__PURE__ */ new Map();
+  if (sameCatalog && changed.every((r) => old.has(wordOf(r.n)) && (!r.n.commented || isOf(r, wordOf(r.n))))) return [];
+  const spellings = (r) => [wordOf(r.b), ...sameCatalog && !r.n.commented ? [] : r.b.also ?? []];
+  const owners = /* @__PURE__ */ new Map(), called = /* @__PURE__ */ new Map(), together = /* @__PURE__ */ new Map();
+  for (const r of rows) {
+    getOrInit(owners, wordOf(r.n), () => []).push(r);
+    for (const x of [wordOf(r.n), ...spellings(r)]) getOrInit(called, x, () => /* @__PURE__ */ new Set()).add(r);
+    if (r.n.commented) getOrInit(together, r.b.name, () => []).push(r);
+  }
+  const theirs = /* @__PURE__ */ new Map();
+  const meant = (word) => getOrInit(theirs, word, () => [...called.get(word) ?? []].filter((o) => isOf(o, word)));
+  const written = (r, word) => isOf(r, word) || ![wordOf(r.n), ...spellings(r)].some((x) => x !== word && isOf(r, x)) && meant(word).some((o) => o !== r && o.b.name === r.b.name);
+  const earlier = (r, word) => (together.get(r.b.name) ?? []).some((o) => isRespelled(o.n.figma) && (sameCatalog ? written(o, word) : isOf(o, word)));
   const answers = /* @__PURE__ */ new Map();
   const claim = (r, word) => {
     const known = getOrInit(answers, r, () => /* @__PURE__ */ new Map()), have = known.get(word);
@@ -3126,15 +3130,15 @@ function renamesOf(before, now, old, text, sameCatalog = false) {
   };
   const wasElsewhere = (o, word) => o.changed && spellings(o).some((x) => x !== word && old.has(x) && claim(o, x) === "yes");
   const judged = (r, word) => {
+    if (r.n.commented) return !written(r, word) ? "no" : earlier(r, word) ? "yes" : "maybe";
     if (sameCatalog) return "yes";
-    if (word === wordOf(r.n)) return "maybe";
-    const others = owners.get(word) ?? [], mine = isOf(r, word);
+    const mine = isOf(r, word), another = () => meant(word).length > (mine ? 1 : 0);
+    if (word === wordOf(r.n)) return !mine && another() ? "no" : "maybe";
+    const others = owners.get(word) ?? [];
     if (others.length && others.every((o) => wasElsewhere(o, word))) return "yes";
     if (old.has(wordOf(r.n)) && (others.length > 0 || isOf(r, wordOf(r.n)) && !mine)) return "no";
-    if (r.n.commented && !old.get(word)?.length) return "no";
-    const theirs = getOrInit(matches, word, () => [...called.get(word) ?? []].filter((o) => isOf(o, word)).length) > (mine ? 1 : 0);
-    if (theirs && !mine) return "no";
-    return isRespelled(r.n.figma) && (!others.length || mine !== theirs) ? "yes" : "maybe";
+    if (another() && !mine) return "no";
+    return isRespelled(r.n.figma) && (!others.length || mine !== another()) ? "yes" : "maybe";
   };
   const byWord = /* @__PURE__ */ new Map();
   for (const r of rows) {
@@ -3145,7 +3149,7 @@ function renamesOf(before, now, old, text, sameCatalog = false) {
       break;
     }
   }
-  const isOld = [...byWord.values()].some((claims) => claims.some((c) => c.sure && c.r.changed));
+  const isOld = [...byWord.values()].some((claims) => claims.some((c) => c.sure && c.r.changed && c.word !== wordOf(c.r.n)));
   const renames = [];
   for (const [from, claims] of byWord) {
     const sure = claims.filter((c) => c.sure), those = sure.length ? sure : isOld ? claims : [];
