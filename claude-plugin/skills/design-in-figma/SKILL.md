@@ -72,6 +72,8 @@ Not available yet — say so to the user instead of improvising one:
   when the batch then fails and is put back, a library import fails late, a preview is put back, or Figma cannot open an
   image: the Plugin API cannot delete an image, and sending the batch again reuses it, since an image's hash is its
   content's.)
+  (A gradient is a fill too: `{type: "gradient", kind, stops, transform}`, the read's own fields; references/grammar.md,
+  Gradients, gives the transform for each side.)
 
 ## Capture a page
 

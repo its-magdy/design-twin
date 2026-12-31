@@ -14,7 +14,7 @@ file or the spec instead. A hex colour is `#rgb`, `#rgba`, `#rrggbb` or `#rrggbb
 - [Tree spec (`createTree`)](#tree-spec-createtree) · [Design-system references](#design-system-references)
 - [Copies, rows, fragments](#copies-rows-fragments) · [Components](#components) · [Keyed re-send](#keyed-re-send) · [Spec from disk](#spec-from-disk)
 - [Patch](#patch) · [Patch by rule](#patch-by-rule) · [Source edits](#source-edits) · [Starting from nothing](#starting-from-nothing) · [Variable modes](#variable-modes) · [Prototype](#prototype) · [Locked layers](#locked-layers) · [Move and delete](#move-and-delete) · [Swap a copy for an instance](#swap-a-copy-for-an-instance)
-- [What a write cannot set yet](#what-a-write-cannot-set-yet) · [Limits](#limits)
+- [Gradients](#gradients) · [SVG drawings](#svg-drawings) · [What a write cannot set yet](#what-a-write-cannot-set-yet) · [Limits](#limits)
 
 ## The call
 
@@ -127,7 +127,7 @@ else a `FRAME`; the root is a frame (or a copy, below), or a [component](#compon
 | `grow` (0 \| 1), `alignSelf` (`min` \| `center` \| `max` \| `stretch`), `absolute: true` | a child's role in its auto-layout parent; an `absolute` child is out of the flow, so it cannot `fill`, `grow: 1` or stretch. Figma aligns all children alike and ignores `min`, `center` and `max` here: to place one child otherwise, put it in a frame with `alignSelf: "stretch"` and its own `alignItems` |
 | `x`, `y` | the root: page coordinates; a child: its place in a parent without auto-layout, or an `absolute` one (inside auto-layout they are a warning) |
 | `sizeLimits` | `{minWidth, maxWidth, minHeight, maxHeight}`, each above 0; needs auto-layout on the node or its parent |
-| `fills` | `[{type: "solid", color, opacity? (0–1), tokens?: {color: variable}}]`, or an image: `{type: "image", file: "<path>"}` (a PNG, JPEG or GIF in the project, at most 8 MB and 4096 px a side, read by the server) or `{type: "image", hash}` (an image the file has: a read's `hash`, or one a write's reply listed in `images`), each with `scaleMode` (`fill` \| `fit` \| `tile`), `scale` (a tile's), `opacity`; never the bytes, a `data:` URI or a URL; a frame without `fills` has none |
+| `fills` | `[{type: "solid", color, opacity? (0–1), tokens?: {color: variable}}]`, or an image: `{type: "image", file: "<path>"}` (a PNG, JPEG or GIF in the project, at most 8 MB and 4096 px a side, read by the server) or `{type: "image", hash}` (an image the file has: a read's `hash`, or one a write's reply listed in `images`), each with `scaleMode` (`fill` \| `fit` \| `tile`), `scale` (a tile's), `opacity`; never the bytes, a `data:` URI or a URL; or a gradient ([Gradients](#gradients)). The last paint is on top; a frame without `fills` has none |
 | `strokes` | `{colors: [hex], weight, weights: {top, right, bottom, left}, align: "inside" \| "outside" \| "center"}` (`weights` not on a TEXT); `variableWidth: {profile: "uniform"}` is read-export compatibility only (the default; accepted, sets nothing; a taper is refused); `strokesInLayout: true` counts them toward the auto-layout size |
 | `radius` | a number, or `{tl, tr, br, bl}` |
 | `effects` | a FRAME's or TEXT's shadows and blurs, as an effect style row takes them: `{type: "drop_shadow" \| "inner_shadow", color, offset: {x, y}, radius, spread?, behindNode?: true, tokens?}` (`behindNode` on a drop shadow only) or `{type: "layer_blur" \| "background_blur", radius, tokens?}`; `tokens` binds a shadow's `color`, `radius`, `spread`, `offsetX`, `offsetY` (a blur's `radius`) to a variable. A `spread` (raw, or bound through `tokens.spread`) on a text, or on a frame without both `clip: true` and a visible fill (a paint with opacity 0 or alpha 0 is none, even one bound to a variable), is accepted with a warning. Checked live: Figma never refuses it, but it draws a spread only on a frame that clips and has a visible fill (elsewhere on a frame it keeps it undrawn) and drops it on a text. A spread that comes from a linked effect style (`styles.effect`) is not checked. Effects are set after the node's fills, fill style and clip |
@@ -708,6 +708,34 @@ lies inside the component it is swapped for, a layer inside another the batch sw
 have (a library component must be placed once first, by key, in a `createTree`), and a property or value the
 component lacks.
 
+## Gradients
+
+A gradient is a paint in the read's own fields, so an exported one goes back as it is (bar a stop's `tokens` and a `blend`,
+below; the read rounds a stop's `pos` to 2 decimals). It goes wherever paints go: a FRAME's or a TEXT's `fills`, a patch's `set.fills`, a paint style's `paints`.
+
+```json
+{"type": "gradient", "kind": "GRADIENT_LINEAR",
+ "stops": [{"pos": 0, "color": "#6366f1"}, {"pos": 1, "color": "#ec4899"}],
+ "transform": [[1, 0, 0], [0, 1, 0]]}
+```
+
+- `kind`: `GRADIENT_LINEAR` \| `GRADIENT_RADIAL` \| `GRADIENT_ANGULAR` \| `GRADIENT_DIAMOND`.
+- `stops`: at least 2, in order: `pos` from 0 to 1, never going backwards (two at one `pos` make a hard edge), `color` a hex
+  colour, its fourth pair the stop's opacity.
+- `transform`: Figma's own gradient transform, two rows of three numbers. It takes a point of the layer (0 to 1 across, 0 to 1
+  down) to its place in the gradient. For a linear one the first row decides: 0 there is the first colour, 1 the last. To the
+  right `[[1, 0, 0], [0, 1, 0]]`, to the bottom `[[0, 1, 0], [-1, 0, 1]]`, to the left `[[-1, 0, 1], [0, -1, 1]]`, to the top
+  `[[0, -1, 1], [1, 0, 0]]`. The other kinds have their centre at (0.5, 0.5) and their edge 0.5 from it, so
+  `[[1, 0, 0], [0, 1, 0]]` is centred and reaches the layer's sides. One without an inverse is refused.
+- `opacity` (0–1): the whole paint's.
+- Not written yet, each refused by path: a stop bound to a variable (`stops[i].tokens`), a `blend` mode, a gradient on a
+  stroke or on a run (it goes on the whole text's `fills`). `bind` leaves a gradient as it is, and it is not counted as
+  `unbound`.
+- A re-send with the same gradient changes nothing; one the designer changed by hand stays unless the new spec changes that
+  layer's `fills`. A layer built anew loses it, which the review card and `warnings` say ("colour").
+- A Figma plugin older than this dtwin refuses it; the error then says to run `dtwin plugin update` and reopen the plugin.
+  Do that rather than rewriting the spec.
+
 ## SVG drawings
 
 An icon or a small illustration that is not in the file's components is an `SVG` node: Figma's own SVG import draws
@@ -742,7 +770,7 @@ it as a frame of vectors, inside the frame (or the component) the node is in.
 ## What a write cannot set yet
 
 Refused by name, each with the reason: grid layout, a shadow's blend mode, a progressive blur or another kind of
-effect (noise, texture, glass), an image's crop, rotation or filters (an image is a fill, above),
+effect (noise, texture, glass), a gradient on a stroke or a run or one with a stop bound to a variable, an image's crop, rotation or filters (an image is a fill, above),
 a text bound to a variable (`textTokens`), a property bound to a variable (`propTokens`), rotation, blend modes,
 masks, vector geometry, prototype reactions inside a spec or a patch (`setReactions` sets them), a frame's overlay
 settings (read-only to plugins), annotations, SLOT component properties, and a variable's scopes or code

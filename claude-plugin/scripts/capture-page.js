@@ -6892,6 +6892,43 @@ function svgProblem(svg) {
   return "problem" in r ? r.problem : null;
 }
 
+// bridge/src/gradient-spec.ts
+var GRADIENT_KINDS = ["GRADIENT_LINEAR", "GRADIENT_RADIAL", "GRADIENT_ANGULAR", "GRADIENT_DIAMOND"];
+var isObj4 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isNum = (v) => typeof v === "number" && Number.isFinite(v);
+var isGradientKind = (v) => typeof v === "string" && GRADIENT_KINDS.indexOf(v) >= 0;
+function gradientStopsProblem(v) {
+  if (!Array.isArray(v)) return "must be a list of stops ({pos, color}), at least 2";
+  if (v.length < 2) return "has " + v.length + " stop" + (v.length === 1 ? "" : "s") + "; a gradient needs at least 2 (for one colour, write a solid paint)";
+  let before = -Infinity;
+  for (let i = 0; i < v.length; i++) {
+    const s = v[i];
+    const at2 = "[" + i + "]";
+    if (!isObj4(s)) return at2 + " must be a stop object {pos, color}";
+    for (const k of Object.keys(s)) {
+      if (s[k] === void 0 || k === "pos" || k === "color") continue;
+      if (k === "tokens") return at2 + ".tokens: a gradient stop cannot be bound to a variable yet; give its `color`";
+      return at2 + "." + k + ": not a field of a gradient stop (`pos` and `color` are)";
+    }
+    if (s.pos === void 0) return at2 + " is missing pos (where the stop is, from 0 to 1)";
+    if (s.color === void 0) return at2 + " is missing color (a hex colour)";
+    if (!isNum(s.pos) || s.pos < 0 || s.pos > 1) return at2 + ".pos must be a number from 0 to 1";
+    if (s.pos < before) return at2 + ".pos (" + s.pos + ") is before the stop ahead of it (" + before + "); stops go in order";
+    if (!parseHexColor(s.color)) return at2 + ".color is not " + HEX_COLOR_HINT;
+    before = s.pos;
+  }
+  return null;
+}
+function isGradientTransform(v) {
+  return Array.isArray(v) && v.length === 2 && v.every((row) => Array.isArray(row) && row.length === 3 && row.every(isNum));
+}
+function gradientTransformProblem(v) {
+  if (!isGradientTransform(v)) return "must be two rows of three numbers, [[a, b, c], [d, e, f]] (Figma's gradient transform; [[1, 0, 0], [0, 1, 0]] runs left to right)";
+  const [[a, b], [d, e]] = v;
+  if (Math.abs(a * e - b * d) < 1e-9) return "has no inverse (its two rows point the same way), so it places no gradient";
+  return null;
+}
+
 // bridge/src/tree-spec.ts
 var NUMBER_TOKEN_FIELDS = [
   "itemSpacing",
@@ -6925,26 +6962,26 @@ var DEFAULT_FONT = { family: "Inter", weight: "Regular" };
 var NOT_YET = { refuse: "" };
 var refuse = (why) => ({ refuse: why });
 var isRefuse = (r) => typeof r !== "function";
-var isObj4 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-var isNum = (v) => typeof v === "number" && Number.isFinite(v);
+var isObj5 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isNum2 = (v) => typeof v === "number" && Number.isFinite(v);
 var str = (v) => typeof v === "string" ? null : "must be a string";
-var num = (v) => isNum(v) ? null : "must be a number";
-var nonNeg = (v) => isNum(v) && v >= 0 ? null : "must be a number \u2265 0";
+var num = (v) => isNum2(v) ? null : "must be a number";
+var nonNeg = (v) => isNum2(v) && v >= 0 ? null : "must be a number \u2265 0";
 var MIN_SIZE = 0.01;
-var size = (v) => isNum(v) && v >= MIN_SIZE ? null : "must be a number \u2265 " + MIN_SIZE;
+var size = (v) => isNum2(v) && v >= MIN_SIZE ? null : "must be a number \u2265 " + MIN_SIZE;
 var nonEmpty = (v) => typeof v === "string" && v.trim().length > 0 ? null : "must be a non-empty string";
-var count = (v) => isNum(v) && Number.isInteger(v) && v >= 1 ? null : "must be a whole number \u2265 1";
-var positive = (v) => isNum(v) && v > 0 ? null : "must be a number > 0 (leave it out for no limit)";
-var unit = (v) => isNum(v) && v >= 0 && v <= 1 ? null : "must be a number from 0 to 1";
+var count = (v) => isNum2(v) && Number.isInteger(v) && v >= 1 ? null : "must be a whole number \u2265 1";
+var positive = (v) => isNum2(v) && v > 0 ? null : "must be a number > 0 (leave it out for no limit)";
+var unit = (v) => isNum2(v) && v >= 0 && v <= 1 ? null : "must be a number from 0 to 1";
 var trueOnly = (v) => v === true ? null : "must be true (omit it for false)";
 var oneOf = (...vals) => (v) => typeof v === "string" && vals.includes(v) ? null : "must be one of " + vals.join(" | ");
 var hex = (v) => parseHexColor(v) ? null : "is not " + HEX_COLOR_HINT;
-var fourNums = (v) => Array.isArray(v) && v.length === 4 && v.every((n) => isNum(n) && n >= 0) ? null : "must be four numbers \u2265 0 [top, right, bottom, left]";
+var fourNums = (v) => Array.isArray(v) && v.length === 4 && v.every((n) => isNum2(n) && n >= 0) ? null : "must be four numbers \u2265 0 [top, right, bottom, left]";
 var firstOr = (list) => {
   for (const e of list) if (e !== null) return e;
   return null;
 };
-var objOf = (rules) => (v) => isObj4(v) ? firstOr(objectProblems(v, rules, "")) : "must be an object";
+var objOf = (rules) => (v) => isObj5(v) ? firstOr(objectProblems(v, rules, "")) : "must be an object";
 var LAYOUT_RULES = {
   display: (v) => v === "flex" ? null : v === "grid" ? "'grid' cannot be written yet (flex can)" : 'must be "flex"',
   mode: oneOf("absolute"),
@@ -6969,20 +7006,20 @@ var LAYOUT_RULES = {
   autoTracks: refuse("grid layout cannot be written yet")
 };
 var LENGTH = (units, value = num) => (v) => {
-  if (!isObj4(v)) return "must be an object {unit, value}";
+  if (!isObj5(v)) return "must be an object {unit, value}";
   const bad = objOf({ unit: oneOf(...units), value })(v);
   if (bad !== null) return bad;
   return v.unit === void 0 ? "is missing unit" : v.value === void 0 ? "is missing value" : null;
 };
 var FONT_RULES = {
-  size: (v) => v === "mixed" ? "'mixed' cannot be written (one size per text node)" : isNum(v) && v >= 1 ? null : "must be a number \u2265 1",
+  size: (v) => v === "mixed" ? "'mixed' cannot be written (one size per text node)" : isNum2(v) && v >= 1 ? null : "must be a number \u2265 1",
   family: nonEmpty,
   weight: nonEmpty,
   color: hex,
   align: oneOf("left", "center", "right", "justified"),
   valign: oneOf("center", "bottom"),
   lineHeight: (v) => {
-    if (!isObj4(v) || v.unit !== "auto") return LENGTH(["px", "percent"], nonNeg)(v);
+    if (!isObj5(v) || v.unit !== "auto") return LENGTH(["px", "percent"], nonNeg)(v);
     const extra2 = Object.keys(v).filter((k) => k !== "unit" && v[k] !== void 0);
     return extra2.length ? "." + extra2[0] + ': not a field of an `auto` line height (it is `{unit:"auto"}` alone)' : null;
   },
@@ -6991,10 +7028,10 @@ var FONT_RULES = {
   decoration: oneOf("underline", "strikethrough"),
   // The read writes it on every text; it follows the style named in `weight`, so it is accepted and sets nothing.
   // No upper bound: Figma takes a `wght` axis past 1000 (seen live: 5000) and the read then writes that weight.
-  weightValue: (v) => isNum(v) && v > 0 ? null : "must be a number > 0 (it follows `weight`, and sets nothing)",
+  weightValue: (v) => isNum2(v) && v > 0 ? null : "must be a number > 0 (it follows `weight`, and sets nothing)",
   variationSettings: (v) => {
-    if (!isObj4(v)) return 'must be an object of axis tag \u2192 number, e.g. {"wght": 560}';
-    for (const [k, x] of Object.entries(v)) if (!isNum(x)) return "." + k + " must be a number";
+    if (!isObj5(v)) return 'must be an object of axis tag \u2192 number, e.g. {"wght": 560}';
+    for (const [k, x] of Object.entries(v)) if (!isNum2(x)) return "." + k + " must be a number";
     return null;
   },
   // The read writes it on an italic text; italic is part of the style name in `weight`, so it is accepted and sets nothing.
@@ -7031,7 +7068,7 @@ var RUN_FONT_RULES = {
 var MAX_HREF = 2048;
 var href = (v) => typeof v !== "string" || !v.trim() ? "must be a non-empty URL" : /\s/.test(v) ? "must be a URL without spaces" : v.length > MAX_HREF ? "must be at most " + MAX_HREF + " characters" : null;
 var listType = oneOf("ordered", "unordered");
-var indent = (v) => isNum(v) && Number.isInteger(v) && v >= 0 ? null : "must be a whole number \u2265 0 (the paragraph's nesting level)";
+var indent = (v) => isNum2(v) && Number.isInteger(v) && v >= 0 ? null : "must be a whole number \u2265 0 (the paragraph's nesting level)";
 var LINK_NODE = refuse("a link to a layer cannot be written yet; give `href` (a URL)");
 var runFills = (v) => typeof v === "string" ? ref(v) : Array.isArray(v) && v.length === 1 ? ref(v[0]) : "must be a colour variable's name, key or id (one: a run has one paint)";
 var RUN_RULES = {
@@ -7046,7 +7083,7 @@ var RUN_RULES = {
   fills: refuse("a run is painted with one solid here: give `font.color`, or bind `tokens.fills`; a gradient or image goes on the whole text's `fills`"),
   fillStyle: refuse("bind the run's colour to a variable instead: `tokens.fills`"),
   tokens: (v) => {
-    if (!isObj4(v)) return "must be an object {fills: colour variable}";
+    if (!isObj5(v)) return "must be an object {fills: colour variable}";
     for (const k of Object.keys(v)) {
       if (v[k] === void 0) continue;
       if (k !== "fills") return "." + k + ": a run's " + k + " cannot be bound to a variable yet; name a text style in `textStyle` (only `fills`, the run's colour, can be bound)";
@@ -7064,13 +7101,13 @@ var RUN_RULES = {
 var runsShape = (v) => {
   if (!Array.isArray(v) || !v.length) return "must be a non-empty list of runs ({text, font?, href?, list?, \u2026})";
   if (v.length > MAX_TEXT_RUNS) return "has more than " + MAX_TEXT_RUNS + " runs";
-  for (const [i, r] of v.entries()) if (!isObj4(r)) return "[" + i + "] must be a run object {text, \u2026}";
+  for (const [i, r] of v.entries()) if (!isObj5(r)) return "[" + i + "] must be a run object {text, \u2026}";
   return null;
 };
 function runFieldProblems(runs, path8) {
   const out = [];
   runs.forEach((r, i) => {
-    if (!isObj4(r)) return;
+    if (!isObj5(r)) return;
     const at2 = path8 + "[" + i + "]";
     out.push(...objectProblems(r, RUN_RULES, at2));
     if (r.text === void 0) out.push(at2 + " is missing text (the run's characters)");
@@ -7116,7 +7153,7 @@ var STROKE_RULES = {
   paints: refuse("only solid stroke `colors` can be written yet"),
   // The read writes `{profile:"uniform"}` on an ordinary stroke: that default is accepted (it sets nothing); a taper is not yet.
   order: refuse("it is read-only (how a mixed stroke stacks)"),
-  variableWidth: (v) => isObj4(v) && v.profile === "uniform" && Object.keys(v).every((k) => k === "profile") ? null : 'only the default {profile:"uniform"} can be written yet (a tapered or custom-width stroke cannot)',
+  variableWidth: (v) => isObj5(v) && v.profile === "uniform" && Object.keys(v).every((k) => k === "profile") ? null : 'only the default {profile:"uniform"} can be written yet (a tapered or custom-width stroke cannot)',
   dash: NOT_YET,
   cap: NOT_YET,
   join: NOT_YET,
@@ -7134,11 +7171,11 @@ var RADIUS_RULES = { tl: nonNeg, tr: nonNeg, br: nonNeg, bl: nonNeg };
 var LIMIT_RULES = { minWidth: positive, maxWidth: positive, minHeight: positive, maxHeight: positive };
 var RENDER_BOX_RULES = { x: num, y: num, w: nonNeg, h: nonNeg };
 var FILL_RULES = {
-  type: (v) => v === "solid" || v === "image" ? null : typeof v === "string" ? "'" + v + "' cannot be written yet (solid and image can)" : 'must be "solid" or "image"',
+  type: (v) => v === "solid" || v === "image" || v === "gradient" ? null : typeof v === "string" ? "'" + v + "' cannot be written yet (solid, image and gradient can)" : 'must be "solid", "image" or "gradient"',
   color: hex,
   opacity: unit,
   tokens: (v) => {
-    if (!isObj4(v)) return "must be an object {color: variable}";
+    if (!isObj5(v)) return "must be an object {color: variable}";
     const bad = firstOr(objectProblems(v, PAINT_TOKEN_RULES, ""));
     return bad !== null ? bad : v.color === void 0 ? "is missing color (the colour variable's name, key or id)" : null;
   },
@@ -7152,10 +7189,10 @@ var IMAGE_FILL_RULES = {
   // Put there by the MCP server once it has read `file` (image-file.ts): the id of the bytes it sends beside the ops.
   image: (v) => typeof v === "string" && IMAGE_ID.test(v) ? null : "is set by the server (the id of the bytes it read from `file`); leave it out",
   scaleMode: (v) => v === "crop" ? "'crop' cannot be written yet (fill, fit and tile can)" : oneOf("fill", "fit", "tile")(v),
-  scale: (v) => isNum(v) && v > 0 ? null : "must be a number > 0 (the tile's scale)",
+  scale: (v) => isNum2(v) && v > 0 ? null : "must be a number > 0 (the tile's scale)",
   opacity: unit,
   // The read writes it (the image's own size): accepted, and it sets nothing.
-  intrinsicSize: (v) => isObj4(v) ? objOf({ w: nonNeg, h: nonNeg })(v) : "must be an object {w, h} (it sets nothing)",
+  intrinsicSize: (v) => isObj5(v) ? objOf({ w: nonNeg, h: nonNeg })(v) : "must be an object {w, h} (it sets nothing)",
   transform: refuse("an image's crop cannot be written yet"),
   rotation: NOT_YET,
   filters: NOT_YET,
@@ -7181,14 +7218,48 @@ function imageFillProblem(p) {
   if (p.scale !== void 0 && p.scaleMode !== "tile") return `.scale: is the tile's scale; give scaleMode "tile" with it`;
   return null;
 }
+var NOT_A_GRADIENTS = "it is an image paint's; a gradient paint has `kind`, `stops`, `transform` and `opacity`";
+var GRADIENT_FILL_RULES = {
+  type: oneOf("gradient"),
+  kind: (v) => isGradientKind(v) ? null : "must be one of " + GRADIENT_KINDS.join(" | "),
+  stops: gradientStopsProblem,
+  transform: gradientTransformProblem,
+  opacity: unit,
+  blend: NOT_YET,
+  visible: refuse("an invisible paint is never written; leave it out"),
+  color: refuse("a gradient's colours are its `stops`; a solid paint has `color`"),
+  tokens: refuse("a gradient cannot be bound to a variable yet; a solid paint's colour can"),
+  file: refuse(NOT_A_GRADIENTS),
+  hash: refuse(NOT_A_GRADIENTS),
+  image: refuse(NOT_A_GRADIENTS),
+  scaleMode: refuse(NOT_A_GRADIENTS),
+  scale: refuse(NOT_A_GRADIENTS)
+};
+var GRADIENT_NEEDS = [
+  ["kind", GRADIENT_KINDS.join(" | ")],
+  ["stops", "its colours in order: [{pos, color}, \u2026]"],
+  ["transform", "Figma's gradient transform: [[1, 0, 0], [0, 1, 0]] runs left to right"]
+];
+function gradientFillProblem(p) {
+  const bad = objectProblems(p, GRADIENT_FILL_RULES, "")[0];
+  if (bad) return bad;
+  for (const [k, what] of GRADIENT_NEEDS) if (p[k] === void 0) return "is missing `" + k + "` (" + what + ")";
+  return null;
+}
 var fillsCheck = (v) => {
-  if (!Array.isArray(v)) return 'must be a list of paints ({type:"solid", color} or {type:"image", file | hash})';
+  if (!Array.isArray(v)) return 'must be a list of paints ({type:"solid", color}, {type:"image", file | hash} or {type:"gradient", kind, stops, transform})';
   for (const [i, p] of v.entries()) {
-    if (!isObj4(p)) return "[" + i + "] must be a paint object";
+    if (!isObj5(p)) return "[" + i + "] must be a paint object";
     if (p.type === void 0 && (p.file !== void 0 || p.hash !== void 0)) return "[" + i + '] is missing type: "image"';
+    if (p.type === void 0 && (p.stops !== void 0 || p.kind !== void 0)) return "[" + i + '] is missing type: "gradient"';
     if (p.type === "image") {
       const img = imageFillProblem(p);
       if (img !== null) return "[" + i + "]" + (img.startsWith(".") ? "" : " ") + img;
+      continue;
+    }
+    if (p.type === "gradient") {
+      const g = gradientFillProblem(p);
+      if (g !== null) return "[" + i + "]" + (g.startsWith(".") ? "" : " ") + g;
       continue;
     }
     const bad = objectProblems(p, FILL_RULES, "")[0];
@@ -7224,10 +7295,10 @@ var STYLE_RULES = {
   effect: ref,
   grid: refuse("layout grids cannot be written yet")
 };
-var xy = (v) => isObj4(v) && isNum(v.x) && isNum(v.y) && Object.keys(v).every((k) => k === "x" || k === "y") ? null : "must be {x, y}";
+var xy = (v) => isObj5(v) && isNum2(v.x) && isNum2(v.y) && Object.keys(v).every((k) => k === "x" || k === "y") ? null : "must be {x, y}";
 var SHADOW_TOKEN_FIELDS = ["color", "radius", "spread", "offsetX", "offsetY"];
 var effectTokens = (fields) => (v) => {
-  if (!isObj4(v)) return "must be an object of field \u2192 variable (" + fields.join(", ") + ")";
+  if (!isObj5(v)) return "must be an object of field \u2192 variable (" + fields.join(", ") + ")";
   const keys = Object.keys(v).filter((k) => v[k] !== void 0);
   if (!keys.length) return "is empty";
   for (const k of keys) {
@@ -7262,7 +7333,7 @@ var effectsCheck = (v) => {
   if (!Array.isArray(v)) return "must be a list of effects ([] removes them)";
   for (const [i, e] of v.entries()) {
     const at2 = "[" + i + "]";
-    if (!isObj4(e)) return at2 + " must be an effect object";
+    if (!isObj5(e)) return at2 + " must be an effect object";
     const shadow = e.type === "drop_shadow" || e.type === "inner_shadow";
     const blur = e.type === "layer_blur" || e.type === "background_blur";
     if (!shadow && !blur) return at2 + ".type: " + (typeof e.type === "string" ? "'" + e.type + "' cannot be written yet (drop_shadow, inner_shadow, layer_blur and background_blur can)" : "must be drop_shadow | inner_shadow | layer_blur | background_blur");
@@ -7275,7 +7346,7 @@ var effectsCheck = (v) => {
   return null;
 };
 var propsCheck = (v) => {
-  if (!isObj4(v)) return "must be an object of property name \u2192 value";
+  if (!isObj5(v)) return "must be an object of property name \u2192 value";
   for (const [k, x] of Object.entries(v)) {
     if (!k.trim()) return "has an empty property name";
     if (x !== void 0 && typeof x !== "string" && typeof x !== "boolean") return "." + k + " must be a string (a variant's value, a text, a swap's component) or a boolean";
@@ -7307,7 +7378,7 @@ var NODE_RULES = {
   clip: trueOnly,
   fills: fillsCheck,
   strokes: objOf(STROKE_RULES),
-  radius: (v) => isNum(v) ? nonNeg(v) : objOf(RADIUS_RULES)(v),
+  radius: (v) => isNum2(v) ? nonNeg(v) : objOf(RADIUS_RULES)(v),
   opacity: unit,
   text: str,
   font: objOf(FONT_RULES),
@@ -7483,30 +7554,31 @@ var SIDE_PAD = ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"];
 var CORNERS2 = [["tl", "topLeftRadius"], ["tr", "topRightRadius"], ["br", "bottomRightRadius"], ["bl", "bottomLeftRadius"]];
 var STROKE_SIDES = [["top", "strokeTopWeight"], ["right", "strokeRightWeight"], ["bottom", "strokeBottomWeight"], ["left", "strokeLeftWeight"]];
 var nameList = (v) => typeof v === "string" ? [v] : Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+var rawPaint = (p) => p.type !== "image" && p.type !== "gradient" && p.tokens === void 0;
 function unboundOf(n, kind) {
-  const t = isObj4(n.tokens) ? n.tokens : {};
+  const t = isObj5(n.tokens) ? n.tokens : {};
   const has = (k) => t[k] !== void 0;
-  const paintStyled = (k) => isObj4(n.styles) && n.styles[k] !== void 0;
+  const paintStyled = (k) => isObj5(n.styles) && n.styles[k] !== void 0;
   let c = 0;
   if (Array.isArray(n.fills) && !paintStyled("fill")) {
-    for (const p of n.fills) if (isObj4(p) && p.type !== "image" && p.tokens === void 0) c++;
+    for (const p of n.fills) if (isObj5(p) && rawPaint(p)) c++;
   }
   if (kind === "SVG") return has("color") ? 0 : 1;
   if (kind === "TEXT") {
-    const styled = isObj4(n.styles) && n.styles.text !== void 0;
+    const styled = isObj5(n.styles) && n.styles.text !== void 0;
     if (!styled) c++;
-    if (n.fills === void 0 && !has("fills") && !paintStyled("fill") && isObj4(n.font) && n.font.color !== void 0) c++;
+    if (n.fills === void 0 && !has("fills") && !paintStyled("fill") && isObj5(n.font) && n.font.color !== void 0) c++;
   }
-  const st = isObj4(n.strokes) ? n.strokes : null;
+  const st = isObj5(n.strokes) ? n.strokes : null;
   if (st) {
     if (Array.isArray(st.colors) && !has("strokes") && !paintStyled("stroke")) c += st.colors.length;
     if (st.weight !== void 0 && !has("strokeWeight")) c++;
-    if (isObj4(st.weights)) {
+    if (isObj5(st.weights)) {
       for (const [side, field2] of STROKE_SIDES) if (st.weights[side] !== void 0 && !has(field2)) c++;
     }
   }
   c += rawEffects(n);
-  const l = isObj4(n.layout) ? n.layout : null;
+  const l = isObj5(n.layout) ? n.layout : null;
   if (l && l.display === "flex") {
     if (l.gap !== void 0 && !has("itemSpacing")) c++;
     if (Array.isArray(l.padding)) SIDE_PAD.forEach((f) => {
@@ -7517,19 +7589,19 @@ function unboundOf(n, kind) {
   }
   if (typeof n.radius === "number") {
     if (!CORNERS2.every(([, f]) => has(f))) c++;
-  } else if (isObj4(n.radius)) {
+  } else if (isObj5(n.radius)) {
     for (const [k, f] of CORNERS2) if (n.radius[k] !== void 0 && !has(f)) c++;
   }
   return c;
 }
 function rawEffects(n) {
-  if (!Array.isArray(n.effects) || isObj4(n.styles) && n.styles.effect !== void 0) return 0;
-  return n.effects.filter((e) => isObj4(e) && e.tokens === void 0).length;
+  if (!Array.isArray(n.effects) || isObj5(n.styles) && n.styles.effect !== void 0) return 0;
+  return n.effects.filter((e) => isObj5(e) && e.tokens === void 0).length;
 }
 function effectVariables(effects) {
   const out = [];
   if (Array.isArray(effects)) {
-    for (const e of effects) if (isObj4(e) && isObj4(e.tokens)) {
+    for (const e of effects) if (isObj5(e) && isObj5(e.tokens)) {
       for (const v of Object.values(e.tokens)) if (typeof v === "string" && out.indexOf(v) < 0) out.push(v);
     }
   }
@@ -7537,29 +7609,33 @@ function effectVariables(effects) {
 }
 function spreadWarning(n, kind) {
   if (!Array.isArray(n.effects) || kind !== "FRAME" && kind !== "TEXT") return null;
-  const spreads = (e) => isObj4(e) && (isNum(e.spread) && e.spread !== 0 || isObj4(e.tokens) && e.tokens.spread !== void 0);
+  const spreads = (e) => isObj5(e) && (isNum2(e.spread) && e.spread !== 0 || isObj5(e.tokens) && e.tokens.spread !== void 0);
   const at2 = n.effects.map((e, i) => spreads(e) ? i : -1).filter((i) => i >= 0);
   if (!at2.length) return null;
   const which = at2.map((i) => "`effects[" + i + "].spread`").join(", ");
   if (kind === "TEXT") return which + " is dropped: Figma keeps a shadow's spread only on frames, components, instances and shapes, not on a text";
-  const t = isObj4(n.tokens) ? n.tokens : {};
+  const t = isObj5(n.tokens) ? n.tokens : {};
   const visible = (p) => {
-    if (!isObj4(p)) return false;
+    if (!isObj5(p)) return false;
     if (p.opacity === 0) return false;
+    if (p.type === "gradient") return !(Array.isArray(p.stops) && p.stops.every((s) => {
+      const sc = isObj5(s) ? parseHexColor(s.color) : null;
+      return !!sc && sc.a === 0;
+    }));
     const c = typeof p.color === "string" ? parseHexColor(p.color) : null;
     return !(c && c.a === 0);
   };
-  const filled = (Array.isArray(n.fills) ? n.fills.some(visible) : t.fills !== void 0) || isObj4(n.styles) && n.styles.fill !== void 0;
+  const filled = (Array.isArray(n.fills) ? n.fills.some(visible) : t.fills !== void 0) || isObj5(n.styles) && n.styles.fill !== void 0;
   if (n.clip === true && filled) return null;
   return which + " may not show: Figma draws a shadow's spread on a frame only when it clips its content (`clip: true`) and has a visible fill" + (n.clip === true ? " (it has no visible fill)" : filled ? " (it has no `clip: true`)" : " (it has neither)");
 }
-var isFlex = (n) => isObj4(n.layout) && n.layout.display === "flex";
+var isFlex = (n) => isObj5(n.layout) && n.layout.display === "flex";
 function fontOf(font) {
   return { family: font && font.family !== void 0 ? font.family : DEFAULT_FONT.family, weight: font && font.weight !== void 0 ? font.weight : DEFAULT_FONT.weight };
 }
 function tokenProblems(n, t, kind, flex, inFlex, say) {
   const fits = kind === "FRAME" ? FRAME_TOKENS : kind === "TEXT" ? TEXT_TOKENS : kind === "SVG" ? SVG_TOKENS : INSTANCE_TOKENS;
-  const l = isObj4(n.layout) ? n.layout : {};
+  const l = isObj5(n.layout) ? n.layout : {};
   for (const k of Object.keys(t)) {
     if (t[k] === void 0 || !settable(TOKEN_RULES, k)) continue;
     const at2 = "`tokens." + k + "`";
@@ -7575,18 +7651,18 @@ function tokenProblems(n, t, kind, flex, inFlex, say) {
   }
   const fills = nameList(t.fills);
   if (t.fills !== void 0 && Array.isArray(n.fills)) {
-    const onPaints = n.fills.map((p) => isObj4(p) && isObj4(p.tokens) ? p.tokens.color : void 0);
+    const onPaints = n.fills.map((p) => isObj5(p) && isObj5(p.tokens) ? p.tokens.color : void 0);
     for (const name of fills) if (onPaints.indexOf(name) < 0) say("`tokens.fills` names '" + name + "', which no paint in `fills` is bound to; bind the paint instead: `fills[i].tokens.color`");
   }
   const strokes = nameList(t.strokes);
-  const colors = isObj4(n.strokes) && Array.isArray(n.strokes.colors) ? n.strokes.colors : null;
+  const colors = isObj5(n.strokes) && Array.isArray(n.strokes.colors) ? n.strokes.colors : null;
   if (t.strokes !== void 0 && colors && colors.length !== strokes.length) say("`tokens.strokes` names " + strokes.length + " variable" + (strokes.length === 1 ? "" : "s") + " for " + colors.length + " stroke colour" + (colors.length === 1 ? "" : "s") + "; give one per colour, in order (or leave `strokes.colors` out)");
 }
 var NODE_ID = /^[^\s:;]+:[^\s:;]+$/;
 var INSTANCE_LAYER = /^I[^\s]*;/;
 var CLONE_RULES = {
   clone: (v) => typeof v !== "string" ? 'must be the id of the node to copy (e.g. "12:34")' : INSTANCE_LAYER.test(v) ? "'" + v + "' is a layer inside an instance, which is not copied on its own; copy the instance or a frame that holds it" : NODE_ID.test(v) ? null : 'must be a node id (e.g. "12:34", as the read gives it); a copy names its source by id, never by name',
-  edits: (v) => isObj4(v) ? null : "must be an object of a layer of the source (its exact name, or its id) \u2192 the fields it changes",
+  edits: (v) => isObj5(v) ? null : "must be an object of a layer of the source (its exact name, or its id) \u2192 the fields it changes",
   handle: NODE_RULES.handle,
   key: NODE_RULES.key,
   x: num,
@@ -7603,7 +7679,7 @@ function runProblems(n, runs, say) {
   const joined = runs.map((r) => r.text).join("");
   if (n.text !== void 0 && n.text !== joined) say("`text` is not the runs joined (" + JSON.stringify(joined.length > 60 ? joined.slice(0, 60) + "\u2026" : joined) + "); leave `text` out with `runs`, or make the two match");
   for (const k of ["href", "list", "indent"]) if (n[k] !== void 0) say("`" + k + "` beside `runs`: give it on each run it is on, as the read does");
-  if (isObj4(n.propRefs) && n.propRefs.characters !== void 0) say("a text that follows a property (`propRefs.characters`) shows the property's value in one style; leave `runs` out");
+  if (isObj5(n.propRefs) && n.propRefs.characters !== void 0) say("a text that follows a property (`propRefs.characters`) shows the property's value in one style; leave `runs` out");
   for (const p of runParagraphs(runs)) {
     const first = p.runs[0];
     if (!first) continue;
@@ -7669,11 +7745,11 @@ function checkTreeWith(spec, patch) {
   summary.warnings.push(...ex.warnings);
   const tree = ex.tree;
   const root = componentRootOf(tree);
-  const variantList = root && root.type === "COMPONENT_SET" && isObj4(tree) && Array.isArray(tree.children) ? tree.children : [];
+  const variantList = root && root.type === "COMPONENT_SET" && isObj5(tree) && Array.isArray(tree.children) ? tree.children : [];
   const firstVariant = variantList[0];
-  const columns = isObj4(firstVariant) && typeof firstVariant.name === "string" ? variantColumns(firstVariant.name) : [];
-  const declared = isObj4(tree) ? propDefsOf(tree) : [];
-  const comp2 = root && isObj4(tree) ? { ...root, defs: new Map(declared.map(([k, d]) => [k, d.type])), defaults: new Map(declared.map(([k, d]) => [k, d.default])), used: /* @__PURE__ */ new Set() } : null;
+  const columns = isObj5(firstVariant) && typeof firstVariant.name === "string" ? variantColumns(firstVariant.name) : [];
+  const declared = isObj5(tree) ? propDefsOf(tree) : [];
+  const comp2 = root && isObj5(tree) ? { ...root, defs: new Map(declared.map(([k, d]) => [k, d.type])), defaults: new Map(declared.map(([k, d]) => [k, d.default])), used: /* @__PURE__ */ new Set() } : null;
   const seenHandles = /* @__PURE__ */ new Set();
   const seenFonts = /* @__PURE__ */ new Set();
   const addRef = (list, name) => {
@@ -7707,8 +7783,8 @@ function checkTreeWith(spec, patch) {
     if (parentFlex === null && n.hidden !== void 0) say("`hidden` on the root copy: the copy shows what its source shows; hide it with a patch once it has landed");
     placeProblems(n, parentFlex, say, (m) => summary.warnings.push(path8 + ": " + m));
     const edits = [];
-    if (isObj4(n.edits)) {
-      const keys = Object.keys(n.edits).filter((k) => isObj4(n.edits) && n.edits[k] !== void 0);
+    if (isObj5(n.edits)) {
+      const keys = Object.keys(n.edits).filter((k) => isObj5(n.edits) && n.edits[k] !== void 0);
       if (!keys.length) say("`edits` is empty; leave it out for an exact copy");
       for (const k of keys) {
         if (!k.trim()) {
@@ -7743,9 +7819,9 @@ function checkTreeWith(spec, patch) {
       tooMany = true;
       return;
     }
-    const label = isObj4(n) ? ex.labels.get(n) : void 0;
+    const label = isObj5(n) ? ex.labels.get(n) : void 0;
     const path8 = label !== void 0 ? label : at2;
-    if (!isObj4(n)) {
+    if (!isObj5(n)) {
       problems.push(path8 + ": must be a node object");
       return;
     }
@@ -7783,7 +7859,7 @@ function checkTreeWith(spec, patch) {
     }
     if (isVariant && n.props !== void 0) say("a variant's properties are the set's: declare them in the root's `props`");
     if (isVariant && n.key !== void 0) say("a component's name is its key: leave `key` out");
-    if (n.propRefs !== void 0 && isObj4(n.propRefs) && propRefsShape(n.propRefs) === null) {
+    if (n.propRefs !== void 0 && isObj5(n.propRefs) && propRefsShape(n.propRefs) === null) {
       if (!comp2) say("`propRefs` wires a layer to a property of the component it is in, so it is only inside a COMPONENT or COMPONENT_SET root");
       else if (isCompRoot || isVariant) say("`propRefs` wires a layer inside the component to one of its properties; the component itself cannot be wired");
       else {
@@ -7826,7 +7902,7 @@ function checkTreeWith(spec, patch) {
       if (n.svg === void 0 && n.svgFile === void 0) say("an SVG node needs `svg` (its markup) or `svgFile` (a path to an .svg file, read by the server)");
       for (const k of Object.keys(n)) if (n[k] !== void 0 && !SVG_FIELDS.has(k) && settable(NODE_RULES, k)) say("`" + k + "` is not on an SVG node (its layers come from the markup; recolour it with `color`)");
       for (const axis of ["widthMode", "heightMode"]) if (n[axis] === "hug") say("`" + axis + ': "hug"` is not on an SVG node (it has no auto-layout; give `box`, or `fill` in an auto-layout parent)');
-      if (isObj4(n.propRefs) && (n.propRefs.characters !== void 0 || n.propRefs.mainComponent !== void 0)) say("an SVG node follows only a boolean property (`propRefs.visible`)");
+      if (isObj5(n.propRefs) && (n.propRefs.characters !== void 0 || n.propRefs.mainComponent !== void 0)) say("an SVG node follows only a boolean property (`propRefs.visible`)");
     } else if (kind === "INSTANCE") {
       if (n.component === void 0) say("an INSTANCE node needs `component` (a component's name, key or id)");
       for (const k of Object.keys(n)) if (n[k] !== void 0 && !INSTANCE_FIELDS.has(k) && settable(NODE_RULES, k)) say("`" + k + "` is not on an INSTANCE node (its content comes from its component; set its `props`)");
@@ -7834,11 +7910,11 @@ function checkTreeWith(spec, patch) {
     if (kind !== "INSTANCE") {
       for (const k of ["component", "props"]) if (n[k] !== void 0 && !isCompRoot && !(isVariant && k === "props")) say("`" + k + "` is only on an INSTANCE node");
     }
-    if (isObj4(n.styles) && n.styles.text !== void 0 && kind !== "TEXT") say("`styles.text` is only on a TEXT node");
+    if (isObj5(n.styles) && n.styles.text !== void 0 && kind !== "TEXT") say("`styles.text` is only on a TEXT node");
     for (const axis of ["widthMode", "heightMode"]) {
       if (n[axis] === "hug" && !flex && kind === "FRAME") say("`" + axis + ': "hug"` needs the node itself to have auto-layout (layout.display "flex") or be TEXT');
     }
-    if (isObj4(n.tokens) && kind !== null && kind !== "CLONE") tokenProblems(n, n.tokens, kind, flex, parentFlex === true, say);
+    if (isObj5(n.tokens) && kind !== null && kind !== "CLONE") tokenProblems(n, n.tokens, kind, flex, parentFlex === true, say);
     placeProblems(n, parentFlex, say, (m) => summary.warnings.push(path8 + ": " + m));
     if (n.sizeLimits !== void 0 && !flex && parentFlex !== true) say("`sizeLimits` needs auto-layout on the node or its parent");
     if (kind === "FRAME" && n.strokesInLayout === true && !flex) summary.warnings.push(path8 + ": `strokesInLayout` has no effect without auto-layout on the frame, so it is not set");
@@ -7846,7 +7922,7 @@ function checkTreeWith(spec, patch) {
       const spread = spreadWarning(n, kind);
       if (spread !== null) summary.warnings.push(path8 + ": " + spread);
     }
-    if (isObj4(n.layout) && n.layout.display === "flex") {
+    if (isObj5(n.layout) && n.layout.display === "flex") {
       const l = n.layout;
       const column = l.flexDirection === "column";
       if (l.alignItems === "baseline" && column) say('`layout.alignItems: "baseline"` works only in a row (Figma refuses it in a column)');
@@ -7857,28 +7933,28 @@ function checkTreeWith(spec, patch) {
         say("`layout." + (column ? "rowGap" : "columnGap") + "` is the main-axis gap in a wrapping " + (column ? "column" : "row") + "; use `gap`, and `" + (column ? "columnGap" : "rowGap") + "` between the wrapped tracks");
       }
     }
-    if (kind === "TEXT" && isObj4(n.strokes) && n.strokes.weights !== void 0) say("`strokes.weights` (per side) is not on a TEXT node; use `strokes.weight`");
-    if (isObj4(n.sizeLimits)) {
+    if (kind === "TEXT" && isObj5(n.strokes) && n.strokes.weights !== void 0) say("`strokes.weights` (per side) is not on a TEXT node; use `strokes.weight`");
+    if (isObj5(n.sizeLimits)) {
       const m = n.sizeLimits;
-      if (isNum(m.minWidth) && isNum(m.maxWidth) && m.minWidth > m.maxWidth) say("`sizeLimits.minWidth` is above `maxWidth`");
-      if (isNum(m.minHeight) && isNum(m.maxHeight) && m.minHeight > m.maxHeight) say("`sizeLimits.minHeight` is above `maxHeight`");
+      if (isNum2(m.minWidth) && isNum2(m.maxWidth) && m.minWidth > m.maxWidth) say("`sizeLimits.minWidth` is above `maxWidth`");
+      if (isNum2(m.minHeight) && isNum2(m.maxHeight) && m.minHeight > m.maxHeight) say("`sizeLimits.minHeight` is above `maxHeight`");
     }
-    if (isObj4(n.layout) && n.layout.mode === "absolute") {
+    if (isObj5(n.layout) && n.layout.mode === "absolute") {
       const l = n.layout;
       if (l.display !== void 0) say('`layout` is either `display: "flex"` or `mode: "absolute"`, not both');
       else for (const k of Object.keys(l)) if (l[k] !== void 0 && k !== "mode" && k !== "width" && k !== "height" && settable(LAYOUT_RULES, k)) say("`layout." + k + '` is an auto-layout field; `mode: "absolute"` has none (use `display: "flex"`)');
     }
-    if (isObj4(n.layout) && n.layout.display === void 0 && n.layout.mode === void 0) say('`layout` needs `display: "flex"` (or `mode: "absolute"` for none)');
+    if (isObj5(n.layout) && n.layout.display === void 0 && n.layout.mode === void 0) say('`layout` needs `display: "flex"` (or `mode: "absolute"` for none)');
     handleOf(n, say);
     if (problems.length === before && kind !== null && kind !== "CLONE") {
-      const styled = isObj4(n.styles) && typeof n.styles.text === "string";
+      const styled = isObj5(n.styles) && typeof n.styles.text === "string";
       if (kind === "TEXT") {
         summary.texts++;
         if (styled) {
-          const set = isObj4(n.font) ? STYLE_FONT_FIELDS.filter((k) => isObj4(n.font) && n.font[k] !== void 0) : [];
+          const set = isObj5(n.font) ? STYLE_FONT_FIELDS.filter((k) => isObj5(n.font) && n.font[k] !== void 0) : [];
           if (set.length) summary.warnings.push(path8 + ": " + set.map((k) => "`font." + k + "`").join(", ") + " " + (set.length === 1 ? "is" : "are") + " set by the text style, so " + (set.length === 1 ? "it is" : "they are") + " not set");
         } else {
-          const f = fontOf(isObj4(n.font) ? n.font : void 0);
+          const f = fontOf(isObj5(n.font) ? n.font : void 0);
           const key = f.family + "|" + f.weight;
           if (!seenFonts.has(key)) {
             seenFonts.add(key);
@@ -7886,7 +7962,7 @@ function checkTreeWith(spec, patch) {
           }
         }
         if (Array.isArray(n.runs)) {
-          const r = runSummary(n.runs, isObj4(n.font) ? n.font : void 0, styled);
+          const r = runSummary(n.runs, isObj5(n.font) ? n.font : void 0, styled);
           for (const f of r.fonts) {
             const key = f.family + "|" + f.weight;
             if (!seenFonts.has(key)) {
@@ -7906,24 +7982,24 @@ function checkTreeWith(spec, patch) {
       if (typeof n.handle === "string" && n.handle) summary.handles.push(n.handle);
       if (kind === "INSTANCE") addRef(summary.refs.components, n.component);
       if (isCompRoot) for (const c of propDefComponents(n)) addRef(summary.refs.components, c);
-      if (styled && isObj4(n.styles)) addRef(summary.refs.textStyles, n.styles.text);
-      if (isObj4(n.styles)) {
+      if (styled && isObj5(n.styles)) addRef(summary.refs.textStyles, n.styles.text);
+      if (isObj5(n.styles)) {
         for (const k of ["fill", "stroke"]) if (typeof n.styles[k] === "string") addRef(summary.refs.paintStyles, n.styles[k]);
       }
-      if (isObj4(n.styles)) addRef(summary.refs.effectStyles, n.styles.effect);
+      if (isObj5(n.styles)) addRef(summary.refs.effectStyles, n.styles.effect);
       for (const name of effectVariables(n.effects)) addRef(summary.refs.variables, name);
       if (Array.isArray(n.fills)) {
-        for (const p of n.fills) if (isObj4(p) && isObj4(p.tokens)) addRef(summary.refs.variables, p.tokens.color);
+        for (const p of n.fills) if (isObj5(p) && isObj5(p.tokens)) addRef(summary.refs.variables, p.tokens.color);
       }
-      if (isObj4(n.tokens)) for (const v of Object.values(n.tokens)) for (const name of nameList(v)) addRef(summary.refs.variables, name);
+      if (isObj5(n.tokens)) for (const v of Object.values(n.tokens)) for (const name of nameList(v)) addRef(summary.refs.variables, name);
       summary.unbound += unboundOf(n, kind);
     }
     if (Array.isArray(n.children)) n.children.forEach((c, i) => walk(c, path8 + ".children[" + i + "]", depth + 1, flex));
   };
-  if (!isObj4(tree)) problems.push("tree: must be a node object (the root frame)");
+  if (!isObj5(tree)) problems.push("tree: must be a node object (the root frame)");
   else {
     walk(tree, "tree", 0, null);
-    if (comp2 && isObj4(tree)) {
+    if (comp2 && isObj5(tree)) {
       for (const name of comp2.defs.keys()) if (!comp2.used.has(name)) summary.warnings.push("tree.props[" + JSON.stringify(name) + "]: no layer uses it (wire one with `propRefs`), so an instance can set it but nothing shows it");
       summary.component = { type: comp2.type, name: comp2.name, variants: comp2.type === "COMPONENT_SET" && Array.isArray(tree.children) ? tree.children.length : 0, props: [...comp2.defs.keys()] };
     }
@@ -7931,7 +8007,7 @@ function checkTreeWith(spec, patch) {
     if (k !== "FRAME" && k !== "CLONE") problems.push("tree: the root must be a FRAME (a screen)" + (k === "INSTANCE" || k === "TEXT" || k === "SVG" ? "; put the " + (k === "INSTANCE" ? "instance" : k === "SVG" ? "drawing (an icon: inside a COMPONENT root)" : "text") + " inside one" : ""));
     if (tooMany) problems.push("tree: more than " + MAX_TREE_NODES + " nodes \u2014 send a large screen as several trees");
   }
-  return { problems, summary, expanded: problems.length || !isObj4(tree) ? null : tree, labels: ex.labels };
+  return { problems, summary, expanded: problems.length || !isObj5(tree) ? null : tree, labels: ex.labels };
 }
 
 // bridge/src/patch-spec.ts
@@ -7986,7 +8062,7 @@ var PATCH_FIELDS = {
   opacity: unit,
   layout: objOf(PATCH_LAYOUT_RULES),
   box: (v) => {
-    if (!isObj4(v)) return "must be an object {w, h}";
+    if (!isObj5(v)) return "must be an object {w, h}";
     const bad = objOf(BOX_RULES3)(v);
     return bad !== null ? bad : v.w === void 0 && v.h === void 0 ? "needs `w`, `h` or both" : null;
   },
@@ -7995,7 +8071,7 @@ var PATCH_FIELDS = {
   radius: NODE_RULES.radius,
   fills: fillsCheck,
   strokes: (v) => {
-    if (!isObj4(v)) return "must be an object";
+    if (!isObj5(v)) return "must be an object";
     const bad = objOf(PATCH_STROKE_RULES)(v);
     return bad !== null ? bad : Object.keys(v).every((k) => v[k] === void 0) ? "is empty" : null;
   },
@@ -8031,7 +8107,7 @@ var settableIn = (rules) => Object.keys(rules).filter((k) => {
 });
 function checkPatch(set, path8 = "set") {
   const summary = { fields: [], refs: { variables: [], textStyles: [], paintStyles: [], effectStyles: [] }, unbound: 0, warnings: [] };
-  if (!isObj4(set)) return { problems: [path8 + ': must be an object of the fields to change, e.g. {text: "\u2026"}'], summary };
+  if (!isObj5(set)) return { problems: [path8 + ': must be an object of the fields to change, e.g. {text: "\u2026"}'], summary };
   const problems = [];
   const say = (m) => {
     problems.push(path8 + ": " + m);
@@ -8053,7 +8129,7 @@ function checkPatch(set, path8 = "set") {
   const fields = PATCH_FIELD_NAMES.filter((k) => set[k] !== void 0);
   if (!fields.length && !problems.length) say("sets nothing; give at least one of " + PATCH_FIELD_NAMES.join(", "));
   if (problems.length) return { problems, summary };
-  const l = isObj4(set.layout) ? set.layout : null;
+  const l = isObj5(set.layout) ? set.layout : null;
   if (l) {
     if (l.mode !== void 0 && l.display !== void 0) say('`layout` is either `display: "flex"` or `mode: "absolute"`, not both');
     else if (l.mode !== void 0) {
@@ -8064,14 +8140,14 @@ function checkPatch(set, path8 = "set") {
       for (const k of ["rowGap", "columnGap", "alignContent"]) if (l[k] !== void 0) say("`layout." + k + '` needs wrapping; `flexWrap: "nowrap"` turns it off');
     }
   }
-  const box = isObj4(set.box) ? set.box : null;
+  const box = isObj5(set.box) ? set.box : null;
   if (box && box.w !== void 0 && set.widthMode !== void 0 && set.widthMode !== "fixed") say('`box.w` gives a fixed width, which `widthMode: "' + String(set.widthMode) + '"` contradicts; leave one out');
   if (box && box.h !== void 0 && set.heightMode !== void 0 && set.heightMode !== "fixed") say('`box.h` gives a fixed height, which `heightMode: "' + String(set.heightMode) + '"` contradicts; leave one out');
-  const t = isObj4(set.tokens) ? set.tokens : {};
+  const t = isObj5(set.tokens) ? set.tokens : {};
   if (t.width !== void 0 && t.width !== null && set.widthMode !== void 0 && set.widthMode !== "fixed") say("`tokens.width` sizes the node, which `widthMode` already does; leave one out");
   if (t.height !== void 0 && t.height !== null && set.heightMode !== void 0 && set.heightMode !== "fixed") say("`tokens.height` sizes the node, which `heightMode` already does; leave one out");
   if (Array.isArray(set.fills) && t.fills !== void 0) {
-    const onPaints = set.fills.map((p) => isObj4(p) && isObj4(p.tokens) ? p.tokens.color : void 0);
+    const onPaints = set.fills.map((p) => isObj5(p) && isObj5(p.tokens) ? p.tokens.color : void 0);
     if (t.fills === null) say("`tokens.fills: null` unbinds the node's paints, and `fills` replaces them; give one");
     else for (const name of typeof t.fills === "string" ? [t.fills] : Array.isArray(t.fills) ? t.fills : []) if (onPaints.indexOf(name) < 0) say("`tokens.fills` names '" + String(name) + "', which no paint in `fills` is bound to; bind the paint instead: `fills[i].tokens.color`");
   }
@@ -8080,7 +8156,7 @@ function checkPatch(set, path8 = "set") {
     problems.push(...bad);
     if (!bad.length) runProblems(set, set.runs, say);
   }
-  const st = isObj4(set.strokes) ? set.strokes : null;
+  const st = isObj5(set.strokes) ? set.strokes : null;
   if (st && Array.isArray(st.colors) && t.strokes !== void 0 && t.strokes !== null) {
     const n = typeof t.strokes === "string" ? 1 : Array.isArray(t.strokes) ? t.strokes.length : 0;
     if (n !== st.colors.length) say("`tokens.strokes` names " + n + " variable" + (n === 1 ? "" : "s") + " for " + st.colors.length + " stroke colour" + (st.colors.length === 1 ? "" : "s") + "; give one per colour, in order");
@@ -8091,10 +8167,10 @@ function checkPatch(set, path8 = "set") {
     if (typeof name === "string" && list.indexOf(name) < 0) list.push(name);
   };
   if (Array.isArray(set.fills)) {
-    for (const p of set.fills) if (isObj4(p) && isObj4(p.tokens)) add(summary.refs.variables, p.tokens.color);
+    for (const p of set.fills) if (isObj5(p) && isObj5(p.tokens)) add(summary.refs.variables, p.tokens.color);
   }
   for (const v of Object.values(t)) for (const name of typeof v === "string" ? [v] : Array.isArray(v) ? v : []) add(summary.refs.variables, name);
-  if (isObj4(set.styles)) {
+  if (isObj5(set.styles)) {
     add(summary.refs.textStyles, set.styles.text);
     add(summary.refs.paintStyles, set.styles.fill);
     add(summary.refs.paintStyles, set.styles.stroke);
@@ -8103,7 +8179,7 @@ function checkPatch(set, path8 = "set") {
   for (const name of effectVariables(set.effects)) add(summary.refs.variables, name);
   summary.unbound = unboundOf2(set, t);
   if (Array.isArray(set.runs)) {
-    const r = runSummary(set.runs, void 0, isObj4(set.styles) && set.styles.text !== void 0);
+    const r = runSummary(set.runs, void 0, isObj5(set.styles) && set.styles.text !== void 0);
     for (const x of r.textStyles) add(summary.refs.textStyles, x);
     for (const x of r.variables) add(summary.refs.variables, x);
     summary.unbound += r.unbound;
@@ -8114,20 +8190,20 @@ function checkPatch(set, path8 = "set") {
 }
 function unboundOf2(set, t) {
   const has = (k) => t[k] !== void 0 && t[k] !== null;
-  const paintStyled = (k) => isObj4(set.styles) && set.styles[k] !== void 0;
+  const paintStyled = (k) => isObj5(set.styles) && set.styles[k] !== void 0;
   let c = 0;
   if (Array.isArray(set.fills) && !paintStyled("fill")) {
-    for (const p of set.fills) if (isObj4(p) && p.type !== "image" && p.tokens === void 0) c++;
+    for (const p of set.fills) if (isObj5(p) && rawPaint(p)) c++;
   }
-  const st = isObj4(set.strokes) ? set.strokes : null;
+  const st = isObj5(set.strokes) ? set.strokes : null;
   if (st) {
     if (Array.isArray(st.colors) && !has("strokes") && !paintStyled("stroke")) c += st.colors.length;
     if (st.weight !== void 0 && !has("strokeWeight")) c++;
-    if (isObj4(st.weights)) {
+    if (isObj5(st.weights)) {
       for (const [side, f] of [["top", "strokeTopWeight"], ["right", "strokeRightWeight"], ["bottom", "strokeBottomWeight"], ["left", "strokeLeftWeight"]]) if (st.weights[side] !== void 0 && !has(f)) c++;
     }
   }
-  const l = isObj4(set.layout) ? set.layout : null;
+  const l = isObj5(set.layout) ? set.layout : null;
   if (l) {
     if (l.gap !== void 0 && !has("itemSpacing")) c++;
     if (Array.isArray(l.padding)) {
@@ -8137,7 +8213,7 @@ function unboundOf2(set, t) {
   const corners = [["tl", "topLeftRadius"], ["tr", "topRightRadius"], ["br", "bottomRightRadius"], ["bl", "bottomLeftRadius"]];
   if (typeof set.radius === "number") {
     if (!corners.every(([, f]) => has(f))) c++;
-  } else if (isObj4(set.radius)) {
+  } else if (isObj5(set.radius)) {
     for (const [k, f] of corners) if (set.radius[k] !== void 0 && !has(f)) c++;
   }
   return c + rawEffects(set);

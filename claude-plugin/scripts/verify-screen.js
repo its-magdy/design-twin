@@ -5348,6 +5348,43 @@ function svgProblem(svg) {
   return "problem" in r ? r.problem : null;
 }
 
+// bridge/src/gradient-spec.ts
+var GRADIENT_KINDS = ["GRADIENT_LINEAR", "GRADIENT_RADIAL", "GRADIENT_ANGULAR", "GRADIENT_DIAMOND"];
+var isObj2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isNum2 = (v) => typeof v === "number" && Number.isFinite(v);
+var isGradientKind = (v) => typeof v === "string" && GRADIENT_KINDS.indexOf(v) >= 0;
+function gradientStopsProblem(v) {
+  if (!Array.isArray(v)) return "must be a list of stops ({pos, color}), at least 2";
+  if (v.length < 2) return "has " + v.length + " stop" + (v.length === 1 ? "" : "s") + "; a gradient needs at least 2 (for one colour, write a solid paint)";
+  let before = -Infinity;
+  for (let i = 0; i < v.length; i++) {
+    const s = v[i];
+    const at = "[" + i + "]";
+    if (!isObj2(s)) return at + " must be a stop object {pos, color}";
+    for (const k of Object.keys(s)) {
+      if (s[k] === void 0 || k === "pos" || k === "color") continue;
+      if (k === "tokens") return at + ".tokens: a gradient stop cannot be bound to a variable yet; give its `color`";
+      return at + "." + k + ": not a field of a gradient stop (`pos` and `color` are)";
+    }
+    if (s.pos === void 0) return at + " is missing pos (where the stop is, from 0 to 1)";
+    if (s.color === void 0) return at + " is missing color (a hex colour)";
+    if (!isNum2(s.pos) || s.pos < 0 || s.pos > 1) return at + ".pos must be a number from 0 to 1";
+    if (s.pos < before) return at + ".pos (" + s.pos + ") is before the stop ahead of it (" + before + "); stops go in order";
+    if (!parseHexColor(s.color)) return at + ".color is not " + HEX_COLOR_HINT;
+    before = s.pos;
+  }
+  return null;
+}
+function isGradientTransform(v) {
+  return Array.isArray(v) && v.length === 2 && v.every((row) => Array.isArray(row) && row.length === 3 && row.every(isNum2));
+}
+function gradientTransformProblem(v) {
+  if (!isGradientTransform(v)) return "must be two rows of three numbers, [[a, b, c], [d, e, f]] (Figma's gradient transform; [[1, 0, 0], [0, 1, 0]] runs left to right)";
+  const [[a, b], [d, e]] = v;
+  if (Math.abs(a * e - b * d) < 1e-9) return "has no inverse (its two rows point the same way), so it places no gradient";
+  return null;
+}
+
 // bridge/src/tree-spec.ts
 var NUMBER_TOKEN_FIELDS = [
   "itemSpacing",
@@ -5378,26 +5415,26 @@ var MAX_KEY_LENGTH = 200;
 var NOT_YET = { refuse: "" };
 var refuse = (why) => ({ refuse: why });
 var isRefuse = (r) => typeof r !== "function";
-var isObj2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-var isNum2 = (v) => typeof v === "number" && Number.isFinite(v);
+var isObj3 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isNum3 = (v) => typeof v === "number" && Number.isFinite(v);
 var str2 = (v) => typeof v === "string" ? null : "must be a string";
-var num2 = (v) => isNum2(v) ? null : "must be a number";
-var nonNeg = (v) => isNum2(v) && v >= 0 ? null : "must be a number \u2265 0";
+var num2 = (v) => isNum3(v) ? null : "must be a number";
+var nonNeg = (v) => isNum3(v) && v >= 0 ? null : "must be a number \u2265 0";
 var MIN_SIZE = 0.01;
-var size = (v) => isNum2(v) && v >= MIN_SIZE ? null : "must be a number \u2265 " + MIN_SIZE;
+var size = (v) => isNum3(v) && v >= MIN_SIZE ? null : "must be a number \u2265 " + MIN_SIZE;
 var nonEmpty = (v) => typeof v === "string" && v.trim().length > 0 ? null : "must be a non-empty string";
-var count = (v) => isNum2(v) && Number.isInteger(v) && v >= 1 ? null : "must be a whole number \u2265 1";
-var positive = (v) => isNum2(v) && v > 0 ? null : "must be a number > 0 (leave it out for no limit)";
-var unit = (v) => isNum2(v) && v >= 0 && v <= 1 ? null : "must be a number from 0 to 1";
+var count = (v) => isNum3(v) && Number.isInteger(v) && v >= 1 ? null : "must be a whole number \u2265 1";
+var positive = (v) => isNum3(v) && v > 0 ? null : "must be a number > 0 (leave it out for no limit)";
+var unit = (v) => isNum3(v) && v >= 0 && v <= 1 ? null : "must be a number from 0 to 1";
 var trueOnly = (v) => v === true ? null : "must be true (omit it for false)";
 var oneOf = (...vals) => (v) => typeof v === "string" && vals.includes(v) ? null : "must be one of " + vals.join(" | ");
 var hex = (v) => parseHexColor(v) ? null : "is not " + HEX_COLOR_HINT;
-var fourNums = (v) => Array.isArray(v) && v.length === 4 && v.every((n) => isNum2(n) && n >= 0) ? null : "must be four numbers \u2265 0 [top, right, bottom, left]";
+var fourNums = (v) => Array.isArray(v) && v.length === 4 && v.every((n) => isNum3(n) && n >= 0) ? null : "must be four numbers \u2265 0 [top, right, bottom, left]";
 var firstOr = (list) => {
   for (const e of list) if (e !== null) return e;
   return null;
 };
-var objOf = (rules) => (v) => isObj2(v) ? firstOr(objectProblems(v, rules, "")) : "must be an object";
+var objOf = (rules) => (v) => isObj3(v) ? firstOr(objectProblems(v, rules, "")) : "must be an object";
 var LAYOUT_RULES = {
   display: (v) => v === "flex" ? null : v === "grid" ? "'grid' cannot be written yet (flex can)" : 'must be "flex"',
   mode: oneOf("absolute"),
@@ -5422,20 +5459,20 @@ var LAYOUT_RULES = {
   autoTracks: refuse("grid layout cannot be written yet")
 };
 var LENGTH = (units, value = num2) => (v) => {
-  if (!isObj2(v)) return "must be an object {unit, value}";
+  if (!isObj3(v)) return "must be an object {unit, value}";
   const bad = objOf({ unit: oneOf(...units), value })(v);
   if (bad !== null) return bad;
   return v.unit === void 0 ? "is missing unit" : v.value === void 0 ? "is missing value" : null;
 };
 var FONT_RULES = {
-  size: (v) => v === "mixed" ? "'mixed' cannot be written (one size per text node)" : isNum2(v) && v >= 1 ? null : "must be a number \u2265 1",
+  size: (v) => v === "mixed" ? "'mixed' cannot be written (one size per text node)" : isNum3(v) && v >= 1 ? null : "must be a number \u2265 1",
   family: nonEmpty,
   weight: nonEmpty,
   color: hex,
   align: oneOf("left", "center", "right", "justified"),
   valign: oneOf("center", "bottom"),
   lineHeight: (v) => {
-    if (!isObj2(v) || v.unit !== "auto") return LENGTH(["px", "percent"], nonNeg)(v);
+    if (!isObj3(v) || v.unit !== "auto") return LENGTH(["px", "percent"], nonNeg)(v);
     const extra = Object.keys(v).filter((k) => k !== "unit" && v[k] !== void 0);
     return extra.length ? "." + extra[0] + ': not a field of an `auto` line height (it is `{unit:"auto"}` alone)' : null;
   },
@@ -5444,10 +5481,10 @@ var FONT_RULES = {
   decoration: oneOf("underline", "strikethrough"),
   // The read writes it on every text; it follows the style named in `weight`, so it is accepted and sets nothing.
   // No upper bound: Figma takes a `wght` axis past 1000 (seen live: 5000) and the read then writes that weight.
-  weightValue: (v) => isNum2(v) && v > 0 ? null : "must be a number > 0 (it follows `weight`, and sets nothing)",
+  weightValue: (v) => isNum3(v) && v > 0 ? null : "must be a number > 0 (it follows `weight`, and sets nothing)",
   variationSettings: (v) => {
-    if (!isObj2(v)) return 'must be an object of axis tag \u2192 number, e.g. {"wght": 560}';
-    for (const [k, x] of Object.entries(v)) if (!isNum2(x)) return "." + k + " must be a number";
+    if (!isObj3(v)) return 'must be an object of axis tag \u2192 number, e.g. {"wght": 560}';
+    for (const [k, x] of Object.entries(v)) if (!isNum3(x)) return "." + k + " must be a number";
     return null;
   },
   // The read writes it on an italic text; italic is part of the style name in `weight`, so it is accepted and sets nothing.
@@ -5484,7 +5521,7 @@ var RUN_FONT_RULES = {
 var MAX_HREF = 2048;
 var href = (v) => typeof v !== "string" || !v.trim() ? "must be a non-empty URL" : /\s/.test(v) ? "must be a URL without spaces" : v.length > MAX_HREF ? "must be at most " + MAX_HREF + " characters" : null;
 var listType = oneOf("ordered", "unordered");
-var indent = (v) => isNum2(v) && Number.isInteger(v) && v >= 0 ? null : "must be a whole number \u2265 0 (the paragraph's nesting level)";
+var indent = (v) => isNum3(v) && Number.isInteger(v) && v >= 0 ? null : "must be a whole number \u2265 0 (the paragraph's nesting level)";
 var LINK_NODE = refuse("a link to a layer cannot be written yet; give `href` (a URL)");
 var runFills = (v) => typeof v === "string" ? ref(v) : Array.isArray(v) && v.length === 1 ? ref(v[0]) : "must be a colour variable's name, key or id (one: a run has one paint)";
 var RUN_RULES = {
@@ -5499,7 +5536,7 @@ var RUN_RULES = {
   fills: refuse("a run is painted with one solid here: give `font.color`, or bind `tokens.fills`; a gradient or image goes on the whole text's `fills`"),
   fillStyle: refuse("bind the run's colour to a variable instead: `tokens.fills`"),
   tokens: (v) => {
-    if (!isObj2(v)) return "must be an object {fills: colour variable}";
+    if (!isObj3(v)) return "must be an object {fills: colour variable}";
     for (const k of Object.keys(v)) {
       if (v[k] === void 0) continue;
       if (k !== "fills") return "." + k + ": a run's " + k + " cannot be bound to a variable yet; name a text style in `textStyle` (only `fills`, the run's colour, can be bound)";
@@ -5517,7 +5554,7 @@ var RUN_RULES = {
 var runsShape = (v) => {
   if (!Array.isArray(v) || !v.length) return "must be a non-empty list of runs ({text, font?, href?, list?, \u2026})";
   if (v.length > MAX_TEXT_RUNS) return "has more than " + MAX_TEXT_RUNS + " runs";
-  for (const [i, r] of v.entries()) if (!isObj2(r)) return "[" + i + "] must be a run object {text, \u2026}";
+  for (const [i, r] of v.entries()) if (!isObj3(r)) return "[" + i + "] must be a run object {text, \u2026}";
   return null;
 };
 var SIDES = { top: nonNeg, right: nonNeg, bottom: nonNeg, left: nonNeg };
@@ -5529,7 +5566,7 @@ var STROKE_RULES = {
   paints: refuse("only solid stroke `colors` can be written yet"),
   // The read writes `{profile:"uniform"}` on an ordinary stroke: that default is accepted (it sets nothing); a taper is not yet.
   order: refuse("it is read-only (how a mixed stroke stacks)"),
-  variableWidth: (v) => isObj2(v) && v.profile === "uniform" && Object.keys(v).every((k) => k === "profile") ? null : 'only the default {profile:"uniform"} can be written yet (a tapered or custom-width stroke cannot)',
+  variableWidth: (v) => isObj3(v) && v.profile === "uniform" && Object.keys(v).every((k) => k === "profile") ? null : 'only the default {profile:"uniform"} can be written yet (a tapered or custom-width stroke cannot)',
   dash: NOT_YET,
   cap: NOT_YET,
   join: NOT_YET,
@@ -5547,11 +5584,11 @@ var RADIUS_RULES = { tl: nonNeg, tr: nonNeg, br: nonNeg, bl: nonNeg };
 var LIMIT_RULES = { minWidth: positive, maxWidth: positive, minHeight: positive, maxHeight: positive };
 var RENDER_BOX_RULES = { x: num2, y: num2, w: nonNeg, h: nonNeg };
 var FILL_RULES = {
-  type: (v) => v === "solid" || v === "image" ? null : typeof v === "string" ? "'" + v + "' cannot be written yet (solid and image can)" : 'must be "solid" or "image"',
+  type: (v) => v === "solid" || v === "image" || v === "gradient" ? null : typeof v === "string" ? "'" + v + "' cannot be written yet (solid, image and gradient can)" : 'must be "solid", "image" or "gradient"',
   color: hex,
   opacity: unit,
   tokens: (v) => {
-    if (!isObj2(v)) return "must be an object {color: variable}";
+    if (!isObj3(v)) return "must be an object {color: variable}";
     const bad = firstOr(objectProblems(v, PAINT_TOKEN_RULES, ""));
     return bad !== null ? bad : v.color === void 0 ? "is missing color (the colour variable's name, key or id)" : null;
   },
@@ -5565,10 +5602,10 @@ var IMAGE_FILL_RULES = {
   // Put there by the MCP server once it has read `file` (image-file.ts): the id of the bytes it sends beside the ops.
   image: (v) => typeof v === "string" && IMAGE_ID.test(v) ? null : "is set by the server (the id of the bytes it read from `file`); leave it out",
   scaleMode: (v) => v === "crop" ? "'crop' cannot be written yet (fill, fit and tile can)" : oneOf("fill", "fit", "tile")(v),
-  scale: (v) => isNum2(v) && v > 0 ? null : "must be a number > 0 (the tile's scale)",
+  scale: (v) => isNum3(v) && v > 0 ? null : "must be a number > 0 (the tile's scale)",
   opacity: unit,
   // The read writes it (the image's own size): accepted, and it sets nothing.
-  intrinsicSize: (v) => isObj2(v) ? objOf({ w: nonNeg, h: nonNeg })(v) : "must be an object {w, h} (it sets nothing)",
+  intrinsicSize: (v) => isObj3(v) ? objOf({ w: nonNeg, h: nonNeg })(v) : "must be an object {w, h} (it sets nothing)",
   transform: refuse("an image's crop cannot be written yet"),
   rotation: NOT_YET,
   filters: NOT_YET,
@@ -5594,14 +5631,48 @@ function imageFillProblem(p) {
   if (p.scale !== void 0 && p.scaleMode !== "tile") return `.scale: is the tile's scale; give scaleMode "tile" with it`;
   return null;
 }
+var NOT_A_GRADIENTS = "it is an image paint's; a gradient paint has `kind`, `stops`, `transform` and `opacity`";
+var GRADIENT_FILL_RULES = {
+  type: oneOf("gradient"),
+  kind: (v) => isGradientKind(v) ? null : "must be one of " + GRADIENT_KINDS.join(" | "),
+  stops: gradientStopsProblem,
+  transform: gradientTransformProblem,
+  opacity: unit,
+  blend: NOT_YET,
+  visible: refuse("an invisible paint is never written; leave it out"),
+  color: refuse("a gradient's colours are its `stops`; a solid paint has `color`"),
+  tokens: refuse("a gradient cannot be bound to a variable yet; a solid paint's colour can"),
+  file: refuse(NOT_A_GRADIENTS),
+  hash: refuse(NOT_A_GRADIENTS),
+  image: refuse(NOT_A_GRADIENTS),
+  scaleMode: refuse(NOT_A_GRADIENTS),
+  scale: refuse(NOT_A_GRADIENTS)
+};
+var GRADIENT_NEEDS = [
+  ["kind", GRADIENT_KINDS.join(" | ")],
+  ["stops", "its colours in order: [{pos, color}, \u2026]"],
+  ["transform", "Figma's gradient transform: [[1, 0, 0], [0, 1, 0]] runs left to right"]
+];
+function gradientFillProblem(p) {
+  const bad = objectProblems(p, GRADIENT_FILL_RULES, "")[0];
+  if (bad) return bad;
+  for (const [k, what] of GRADIENT_NEEDS) if (p[k] === void 0) return "is missing `" + k + "` (" + what + ")";
+  return null;
+}
 var fillsCheck = (v) => {
-  if (!Array.isArray(v)) return 'must be a list of paints ({type:"solid", color} or {type:"image", file | hash})';
+  if (!Array.isArray(v)) return 'must be a list of paints ({type:"solid", color}, {type:"image", file | hash} or {type:"gradient", kind, stops, transform})';
   for (const [i, p] of v.entries()) {
-    if (!isObj2(p)) return "[" + i + "] must be a paint object";
+    if (!isObj3(p)) return "[" + i + "] must be a paint object";
     if (p.type === void 0 && (p.file !== void 0 || p.hash !== void 0)) return "[" + i + '] is missing type: "image"';
+    if (p.type === void 0 && (p.stops !== void 0 || p.kind !== void 0)) return "[" + i + '] is missing type: "gradient"';
     if (p.type === "image") {
       const img = imageFillProblem(p);
       if (img !== null) return "[" + i + "]" + (img.startsWith(".") ? "" : " ") + img;
+      continue;
+    }
+    if (p.type === "gradient") {
+      const g = gradientFillProblem(p);
+      if (g !== null) return "[" + i + "]" + (g.startsWith(".") ? "" : " ") + g;
       continue;
     }
     const bad = objectProblems(p, FILL_RULES, "")[0];
@@ -5634,10 +5705,10 @@ var STYLE_RULES = {
   effect: ref,
   grid: refuse("layout grids cannot be written yet")
 };
-var xy = (v) => isObj2(v) && isNum2(v.x) && isNum2(v.y) && Object.keys(v).every((k) => k === "x" || k === "y") ? null : "must be {x, y}";
+var xy = (v) => isObj3(v) && isNum3(v.x) && isNum3(v.y) && Object.keys(v).every((k) => k === "x" || k === "y") ? null : "must be {x, y}";
 var SHADOW_TOKEN_FIELDS = ["color", "radius", "spread", "offsetX", "offsetY"];
 var effectTokens = (fields) => (v) => {
-  if (!isObj2(v)) return "must be an object of field \u2192 variable (" + fields.join(", ") + ")";
+  if (!isObj3(v)) return "must be an object of field \u2192 variable (" + fields.join(", ") + ")";
   const keys = Object.keys(v).filter((k) => v[k] !== void 0);
   if (!keys.length) return "is empty";
   for (const k of keys) {
@@ -5672,7 +5743,7 @@ var effectsCheck = (v) => {
   if (!Array.isArray(v)) return "must be a list of effects ([] removes them)";
   for (const [i, e] of v.entries()) {
     const at = "[" + i + "]";
-    if (!isObj2(e)) return at + " must be an effect object";
+    if (!isObj3(e)) return at + " must be an effect object";
     const shadow = e.type === "drop_shadow" || e.type === "inner_shadow";
     const blur = e.type === "layer_blur" || e.type === "background_blur";
     if (!shadow && !blur) return at + ".type: " + (typeof e.type === "string" ? "'" + e.type + "' cannot be written yet (drop_shadow, inner_shadow, layer_blur and background_blur can)" : "must be drop_shadow | inner_shadow | layer_blur | background_blur");
@@ -5685,7 +5756,7 @@ var effectsCheck = (v) => {
   return null;
 };
 var propsCheck = (v) => {
-  if (!isObj2(v)) return "must be an object of property name \u2192 value";
+  if (!isObj3(v)) return "must be an object of property name \u2192 value";
   for (const [k, x] of Object.entries(v)) {
     if (!k.trim()) return "has an empty property name";
     if (x !== void 0 && typeof x !== "string" && typeof x !== "boolean") return "." + k + " must be a string (a variant's value, a text, a swap's component) or a boolean";
@@ -5717,7 +5788,7 @@ var NODE_RULES = {
   clip: trueOnly,
   fills: fillsCheck,
   strokes: objOf(STROKE_RULES),
-  radius: (v) => isNum2(v) ? nonNeg(v) : objOf(RADIUS_RULES)(v),
+  radius: (v) => isNum3(v) ? nonNeg(v) : objOf(RADIUS_RULES)(v),
   opacity: unit,
   text: str2,
   font: objOf(FONT_RULES),
@@ -5837,7 +5908,7 @@ var NODE_ID = /^[^\s:;]+:[^\s:;]+$/;
 var INSTANCE_LAYER = /^I[^\s]*;/;
 var CLONE_RULES = {
   clone: (v) => typeof v !== "string" ? 'must be the id of the node to copy (e.g. "12:34")' : INSTANCE_LAYER.test(v) ? "'" + v + "' is a layer inside an instance, which is not copied on its own; copy the instance or a frame that holds it" : NODE_ID.test(v) ? null : 'must be a node id (e.g. "12:34", as the read gives it); a copy names its source by id, never by name',
-  edits: (v) => isObj2(v) ? null : "must be an object of a layer of the source (its exact name, or its id) \u2192 the fields it changes",
+  edits: (v) => isObj3(v) ? null : "must be an object of a layer of the source (its exact name, or its id) \u2192 the fields it changes",
   handle: NODE_RULES.handle,
   key: NODE_RULES.key,
   x: num2,
@@ -5899,7 +5970,7 @@ var PATCH_FIELDS = {
   opacity: unit,
   layout: objOf(PATCH_LAYOUT_RULES),
   box: (v) => {
-    if (!isObj2(v)) return "must be an object {w, h}";
+    if (!isObj3(v)) return "must be an object {w, h}";
     const bad = objOf(BOX_RULES3)(v);
     return bad !== null ? bad : v.w === void 0 && v.h === void 0 ? "needs `w`, `h` or both" : null;
   },
@@ -5908,7 +5979,7 @@ var PATCH_FIELDS = {
   radius: NODE_RULES.radius,
   fills: fillsCheck,
   strokes: (v) => {
-    if (!isObj2(v)) return "must be an object";
+    if (!isObj3(v)) return "must be an object";
     const bad = objOf(PATCH_STROKE_RULES)(v);
     return bad !== null ? bad : Object.keys(v).every((k) => v[k] === void 0) ? "is empty" : null;
   },

@@ -181,7 +181,7 @@ async function pluginCases(): Promise<void> {
     check(`${what} changed by hand: kept when the page changed elsewhere, named (${said}) when its layer is built anew (${lost(anew) || other.error || anew.error || "nothing said"})`, kept && anew.ok && lost(anew).includes("(" + said + ")"));
   }
   {
-    // A text's own: carried over to the text built in its place, as any colour of the designer's is.
+    // A text's own: carried over to the text built in its place, as a plain colour of theirs is.
     const w = await world();
     const title = named(w, "Title");
     stopEdit(title, 0, (s) => ({ ...s, color: { r: 1, g: 0, b: 0, a: 1 } }));

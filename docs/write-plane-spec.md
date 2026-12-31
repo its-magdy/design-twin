@@ -403,6 +403,15 @@ screens.
     as does an op that failed and put its layers back, and a card's later refusal after a preview it put back.
     The reply lists each made image's Figma hash for reuse. A crop, rotation and filters are not written yet.
 
+    As built (#298), a gradient is a paint in the same places, in the read's own fields: `{type: "gradient", kind, stops,
+    transform, opacity?}` (`bridge/src/gradient-spec.ts`; the plugin's half is `figma-plugin/src/gradient-of.ts`). Figma's
+    transform rather than a CSS angle, so an exported gradient can be written back and one shape says a linear, radial,
+    angular or diamond one; the grammar gives the matrix of each side. At least two stops in order, a transform with an
+    inverse. A stop bound to a variable, a blend mode, and a gradient on a stroke or a run are refused by path. A re-send compares
+    a gradient in the file with its stored spec within what a 32-bit float keeps (0.001 for a position or a transform
+    entry; colours as every other). A plugin from before gradients refuses the batch's shape though the server's own copy of the
+    check takes it; `figma_write` then says to update the plugin (`staleness.ts` `otherAgeNote`), whatever the field was.
+
     As built (#177), a drawing that is no component of the file is an SVG node: `{type: "SVG", svg}` (the markup inline)
     or `{type: "SVG", svgFile}` (an .svg file in the project, read by the MCP server as an image file is: inside its
     directory, by real path; UTF-8; ≤ 1 MB), drawn by Figma's own SVG import (`figma.createNodeFromSvg`) as a frame of
@@ -650,7 +659,9 @@ screens.
     - **The card** lists the batch in plain words, grouped: "30 layers: radius 6 → 20, opacity 100% → 80%", "Variable
       'color/accent': #3b82f6 → #16a34a — 40 layers follow", "New frame 'Settings card', 320 wide, height hugs content —
       lands right of the existing frames". Old → new values, with a colour swatch for a colour; a colour with its opacity and
-      any value with the variable it is bound to now ("variable 'color/accent' (#3b82f6) → #16a34a at 50%"); two values
+      any value with the variable it is bound to now ("variable 'color/accent' (#3b82f6) → #16a34a at 50%"); a gradient by its
+      kind and colours ("linear gradient #6366f1 → #ec4899", of more than three the first and the last), effects by the first
+      ("drop_shadow #0000001a 0,4 6 -1 +1": colour, offset, blur, spread, how many more); two values
       whose short forms read the same are shown where they differ. A keyed re-send says how many layers it removes, and what the
       designer set by hand on each layer it builds anew that the new one will not have (decision 11, #320), and
       followers that could not be read are said, never "nothing uses it yet". No node ids, no
