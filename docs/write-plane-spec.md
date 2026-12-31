@@ -223,6 +223,9 @@ which the check uses too. The rules:
   where that does not hold: a border whose sides differ (by the thinnest), that one sees through or that is not written, a frame that cannot
   clip, a shadow the page paints over an inside ring on a frame that clips, one under an outline centred on the edge (not measured: always counted) (`shadow-inset`); a ring one sees through or that a shadow is painted over, a
   frame that cannot clip (`shadow-ring`).
+- A layer has one stroke. A line along one side drawn by a hard inset shadow is that stroke, unless the box has an outline that can be
+  written (inside, outside or centred on the edge): the page paints the outline over the line, so the outline is the stroke and the line
+  stays an inset shadow, counted as any inset shadow under that stroke is. The same holds where several rings leave the stroke free.
 - What Figma draws otherwise whatever is written is counted where it can show: an inset shadow over something in the box, which the
   page paints under it (`shadow-over`: only when what is captured inside lies where the shadow is, its blur included); the shadow of a frame that does not clip follows
   what sticks out of it (`shadow-children`); the shadow of a box filled only by pictures or gradients one sees through follows what shows
