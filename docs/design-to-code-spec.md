@@ -89,7 +89,8 @@ Figma ──▶ extractor ─────┤                        ──▶ pe
 ### Typing / validation / drift — no-eval data + a lint that beats Figma
 - **No-eval is validated by Figma's own design:** Code Connect transforms are declarative value-tables;
   "files are not executed." The map is plain JSON data. Computed transforms only via a **whitelisted
-  named-op registry** (e.g. `{ "transform": "pxToRem", "base": 16 }`), never inline functions.
+  named-op registry** (e.g. `{ "transform": "pxToRem", "base": 16 }`), never inline functions. No op is built yet:
+  the validator refuses a `transform` key.
 - **One source of truth for the map shape.** `design-to-code/map-validate-core.ts` both defines and enforces it
   (`map-validate.ts` is its CLI),
   with structured errors and no runtime dependency (matches this repo's zero-dep style). A parallel
