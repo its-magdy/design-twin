@@ -48,15 +48,16 @@ import type {
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { namedLayers, unreadableIn } from "../bridge/src/unreadable.ts";
 import { modeFor, sharedCollectionName } from "../bridge/src/mode-names.ts";
-import { alnumKey, getOrInit, nameKey } from "./map-util.ts";
+import { alnumKey, getOrInit } from "./map-util.ts";
+import { comparableName } from "./token-naming.ts";
 
 export const SEVERITY_ORDER: Record<Severity, number> = { blocker: 0, warning: 1, info: 2 };
 
 // Figma's "fully rounded" idiom exports as a literal 1e9 (seen in live exports). Anything at or past this
 // is not a designed number, it is a sentinel, and it must never reach generated CSS as `1000000000px`.
 const ABSURD_NUMBER = 10000;
-// A variable's, collection's or style's name as two spellings of it are compared. A name of signs alone (`★`) has no key: itself.
-const looseKey = (name: unknown): string => nameKey(name) || String(name);
+// A variable's, collection's or style's name as two spellings of it are compared.
+const looseKey = (name: unknown): string => comparableName(String(name || ""));
 
 // A component-key overlap at or below this is not "partial coverage", it is the wrong catalog.
 const WRONG_CATALOG_PCT = 5;
@@ -561,13 +562,14 @@ function nameCollisions(cc: CrossCheckCtx, vars: ScreenVars): void {
   const { dsVarsByName, varScope, screenVarsByName, screenVarByName, shortKey, fromWhere } = vars;
   if (tokens && screenVarByName.size) {
     const collisions: Collision[] = [], missing: Array<{ name: string; near: string | null }> = [];
+    const dsByNorm = new Map<string, Array<{ name: string; twins: [Variable, ...Variable[]] }>>();
+    for (const [dname, twins] of dsVarsByName) getOrInit(dsByNorm, looseKey(dname), () => []).push({ name: dname, twins });
     for (const [name, list] of screenVarsByName) {
       const twins = dsVarsByName.get(name);
       if (!twins) {
         // A near-miss on the name is worth more than a flat "missing": it is where a name-based
         // mapper silently binds to the wrong token.
-        let near: string | null = null;
-        for (const dname of dsVarsByName.keys()) if (looseKey(dname) === looseKey(name) && dname !== name) { near = dname; break; }
+        const near = dsByNorm.get(looseKey(name))?.[0]?.name ?? null;
         if (usedTokenNames.has(name) || near) missing.push({ name, near });
         continue;
       }
@@ -583,8 +585,6 @@ function nameCollisions(cc: CrossCheckCtx, vars: ScreenVars): void {
     // Names that differ only by punctuation/case ACROSS the two libraries, where the values differ —
     // `(Space 3)`=12 vs `Space 3`=16 is the live case, and it is worse than a missing token because a
     // slugger maps them onto the same CSS custom property.
-    const dsByNorm = new Map<string, Array<{ name: string; twins: [Variable, ...Variable[]] }>>();
-    for (const [dname, twins] of dsVarsByName) getOrInit(dsByNorm, looseKey(dname), () => []).push({ name: dname, twins });
     for (const [name, list] of screenVarsByName) {
       if (dsVarsByName.has(name)) continue;
       const near = dsByNorm.get(looseKey(name)) || [];

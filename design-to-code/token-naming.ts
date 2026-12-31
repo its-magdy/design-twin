@@ -111,6 +111,14 @@ export function respelledNote(file: string, names: ReadonlyArray<{ name: string;
   return `${file} spells ${names.length} token name(s) in ASCII, ${why}: ${names.slice(0, 4).map((n) => `'${n.name}' is ${n.id}`).join(", ")}${names.length > 4 ? `, … +${names.length - 4} more` : ""}`;
 }
 
+/** `name` as two spellings of it are compared: what every output writes of it, without separators or capitals. A character
+ *  they fold away (`²`, an emoji, punctuation) makes no other name; the signs of a name that has no letter are its name. */
+export function comparableName(name: string): string {
+  if (isAscii(name)) return name.toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const units = unitsOf(name), letters = units.filter((u) => u.letter);
+  return (letters.length ? letters : units.filter((u) => !isAscii(u.text))).map((u) => u.text).join("").toLowerCase().normalize("NFC");
+}
+
 // Up to 0.4.0 every non-ASCII character was folded away (`Größe/klein` → `--Gr--e-klein`, `颜色/主要` → `token`). `run` under
 // those names: the tokens command asks for them only to say what a token of an earlier run is called now (token-renames.ts).
 let asciiNamesOnly = false;

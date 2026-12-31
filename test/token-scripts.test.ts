@@ -214,6 +214,12 @@ const COLOURS: Array<[hex: string, tokensCss: string, themeCss: string]> = [
   const lib = doc([V("颜色/主要", "#ff3b30", "k1"), V("颜色/次要", "#34c759", "k2")]);
   check("cross-check: two Chinese names are not one name spelled two ways", !run("文字/标题", "#112233", lib).includes("token-name-collision"));
   check("…two that differ by a separator are", run("颜色 主要", "#112233", lib).includes("token-name-collision"));
+  const meets = (a: string, b: string): boolean => run(a, "#112233", doc([V(b, "#445566", "k1")])).includes("token-name-collision");
+  const MEET = [["Area m²", "Area m"], ["① One", "One"], ["Nº 5", "N 5"], ["🔥 Hot", "Hot"], ["Brand™", "Brand"], ["★/Primary", "Primary"], ["ℹ️ Info", "info"], ["颜色②", "颜色"], ["★", "★!"], ["!!!", "?!"], ["Gro\u0308ße", "Größe"]] as const;
+  const APART = [["颜色/主要", "颜色/次要"], ["颜色/primary", "primary"], ["Größe", "Grüße"], ["Gray ٥", "Gray"], ["★", "◆"], ["★", "One"], ["★", "!!!"], ["Й", "И"]] as const;
+  check(`…what no output writes in a name makes no other name (${MEET.filter(([a, b]) => !meets(a, b)).join(" | ")})`, MEET.every(([a, b]) => meets(a, b) && meets(b, a)));
+  check(`…and what one writes does: names of signs alone among them (${APART.filter(([a, b]) => meets(a, b)).join(" | ")})`, APART.every(([a, b]) => !meets(a, b) && !meets(b, a)));
+  check("…two names that meet in tokens.css, but for a separator or capitals, always meet here", MEET.every(([a, b]) => { const id = (n: string): string => cssVarName(n).toLowerCase().replace(/-/g, ""); return id(a) === id(b); }) && APART.every(([a, b]) => cssVarName(a) !== cssVarName(b)));
   const text = (name: string) => crossCheck({ screens: [{ label: "S", doc: screenExport([{ type: "TEXT", id: "1:1", name: "T", text: "x", font: { family: "Inter", size: 14 }, styles: { text: name } }], { screen: "S" }) }], stylesText: { styles: [{ name: "标题/大", font: "Inter", size: 14 }] } }).findings.map((f) => f.code);
   check("…and the same for text styles", text("正文/小").includes("text-style-absent") && !text("正文/小").includes("text-style-near-miss") && text("标题 大").includes("text-style-near-miss"));
 }
