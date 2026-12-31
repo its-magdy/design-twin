@@ -29,6 +29,13 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
   clipboard, opens Figma and prints the steps (*Import plugin from manifest…* → paste the path; `dtwin plugin path`
   prints it again, `--open` shows the hidden folder). It lives
   under **Plugins → Development**, not the main plugin list.
+- **"an older dtwin (…) is still running and holds the bridge" / "a newer dtwin (…) is running"** (a command's or
+  tool's error, and `dtwin doctor`'s Daemon line) → a `dtwin serve` daemon or Claude Code's MCP server from before an
+  update still holds the bridge, and this dtwin does not work through another version. Nothing was sent and nothing
+  was stopped. Run `dtwin --stop` (with `FIGMA_BRIDGE_PORT` set when the message names it), quit and reopen every
+  Claude Code that was open since before the update, then run the command again. For "a newer dtwin", update the one
+  that asked instead. The rest of the upgrade (the Figma plugin, this Claude Code plugin) is under Upgrading in the
+  `help` skill.
 - **"plugin vX is older than this bridge" / a manifest change didn't take** → `dtwin plugin update` (any `dtwin`
   that starts a bridge does it too), turn on **Plugins → Development → Hot reload plugin**, then reopen the plugin —
   no re-import (with hot reload off, Figma keeps running the code it loaded). Still old? It was imported from
@@ -70,9 +77,10 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
     is older than 0.2.0, the token is not the problem: turn on **Plugins → Development → Hot reload plugin** and reopen the
     plugin. If it still says so, `dtwin plugin status` says which folder to import it from and whether to run
     `dtwin plugin update`.
-  - `update dtwin` (red, and the section opens itself) — most likely the dtwin that is running is older than the
-    plugin and cannot prove it is yours. Update it (`bun add -g @design-twin/dtwin@latest` or `brew upgrade dtwin`), then
-    `dtwin --stop` and reopen Claude Code, so nothing old holds the port.
+  - `update dtwin` (red, and the section opens itself; scroll down to it in a small window) — most likely the dtwin
+    that is running is older than the plugin and cannot prove it is yours. Update it
+    (`bun add -g @design-twin/dtwin@latest` or `brew upgrade dtwin`), then `dtwin --stop` and quit and reopen Claude
+    Code, so nothing old holds the port. The whole order is under Upgrading in the `help` skill.
   - `not dtwin` (red) — another program answered on 8787-8789 and could not prove it holds the token. Nothing was
     sent to it. Stop it, or start dtwin on another of the three ports (`FIGMA_BRIDGE_PORT`).
   - `not answering` — something took the connection but did not finish it (a busy dtwin, or another program
@@ -132,7 +140,7 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
   have the same name, or the session could not look at the bridge in the 5 seconds before it ended (it was suspended, the
   bridge did not answer, or it is an older dtwin): then use its
   connId, which works at once. If another file with the same name is opened while one is missing, it can be taken for the
-  missing one, so use the connId or fileKey for files that share a name. A bridge is **an older version**: update dtwin there and restart that session. Or say which listed
+  missing one, so use the connId or fileKey for files that share a name. A bridge is **another dtwin version**: stop it with the command the message gives, and restart that session with the updated dtwin. Or say which listed
   file you mean with `--client` (MCP: `client`): its connId or fileKey works in every case, its name unless the missing
   file could have that name too.
 - **"no connected Figma file matches 'c…'"** → a connId ends with its connection. List the files again, or use the file name.

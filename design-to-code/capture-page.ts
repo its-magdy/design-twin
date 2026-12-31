@@ -786,6 +786,8 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       const n = r.stats.dropped[kind]?.count ?? 0;
       notes.push(`${kind.replace("-", " ")} not written on ${n} element(s): ${Object.entries(by).map(([w, c]) => `${w} (${c})`).join("; ")}`);
     }
+    // (a fitted shadow draws as the page's, so nothing counts it; its numbers are no longer the CSS's, which is all the write's binding has to go by)
+    if (r.fits.length) notes.push(`${r.fits.length} layer(s) have a shadow beside a border or ring written with another spread than the page's CSS, so that Figma draws the page's: such a shadow no longer has the numbers of an effect style of the file made from that CSS, so figma_write binds it to none and counts it under unbound`);
     const ids = new Map<string, string>([...images.kept.values()].map((k) => [images.fileOf(k), k.sha]));
     const problems = checkCaptured(r.spec, (f) => ids.get(f) ?? null);
     if (problems.length) throw new Error(`the spec for ${width} px fails the tree spec's own check — a bug in the capture, nothing written:\n${problems.slice(0, 10).join("\n")}`);

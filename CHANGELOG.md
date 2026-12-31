@@ -9,6 +9,287 @@ list of merged PRs.
 
 ## [Unreleased]
 
+### Added
+
+- `capture-page` carries a page's shadows and gradients into Figma (#298). Before, both were left out and only counted,
+  so cards, dialogs and hero sections came out flat. This needs the new Figma plugin: run `dtwin plugin update` and
+  reopen the plugin.
+  - Box shadows become effects: outer and inset ones, several on one box, and one beside a ring. Text shadows are
+    written on the text. A shadow that is read as a ring stays a border, as before.
+  - Linear, radial and conic gradients that fill their box become gradient fills, the page's own background included.
+  - What Figma cannot draw is not written and is counted as dropped, with why in the report's `notes`: a repeating,
+    tiled or fixed gradient, one that fills only the letters or is blended, a colour that cannot be read, a shadow on a
+    box that paints nothing or on an instance, and an inset shadow under a picture.
+  - What Figma draws a little otherwise is written and counted as approximated: `shadow-spread`, `shadow-inset` (an
+    inset shadow in an uneven or see-through border, or under an outline centred on the edge), `shadow-ring` (beside a see-through ring), `shadow-over` (an
+    inset shadow over what is in its box), `shadow-children` (a box that something sticks out of), `shadow-picture` and
+    `shadow-picture-unread` (a picture with see-through parts, or one that may have them), `gradient-hint`,
+    `gradient-space` (a gradient mixed in another colour space than sRGB, as Tailwind 4 does), `gradient-alpha` and
+    `gradient-edge`.
+  - A shadow in an even border or beside a solid ring is written with another spread than the page's CSS, so that
+    Figma draws exactly the page. It then no longer has the numbers of an effect style made from that CSS, so
+    `figma_write` binds it to none and counts it as `unbound`. The report's `notes` say on how many layers.
+  - A page without shadows and gradients is captured as before.
+- `figma_write` takes gradient fills (#298): linear, radial, angular and diamond, in the fields the export gives them
+  (`{type: "gradient", kind, stops, transform, opacity?}`), so an exported gradient can be written back unchanged.
+  - They go wherever paints go: a `createTree` frame or text, a patch's `set.fills` and a paint style's `paints`.
+  - Refused by path: a stop bound to a variable, a blend mode, and a gradient on a stroke or on part of a text.
+  - The review card describes gradients and shadows. A gradient nobody touched is not reported as edited by hand when
+    the screen is sent again.
+- `capture-page --verify` compares shadows and gradients by value (#298). A page map from an earlier capture compares
+  neither, so a capture that passed still passes; capture the page again to have them compared.
+- When the Figma plugin refuses a batch that this dtwin accepts, `figma_write` says that the plugin is older than dtwin
+  and to run `dtwin plugin update` (#298). Before, the plugin's own words ("'gradient' cannot be written yet") read as
+  if nothing could write it. For a plugin newer than dtwin it says to update dtwin.
+
+### Fixed
+
+- `capture-page` no longer loses a shadow beside a ring without saying so (#298). It was neither written nor counted.
+
+## [0.4.0] - 2026-12-30
+
+### Changed
+
+- **Upgrade all three parts together, in this order**
+  ([`docs/setup.md`](https://github.com/its-magdy/design-twin/blob/main/docs/setup.md#upgrading)). The new Figma
+  plugin does not connect to a dtwin older than itself, and a dtwin no longer works through a running dtwin of another
+  version, so a `dtwin serve` or a Claude Code left open from before the update has to be stopped:
+  - Update dtwin: `bun add -g @design-twin/dtwin@latest`, or `brew upgrade dtwin`.
+  - Stop the dtwin that is still running: `dtwin --stop`.
+  - Quit Claude Code. Its MCP server is a dtwin too, and keeps the version it started with.
+  - Update the Figma plugin's files: `dtwin plugin update`.
+  - In Figma, close the plugin and run it again, with **Plugins → Development → Hot reload plugin** on. Your bridge
+    token stays: there is nothing to paste again.
+  - Update the Claude Code plugin: `claude plugin marketplace update designtwin-marketplace`, then
+    `claude plugin update designtwin@designtwin-marketplace`.
+  - Start Claude Code again, and `dtwin serve` if you use it. `dtwin doctor` confirms the result.
+- What you see when a step was left out:
+  - The plugin window says "update dtwin": it found a dtwin older than itself, and sent it neither your token nor your
+    file. Do the first three steps; the window keeps retrying and connects by itself.
+  - A command exits 1, and an MCP tool call returns an error, that says an older dtwin is still running and holds the
+    bridge, and how to stop it: `dtwin --stop`, and quit and reopen Claude Code. Before, every command ran through the
+    earlier version with nothing saying so. `dtwin doctor` shows it on its Daemon line, `dtwin status` prints it, and
+    `dtwin serve` exits 1 with it. A newer dtwin that holds the bridge is refused too, with the advice to update the
+    one that asked. Nothing is stopped for you; `dtwin --stop` stops a daemon of any version.
+  - A command prints `[dtwin] note: plugin v0.3.1 is older than this 0.4.0 bridge` after its answer: the file that
+    answered still runs the earlier plugin. It works (the new dtwin accepts plugins from 0.2.0 to 0.3.1 until 0.5.0,
+    and its log asks you to update), but nearly every write and export change below needs the new plugin.
+- After upgrading, make these again. Earlier files are still read, and each command says where it cannot judge one:
+  - Pull your screens again. Exports gain fields (below). `design-diff` against an export from 0.3.1 can warn, once,
+    about what the earlier export does not record or what differs only by the exporter's format.
+  - Run `tokens` again. `tokens --check` compares the catalog only, so it calls the earlier files current.
+  - Run `verify-screen --expect`, measure and `--compare` again. With an expectation from an earlier version a text
+    in several styles is not judged, and the verdict is `incomplete` and says so. A `measured.json` from an earlier
+    version records no code, so `--compare` asks you to measure once more. The same goes for a flow of several screens.
+- **Some pages change colour** (#501). In `tokens.css` and `theme.css`, a section that sets only a brand's attribute
+  (`data-theme-<brand>="<mode>"`) now shows what Figma shows for that brand mode: the values of the parent mode it
+  belongs to, with the brand's overrides on top. Before, it showed the brand's overrides over the theme set around it,
+  so a brand section whose mode belongs to Light, on a page in Dark, had Dark values for everything the brand does not
+  override. That section is now light. A `data-theme` on the same element no longer decides either: the brand mode's
+  own parent mode wins. Pages that set both attributes to matching modes, and files without brands, do not change.
+  - A theme set inside a brand's section puts the brand aside, as in Figma: an element with `data-theme` there shows
+    the parent collection's own values, with none of the brand's overrides. Before, it kept the brand's override of a
+    variable that has the same value in every theme. To keep the brand there, set the brand's mode that belongs to
+    that theme instead of `data-theme`, or beside it. The files gain one `:is([data-theme="…"], …)` block for this.
+  - This needs no `@scope`, and a brand may inherit through any number of other brands. It works from the export's
+    `parentModes`. For an export without them (an older plugin's, or a parent collection that was not read) nothing is
+    guessed, and `tokens` says to pull again, also for a brand that overrides nothing. Such a brand is written the
+    earlier way, with one fix: a brand mode without an override no longer keeps the override of a brand section around
+    it. That fix needs `@scope` when the parent has modes, and leaves a brand that inherits through more than three
+    others as it was, with a warning.
+  - An alias follows the mode of the section it is used in. It stayed at its default value inside a
+    `data-theme="Dark"` section. A section can go back to the default mode inside another one (`data-theme="Light"` in
+    a Dark section). An alias with modes or brand overrides of its own keeps them there in a browser with `@scope`
+    (Chrome 118, Safari 17.4, Firefox 146); an older one shows such an alias as before. When two collections share a
+    default mode's name, a warning says which attribute goes back to it.
+  - `seedTokens` reads the new files back into the same tables, but the base mode has its own name (`Light`), not
+    `Default`: if you seeded an earlier `tokens.css` into a file, rename that collection's `Default` mode before you
+    seed the new one. A token that one brand sets to its base value and another changes goes into the table of the
+    one that changes it. The files are longer. What they say again for a section in another mode does not count toward
+    the 20,000 declarations a seed reads, but a very large file with many brands, written without `parentModes`, can
+    pass that limit.
+  - `tokens.resolver.json` is not changed: a brand's context still holds its overrides alone, so pick the parent
+    collection's context beside it, and leave the brand's context off for a part that sets the theme inside a brand's
+    section. The native files already had each brand mode's full values.
+- `tokens` no longer overwrites a file you wrote yourself, and writes all of a run's files or none:
+  - When a `tokens.css`, a `theme.css` or a native file (`DesignTokens.swift`, `DesignTokens.kt`, `design_tokens.dart`,
+    `designTokens.ts`) it would replace has no `designtwin-source:` line, it writes nothing, names the file and exits 1.
+    A file generated before that line existed counts as yours: move or delete it once. The JSON files have no such line
+    and are replaced as before.
+  - A run puts its files in place together, once all are written. One that cannot write a file says which, exits 1 and
+    leaves the folder as it was. The folder must now allow new files: a run can no longer replace files in a read-only
+    folder. A read-only file where one of the run's files goes is not replaced either: the run names it, writes nothing
+    and exits 1.
+  - A file that is replaced keeps its permissions and group (and its owner, as root), but not its access-control list
+    or extended attributes. A link is written through and stays. A file with a second name (a hard link) is written in
+    place, which is no swap: if that write stops part-way the run puts the content back, or says that the file may be
+    cut short.
+  - A run told to stop (Ctrl-C, `kill`) finishes putting its files in place first. One that is killed outright can
+    leave `<file>.tmp-<machine>-<pid>-<random>` files: a later run on the same machine removes its own once they are a
+    minute old. One left by another machine or container in a shared folder stays: delete it by hand.
+- Same-named collections and brands get names of their own in the generated tokens. Files for collections and brands
+  with different names do not change. If your file has such names, generate the tokens again and fix the code that
+  used the earlier ones:
+  - Two library brands (extended collections) with one name were mixed up: `tokens.dtcg.json` kept one brand's values,
+    and the resolver files and native types of both held the same ones. They are now `Brand (<key>)` in
+    `tokens.dtcg.json` and the resolver, `tokens/brand-<first 8 of the key>.<mode>.json` and
+    `Brand<first 8 of the key>Tokens` (more of the key when two start alike), and a warning names the two. A brand
+    named like the collection it extends no longer puts its values into that collection's native type.
+  - Two ordinary collections with one name are sets of their own in `tokens.resolver.json`, each with its own modes and
+    default: `Spacing (<key>)`, in `tokens/spacing-<first 8 of the key>.json`. The earlier `tokens/spacing*.json` files
+    are not removed. `seedTokens` makes two collections from such a file.
+  - In the native files (`--native`) each type holds only its own collection's tokens, and a token name both have is
+    no longer given a key suffix (`gapA`, not `gapA_1a2b3c4d`). In an older export, a token that does not say which
+    collection it is from stays in both types.
+  - A token named `fallthrough` is `fallthroughToken` in all four native files; as a Swift keyword it kept
+    `DesignTokens.swift` from compiling.
+  - A text token `#123` stays text. `tokens.dtcg.json` and the resolver files held a colour object under
+    `$type: "string"`, and `tokens.css` spelled it `#112233`.
+- Commands refuse, by name, what they used to ignore. If a script of yours passes such an argument, it now stops there:
+  - `tokens` and `design-diff` refuse an argument they would drop, and read and write nothing: a second file given to
+    a diff, an output path with a space and no quotes. `tokens` takes the catalog and one output folder, and the
+    catalog alone with `--check` or `--lookup`; a diff takes one file or folder, and `--snapshot` still several. Also
+    refused: two different values for a flag that takes one (`--out a.md --out b.md`, where the last one won),
+    `--against`, `--out` and `--json` with `--snapshot`, `--force` without it, and an empty value, which an unset shell
+    variable leaves (`--against ""`, `--out ""`, `--package ""`, `design-diff --snapshot ""`, `tokens ""`,
+    `tokens <catalog> ""`, which wrote into the current folder). `design-diff` exits 2 and `tokens` exits 1 (2 with
+    `--check` or `--lookup`).
+  - `drift-lint` and `map-validate` refuse an extra argument and check nothing, so a screen given without `--screen`,
+    or a second file after one `--catalog`, is no longer left out without a word. `drift-lint` exits 2 and
+    `map-validate` exits 1. Repeat `--screen` or `--catalog` for each file.
+  - A mistyped `dtwin` command no longer starts a full pull into a folder of that name. `dtwin lst` and `dtwin LIST`
+    suggest the command, a pasted Figma link or a bare node id points at `dtwin pull --node`, and extra words are
+    refused. `dtwin my-dir` still pulls into `./my-dir`, and `./name` or an existing folder is always taken as one.
+  - A mistyped argument to an MCP tool is refused before anything runs. `figma_write {ops, dry_run: true}` was applied
+    for real, and `figma_export_full {pages: […]}` exported the current page. A field no op has is refused too,
+    `dryRun` inside an op included.
+  - `--scale` (MCP: `scale`) takes at most 4. `Infinity` and `100` were accepted.
+- `FIGMA_EXPORT_DIR` now moves CLI pulls and screenshots too, and `dtwin doctor` reads the export there. **If you have
+  it set, your next pull lands in that folder.**
+- `dtwin init` no longer picks a React profile for Vue, Angular, Svelte or plain Node projects. It writes
+  `profile: null` and says what it saw, so build-screen asks. In a project set up earlier, correct `profile` in
+  `design/target.json`.
+- A write respects locked layers. A layer counts as locked when it, or a layer it is inside, is locked:
+  - Changing a locked layer's text, colour, prototype links or any other value always waits for your Apply, even with
+    "Review each change first" clear. The card names the locked layers in its first line, and the dry run names them.
+  - Nothing new is put into a locked layer or section, and sending a screen or component again no longer adds,
+    reorders or removes layers inside one. A change by rule (`patchWhere`) skips locked layers and says how many and
+    which. The card of a main component change says how many of the instances that follow are locked. A layer you lock
+    while the card is up, or while the write runs, is not changed unseen.
+  - Giving a locked layer a `handle` when a design is sent again does not wait, as nothing Figma shows changes. A
+    changed value, name or place still waits, and leaving the handle out again later is refused, because the locked
+    layer would count as removed (#443).
+- `figma_write` refuses some writes it used to apply, before anything changes, and says what to do:
+  - A re-sent design that would lose your edits: on a layer you had moved into another of its frames, on a layer the
+    design itself moves to another frame or puts a new frame around, or where it cannot tell which of several
+    same-named or unnamed layers holds your edit. The error says how to keep them. A moved layer with no edit the
+    plugin can tell is still built again in its frame, and the reply now says so.
+  - A batch whose layers you move while it runs, where a delete or a dropped frame would take one of them with it.
+  - `setReactions` on a layer that has a drag interaction, in the dry run too: Figma would not let the plugin put the
+    drag back.
+  - A re-sent component set that has a variant the spec did not make, or a property renamed in Figma, that would not go
+    with the new names.
+  - **Apply** and **Preview on canvas** when a value the write would overwrite changed while the card was up: the card
+    shows the new values, says what changed, and waits again.
+  - `move` with an `index` higher than the layer's own, in the same parent, now puts it there. It ended one place too
+    low, so take out a correction you had added for that.
+- Sharing the bridge changes what some commands say and return (#489, #314):
+  - `dtwin serve` with a connection of the same version already up exits 0 and says that there is nothing to start. It
+    was an error.
+  - `dtwin stop` leaves a running `dtwin` command alone, and names a connection on another port. For a connection that
+    an MCP session holds it says that the session connects again when it needs to, not "daemon stopped". It also says
+    when a change to a file, or a read, was cut off.
+  - The ids in a listing (`c482136001`, before `c1`) are new for every connection, so an old one is refused and never
+    reaches another file. In scripts use the file name or the fileKey.
+  - With connections on two ports (`FIGMA_BRIDGE_PORT`), a command without `--client` is refused with the full list
+    when several files are open. Before, it went to the one file its own port saw.
+- The export changes shape in these places. Pull again to get them:
+  - `pages/index.json`: every row has `exportedAt`; `pageSettings` keeps the canvas backgrounds, and `measurements` the
+    Dev Mode measurements, of pages a `--page` pull did not read, each entry with `exportedAt` and its file; and
+    `pagesRead` lists the pages that pull read. Each page's own `index.json` has its page's (#325).
+  - `pageSettings` leaves out only a prototype background nobody set (black at 0% opacity). One set to white or light
+    grey is now listed (#391), and so is a background bound to a variable whose colour is a default. It no longer lists
+    a page only for the transparent prototype background every new page has (#369). `#1e1e1e` stays listed. A screen
+    pulled on its own (`--node`, a selection) records its page's backgrounds too, as `pageSettings` in its own file,
+    and the pull says so.
+  - A layer pulled on its own records what holds it: `parent` on the export's root, with the holder's id, type and
+    name (#331).
+  - `manifest` gains `assetsGeometryFaded` and `unreadable`. A layer Figma cannot read is a stub marked `unreadable`,
+    and an instance whose properties cannot be read is marked `propsUnreadable` and has no `props`.
+  - A text recoloured part by part has no `fills` and no `tokens.fills` on the layer when its parts differ: read
+    `runs`. A run in one colour names its variable in `runs[].tokens.fills`. A gradient, image or stacked fill on part
+    of a text is in `runs[].fills`, and `font.color` is the fill on top, not the one at the bottom.
+  - A rotated or skewed layer has its own width and height in `ownSize`. Two variable collections, or two component
+    properties, with one name no longer overwrite each other: the mode is written as `Name (key)`, the second property
+    under its whole Figma key.
+  - A stroke lists each solid once, and one of width 0 is left out. Gaps, padding, stroke widths and dashes are
+    rounded. `tokens.fills` leaves out hidden paints. `--motion` writes the frame's timeline once, not on every layer.
+  - `variables.json` has one `hygiene` line for how many of its variables come from a published library, counted over
+    the whole file and without a variable that is no library's (#385); it kept the counts of the single screens. Its
+    slices gain `sourceFile` and `brands`, and a screen's `.vars.json` gains `exportedAt` and `sourceFile`.
+  - A pull prints more: the plugin's own warnings, that a second Figma file's design system replaced the first one's,
+    which screens were deleted or renamed in Figma since an earlier pull, and `MISSING:`, `UNDATED:` and `info` lines
+    (under Fixed). An MCP result carries them in `wrote.warnings`.
+- The verify step judges more, so a screen that passed before can fail or read `incomplete`:
+  - Each part of a text in several styles is compared (size, weight, colour, family, line height, letter spacing),
+    where only one part was. A line more than 2px higher or lower than designed is a `line-height` row, and letters
+    filled with a gradient where the design has one colour are a `color` row.
+  - A page whose text is not drawn with the design's font (the page does not load it and the machine has not got it,
+    or it was still loading) reads `incomplete`, and names the font. A font whose name only begins like the designed
+    one counts as another font. A web font whose file does not load is a `font-family` finding.
+  - Design values it does not compare are listed under "Excluded by method", to check by eye: shadows, blurs,
+    gradient, image and stacked fills or strokes, dashed strokes, italics, underline and strikethrough.
+  - These no longer pass: a see-through wrapper that fades what is in it (one finding, however many layers it fades),
+    an image or icon layer the page builds hidden (not measured, which blocks the pass), a tagged layer under
+    `opacity: 0` or in a collapsed box (not measured), a character that changes the copy ("25" built as "25%", a high
+    finding), words that are in the page but that nobody can see (a high `text` row), and a wrong icon turned by less
+    than 5°.
+  - `verify-screen --compare` no longer reports changed code as `verified` from old measurements. The code is hashed
+    when the screen is measured, and a file edited, added or removed since makes the result `incomplete`. For a file
+    written by hand (native), send `--status --phase measuring` before the first capture.
+  - `verify-build --status` says `unverified`, not `verified`, for a screen whose current export is missing or cannot
+    be read, and for a flow it is part of, with the file named and a message to pull it again.
+  - A layer the export marks `unreadable` keeps the verify step incomplete, blocks the audit, and is listed by the diff
+    as unknown instead of removed.
+- The audit, cross-check and the build check find what they missed, so they can block where they passed:
+  - Audit: Semi Bold and Demi Bold text of 18.66 to 24px needs 4.5:1, not 3:1, as WCAG counts that size as large only
+    when it is bold (700 or more); a variable font goes by its weight number. A text is judged at its strictest part
+    and in each of its colours, not by its first, in the audit and in cross-check (`token-pair-contrast`). Contrast
+    takes layer opacity into account, for text and for a control's border: black text at 40% is reported. Text in a
+    disabled variant is exempt, as WCAG has it.
+  - Cross-check: a token bound in a list, on part of a text, or on an effect, gradient, layout grid or component
+    property counts as used, and a collision on one is a blocker, where it was a warning.
+  - Build check: a hard-coded `hsl()` or `hsla()` whose value the plan resolved to a token blocks, and a code token
+    written in `hsl()` joins the Figma token of the same value in the plan (#291). So do
+    another spelling of a token's colour (`rgb(255 0 0)` or `#FF0000` beside `--brand: #ff0000`), Tailwind's
+    underscore form, `oklch()`, `oklab()`, `color(srgb …)` and a colour function written over several lines (#405).
+    Each spelling is reported on its own, so one that must stay needs its own `allowedLiterals` entry, unless the
+    entry's value is the plan row's.
+  - `drift-lint` (MCP: `design_drift_lint`) checks the `when` of each `variantOverrides` entry: a property or option
+    Figma no longer has is an error, and a warning where the catalog has no option list.
+- The MCP server shortens an answer that would fill the conversation. `design_get_component`, a `seedTokens` dry run,
+  the page, layer, library and selection lists, a write's reply and long errors could each be more than 350,000
+  characters. A shortened one is still valid JSON, says how much each list is missing, and names a file in
+  `design/export/replies/` with the whole answer (`design_get_component` names the component's own file). What the
+  CLI prints on stdout is still whole. An unknown or ambiguous page name lists at most 40 pages, the note about many
+  layers of one name gives the first 20 ids, and `dtwin` prints the first 50 hygiene lines or warnings of a listing, a
+  screenshot or a pull and says where the rest is.
+- The plugin window tells three things apart that all read "token rejected" before: a wrong token, a dtwin that is too
+  old, and another program on dtwin's port. It goes on trying the other ports meanwhile. It no longer offers Cancel
+  while an agent's edits are being applied, as a write cannot be stopped partway.
+- `capture-page` writes text that asks for `monospace` alone in Courier New, under Added. A list item whose words are
+  all code has its marker in the item's font, on every platform; it was in the code's.
+- `dtwin seed` refuses a `components.json` it cannot read, and exits 2, where it replaced the file (under Fixed).
+
+### Removed
+
+- Figma plugins older than 0.2.0 can no longer connect. They put the bridge token in the connection address, which
+  Figma's console logs; 0.2.0 announced the end of that. Such a plugin says "token rejected", and pasting the token
+  again does not help. Reopen the plugin in Figma, with **Plugins → Development → Hot reload plugin** on. If it still
+  says so, `dtwin plugin status` says which folder it must be imported from, and whether to run `dtwin plugin update`.
+  The bridge's log, `dtwin doctor`, `dtwin list clients`, "not connected" errors and `dtwin --show-token` say this too
+  while such a plugin is trying to connect. A script that puts `?token=` in the address gets an HTTP 401 (#290).
+
 ### Security
 
 - The Figma plugin and the bridge now prove to each other that they hold the bridge token before anything else is said.
@@ -34,1049 +315,333 @@ list of merged PRs.
   - The 5,000-element limit counts what is drawn once every `<use>` is expanded, and a reference that draws itself is
     refused. What patterns, masks, clips and markers repeat is limited too.
   - A `<style>` holds CSS text only: an element inside one is refused. So are `xml:base`, `srcset`, CSS image functions
-      and entities XML does not define. The message says what to change.
+    and entities XML does not define. The message says what to change.
+- What a field hides never leaves the page. `capture-page` writes text hidden by CSS (`-webkit-text-security`, a masked
+  account number for example) as the dots the browser draws, in a form field and outside one; its real characters
+  reached the spec and Figma. A password passed as a property to a mapped component went into the instance, and a
+  verify report could hold one in an element's selector or an accessibility snapshot. All of them now have dots.
 - The Homebrew install gets fixed versions of 7 indirect dependencies (`@hono/node-server`, `body-parser`, `cross-spawn`,
   `fast-uri`, `hono`, `ip-address`, `qs`), which clears the 20 advisories `bun audit` listed. None is known to be
   reachable through `dtwin`. With npm, upgrading gets fixed versions too. With bun, an upgrade can keep the old ones: run
   `bun remove -g @design-twin/dtwin`, then `bun add -g @design-twin/dtwin`.
 
-### Changed
+### Added
 
-- The plugin window tells three things apart that all read "token rejected" before: a wrong token, a dtwin that is too
-  old, and another program on dtwin's port. It goes on trying the other ports meanwhile.
-
-### Removed
-
-- Figma plugins older than 0.2.0 can no longer connect. They put the bridge token in the connection address, which
-  Figma's console logs; 0.2.0 announced the end of that. Such a plugin says "token rejected", and pasting the token
-  again does not help. Reopen the plugin in Figma, with **Plugins → Development → Hot reload plugin** on. If it still
-  says so, `dtwin plugin status` says which folder it must be imported from, and whether to run `dtwin plugin update`.
-  The bridge's log, `dtwin doctor`, `dtwin list clients`, "not connected" errors and `dtwin --show-token` say this too
-  while such a plugin is trying to connect. A script that puts `?token=` in the address gets an HTTP 401 (#290).
+- `dtwin` commands and MCP sessions share one connection to Figma (#489). A command, `dtwin serve` or a session started
+  while another was running exited with "port in use", and so did everything started while a plain `dtwin pull` ran.
+  Now the first one holds the connection and the others use it.
+  - When the one that holds it ends, or is killed, the others go on: a read that was running is sent again, and the
+    next command waits for the open files to reconnect. A `figma_write` that was running is not sent again, and its
+    error says to look at the file first.
+  - Two Claude Code sessions that start at the same moment share one bridge: the one that finds the port taken looks
+    for the other's for up to 3 seconds. A port held by another program is still an error; it says so at once and names
+    the ports to use instead, and commands use a connection dtwin already has on another port.
+  - A terminal and an MCP server with different `TMPDIR` or `XDG_RUNTIME_DIR` values find each other when both use the
+    saved token, and on macOS an MCP server started without `TMPDIR` finds the `dtwin serve` a terminal started. When
+    no daemon is found on a port in use, the error says which socket was looked for.
+- With connections on two ports (`FIGMA_BRIDGE_PORT`), every open file is found from every command and session that
+  uses the same bridge token (#314). Before, each saw only the files on its own port.
+  - A command goes to the file it was meant for or is refused, also when a connection ends, is replaced or stops
+    answering. While a file may be open that the list cannot show, a command that does not name its file is refused,
+    and the message and the listing say why. Opening the plugin again is enough to go on, unless two files have the
+    same name or the session could not check the connection in the last 5 seconds before it ended. Then use the id
+    from the listing, or wait 3 minutes 10 seconds.
+  - One case is not noticed: a different file with the same name as the missing one, whose plugin is opened while that
+    one is missing or in the 5 seconds before, is taken for it. With files that share a name, use the id or the fileKey.
+  - The files of a connection with another token, or of a dtwin of another version on another port, are not used. The
+    listing, `dtwin doctor` and `dtwin status` name that connection and say what to do. Two sessions with different
+    tokens each keep working with their own file. On Windows a connection with another token cannot be found, so it is
+    not named.
+- What you change by hand while Claude Code edits the file is kept:
+  - **Put back** restores only what still is as the preview left it. Words you fixed, a colour, a child's width, a
+    variable's value or anything else you changed meanwhile stays, and the window and Claude Code are told what was
+    kept. The same goes for a write that fails partway.
+  - Sending a keyed screen again with another font or font size changes the text in place, so your words, your colour
+    and its id stay. A text that still has to be built anew takes over the words, colour and name you gave it, and the
+    reply says so; when it cannot, the write is refused. A font you set by hand on such a text is not kept, and the
+    reply says that too.
+  - Removing one child of a keyed screen no longer rewrites or rebuilds its same-named or unnamed siblings. Sending a
+    screen again with a layer added or rebuilt moves none of the layers around it, and two layers rebuilt and swapped
+    take each other's places.
+  - Sending a component again keeps the property changes you made by hand: a default or a list of suggested components
+    you changed stays unless the new spec changes it, and so do a property you added and a name you gave one. Before,
+    every default went back to the spec's and added properties were deleted. The reply, the dry run and the review card
+    say what was kept, and the card shows each default the write replaces and each property it deletes.
+  - A layer you approved for deletion is not deleted when you edit, move, lock or swap something in it in the moment
+    before the delete: the card comes up again with the file as it is (#321). One swap is still not seen: an instance
+    you named by hand, swapped in those milliseconds between two components that have no layers and look the same.
+    When more than 1,000 changes reach the plugin while such a card waits, it asks once more and says why.
+    A page such a card waits on is watched for changes too, not only pages you had opened: the docs now say so.
+- The review card says what it left out:
+  - When a design sent again rebuilds a layer, what you had set on that layer by hand and the new one will not have
+    (#320): a text's font, size, line height, letter spacing, case, underline, text style, link, list, paragraph
+    spacing and alignment; a text's or a frame's stroke, effects, size, rotation, constraints, blend mode, opacity and
+    visibility; a frame's fill, corner radius, auto-layout and clipping; and what was overridden inside an instance or
+    on it. Prototype links on a rebuilt layer are lost too, whoever made them, and the reply tells the agent to send
+    them again. A card names five such layers and counts the rest; the reply lists them all. Still not checked: edits
+    inside a drawing or a copy, and a layer you moved by hand. A dry run does not say what would be lost.
+  - A colour's opacity ("#3b82f6 → #3b82f6 at 50%"), the variable a value is bound to, how many layers a re-sent
+    design removes, and "what uses it could not be read" instead of "nothing uses it yet". Long texts that start alike
+    are shown where they differ.
+- `figma_write`:
+  - Sending a component set again with a variant column renamed, added or dropped works, and so does swapping two
+    variants' values. It was refused with "changed while the write was being applied". Variants keep their ids and
+    instances follow.
+  - `runs` take `paragraphIndent`: how far a paragraph's first line starts in.
+  - `ops` sent as a JSON string is read.
+  - A dry run reports variable names Figma refuses (with `.`, `{` or `}`, an empty part, or a part that starts with
+    `$`) and negative widths, heights, font sizes and padding.
+  - `replaceWithInstance` keeps the replaced layer's hidden state, opacity and prototype links, and lists what it
+    cannot keep: links to the layer, links on layers inside it, the flow it starts, a link that starts on drag.
+- One layer Figma cannot read no longer stops the whole pull. An instance of a component set with errors (two variants
+  with the same values, say) failed it with a message that named no layer. That instance is now exported without its
+  `props`, and any other such layer stays in the tree as a stub, each with a warning that gives its name and id. A
+  `--node` pull of that layer alone still fails, now naming it, and leaves the files on disk as they were.
+- `design-diff` uses a pulled layer's `parent` (#331): a move on the page, in a section or of a variant in its
+  component set is no change and gets no warning, nor does a move the holder's auto layout made. A move inside a frame
+  that was not pulled is a change of `x`/`y`, where it was only a warning. A layer taken into another frame or out of
+  one is a change of `parent`, as are a layer above it going to 0% opacity, auto layout starting or stopping to place
+  it (`parent.auto`) and its place in that frame's order (`parent.index`). An export from before has no `parent`: it
+  is still compared, and the warning says which export lacks the record.
+- `design-diff` reports renamed variables and collections, and changed scopes, code syntax and descriptions, instead
+  of "Nothing changed". `variables.json` takes a variable's new name too.
+- `dtwin seed` reads Code Connect batch files (`*.figma.batch.json`), in both forms Figma documents. It skipped them
+  without a word. It also warns about what it could not use: a broken batch file or entry, another Code Connect file
+  it could not understand, and a mapping it left out (no component name, or a name another component has).
+- `dtwin outline` reads the files a `--page` or `--all-pages` pull writes, not only `--node` ones, and its first line
+  shows the layer's real name. `dtwin list` includes text on a path and repeat groups, and says which other top-level
+  layers it leaves out.
+- `dtwin doctor --wait N` waits for the plugin when `dtwin serve` or Claude Code's MCP server holds the bridge too,
+  asking every second. `dtwin init --mcp` and `dtwin doctor` understand `${VAR}` in a `.mcp.json` entry; a working
+  entry was reported as broken and replaced with this machine's paths.
+- A flow of several screens checked as one (`verify-screen --expect a.json b.json`) can read `verified`. Before,
+  `verify-build --status` always said the design had changed. It checks every screen the flow was built from and names
+  the one that changed or is missing; a screen nothing was measured of makes the result `incomplete`, and screens that
+  share a node id are refused. When the screens have a plan each, a change to one plan's files reopens the others
+  straight away.
+- `verify-screen` reads white space, and the parts of a text, as they are drawn (#517, #524):
+  - New rows: `line starts` (medium) for a first line the page indents, an item further in than the others, or em
+    spaces that start the next row in Figma; `word-spacing` (low); `color of 'two'` and the like for a part in another
+    colour, size or weight (of more than five, the last row is for all that are left); `opacity of 'two'` (medium) for
+    a part something fades; and a low `text` row for an empty line, a line height, a paragraph or list spacing, or a
+    gap between words that the page leaves out, adds or makes another width.
+  - A page that makes the design's spaces another way (a padding, a margin, a `text-indent`, a `gap`, blocks for line
+    breaks) gets no false row, and no-break, wide, em and thin spaces at the ends of a text or a line no longer give
+    false `x`, `width` or `text (invisible character)` rows.
+  - What was not measured in Figma is listed under `unverifiable`, with the reason: wide spaces in another font than
+    Arial, spaces at the ends of Arabic lines, a tab that is not as wide as a space, a turned text in blocks, and a
+    text of more than 50,000 characters, which is not read line by line.
+  - A character without a width (U+200B, a soft hyphen) on one side only is a low row. It was a high one.
+- `capture-page` writes more of a page as the browser draws it. The report counts what Figma cannot show, and its
+  summary line says how much was skipped, dropped and approximated at each width:
+  - **Pages with code now capture on a Mac, with the code text in Courier New.** A `<pre>`, `<code>`, `<kbd>` or plain
+    `<textarea>` was written in Courier, which Figma does not offer on a Mac, so `figma_write` refused the whole
+    screen. Text that asks for `monospace` alone, or names a font before it that the browser lacks, is now written in
+    Courier New (Bold from weight 600, Italic when slanted), with the line height the browser drew. Each such text is
+    counted under `approximated` as `generic-font`, and the report's `notes` say which font stands for which; if the
+    file has no Courier New, that is the font to enable. `capture-page --verify` compares such text as Courier New. A
+    page that names Courier itself is still written in Courier and refused; the notes now say so before the write.
+    Pages that name fonts the browser has are written as before.
+  - Form controls: the dots of a password field, the options and group labels of a list box, the browser's own word
+    on a submit or reset button, the arrow of a `<select>` and a text area's resize handle as small pictures, a
+    `<meter>` or `<progress>` bar as a picture, the border and corners the browser draws on a control the page gives
+    none (a button had a 2 px black border and square corners), a placeholder in its own size, spacing, case and
+    opacity, and each control's words where the browser draws them. A button as wide as its label shows the whole
+    label ("Save" could show as "Sav"). Every border drawn in another style than solid, or in several colours, is
+    counted as approximated, on any element, as is a `<fieldset>` whose border makes room for its `<legend>`.
+  - Text: bold, slanted, underlined, coloured, bigger or smaller words keep their style, and words in separate inline
+    elements their own size and weight. `word-spacing`, `text-indent`, `::first-letter`, `::first-line`,
+    `initial-letter`, CSS `zoom` and an even `scale`, CSS columns, hyphens, `text-wrap: balance` and the padding,
+    margin, border, background and `opacity` of inline elements (a `<code>` chip, a `<mark>` highlight) are kept. Where
+    nothing else can hold the room of a padded word, the text gets one character without width, U+2060;
+    `verify-screen` compares without it. Preformatted text keeps its line breaks, indentation and repeated spaces,
+    with a tab as the spaces up to its next tab stop. An older plugin refuses a captured text with an indent.
+  - Wrapping: text breaks at the same words as on the page, beside a block, an icon or a float too, and text that just
+    fills its box no longer breaks inside a word (#492). A line that would need more room than Figma has is counted as
+    `tight-text`. Texts of up to 20,000 words get this.
+  - Layout: floats look as on the page, with a text written as one text for each width it runs at, and a drop cap. An
+    item with an `align-self` of its own is in a frame, `aligned`, that places it, and the last item of a full wrapping
+    row or of a grid is in a frame of its item's size, so it no longer drops to the next line (#395). End-aligned flex
+    containers keep their auto-layout in Chromium 159.
+  - New counters in the report: `generic-font`, `justified-line`, `hyphen`, `float-text`, `float-order`,
+    `inline-paint`, `inline-box`, `tight-text`, `transform` (an uneven scale, a turn, a skew), and counts for the
+    height of a raised or lowered word, a gradient in a word, the styles of a text with more than 500 differently
+    styled parts, and texts of several lines with a bigger word in one. The options a list box is scrolled past are
+    counted as skipped, and a label or an arrow that cannot be read as dropped.
+- `capture-page --verify` can pass a page with a form control, and compares more:
+  - An `<input>`, `<select>` or `<textarea>` is compared with the frame it was captured as, and the value or
+    placeholder it shows with the text inside. Before, such a page was always incomplete. The arrow of a `<select>` and
+    the picture of a check box, slider or date field are listed as not checked.
+  - In a text with several styles, each part's colour, size, weight, slant, font, spacing, case and underline are
+    compared, as are the space between words, the lines' indents and the place of an item that aligns itself. A fill,
+    a border, rounded corners or a picture the file has lost is a difference, as are a text moved up or down, a hidden
+    or a turned layer, a change of case, and a page that shows more elements, shadows or gradients than when it was
+    captured.
+  - What it cannot compare is said beside the verdict, also on a pass (`NOT COMPARED — look at these by eye`).
+  - Capture the page again first: the page map now says which part of an element's words a text is.
 
 ### Fixed
 
-- Re-sending a design by key counts each layer it removes once. When one removed layer was moved into another while the
-  write ran, `removed` in the reply was too high. The right layers were removed. Update the Figma plugin.
-- The Stop hook's "declared nowhere" warning no longer names a colour token that is declared in a source folder called
-  `design` (`src/design/theme.css`) or in a Sass, Less or Stylus file. It read only `.css` files, and skipped every folder
-  with that name. Design Twin's own `design/` is still left out, and so is the one of another project in the same
-  repository.
-- The same warning no longer names a colour token whose name Sass or Less puts together (`--color-#{$name}`,
-  `--color-@{name}`), when the name is written in the map, list, variable or mixin call that feeds it. A token whose
-  name is written nowhere there is still named; where a put-together name has its shape, but not its word (a
-  function's result, a map from a package), the warning adds that, and to look in the compiled CSS. In Sass, Less and
-  Stylus files the hook now also reads what follows `url(//host/x)` on the same line, for raw colours too, and a name
-  inside a string no longer counts as declared.
-- In the `tokens.css` and `theme.css` that `tokens` writes, an alias now follows the mode of the section it is used in.
-  It stayed at its default value inside a `data-theme="Dark"` section. A section can also go back to the default mode
-  inside another one (`data-theme="Light"` in a Dark section), which changed nothing before. An alias with modes or brand
-  overrides of its own keeps them there; that part needs a browser with `@scope` (Chrome 118, Safari 17.4, Firefox 146),
-  and an older one shows such an alias as before. When two collections share a default mode's name, a warning says which
-  attribute goes back to it. Run `tokens` again to get the fix.
-- No answer of the MCP server fills the conversation any more, however large the file is. `design_get_component`, a
-  `seedTokens` dry run, the page, layer, library and selection lists, a write's reply and long errors could each be more
-  than 350,000 characters. One that is too long is now shortened: it is still valid JSON, says how much each list is
-  missing, and names a file in `design/export/replies/` with the whole answer. `design_get_component` names the
-  component's own file. Exports were written to disk already, and what the CLI prints on stdout is still whole.
-- An unknown or ambiguous page name lists at most 40 pages, the likeliest first, and says how to list them all. The note
-  about many layers of one name gives the first 20 ids. `dtwin` prints the first 50 hygiene lines or warnings of a listing,
-  a screenshot or a pull and says where all of them are. Update the Figma plugin for the first two.
-- The log of `dtwin serve` and of the MCP server no longer repeats itself. Opening another page wrote the same
-  "identified" line again, with the update note of an out-of-date plugin, and a window with a wrong token was named every
-  30 seconds for as long as it was open. A line is written again only when what it says has changed, or when that window
-  was away. A reconnect, another file, a rename and another plugin version are still written.
-- A `figma_write` batch that fails now leaves the design as it was before it, also around what it changed, and names
-  what is not back. A resized text could come back higher, lower or to the side. So could layers held to the edges of
-  a frame that was made small, layers beside an instance whose component changed, an absolutely placed layer that was
-  put in the auto-layout's flow, and a layer moved into a frame that was then resized and given auto-layout. A layer
-  that stretches with such a frame came back mirrored, layers moved within their frame came back in another order, and
-  a frame that hugs a layer which fills it came back too small. A text or a hugging frame that also fills its auto-layout
-  came back fixed, a layer in an instance came back mirrored, or a text in it a line lower, once its row had been too small for it, and the layers of a
-  stretched group came back up to half a pixel off. A text also stayed cut off or lost the variable of its
-  words or visibility, its name stopped following its words, an auto-layout grid lost its rows and columns, a group
-  was gone after its last layer was moved out, and changes made by hand inside an instance were lost when its variant
-  was switched. A preview that is put back does the same. A layer the batch itself moved is no longer taken for one
-  you moved, and one you move while the batch waits keeps its place and is named. The same for
-  a size, a fill, words or a resizing mode you change between two of its changes to that layer, and a size that only follows from your edit
-  (a row that hugs the text you typed in) is no longer reported as one that could not be put back. A layer you put in another frame or a group stays there
-  and is named, with the size it had before the batch. If you reorder layers the batch had moved some of, your order stays and is
-  named. What Figma lets no plugin put back
-  (for example OpenType features on a part of a text, or that an instance's locked proportions follow its component) is now
-  named in the error. Update the Figma plugin.
-- `figma_write` `move` with an `index` higher than the layer's own, in the same parent, now puts it there. It ended
-  one place too low. Update the Figma plugin.
-- Re-sending a design by key with its auto-layout and `strokesInLayout` left out no longer fails: Figma takes that
-  setting only on an auto-layout. Update the Figma plugin.
-- The dry run and the review card of a variable edit count the layers that show the variable. A text recoloured part by part
-  still counted for its old variable, and one whose parts were all given the variable could be left out. A
-  gradient that uses the variable counts too. The edit itself was right. A dry run of several variable edits reads the file
-  once for all its colour edits and once for the others, instead of once for each edit. Update the Figma plugin.
-- In `tokens.css` and `theme.css`, a section in a brand mode that does not override a variable no longer keeps the
-  override of a brand section around it. It has the value it inherits from the parent collection, in the mode that
-  collection is in there. When the parent has modes too, this needs a browser with `@scope`, and an older one shows the
-  value as before. A brand that inherits a variable through more than three other brands stays as it was, with a
-  warning. Files without brand modes do not change. Run `tokens` again to get the fix. `seedTokens` reads the new files
-  back as before, but a large set with brands of brands can now pass its limit of 20,000 declarations. This is how an
-  export without `parentModes` is written; with them a brand section follows Figma, in the entry on brand sections below.
-- `seedTokens` still reads those files back, but the base mode has its own name (`Light`), not `Default`. If you seeded
-  an earlier `tokens.css` into a file, rename that collection's `Default` mode before you seed the new one. A token
-  that one brand sets to its base value and another changes goes into the table of the one that changes it. The files
-  are longer, so a very large one with many brands can pass the 20,000 declarations a seed reads. CSS you wrote
-  yourself is read as before.
-- **Some pages change colour.** In `tokens.css` and `theme.css`, a section that sets only a brand's attribute
-  (`data-theme-<brand>="<mode>"`) now shows what Figma shows for that brand mode: the values of the parent mode it
-  belongs to, with the brand's overrides on top. Before, it showed the brand's overrides over the values of the theme
-  set around it, a mix Figma cannot show, so a brand section whose mode belongs to Light, on a page in Dark, had Dark
-  values for everything the brand does not override. That section is now light. A `data-theme` on the same element no
-  longer decides either: the brand mode's own parent mode wins. Pages that set both attributes to matching modes, and
-  files without brands, do not change. Run `tokens` again to get this: `--check` compares the catalog only, so it
-  calls the earlier files current.
-  - This needs no `@scope` any more, so it also holds in browsers without it, and a brand may inherit through any
-    number of other brands. The files say each parent mode's values once more, for the brand modes that belong to it.
-  - A theme set inside a brand's section puts the brand aside, as a layer that sets the parent collection's mode
-    inside a frame in a brand mode does in Figma: an element with `data-theme` there shows the parent collection's own
-    values for that theme, with none of the brand's overrides, also when it is the theme the brand mode belongs to.
-    Before, such an element kept the brand's override of a variable that has the same value in every theme (and
-    already had the parent's own value for one that differs by theme), a mix Figma never shows. So an override can
-    end where a nested `data-theme` starts: to keep the brand there, set the brand's mode that belongs to that theme
-    instead of `data-theme`, or beside it (on one element the brand mode wins). The files gain one block,
-    `:is([data-theme="…"], …)` of the parent's modes, with a line for each such variable; a parent with one mode gets
-    none. Files in which every variable a brand overrides differs by theme, or without `parentModes`, do not change.
-  - It works from the export's `parentModes`. For an export without them (an older plugin's, or a parent collection
-    that was not read) nothing is guessed: the files are as before, and `tokens` says to pull again. It says so for
-    a brand that overrides nothing too, whose attribute then does nothing; such a brand had no warning. It says it
-    only where it can show: not when the parent has no variables, or the same values in each of its modes.
-  - `seedTokens` reads these files back into the same tables as before: a brand's collection holds its overrides, not
-    the values it inherits, and the block for a theme inside a brand's section adds no mode and no value. What such a
-    file says again for a section in another mode no longer counts toward the 20,000 declarations a seed reads.
-  - `tokens.resolver.json` is not changed: there a brand's context still holds its overrides alone, so pick the
-    parent collection's context beside it, and leave the brand's context off for a part that sets the theme inside a
-    brand's section (a resolver has no nesting). The native files already had each brand mode's full values; what is
-    nested there is the app's own to say.
-- `drift-lint` and `map-validate` refuse an extra argument by name, and check nothing. They ignored it before, so a
-  screen given without `--screen`, or a second file after one `--catalog`, was left out without a word. `drift-lint`
-  exits 2 and `map-validate` exits 1, as for their other usage mistakes. Repeat `--screen` or `--catalog` for each file.
-- `tokens` and `design-diff` refuse an argument they would drop, by name, and read and write nothing. They ignored it
-  before, so a second file given to a diff, or an output path with a space and no quotes, went unnoticed. `tokens`
-  takes the catalog and one output folder, and the catalog alone with `--check` or `--lookup`. A diff takes one file or
-  folder; `--snapshot` still takes several. Two different values for a flag that takes one (`--out a.md --out b.md`)
-  are refused too, where the last one won before, and so are `--against`, `--out` and `--json` with `--snapshot`,
-  `--force` without it, and an empty output folder (`tokens <catalog> ""`, which wrote into the current folder).
-  `design-diff` exits 2 and `tokens` exits 1 (2 with `--check` or `--lookup`), as for their other usage mistakes. If a
-  script of yours passes such an argument, it now stops there: take the argument out.
-  - An empty value is refused by name too, for a flag and for a file: `--against ""`, `--out ""`, `--package ""`,
-    `design-diff --snapshot ""`, `tokens ""`. It is what an unset shell variable leaves, and it counted as the flag
-    not being there: the diff ran against the snapshot and not the baseline meant, the report was printed and not
-    written, the Kotlin file got the default package. (An empty catalog got the usage alone.)
-- `design-diff --against <file>` with a file that is missing or not JSON says so in one line. A second line used to
-  blame the export for it.
-- `tokens` with a folder where one of its files goes (`tokens.resolver.json/`, `tokens.dtcg.json/`, a set file under
-  `tokens/`) names it in plain words, writes nothing and exits 1. It ended in a stack trace, and with
-  `tokens.resolver.json/` it left a new `tokens.dtcg.json` and `tokens.css` behind.
-- `tokens` puts the files of a run in place together, once all of them are written. A run that cannot write one of
-  them (a folder it may not write into, a full disk) says which, exits 1 and leaves the output folder as it was, also
-  when an earlier run's files are there. Before, the files written up to that point stayed, beside old ones. The folder
-  must now allow new files: a run can no longer replace files in a folder that is read-only.
-  - A file that is replaced keeps its permissions and its group, and its owner when the run may give files away
-    (as root). Its access-control list and extended attributes are not kept: the new file has the folder's, so set
-    them again if you use them. A read-only file where one of the run's files goes is not replaced: the run names
-    it, writes nothing and exits 1, so make it writable or move it away. (Before these changes the run stopped there
-    with the files before it already written.)
-  - A link where a file goes is written through as before, along a chain of links too, and each link stays. A file
-    that has a second name (a hard link) is written in its place, so both names keep one content. That one write
-    is no swap, so it is not all or none: if it stops part-way the run puts back what the file had, and where it
-    cannot it says that the file may be cut short, and does not say that nothing was written.
-  - A run that is told to stop (Ctrl-C, `kill`) while its files are being put in place finishes that first, which
-    takes milliseconds, and stops then. A run that is killed outright can leave
-    `<file>.tmp-<machine>-<pid>-<random>` files beside the set: a later run on the same machine takes away those of
-    its own files whose run is gone, once they are a minute old, and no other file. One that a run on another
-    machine or in another container left in a shared folder stays, as its run may still be going: delete it by hand.
-- `tokens` no longer warns that a font family "contains CSS-structural characters; escaped for safety" when it only
-  put the name in quotes, as for `a(b`, written `"a(b", sans-serif`. The files were right and do not change. A family
-  that is rewritten (a backslash or a line break in the name, an open quote) is still reported.
-- **Pages with code now capture on a Mac, with the code text in Courier New.** `capture-page` wrote a `<pre>`, a
-  `<code>`, a `<kbd>` or a plain `<textarea>` in Courier, the font a Mac draws the generic `monospace` family with.
-  Figma does not offer Courier there although it is installed, so `figma_write` refused the whole screen and there was
-  no font to install. Text that asks for `monospace` alone is now written in Courier New, which has the same letter
-  widths, so its lines break as on the page; its strokes are lighter. The same holds where the page names a font
-  before `monospace` that the browser lacks. The rule that a font is never swapped protects a font the page names, and
-  `monospace` names none.
-  - Each such text is counted under `approximated` as `generic-font`, with sample paths, and the report's `notes` say
-    which font stands for which. If the file has no Courier New, that is the font to enable.
-  - Weights 600 and more are Bold and lighter ones Regular, the two faces Courier New has; before, weight 500 asked
-    for a `Courier Medium` that does not exist. Slanted text is Italic. Where the page leaves the line height to the
-    font, the text gets the line height the browser drew, as Courier New's own lines are higher.
-  - A page that names Courier itself is not changed: it is written in Courier, and Figma still refuses it. The
-    report's `notes` now say so before the write, and to name a font Figma has (or `monospace` alone) in the page's CSS.
-  - `capture-page --verify` compares such text as Courier New and passes; it lists the look of that text as not
-    compared.
-  - An element's font is read from its own characters. Where all the words in a list item or a paragraph are code (or
-    in any other font family than the element's), `capture-page` took the element's font from those words: the item's
-    marker was written in the code's font, on a Mac in the Courier that Figma refuses, and the notes said the page
-    names Courier itself when it names no font. The marker is now in the item's font, as the browser draws it, and
-    that note comes only for a text that is written in a Courier the page names. This changes the marker's font on
-    every platform, for such items only. A marker the page gives a font of its own (`li::marker`) is written in that
-    font there, as before. `capture-page --verify` reads the marker's font as the capture does, so such a list
-    passes also where the first font its CSS names is not on the machine.
-  - Pages that name fonts the browser has are written exactly as before.
-- The plugin window no longer offers Cancel while an agent's edits are being applied. A write cannot be stopped partway,
-  and clicking it made the window say "Export cancelled — nothing was delivered." although the edits were in the file.
-  The window now keeps saying what the write did. Update the Figma plugin.
-- Clicking Cancel in the plugin window just as an export ends no longer stops the next one waiting. The click now names
-  the run the window was showing, and is refused if that run has ended.
-- A `dtwin serve` that is busy for more than 1.5 seconds no longer counts as stopped. `dtwin --stop` said "no daemon is
-  running" and exited 0 while it ran on, and other commands tried to open a bridge of their own on its port. They now
-  wait up to 10 seconds for its answer. If none comes, `--stop`, `--serve` and `--daemon-status` say so and exit 1, and
-  `dtwin doctor` no longer reports "none running".
-- Two Claude Code sessions that start at the same moment no longer collide with "port in use". The one that finds the
-  port taken looks for the other's bridge for up to 3 seconds and shares it. A port held by another program is still an
-  error.
-- On macOS, an MCP server started without `TMPDIR` (many MCP clients pass on only a few variables) now finds the
-  `dtwin serve` a terminal started. When the port is in use and no daemon is found, the error now says which socket was
-  looked for, and that a different `TMPDIR` or `XDG_RUNTIME_DIR` hides one.
-- The audit no longer misses three kinds of hard-to-read text:
-  - Semi Bold and Demi Bold text of 18.66 to 24px was judged as large bold text, so a contrast of 3:1 was enough. WCAG
-    counts text of that size as large only when it is bold (700 or more), so it now needs 4.5:1. A variable font goes by
-    its weight number, not by its style name. Bold and heavier text still needs 3:1.
-  - A text in one colour with parts of different sizes is judged at its strictest part, not at its first. `#888888` on
-    white with a 32px part and a 14px part is now reported, and the message quotes the small part.
-  - A whole text painted with a gradient or an image gets "check by eye" (`contrast-manual`), as a part painted that way
-    already did. Several solid colours on top of each other are measured as the one colour they make.
-- Cross-check judges the token pair of a text with one variable in several sizes at its strictest part, as the audit does,
-  not at its first (`token-pair-contrast`). A 14px part after a 32px one in a colour that is 3.6:1 on its background is
-  now reported. A small space or see-through part before large text no longer makes it ask for 4.5:1.
-- Cross-check no longer lists a token pair for a text that draws nothing: one of only spaces, a fully transparent one, or
-  one in a layer at opacity 0 (`token-pair-contrast`, `derived-mode-contrast`). The audit already left these out. Text
-  that shows, however faint, keeps its pair, and so does text that a variable hides only in the mode drawn.
-- `verify-screen` reads the white space at the ends of a text, and of its lines, as it is drawn:
-  - A text that ends or starts with a no-break space no longer gets a low `text (invisible character)` row when the page has the
-    same one (#517). Nor does one with a no-break space between its words. The no-break and wide spaces a page has at the ends
-    of a text no longer count as part of its letters, so they give no false `x` or `width` row.
-  - A page that indents only the first line of a text gets a row (#524), by spaces (low `text`) or by a `text-indent` or a padding
-    (medium, a new field `line starts`). So does a line of a centred or right-aligned text that spaces after it move, and a text
-    of several lines with another `text-align`.
-  - Spaces of a centred or right-aligned text are judged by what they do in Figma: those a line starts with, those before a line break, and no-break and wide ones where a
-    row wraps all take room; plain ones where a row wraps, or at the end of the whole text, do not. A page without them gets a row, and one that has them no false `x` or `width` row.
-  - Em spaces with no room at the end of a row start the next row in Figma. A page where they do not gets a `line starts` row.
-  - What was not measured in Figma is listed under `unverifiable`, with the reason, where only that decides: how wide it draws other wide spaces, or any in another font than Arial,
-    spaces at the ends of Arabic lines, and no-break or wide spaces that do not fit in their row.
-  - Words that are in the page but that nobody can see get a high `text` row that quotes them: a later block or line that is cut off, clipped,
-    visually hidden, transparent or not drawn. One that something inside the text fades gets a medium `opacity of 'two'` row.
-    Words that a frame around the text cuts off in the design too get none, and a part with a see-through colour in the design may be made with an `opacity`.
-  - A text that hugs its words, with a line of only spaces that is the widest, no longer gets false `width` and `x` rows on the right page.
-  - A text that starts or ends with an em space or a thin space, wraps after em spaces or has a line of nothing else no longer gets false `x` and `width` rows on the right page.
-    A page without the space before a word gets one `x` row, with where the letters should start.
-  - List items are compared with the list spacing, not the paragraph spacing, and an item further in than the others gets a medium
-    `line starts` row.
-  - A page that makes the room of the design's spaces another way, with a padding, a margin or a `text-indent`, gets no false `text` row, and
-    a paragraph with its own indent in Figma no false `x` row. A tab the page keeps is no difference where it is as wide as a space, as in Figma; else it is listed under `unverifiable`.
-  - A centred or right-aligned text whose later line starts with spaces, built with a padding, gets no false `x` and `width` rows.
-  - A line that wraps is judged row by row: the spaces before it are in its first row, those after it in its last. A page whose spaces
-    fill a row of their own, or leave other room so that a right-aligned line wraps at other words, gets a low `text` row.
-  - An empty line at the start or the end of a text that the page leaves out, or adds, is a low `text` row. Before, nothing said so.
-    A padding or a margin as high makes up for it.
-  - A text with line breaks that the page builds with blocks (`<p>`, `<div>`, list items) no longer gets a false `text` row. A block drawn
-    below another is a line break like a `<br>`, and an empty line or a paragraph spacing can be a margin, a `gap` or an empty block as high.
-    Blocks side by side and a break or block too many get a row. What is not read, such as a turned text in blocks, is listed under `unverifiable`.
-  - A line that is higher or lower than the design's line height, empty lines and paragraph or list spacing put it gets a low `text` row,
-    with blocks and with `<br>`: a later line with a line height of its own, a paragraph spacing left out or added. Before, nothing said so. An emoji or
-    letters of another font in a text whose line height is left to the font give no row; what cannot be known there is listed under `unverifiable`.
-  - A part of a text in another colour, size or weight than the design gives all of it gets a row (`color of 'two'`). Before, only the
-    element's own were compared. Of more than five colours, sizes or weights, the last row is for all that are left and says how many.
-  - A gap between two words made by a padding, a margin or a flex `gap` that is not as wide as the design's spaces gets a low `text` row, also
-    on a line that is not the widest. One about as wide as a space passes, also with no space in the markup.
-  - The width of such a text is that of all its blocks, not of the first. A list gets no false `x` or `width` row for its markers.
-  - A text of more than 50,000 characters is not read line by line, and is listed under `unverifiable`.
-  - A character without a width (U+200B, a soft hyphen) on one side only is a low row. It was a high one, a change of the copy.
-  - A CSS `word-spacing` on the page is a low `word-spacing` row, as Figma has none. On a line that is not the widest, nothing said so.
-
-  Run `verify-screen --expect` again to get the new rows.
-- `verify-screen` no longer reports the size, width or colour of a text that is built right. These had a row:
-  - A text in several sizes whose element holds a later part's words itself (`font-size`, `line-height`, `letter-spacing`; #546).
-  - A text with a see-through colour that the page draws with `opacity`, or the other way round: on the text, on a part of it
-    or on what is around it. An emoji is compared as Figma draws it: at full strength whatever the alpha of its colour in the
-    export, and faded only by the opacity of a layer. A page that copies that colour fades it, and has a row. That holds for a
-    character that is an emoji by itself (a bolt, a flag), also with the text-style selector (U+FE0E) after it, which is listed
-    to check by eye too, as a browser may draw that one as a plain sign. A keycap is plain text, with the emoji selector and
-    without, and is compared like a letter. A sign with an emoji form that is not an emoji by itself (a heart, a heavy tick, a play
-    sign, and also a card suit, an arrow such as `↗`, `‼`, `ℹ`: about 200 characters, of which the first three were measured in
-    Figma), with either selector or none, is drawn by the design's
-    font where that has it and else as an emoji, which the export does not tell: in a see-through colour it is right as faint as
-    that colour and not faded by it, and is listed to check by eye (`opacity (sign or emoji)`); its hue, any other alpha, an
-    opacity, and the letters beside it are compared, and in a colour without alpha it is compared like a letter. `©`, `®` and `™`
-    are in every text font and are always compared like letters.
-  - A text that hugs its words, where Figma's box is a pixel wider than they need (#551), and any text with a letter spacing
-    of more than about a pixel, which a browser adds after the last letter too. That also moved a centred or right-aligned text (`x`).
-  - A text whose colour is set with `-webkit-text-fill-color`, or as a one-colour background cut to the letters.
-  - On Linux, a text in a web font (`width`, `x`): the probe starts Chromium so that letters have the font's own widths, not
-    whole pixels (#550). `capture-page` starts it so too.
-  - A text with a sign its font does not hold (a star, an emoji), which each machine draws with another font: a `width` or `x` that
-    only this can explain is listed to check by eye. Anything else that makes the text wider or narrower keeps its row, also
-    the page's `::first-letter`, and any width on a page whose scripts replace what the probe measures this with.
-
-  The width of a text, and where a centred or right-aligned one starts, is now listed to check by eye where nobody can say whether
-  it is a difference. That is where the machine draws it with another font than the page names and other letters alone can make the
-  difference (not a box it wraps in that is too narrow, a lost line break or another alignment, also of a text with a shadow), where only the whole-pixel letters of
-  the machine's font hinting do, and where Figma's box may be the pixel too wide and the export does not say how wide the letters are.
-  A page with a text that is not drawn with the design's font (the page does not load it and the machine has not got it, or it was still loading) does not pass: the
-  verdict is `incomplete` and names the font. A text of only signs the font does not hold, and SF Pro drawn with macOS's own cut of it, do not count
-  (the cut has to draw the letters: a web font of the page that draws any of the text beside the cut counts).
-  A font whose name only begins like the designed one counts: `Kelp Mono` drawn with `Kelp` passed before, where the text wraps in a box of its own. A name that
-  differs by a weight, a slant or "Variable" is still the same family. Each piece of a text in several is judged by the fonts of its own letters.
-
-  It also compares each part of a text in several styles (size, weight, colour, family, line height, letter spacing), where it
-  looked at one part only. A line that its parts and the element around them together make more than 2px higher or lower than
-  designed has a `line-height` row, and letters filled with a gradient where the design has one colour are a `color` row. This can
-  fail a screen that passed before. Letters that the page raises or lowers (`<sup>`, `<sub>`) are listed to check by eye, with how
-  far, which alone does not keep a page from passing, and have a `line-height` row where their own line box makes the line higher or lower. Run `verify-screen --expect` again: with an expectation of an older version such a text is not
-  judged, and the verdict is `incomplete` and says so.
-- Cross-check no longer reports a border, fill or text nobody can see (#506). A control's border in a layer at opacity 0
-  is no token pair (`token-pair-contrast`), nor is one whose paint is fully transparent or lies under an opaque one. The
-  variables of what draws nothing no longer count as colours in another mode (`mixed-mode-bindings`): paints and layers at
-  opacity 0, borders without a width, texts of only spaces. What shows, however faint, is reported as before, and what a
-  variable hides only in the mode drawn still counts there. A border with several bound paints, which was never judged, now
-  goes by the one on top, and a gradient of fully transparent colours no longer hides a pair, here or in the audit.
-  Nor does the screen use a variable that only such paint binds: a value that differs from the design system's is a warning to confirm
-  there, not a `token-name-collision` blocker, as on a hidden layer, unless the design system's value would make the paint show. It is
-  not listed as missing (`token-absent-from-design-system`, `unresolvable-token`), and a text nobody can see adds no font or text style.
-  For a fill or a border that is switched off in Figma, make an export from 0.3.1 again: it still names the variable.
-- Large replies through a running `dtwin serve` or a shared MCP session no longer get slower with the square of their
-  size. Sending 40 MB kept the daemon busy for about 2 seconds, and it answered nobody else meanwhile; now it takes about
-  0.1 seconds.
-- A mistyped `dtwin` command no longer starts a full pull into a folder of that name. `dtwin lst`, `dtwin lsit` and
-  `dtwin LIST` suggest the command. A pasted Figma link or a bare node id points at `dtwin pull --node`. Extra words are
-  refused instead of ignored. `dtwin my-dir` still pulls into `./my-dir`, and `./name` or an existing folder is always
-  taken as one.
-- A pasted link is read from the file it points at. The same id in another connected file was read instead when that
-  file was the one connected or named. Now the linked file is picked, or the command is refused with both files named
-  (`--node`, `--children`, `--screenshot`, and the MCP tools that take a link). A link from before a
-  file was renamed is refused as well: pass the bare id, or name the file with `--client`.
-- A file renamed while its plugin is connected goes by its new name within about a second, in `dtwin list clients`,
-  `--client`, pasted links and messages. `dtwin serve` and the MCP server kept the old name for as long as the plugin
-  stayed connected. Update the Figma plugin to get this.
-- `dtwin list clients` and `figma_list_clients` show the page that is open now, within about a second of switching or
-  renaming it. They kept the page that was open when the plugin connected. Update the Figma plugin to get this.
-- When two plugin windows are refused, one no longer hides the other in the bridge's log. It wrote one line per 30
-  seconds for all of them, so a window that kept retrying with an old token could hide another one's refusal. The
-  limit now counts for each wrong token and each window, at most eight of either in 30 seconds.
-- `dtwin init` no longer picks a React profile for Vue, Angular, Svelte or plain Node projects. It writes `profile: null`
-  and says what it saw, so build-screen asks. In a project set up earlier, correct `profile` in `design/target.json`.
-- `dtwin init --mcp` and `dtwin doctor` understand `${VAR}` in a `.mcp.json` entry. A working entry was reported as
-  broken and replaced with this machine's paths.
-- `FIGMA_EXPORT_DIR` now moves CLI pulls and screenshots too, and `dtwin doctor` reads the export there. **If you have it
-  set, your next pull lands in that folder.**
-- An older `dtwin` no longer replaces the Figma plugin a newer one installed. `dtwin plugin status` and `dtwin doctor`
-  say the copy is newer.
-- `dtwin outline` reads the files a `--page` or `--all-pages` pull writes, not only `--node` ones. The outline's first
-  line shows the layer's real name instead of the file-name form.
-- `dtwin doctor --wait N` waits for the plugin when `dtwin serve` or Claude Code's MCP server holds the bridge, too. It
-  asked once and failed at once. Now it asks again every second, and ends as soon as a plugin connects, when the time is
-  up, or when the daemon stops. Without `--wait` a running daemon is still asked only once.
-- `dtwin doctor` explains every exit code 1: with no token the plugin check is a ✗, and when it could not run because the
-  port is held, the last line says so.
-- `dtwin init --dry-run` with no token says it would create one, not that it could not be saved.
-- `--scale` (MCP: `scale`) takes at most 4. `Infinity` and `100` were accepted.
-- A screenshot that fails says why. For a page id it says to pass a frame's id. Update the Figma plugin.
-- `dtwin changes` (MCP: `figma_get_changes`) no longer lists a library's styles as created. Figma announces every one as
-  it loads, which on a large file filled the feed with hundreds of entries seconds after the plugin started and could
-  push real edits out of it. The file's own styles are listed as before. Update the Figma plugin.
-- `dtwin changes` (MCP: `figma_get_changes`) no longer goes on listing a style as created after Undo removed it. Figma
-  often sends no event for that, or a misleading one, so the plugin now checks the file's styles itself. A style that Redo brings back is
-  listed again. Update the Figma plugin.
-- A mistyped argument to an MCP tool is refused by name, before anything runs. `figma_write {ops, dry_run: true}` was
-  applied for real, because the unknown argument was dropped; `figma_export_full {pages: […]}` exported the current page.
-  A field no op has is refused too, `dryRun` inside an op included. `figma_write` also reads `ops` sent as a JSON string.
-- A dry run reports variable names Figma refuses (with `.`, `{` or `}`, an empty part, or a part that starts with `$`) and negative widths, heights, font sizes and
-  padding.
-- The review card says what it left out. Update the Figma plugin and the CLI together:
-  - A colour's opacity ("#3b82f6 → #3b82f6 at 50%") and the variable a value is bound to now. Long texts that start
-    alike are shown where they differ.
-  - How many layers a re-sent design removes.
-  - "what uses it could not be read" when that is so, instead of "nothing uses it yet".
-- `replaceWithInstance` keeps the replaced layer's hidden state, opacity and prototype links. It lists what it cannot
-  keep: links to the layer, links on layers inside it, the flow it starts, a link that starts on drag.
-- A write respects locked layers. A layer counts as locked when it, or a layer it is inside, is locked. Update the Figma
-  plugin and the CLI together:
-  - Changing a locked layer's text, colour, prototype links or any other value now always waits for your Apply, even with
-    "Review each change first" clear. The card names the locked layers in its first line, and the dry run names them too.
-  - Nothing new is put into a locked layer or section, and sending a screen or component again no longer adds, reorders or
-    removes layers inside one.
-  - Sending a screen again with a layer added or rebuilt moves none of the layers around it, locked or not.
-    Two layers rebuilt and swapped take each other's places, so your own layer between them stays between them.
-  - A change by rule (`patchWhere`) skips locked layers and says how many and which.
-  - The card of a main component change says how many of the instances that follow are locked.
-  - A layer you lock while the card is up, or while the write runs, is not changed unseen.
-- Sending a component again keeps the property changes you made by hand. Before, it put every default back to the spec's
-  and deleted the properties you had added. Update the Figma plugin and the CLI together.
-  - A default or list of suggested components you changed stays unless the new spec changes it. So do a property you added
-    and a name you gave one.
-  - The reply and the dry run say what was kept. The review card says that too, and shows each default the write replaces
-    and each property it deletes.
-- `setReactions` on a layer that has a drag interaction is refused before anything runs, in the dry run too, since Figma would not let the
-  plugin put the drag back.
-- A batch that deletes two layers no longer fails with one already gone when you move one of them inside the other while
-  it runs. It is refused before anything is deleted, and its other changes are put back. `replaceWithInstance` does the
-  same. A layer the batch made or changed that you move into one about to go is no longer lost while the reply says
-  it was made. Update the Figma plugin.
-- Sending a design again no longer loses a layer you move, while the write runs, into a frame the new design drops. The
-  write is refused before anything is removed. Before, a new or kept layer went with the
-  frame while the reply said the write succeeded. Update the Figma plugin.
-- Sending a design again no longer loses your edits on a layer you had moved into another of its frames. The write is
-  refused before anything changes, and the error gives the move that puts the layer back. Before, the layer was built
-  again from the design, with your words and colours gone and no warning. A moved layer with no edit the plugin can tell
-  is still built again in its frame, and the reply now says so. Update the Figma plugin.
-- Sending a design again no longer freezes the plugin when it has many unnamed frames nested in each other. The time
-  doubled with every level. Now it grows with the number of layers. Update the Figma plugin.
-- Sending a design again no longer takes many seconds to plan when one frame has hundreds of unnamed rows and all of them
-  changed. In Figma, 498 rows of 200 characters with a word added to each now take 0.3 seconds to plan, and about 2.4 when
-  every text is a new one. The same rows are matched as before. Update the Figma plugin.
-- Sending a design again with hundreds of changed texts is applied about as fast as building them. In Figma, 498 texts of
-  200 characters with a word added to each now take about 4 seconds in all instead of 14. The plugin loaded a font it
-  already had again for every text. Clearing "Allow edits" partway still stops the write. Update the Figma plugin.
-- `setText` on many texts is faster, and so is a copy whose texts are edited in the same call as a variable, or get a run
-  with its own weight over their text style. In Figma, 498 texts now take about 2.7 seconds with `setText` instead of 6.7,
-  and those copies about 4.8 instead of 8.7 and 6.3 instead of 10.8. The plugin loaded a font it already had again for
-  every text. Update the Figma plugin.
-- `createText` on many texts is faster. In Figma, 500 texts now take about 8 seconds instead of 30. The plugin loaded a
-  font it already had again for every text. Clearing "Allow edits" partway still stops the write, and a missing font
-  still fails with the same message. Update the Figma plugin.
-- Sending a component set again with a variant column renamed, added or dropped now works. So does swapping two variants'
-  values, or giving a variant the values of one that goes. The write was refused with "changed while the write was being
-  applied" though nobody had edited the file. Variants keep their ids and instances follow. If the set has a variant the
-  spec did not make, or a property renamed in Figma, that would not go with the new names, the write is refused before
-  anything changes and says which one. Update the Figma plugin.
-- Sending a design again no longer loses your edits on a layer that the design itself moves to another frame, or puts a
-  new frame around. The write is refused, names the layer and says how to move it so that it keeps your edits. The layer
-  is recognised by its `handle`, or, if it has none, by a spec that no other layer has. Update the Figma plugin.
-- A pull no longer loses what earlier pulls into the same directory wrote:
-  - A `--page` pull keeps the index rows of screens pulled with `--node` and of other pages. Before, their files stayed on
-    disk but `pages/index.json` no longer listed them.
-  - A `--page` pull keeps the canvas backgrounds (`pageSettings`) and Dev Mode measurements (`measurements`) of the pages
-    it did not read, in `pages/index.json`. Each entry says when it was read (`exportedAt`) and from which file, and each
-    page's own `index.json` has its page's. A page that is pulled again has only what that pull read: to keep its
-    measurements, pull it with `--measurements` again. Update the Figma plugin and
-    the CLI together. (#325)
-  - `pageSettings` no longer lists a page only because its prototype background is the transparent one every new page has.
-    A background bound to a variable is now listed even when its colour is a default. `#1e1e1e` stays listed: a file made
-    in Figma's dark theme starts on it, and Figma reports a page set to it the same way. Update the Figma plugin. (#369)
-  - Two pages whose names become the same directory (names in a non-Latin script, or names that differ only by case) each
-    get their own, on later pulls too. Before, the second page's index replaced the first's.
-  - Two pulls at once take turns writing, so neither loses index rows or variables.
-  - A `variables.json` or index that is not valid JSON, such as one with merge conflict markers, is kept as
-    `<file>.broken` and rebuilt from the files beside it, with a warning. Before, it was silently started again.
-  - A pull of one page keeps the library variables that earlier pulls of the same file found.
-- `variables.json` keeps every library brand (extended collection). Before, a pull of a screen that uses one brand dropped
-  the values of the brand an earlier screen used, without a warning. Update the Figma plugin and the CLI together:
-  - When a variable's base value changed, a brand that pull did not read keeps the values it overrides, and the modes it
-    inherits follow the new base.
-  - A brand deleted from the file is removed from `variables.json` and `design-system/tokens.json`, and the pull names it.
-    A library brand is kept until a pull reads it again, since a pull cannot tell a deleted one from an unused one. An `--all-pages` pull still leaves only what it read in
-    `design-system/tokens.json`.
-  - `design-system/tokens.json` no longer keeps an unread brand's inherited values from before the base changed, or a
-    variable a brand no longer holds.
-- Two library brands (extended collections) with the same name are no longer mixed up in the generated tokens. Before,
-  `tokens.dtcg.json` kept only one brand's values, and the resolver files and the native types of both brands held the same
-  ones. The files are now told apart by the brand's key, and a warning names the two:
-  - `tokens.dtcg.json` and the resolver call them `Brand (<key>)`, as an export's `resolvedModes` does. The resolver's
-    files are `tokens/brand-<first 8 of the key>.<mode>.json`, and the native types `Brand<first 8 of the key>Tokens`
-    (more of the key when two start alike).
-  - A brand named like the collection it extends no longer puts its values into that collection's native type.
-  - If your file has such brands, generate the tokens again: `--check` compares only the catalog, so it still calls the
-    old files current. Files for brands with different names do not change.
-- Two ordinary collections with the same name no longer get each other's tokens in the native files (`--native`). Each
-  type now holds only its own collection's tokens, and a token name both have is no longer given a key suffix (`gap/a` is
-  `gapA` in both, not `gapA_1a2b3c4d`). The type names are the same as before. If your file has such collections,
-  generate the native file again and fix the code that used a suffixed name or read a token from the other type. In an
-  older export, a token that does not say which collection it is from stays in both types.
-- `tokens` no longer overwrites a `tokens.css`, a `theme.css` or a native file (`DesignTokens.swift`, `DesignTokens.kt`,
-  `design_tokens.dart`, `designTokens.ts`) you wrote yourself. When a file it would replace has no `designtwin-source:`
-  line, it writes nothing at all, names the file and exits 1. Generated files are still replaced, except those from
-  before that line existed: move or delete such a file once. The JSON files it writes have no such line and are replaced
-  as before.
-- `tokens --native` no longer leaves half its output behind when `styles.text.json` or `styles.effect.json` beside the
-  input cannot be read. It still names the file and exits 2, but now before it writes anything. A missing style file is
-  fine, as before, and a run without `--native` does not read them.
-- `tokens` with an output path that is a file, or that goes through one, says so and names that file, instead of ending
-  in a stack trace. It still writes nothing and exits 1. A file named `tokens` in the output folder, where the set files
-  go, is refused the same way; before, that run left three files behind. New and existing folders work as before. A `..`
-  in the path is worked out first, so `notes.txt/../out` is `out`.
-- `capture-page --verify` can pass a page with a form control on it. An `<input>`, `<select>` or `<textarea>` is now
-  compared with the frame it was captured as (paint, border, corners, size), and the value or placeholder it shows with
-  the text inside (words, font, colour, place, width). Before, those values were listed as not reported, so such a page
-  was always incomplete. A control that differs is now a difference on its layer. The text of a turned or
-  skewed control, whose place cannot be worked out, is no pass, and the report says so. The arrow of a `<select>` and the picture of a check box, slider or
-  date field are listed as not checked. A design→code verify gives the same results as before.
-- `capture-page --verify` passes a page that matches. These were reported as different or incomplete though nothing was
-  wrong: a text that starts or ends with styled words, was drawn bolder than asked, or starts in another size (#515); a
-  paragraph whose words say "placeholder" (#529); a page, or a `--root` screen, without a background (#520); content the page
-  shows, loads or changes only when it is scrolled to (#324); text beside a block or an icon, the words in a painted
-  box, a paragraph a float divides, a drop cap, and every list, for its markers (#539); a text cut off by an ellipsis or with emoji; pictures, drawings, and an inline element with a background or a padding.
-  Capture the page again first: the page map now says which part of an element's words such a text is.
-- `capture-page --verify` compares more. In a text with several styles, each part's colour, size, weight, slant, font,
-  spacing, case and underline are compared; before, only the first part's colour was. A fill, a border, rounded corners or a
-  picture the file has lost is a difference, as are a text moved up or down, a hidden or a turned layer, and so is one the page was given since; a page that shows more elements,
-  shadows or gradients than when it was captured is no pass. A change of case is a difference. What it cannot compare
-  is said beside the verdict, also on a pass (`NOT COMPARED — look at these by eye`): shadows, gradients, transforms and
-  other things the capture could not write, and pictures.
-- A captured `--root` element with no background gets the colour the page shows behind it, also when a section around it or
-  a see-through colour gives it; before, it was the page's. A page with a background on both `<html>` and `<body>` gets
-  `<html>`'s, as in the browser, and a page that is dark by its `color-scheme` alone is no longer white.
-- A captured text whose words are all in inline elements, as a price in `<span>$12</span> <span>/month</span>`, keeps each
-  part's own size and weight. Before, all of it was written in the first part's.
-- A design→code verify measures a text with styled words whole when they are all the element says, instead of only the
-  words outside its `<b>`, `<span>` or link (#515).
-- `capture-page` writes what the browser draws in a form control and no text of the page holds: the dots of a password
-  field, the options a list box (`<select multiple>`, or `size` over 1) shows with their groups' labels, the browser's own
-  word on a submit or reset button without a value, and the arrow of a `<select>`, as a small picture that the select's words
-  stop at. Before, all four were missing in Figma and the report did not say so. The options a list box is scrolled past are
-  counted as skipped; a label or an arrow that cannot be read is counted as dropped. `capture-page --verify` compares the
-  dots, options and labels with the page.
-- `capture-page` draws form controls as the browser does, in five more ways. The report names what Figma cannot show:
-  - A text field, a text area, a `<select>` or a list box the page gives no border, background or corners has the 1 px border
-    and the slightly rounded corners the browser draws. A text field came out with 2 px and square corners.
-  - A control that keeps the browser's own shaded border under a background, corners or `appearance` of the page's (a button
-    with only a background colour) has that border in the mean of its light and dark sides. A button's was black. A stroke in
-    Figma has one colour and no dashes here, so the report now counts every border drawn in another style than solid, or in
-    several colours, as approximated, on any element.
-  - The words of a control stand where the browser draws them. In a `<select>` they were 4 px off, in a right-aligned number
-    field 11 px, in a list box about 1 px down, and a `text-indent` was lost. `capture-page --verify` now checks their place
-    too, where it said it could not. Words longer than their field start at its edge; Figma ends them with "…" where the
-    browser cuts them, and the report says so.
-  - A placeholder is written in its own size, spacing, case and opacity, and one the page hides (a floating label's) is not
-    written; it came out solid. The spaces inside a one-line field stay, a button's words on several lines stay on several,
-    and a text area with `wrap="off"` is not wrapped.
-  - A text area with no font of its own is written in the font it is drawn with. It asked Figma for a font called
-    `monospace`, which no file has. (On a Mac that font is Courier, which Figma does not offer: it is written in Courier New, in the entry on pages with code above.) Its resize handle is there, as a small picture.
-  - A `<meter>` or `<progress>` bar is captured, as a picture; it was missing, and nothing said so. A `<fieldset>` whose
-    border makes room for its `<legend>` is counted as approximated.
-- `capture-page` writes text hidden by CSS (`-webkit-text-security`, a masked account number for example) as the dots the
-  browser draws, wherever it is. Outside a form field, its real characters reached the spec and Figma. They are now also kept
-  out of a mapped component's properties, and out of the files `capture-page --verify` and the other verify checks write.
-- A captured button (`<input type="submit">`, `button` or `reset`) as wide as its label shows the whole label in Figma. Its
-  text box was as narrow as the browser's, a little less than Figma needs, so "Save" could show as "Sav".
-- What a field hides never leaves the page. A field that shows dots by CSS (`-webkit-text-security`) was captured with its
-  real characters, a password passed as a property to a mapped component went into the instance, and a verify report could
-  hold a password in an element's selector or an accessibility snapshot. All of them now have dots.
-- Two ordinary collections with the same name are no longer one set in `tokens.resolver.json`. Each is a set of its own,
-  with its own modes and default, called `Spacing (<key>)` as same-named brands are, in
-  `tokens/spacing-<first 8 of the key>.json` (more of the key when two start alike). Before, one could get the other's
-  default, and an empty mode. `seedTokens` makes two collections from such a file. If your file has such collections,
-  generate the tokens again; the old `tokens/spacing*.json` files are not removed. An older export, whose collections
-  have no key, and collections with different names give the same files as before.
-- The change report (`design-diff.ts`, used by `sync-design`) no longer says "Nothing changed" when one of two library
-  brands with the same name changes. It compares such brands by key and names the one that changed, as in
-  `Brand (key 1a2b3c4d…) / Sun: 5 → 6`. It also no longer lists a change when only the order of the two brands differs.
-  Reports for brands with different names do not change.
-- The change report prints a token value that only one side has as `Dark: 9 → —`, not `Dark: 9 → undefined`, when a mode
-  or a brand's override was added or removed. A component or style that has no key or id shows `—` too.
-- A pull says what it used to leave out: the plugin's own warnings, that a second Figma file's design system replaced the
-  first one's, and which screens were deleted or renamed in Figma since an earlier pull (their files are kept). An MCP
-  result carries the same lines in `wrote.warnings`.
-- `capture-page` no longer loses, doubles or moves content without saying so:
-  - A picture saved as a screenshot (an SVG, a canvas, a WebP or AVIF image) shows that element alone. Text over it is
-    captured once, as text, and what lies behind it is left out: the picture is transparent where it draws nothing.
-  - Content that does not show is left out: a collapsed box (`height: 0; overflow: hidden`), a closed `<details>`,
-    `content-visibility: hidden`.
-  - Text a button, a table cell or a grid centres stays where the page draws it, instead of moving to the top.
-  - Text directly in a shadow root, or slotted into one, is captured.
-  - The page is scrolled through once before it is read, so content it shows only when scrolled to is there. A page that
-    grows while it is scrolled, or is too long to finish, is noted in the report.
-  - List markers, a textarea's line breaks, every background image of an element and text cut off with an ellipsis are
-    kept. Text that starts beside an inline icon and wraps no longer lands on the icon.
-  - Text broken only by line breaks no longer wraps inside a word in Figma when a line fills its box exactly: it sizes to
-    its content there. Text the page wraps keeps its width. Text beside a block keeps its `<br>`s too.
-  - Text with an empty line in it is as tall as on the page and starts where the page starts it. Each empty line made it
-    one line too short, and half a line too low.
-  - Preformatted text (`white-space: pre`, `pre-wrap`, `pre-line`) keeps its line breaks when it stands beside a block or
-    an icon, or when a part of it is hidden. It became one flowing paragraph.
-    Beside an icon, its first line no longer moves onto the icon when the next line is slightly indented.
-  - Preformatted text (`pre`, `pre-wrap`, `break-spaces`) keeps its indentation and its repeated spaces, so code samples and
-    logs keep their shape. A tab becomes the spaces up to its next tab stop. Beside an icon, the lines below the first are
-    a text of their own, at the line's edge. A line that wraps right after its indentation is counted, so what follows it
-    is no longer one line too high, and Figma no longer breaks its longest line inside a word. `verify-probe` reads these spaces from the page too, so a design with them matches.
-  - Text the page wraps beside a block or an icon breaks at the same words in Figma. Its box was only as wide as its widest
-    line, so Figma, which can need slightly more for the same line, moved words down. The box now has the width the page
-    gives the text, less a float or a neighbour beside it, and a fraction of a pixel more where a line fills it, in any
-    alignment.
-  - A paragraph beside a float gets the width the float leaves it. It had its full width, so in Figma its text covered the
-    float and broke at other words. A one-line paragraph that is centred or at the right no longer lies on the float
-    either.
-  - Floats look in Figma as they do on the page. A float is no longer hidden by the background or border of a block that
-    follows it. A text that goes on below a float, or runs beside floats of other heights, is written as one text for each
-    width, so its lines break at the same words and none runs over the float. That holds for a float in the middle of the
-    words, inside a link, moved by `position` or a transform, with a `shape-outside`, or made by `::before`; and for a drop
-    cap made with `::first-letter`, which was lost. List markers stand beside the float too. The report counts what Figma
-    cannot show: a justified line that ends the part beside a float (`justified-line`), a hyphen the page puts in there
-    (`hyphen`), a float in columns or turned (`float-text`), and an order of layers Figma does not have (`float-order`).
-  - A tab in preformatted text beside an icon or a float is as many spaces as fit in it on the page. It got too many.
-  - Bold, slanted, underlined, coloured, bigger or smaller words inside a text keep their style in Figma. They came out in
-    the style of the text around them, and beside a block or an icon the report did not say so. Words around a long bold
-    phrase no longer turn bold. The report counts what is still lost: the height of a raised or lowered word (`<sup>`,
-    `<sub>`), a gradient in a word, and the styles of a text with more than 500 differently styled parts. It also counts
-    texts of several lines with a bigger word in one: Figma spaces such lines a little differently.
-  - A flex container aligned to its end (`justify-content` or `align-items: flex-end`), or a reversed one with
-    `flex-start`, no longer loses its auto-layout because Chromium 159 reports these values under new names (`flow-end`,
-    `flow-start`). One that auto-layout cannot reproduce, such as a right-to-left row, still keeps its children at x/y.
-  - A button the page gives no border, background or corners of its own has the thin grey border and the slightly rounded
-    corners the browser draws. It came out with a 2 px black border and square corners. A border the page sets is written
-    as before, and `capture-page --verify` compares such a button with what the browser draws.
-  - A very long text right after a block or an icon, such as a log of thousands of lines, no longer takes the page read
-    past `--timeout`, which exported nothing. An 8,500-line log that took over 30 seconds is read in about one. One that stays
-    beside an icon through CSS columns is still slow.
-  - The summary line says how much was skipped, dropped and approximated at each width.
-- `figma_write` with `bind: true` no longer binds a text to a text style when some of its words (`runs`) are in another
-  family, size, line height, spacing or case. Over the style those words lost it. Where some characters differ only in their
-  spacing or line height, the other words get the style and those keep theirs. Update the Figma plugin.
-- `figma_write` puts a new centred or right-aligned text that sizes to its content exactly where its spec says when it has
-  a text style or styled words (`runs`). They change its width after it is placed, which moved it. Update the Figma plugin.
-- `figma_write` keeps a centred or right-aligned text that sizes to its content where its spec says when the design is sent
-  again with other words, another font or another text style. It moved as the text grew or shrank. The same goes for a
-  copied text (`clone`) given new words, and for a component's text whose property has a new default. A text the designer
-  moved by hand stays where they put it. Update the Figma plugin.
-- `figma_write` keeps a middle- or bottom-aligned text of a fixed width (`autoResize: "height"`) where its spec says when
-  other words, a font, a text style or a new width change how many lines it has. It moved up as it got more lines and down
-  as it got fewer. The same goes for a new one with a text style or styled words, for a copied text given new words, and
-  for a component's text whose property has a new default. One the designer moved up or down by hand grows from there.
-  Update the Figma plugin.
-- A component with two properties of one name (a variant `State` beside a text `State#4:0`) is handled in both directions
-  when the component map has both keys. `capture-page` writes each value to its own property, and the drift check
-  compares each with its own; both skipped the pair before. When the keys cannot tell the two apart, both still warn and
-  leave the property out. A text, boolean or swap the map lists under a whole key (`State#4:0`) is now always written
-  under that key, so it no longer lands on another property called `State`.
-  The drift check warns when Figma's key for it has changed.
-- The export no longer loses or mislabels these values. Update the Figma plugin and the CLI together, then pull again:
-  - A gradient, image or stacked fill on part of a text is in `runs[].fills`. `font.color` is the fill on top, not the
-    one at the bottom.
-  - A rotated or skewed layer has its own width and height in `ownSize`.
-  - Two variable collections, or two component properties, with one name no longer overwrite each other. The mode is
-    written as `Name (key)`, the second property under its whole Figma key.
-  - Prototype conditions name their variables, and `tokens.fills` leaves out hidden paints.
-  - Library slot properties keep `preferredValues` and `slotSettings`, and inlined paths keep their fill rule.
-  - A stroke lists each solid once, and a stroke of width 0 is left out. Gaps, padding, stroke widths and dashes are
-    rounded.
-  - An icon at 0% opacity (one that fades in, say) keeps its paths and no longer counts as a failed asset that blocks the
-    audit.
-  - `--motion` writes the frame's timeline once, not on every layer.
-- `--node` with a page's id says it is a page and what to run instead. `dtwin list` includes text on a path and repeat
-  groups, and says which other top-level layers it leaves out. A cancel during a screenshot no longer returns the picture.
-- What you change by hand while Claude Code edits the file is kept:
-  - **Put back** restores only what still is as the preview left it. Words you fixed, a colour, a child's width, a
-    variable's value or anything else you changed meanwhile stays as you made it, and the window and Claude Code are told
-    what was kept. The same goes for a write that fails partway.
-  - **Apply** and **Preview on canvas** compare the file with the card first. If a value the write would overwrite changed
-    while the card was up, or while the write was starting, nothing is applied: the card shows the new values, says what
-    changed, and waits again.
-  - Sending a keyed screen again with another font or font size changes the text in place, so your words, your colour and
-    its id stay. A text that still has to be built anew takes over the words, colour and name you gave it, and the reply
-    says so. When it cannot (you coloured part of a text and the new words leave that colour no place), the write is
-    refused instead. A font you set by hand on such a text is not kept, and the reply says that too.
-  - Removing one child of a keyed screen no longer rewrites or rebuilds its same-named or unnamed siblings. Children are
-    recognised by what they hold, and by their order only when that is all there is. When that could put your edit on the
-    wrong layer, the write is refused and says how to tell the layers apart.
-- One layer Figma cannot read no longer stops the whole pull. Before, an instance of a component set with errors (two
-  variants with the same values, say) failed the pull with a message that named no layer.
-  - That instance is now exported without its `props`, marked `propsUnreadable`, and a warning gives its name and id.
-  - Any other layer Figma fails on stays in the tree as a stub marked `unreadable`, with a warning. A `--node` pull of
-    that layer alone still fails, now naming it, and leaves the files on disk as they were.
-  - A partial export does not pass as a complete one. The audit blocks on each such layer, the diff lists it as unknown
-    instead of removed, and the verify step stays incomplete until the layer is fixed and pulled again.
-
-  Update the Figma plugin and the CLI together.
-- The `hygiene` line that counts the variables from a published library no longer counts one that is not a library's: a
-  variable the file uses that Figma lists neither as the file's own nor as a library's. Its row is still exported. Update
-  the Figma plugin. (#385)
-- The verify step raises fewer false alarms:
-  - A layer with no tag of its own is no longer measured on an element tagged as another layer just because the words
-    match (a redesigned table read against the old one's cells). It is listed as not measured, and the reason names
-    that element.
-  - In a table with `border-collapse: collapse`, the one line two cells share is compared as one line, whichever cell the
-    design gave it to. A line neither cell has in the design, or a wrong outer edge, is still a finding. Beside a cell
-    that is not in the design, it is listed as unverifiable.
-  - An icon drawn from another exported file but turned by a CSS rotation or flip (a down arrow used as the up arrow) is
-    listed as unverifiable, to check by eye, instead of a wrong icon.
-  - A layer that fades or slides in with a CSS animation that keeps its last state (`forwards`, `both`) is measured as
-    it ends. Before, it and everything in it was listed as not measured. A layer that fades out for good is now listed as
-    not measured.
-  - A table line is compared as one line also when the page or the design puts it on the row. A row border the design does
-    not have is a finding, and so is one in a table with separate borders, where a row border is never drawn.
-  - The start and width of a large title are compared with its letters' ink, not only its text box.
-  - Preformatted text (`pre`, `pre-wrap`, `break-spaces`) that starts with spaces, alone or beside an icon, is measured from
-    its letters, as the design's ink is. The spaces gave it a wrong width and x. A design text that itself starts with
-    spaces is compared at its letters too, so a build with another indentation is now reported by its x. Run `--expect`
-    again to get it. Lines that the page starts with the same spaces are the same text as the design's lines
-    without them: their x is compared.
-  - Preformatted text that ends with spaces, or that the page wraps after a space, is measured up to its last letter. The
-    spaces gave it a wrong width. They still count where the page draws an underline under them, which Figma does not. A no-break space or a tab counts
-    where a text that hugs its width ends with one, as in Figma. (#480)
-  - Of several solid fills, the colour they show together is expected, not the bottom one. Run `--expect` again to get it.
-  - An icon's colour is no longer read from a shape inside its `<mask>` or `<clipPath>`.
-  - A stroke or fill the design has fully transparent (`#00000000`) matches a transparent one on the page.
-- The behaviour checks no longer fail these: the other tabs and radios of a group (the arrow keys are tried), a focus ring
-  on a field's wrapper, a dialog that moves focus within a second, an accordion inside a dialog, and a tooltip that takes
-  the first Escape.
-- The verify step no longer passes these differences:
-  - A container that paints nothing itself but is built see-through, which fades everything in it.
-  - Design values it does not compare are listed under "Excluded by method", to check by eye: shadows, blurs, gradient,
-    image and stacked fills or strokes, dashed strokes, italics, underline and strikethrough. A missing shadow or a
-    gradient built flat used to go unmentioned. Run `--expect` again to get the list.
-  - A tagged layer under `opacity: 0`, or in a collapsed box (`height: 0; overflow: hidden`), is listed as not measured.
-    One that is fading in or shows on scroll is waited for, and one the design does not show either is measured as
-    before.
-  - A web font whose file does not load is a `font-family` finding that names the font drawn instead. A font the page
-    never declares and the machine lacks is listed once as unverifiable.
-  - A wrong icon turned by less than 5° is a wrong icon again, not unverifiable.
-  - A character that changes the copy ("25" built as "25%", "Name" as "Name:") is a high finding. An icon beside the
-    words, such as a sort caret, stays low.
-- The verify step no longer passes a see-through wrapper. A layer with nothing else to compare (a plain group, a gradient,
-  an image) built at 50%, a faded element the page adds around a layer, and a group the design fades and the build does
-  not are each one finding, however many layers they fade. The same opacity on a wrapper of the page's, or on each layer of
-  a faded group, is no longer reported. Run `verify-screen --expect` again to get it.
-- The verify step no longer passes an image or icon layer that the page builds hidden, for example at `opacity: 0`. It was
-  listed as unverifiable; now it is listed as not measured, which blocks the pass. An image with no tagged element is still
-  unverifiable, and one the design does not show either is not held against the page. Run `verify-screen --expect` again to get it.
-- The verify step no longer passes the right icon or image when a CSS rotation or flip turns it (an up arrow drawn
-  pointing down). It is listed as unverifiable, to check by eye.
-- `verify-screen --compare` no longer reports changed code as `verified` from old measurements. The code is hashed when the
-  screen is measured, and a file edited, added or removed since, or edited while the page was measured, makes the
-  result `incomplete` with a message to measure again. A `measured.json` from an earlier version records no code, so
-  measure those screens once more. For a file written by hand (native), send `--status --phase measuring` before the first
-  capture.
-- A flow of several screens checked as one (`verify-screen --expect a.json b.json`) can now read `verified`. Before,
-  `verify-build --status` always said the design had changed. It now checks every screen the flow was built from, and
-  names the one that changed or is missing. A screen of the flow that nothing was measured of makes the result
-  `incomplete`, even when it has no layer to compare, and screens that share a node id are refused. For a flow checked with an earlier version, run `--expect`, measure and
-  `--compare` once more.
-- When the screens of a flow have a plan each, a file added to the plan `--compare` used, or edited, reopens the other
-  plans straight away, not only after the next `--compare`.
-- `verify-build --status` no longer says `verified` for a screen whose current export is missing. When the export index
-  files the screen under a new file that is not on disk or cannot be read, the old export left beside it was judged
-  instead. The screen, and any flow it is part of, is now `unverified`, with the missing file named and a message to pull
-  it again.
-- A screen is no longer judged by an older export when a newer one is on disk and only `pages/index.json` is out of date (a
-  pull that was stopped, or an earlier copy of the file put back). When the page's own index is dated later, every
-  command that looks a screen up uses it, and `verify-build` says that the plan names the old file. Prototype flow starts
-  follow the same rule, and when a page was renamed, the pull dates decide, not the files' times.
-- `resolve-screen` warns when the newest export of a screen is indexed but its file is missing or cannot be read. It
-  printed an older export, or the path of the missing file, without a word, so a screen could be built from an old
-  design. The warning is on stderr and names the file and the `dtwin pull` that brings it back. The printed row and the
-  exit code are as before.
-- `verify-screen --compare` run from the wrong folder no longer adds a note about `mapModule` paths that are fine in the
-  right one.
-- The verify step no longer reports a wrong placeholder colour on a date field. An `<input type="date">` (and other types
-  that never show their placeholder) gave the colour of a filled-in value. It is listed as unverifiable instead.
-- The verify step rates a colour that is at most 1 step out of 255 off in each channel (`#121319` built as `#121318`)
-  as low instead of high. It stays listed. A bigger difference is rated as before.
-- Updating a built screen after a design change no longer works from stale answers or misses changes:
-  - Re-running the plan (`plan-skeleton --out`) asks again about a token once the hidden layer that used it is shown, and
-    about an instance swapped for another component, which it names. An instance whose properties changed takes the module
-    the component map gives for the new ones. Your own answers stay. A row an earlier version left on the old module is
-    named in a warning.
-  - `design-diff` reports renamed variables and collections, and changed scopes, code syntax and descriptions, instead of
-    "Nothing changed". `variables.json` takes a variable's new name too; it used to keep the old one when the value was
-    the same.
-  - Moving a whole frame on the canvas is no longer a change, and icons are no longer listed as removed when one of the
-    two pulls used `--no-assets`. A warning names them, since a redrawn one would not show. A
-    layer pulled on its own from inside another frame gets a warning with its old and new position instead.
-  - The layers inside an icon frame with no width or no height are no longer listed as removed, or as added, when one of
-    the two pulls used `--no-assets`: that pull left them out. The same goes for a boolean group with no visible paint.
-    Update the Figma plugin; the first diff against an older `--no-assets` pull still lists them as added.
-  - The same goes for the layers inside an icon frame at 0% opacity (one that fades in on hover, say), or inside a layer
-    at 0%: a `--no-assets` pull now has them, as a normal pull does. Icons that show, and hidden ones, are as they were.
-- A pull no longer warns that vectors at 0% opacity "fell back to raw geometry" (#486). Figma gives no SVG for a layer
-  that does not show, its own 0% or that of a layer above it, so nothing failed there. The pull now says them in an
-  `info` line of their own and counts them in `manifest.assetsGeometryFaded`, and the warning counts and names only
-  vectors that show and still gave no SVG. Before, a few transparent ones could fill the warning's five names and hide a
-  real one. A whole-page pull prints both lines too; it printed neither. A layer pulled on its own that is at 0%, or
-  under a layer at 0%, gets a warning that its reference picture may be blank. **Update the Figma plugin.** With an
-  export from the older plugin, the vectors under a 0% layer in the pull are taken out of the warning; those under a 0%
-  layer above the pulled one cannot be told apart there, so pull again.
-- An older export of a screen is no longer read as its current design after the newer one's file is lost (#376).
-  - A `--page` pull used to drop the index row of a screen whose file was not on disk. When an older export of the same
-    screen was still on disk (the page or the layer was renamed between two pulls), nothing said any more that a newer
-    one had existed, and `verify-build` and `resolve-screen` took the older file. The row now stays while an older
-    export of the screen is on disk, and the pull names both files on a `MISSING:` line. It goes once the screen is
-    pulled again or the older file is deleted too. A screen whose only export was deleted still leaves the index.
-  - The same happened without a `--page` pull when the newer page's whole directory was deleted: the next `--node`
-    pull of any other screen wrote the older row into `pages/index.json` as the screen's export. The newer row now
-    stays there, and a `--node` pull prints the `MISSING:` line too.
-  - An older row with no date (written by dtwin 0.3.1 or earlier) used to count as the later pull, so the missing
-    newer row was dropped beside it, and a readable newer export listed only in its page's index was passed over. It
-    counts as the older one now. A command handed the older file by its path (`dtwin outline`, `plan-skeleton`,
-    `audit`, `cross-check`, `verify-screen --expect`, `design-diff`) now warns that a newer export of the screen
-    is indexed and missing; it used to read the file without a word. A missing row that has no date itself still
-    goes with its file: which export is the older cannot be told, and the pull says so on an `UNDATED:` line when another export of the screen is on disk.
-    A `--node` pull of another screen says it too, once, and takes the row out of its page's index as a `--page` pull does.
-  - A pull that stopped before it wrote the indexes leaves a file that is the screen's current export. Beside the row
-    of a missing export dated earlier, a `--node` pull now takes that row out without a line, as a `--page` pull does;
-    it used to keep the row, and `verify-build` and `resolve-screen` then named the missing file.
-  - A plan that names its screen by `nodeId` alone is now told which file is missing or cannot be read, and to pull the
-    screen again. Before, `verify-build` said only that it could not find the plan's export.
-- A prototype background set to white or light grey is now listed in `pageSettings` (#391). It was left out with the
-  canvas's light defaults, but an unset prototype background is black at 0% opacity, so these were set by somebody. Only
-  the unset one is left out now. A screen pulled on its own (`--node`, a selection) now records its page's canvas and
-  prototype background too, as `pageSettings` in its own file, when one of them is not a default; before, only a
-  whole-page pull kept them. **Update the Figma plugin.** If every page of an older file reports the same prototype
-  background that nobody set, each is listed: nothing Figma returns tells it from one that was set.
-- A layer pulled on its own now records what holds it in the file (#331): `parent` on the export's root, with the
-  holder's id, type and name. `design-diff` uses it:
-  - A move on the page, in a section or of a variant in its component set is no change, also for a rotated layer, and
-    no longer gets a warning. Neither does a move that the holder's auto layout made.
-  - A move inside a frame that was not pulled is listed as a change of `x`/`y`. It was only a warning, and it was missed
-    when that frame sat at the page's origin.
-  - A layer taken into another frame, or out of one, is listed as a change of `parent`. A layer above it going to 0%
-    opacity is listed too. So is a frame that starts or stops placing the layer by auto layout (`parent.auto`), and
-    the layer's place in that frame's order (`parent.index`): a reorder there is a change, a move its neighbours
-    caused is not.
-  - A whole-page export's file of a layer and a later pull of that layer alone compare clean when nothing changed:
-    the two files have different envelopes, and only what both record is compared. A warning says so when the pull
-    records its page's backgrounds: the whole-page export keeps those in `pages/index.json`, so they are not compared.
-    A layer that the later pull found inside a frame is listed with the page's canvas as its earlier `parent`.
-  - `pageSettings` showing up in a screen's export for the first time is not listed as a change when the other export
-    is from before it was recorded. A warning says that it cannot be told there.
-  - An export from before this has no `parent`. It is still read and compared, and the warning about the moved layer now
-    says which export lacks the record, so the move cannot be judged there. Pulls from now on have it.
-  - In a whole-page export, a frame moved inside its section is no longer listed as changed.
-- `design-diff` no longer lists the layers of an icon as removed, or as added, when the icon is one file in one export
-  and its layers in the other. That happens when an icon goes to 0% opacity or back, gets or loses its width or height,
-  is renamed so that it reads as an icon, or grows past icon size. The icon's own line now says that its layers are in
-  its file. Whether one of them was really deleted cannot be told from the two exports, and the line says so.
-  A text is the exception: an icon with a text in it is never one file, so a text that is gone from such a frame is
-  listed as removed, and one that is new as added. An auto layout on such a frame is named with the note that the
-  one-file side does not record it. A frame with an image fill on both sides, against a `--no-assets` pull that has
-  it as one leaf, is decided by what the two exports show. When it changed name or size, came back from 0% opacity or
-  held a text, it may be one graphic now: its layers are not listed as removed, and its line says to pull both sides
-  without `--no-assets` to tell. With none of those it is read as a frame with no layers left: each is listed as
-  removed, and a warning says on what that rests and how to confirm it.
-- `variables.json` no longer keeps a `hygiene` warning about a variable after you fix or rename it and pull again. A
-  warning about something that pull did not read stays: another screen's variable, or a library brand whose values are still in the file.
-- `variables.json` has one `hygiene` line for how many of its variables come from a published library, with the count of
-  the whole file. Before, it kept the counts of the single screens. The next pull corrects a file that already has them.
-- The plugin window no longer stays on "Exporting…" after a pull from the CLI or an agent. It says the export finished,
-  or that it failed.
-- `figma_write` reads token and spec files more carefully:
-  - A JSON token file (`seedTokens`) or spec (`treeFile`) saved with a UTF-8 byte order mark is read. It was refused as
-    invalid JSON.
-  - A CSS token file with very long white space, or very many comments, inside a value no longer takes minutes to read.
-  - An sRGB colour with a component outside 0 to 1 (`[255, 0, 0]`, say) is listed in `unmapped` with the reason, as one
-    with such an alpha already was. It was seeded as another colour without a word. A rounding error past 0 or 1 is
-    still read.
-  - A CSS `color(srgb …)` with a channel outside 0 to 1 (`color(srgb 1.2 0 0)`) is listed in `partly` as clipped, as an
-    `oklch()` or `oklab()` colour outside sRGB already was. It was clipped without a word.
-  - A very long dimension written as a string (thousands of digits or spaces) in a JSON token file, and a CSS value with
-    thousands of escaped quotes, no longer take seconds to read.
-- `dtwin seed` reads Code Connect batch files (`*.figma.batch.json`), in both forms Figma documents. Before, it skipped them
-  without a word. It also warns about what it could not use: a batch file or entry that is broken, another Code Connect
-  file it could not understand, and a mapping it left out (no component name, or a name another component has).
-- `dtwin seed` no longer replaces a `components.json` it cannot read (a merge conflict's markers, a trailing comma, a list
-  instead of an object), which lost every `import` and `props` written by hand. It says why, writes nothing and exits 2.
-  The same goes for a file that is not UTF-8. A run about to write also stops when you saved the file while it was
-  scanning. A file saved with a UTF-8 byte order mark is read now; it was replaced too.
-- `dtwin seed` no longer ends in a stack trace when a component's entry in `components.json` is text instead of an object,
-  such as `"Button": "src/Button.tsx"`. It names each such entry, says what it expects, writes nothing and exits 2. The same
-  goes for a number, a list, `true`, `false` and empty text; some of those were replaced, or reported as filled when
-  nothing was. `null` is still filled in, and an entry no Code Connect file maps is still left alone.
-- The build check that runs when a screen build stops is no longer skipped when the session's shell is in a subfolder of
-  the project, or outside it. `verify-build --status` finds the plans from a subfolder too.
-- Docs that no longer matched the code: ARCHITECTURE.md gives the right number of `figma_write` ops (19, and `seedTokens`),
-  and the MCP options in `bridge/README.md` include `fallbacks`. A test now checks both against the MCP server.
-- The visual-verifier's guard reads more of what a shell command runs:
-  - A pattern kill or an install inside `if`, `while`, `until`, `{ … }`, a function, or after `!` is refused.
-  - So is a kill through a variable: `PIDS=$(pgrep -f vite); kill $PIDS`, a `for` or `while read` loop over found
-    processes, or `K=pkill; $K node`. A PID the verifier recorded itself (`kill $DEV_PID`) is allowed as before.
-  - `command -v yarn` is no longer refused, since it only looks the program up. Neither are `kill -0`, which only asks
-    whether a process runs, `pkill -P $DEV_PID`, and `kill -- -$(ps -o pgid= -p $DEV_PID)`.
-- `hsl()` and `hsla()` are read as colours, in the comma and the space syntax, with any angle unit, `none` and alpha (#291):
-  - A hard-coded `hsl(0 100% 50%)` whose value the plan resolved to a token now blocks the build check, as
-    `rgb(255 0 0)` already did. `hsl(var(--x))` and a token's own definition line do not.
-  - A code token written in `hsl()` joins the Figma token of the same value in the plan.
-  - `seedTokens` rounds an `hsl()` channel halfway between two steps up, as browsers do. `hsl(0 75% 40%)` is `#b31a1a`;
-    it was `#b31919`.
-- The build check finds raw colours it used to pass, where the plan resolved the colour to a token (#405):
-  - A token's definition no longer hides another spelling of its colour. With `--brand: #ff0000` in a token file,
-    `rgb(255 0 0)` or `#FF0000` in a component now blocks. Each spelling is reported on its own, so one that must stay
-    needs its own `allowedLiterals` entry, unless the entry's value is the plan row's.
-  - Tailwind's underscores are read as spaces: `bg-[rgb(255_0_0)]`, `bg-[linear-gradient(#ff0000_0%,…)]`.
-  - `oklch()`, `oklab()` and `color(srgb …)` are looked for. The hue of `oklch()` can have an angle unit (`29deg`),
-    here and wherever a CSS colour is read; a percentage hue, which CSS does not allow, is no longer read.
-  - A colour function written over several lines is found.
-  - A call to another function, such as `custom-hsl(…)` or `my_rgb(…)`, is no longer taken for a colour, nor is an HTML
-    character such as `&#169;`, a fragment (`url(#fade)`), a bit mask (`n & 0xffffff`) or a colour in an `@supports`
-    condition.
-  - More ways to define a token are recognised: a quoted key that starts its line (`'brand-600':
-    '#ff0000'`), a top-level Sass or Less variable, a custom property in a `style` attribute or a Tailwind class, a value
-    on the line below its name, and `light-dark(…)`.
-- The build check reads two rare spellings right (#420): a raw colour passed to a Sass or Less mixin, or a parameter's
-  default, on a line with no indentation (`$brand-600: #ff0000` inside `@include btn(…)`) is a use, not the token's definition, and a long comment
-  in an `@supports` condition no longer makes a colour after it block the build.
-- Docs that no longer matched the code: `dtwin doctor` asks Claude Code's MCP server about the plugin when it can reach
-  it, a custom stack profile goes in `design/profile.md` with its name in `design/target.json`, text styles and shadows
-  are left out of the generated CSS and Tailwind files while a native file has those its platform can hold, and the
-  README's command table lists `dtwin changes` and `dtwin outline`.
-- The audit and cross-check no longer report these problems that are not there, and find some they missed:
-  - A screen that uses the right variable is no longer blocked by a `token-name-collision` because the design system has
-    another variable of the same name. A value none of them has is still a blocker.
-  - `foreign-token-library` looks at the collections of this screen, not at those of every screen pulled so far.
-  - A token bound in a list, on part of a text, or on an effect, gradient, layout grid or component property counts as
-    used. A collision on one is now a blocker, where it was a warning.
-  - Contrast takes layer opacity into account, for text and for a control's border: black text at 40% is reported, and a
-    10% overlay is no longer read as a solid one. Text in a disabled variant is exempt, as WCAG has it.
-  - A layer named "Placeholder" is not a loading state, and "1,500 customers" is not an error state.
-- Re-running a release from the start no longer fails because its GitHub Release already exists, so Homebrew gets the
-  new version. The release's notes are left as they are. Any other failure still stops the run.
-- `bun run release:bump` refuses a version npm would only refuse at the end of a release, like `0.4.0-1`, before it
-  changes any file.
-- A text in several colours is no longer judged by its first colour alone:
-  - The audit measures the contrast of each part and quotes the ones that fail. It says "check by eye" for a part painted
-    with a gradient or an image.
-  - Cross-check judges the variable of each colour on its background, and counts the variables of every part, gradient
-    stops included, when it looks for colours bound in different modes.
-  - Verify lists the later parts' colours as not compared (`run colours`), so you know to check them by eye. It reads the
-    first part's colour where those words are: `<p><b>Total</b> due</p>` with the right colours is no longer reported.
-- A text token can no longer break `tokens.css`. An unclosed `[` took the rest of its block with it, and a bare `!`
-  ("Save!") lost the token or marked it `!important`. Both are now written as CSS escapes, with the warning other escaped
-  values get. That warning now names every mode it is about, and the brand. Balanced values such as `[full-start] 1fr`,
-  and a `!` or an apostrophe inside quotes, stay as they are.
-- A text token with a malformed `var()`, such as `var()`, `var(x)` or `var(-->)`, is no longer missing in the browser. It
-  is written as CSS escapes, with the same warning. So is a bare `!` in a fallback (`var(--x, a!b)`), which lost the token
-  too. A well-formed `var(--x)` or `var(--x, fallback)` stays as it is.
-- The same now goes for a malformed `env()`, `attr()`, `if()` or custom function call (`env()`, `attr(1)`, `if(x)`,
-  `--foo(a,)`): the text token is written as CSS escapes with a warning, where the browser dropped it without one. Only
-  the `!` is escaped where that is all that is wrong (`--foo(a!)`). Well-formed calls stay as they are.
-- A text token `#123` stays text. `tokens.dtcg.json` and the resolver files held a colour object under
-  `$type: "string"`, and `tokens.css` spelled it `#112233`. Colour variables are written as before.
-- A token named `fallthrough` is called `fallthroughToken` in the native files. It is a Swift keyword, so
-  `DesignTokens.swift` did not compile. The Compose, Flutter and React Native files use the same name.
-- `drift-lint` (and MCP `design_drift_lint`) checks the `when` of each `variantOverrides` entry. A property or an option
-  there that Figma no longer has is now an error: such an override never holds, so its instances silently got the
-  entry's own code component. Where the catalog has no option list it is a warning.
-- A text whose parts a plugin (`figma_write` too) recoloured one by one exports the paint it shows. Figma keeps the
-  text's earlier colour, gradient or image on the layer, and the export wrote that as the layer's `fills`,
-  `tokens.fills` and `styles.fill` beside the right `runs`. So the outline showed the old colour, cross-check could judge
-  the old variable, and the audit could count a raw colour as bound. When the parts differ, the layer has no `fills`
-  and no `tokens.fills`, also when one part is still bound: read `runs`. A run in one colour now names its variable in
-  `runs[].tokens.fills`, where the export had left it out, so cross-check can judge each part's variable. `--fallbacks`
-  goes by the paint that shows too. Update the Figma plugin, then pull again.
-- Writes go by the paint such a text shows as well. A `patchWhere` by `fill` or `variable` matched it by the colour or
-  variable it had before, and missed it by the one it shows. A keyed re-send did not see the new colour as a hand edit,
-  so a text it had to build anew got the spec's colour or the old one back, with no warning. The review card gave the
-  old colour as the one being replaced, and `tokens: {fills: null}` painted the old colour back on. A text in several
-  colours matches a `variable` rule only when a part of it shows that variable. A text built anew with the
-  same words also keeps the paint style of each part when the parts look the same, and a write that is put back brings
-  back the opacity of a colour bound to a variable. Update the Figma plugin.
-- Cross-check judges the variable of each part of a text that looks one colour. Two variables that are equal in the mode
-  drawn were read as one text, so `derived-mode-contrast` said nothing when one of them fails in a mode nobody drew. And a
-  variable hidden under an opaque solid is no longer reported as a failing pair, also in a text with a single format: the
-  variable on top is judged instead. Pull again with the updated Figma plugin, so that each part names its variable.
-- `dtwin serve` names the port it holds when it says how long it stays up. It said 8787 with `FIGMA_BRIDGE_PORT` set to
-  another port too. `dtwin init --mcp` goes by `FIGMA_BRIDGE_PORT` as well, and says that Claude Code has to be started
-  with it for the MCP server to use that port.
-- `dtwin` commands and MCP sessions no longer fail because another one is running. A command, `dtwin serve` or a session
-  that started at the same moment as another exited with "port in use", and so did everything started while a plain
-  `dtwin pull` ran. Now the first one holds the connection and the others use it (#489).
-  - When the one that holds it ends, or is killed, the others go on: a read that was running is sent again, and the next
-    command waits for the open files to reconnect instead of reporting that nothing is connected. A `figma_write` that was
-    running is not sent again, and its error says to look at the file first.
-  - `dtwin serve` with a connection already up exits 0 and says that there is nothing to start. It was an error before.
-  - `dtwin stop` leaves a running `dtwin` command alone, and names a connection on another port. For a connection that an
-    MCP session holds it no longer says "daemon stopped": it says that the session connects again when it needs to. It
-    also says when a change to a file, or a read, was still running and was cut off.
-  - A terminal and an MCP server with different `TMPDIR` or `XDG_RUNTIME_DIR` values find each other when both use the
-    saved token.
-- With two connections on two ports (`FIGMA_BRIDGE_PORT`), every open file is found from every command and session that
-  uses the same bridge token. Before, each saw only the files on its own port, and a command without `--client` went to
-  the one it saw. It is now refused with the full list when several files are open (#314).
-  - A command goes to the file it was meant for or is refused, also when a connection ends, is replaced or stops answering.
-    While a file may be open that the list cannot show, a command that does not name its file is refused, and the message
-    and the listing say why. Opening the plugin again is enough to go on, unless two files have the same name or the
-    session could not check the connection in the last 5 seconds before it ended (it was suspended, the connection did
-    not answer, or an older dtwin held it). Then use the id from the listing, or wait 3 minutes 10 seconds.
-  - One case is not noticed: a different file with the same name as the missing one, whose plugin is opened while that one
-    is missing or in the 5 seconds before, is taken for it. With files that share a name, use the id or the fileKey.
-  - The ids in a listing (`c482136001`, before `c1`) are new for every connection, so an old one is refused and never
-    reaches another file. In scripts use the file name or the fileKey.
-  - The files of a connection with another token, or of an older dtwin on another port, are not used. The listing,
-    `dtwin doctor` and `dtwin status` name that connection and say what to do. Two sessions with different tokens each
-    keep working with their own file. On Windows a connection with another token cannot be found, so it is not named, and
-    the files of an older dtwin with the same token are used.
-- When another program holds port 8787, the error says so at once and names the ports to use instead. If dtwin is already
-  connected on another port, commands use that connection.
-- `capture-page` keeps the spacing, indents and sizes of a page's text, and its lines break at the same words. Update the
-  Figma plugin and the CLI together: an older plugin refuses a captured text with an indent.
-  - `word-spacing`, and the padding, margin and border of inline elements (`<code>`, `<kbd>`, a link), take their room in
-    Figma. So does a word that does not show, and words that run the other way (a name in Hebrew text). A centred line with
-    a padded word in it stands where the page has it, and a line that starts with one starts as far in. Where nothing else
-    can hold that room (before a padded word that starts a line the page wrapped, after one that ends a centred text of
-    several lines), the text gets one character without width, U+2060. `verify-screen` compares without it.
-  - The background, border and corners of words inside a text (a `<code>` chip, a `<mark>` highlight) are drawn, as a layer
-    behind the words for each line they are on. They were left out. The text stays one text; when its words or width change
-    later, those layers stay where they are. A gradient, picture or shadow there is still only counted (`inline-paint`).
-    A page with too many layers for one spec gets as many of these as fit, and the report counts the rest (`inline-box`).
-  - Words in an inline element with `opacity` are as faint as on the page.
-  - Text in CSS columns is a text for each column, where the page has it. It was one text over the whole width.
-  - The first line of a list item whose bullet is inside it starts after the bullet, also when it is centred or right to left.
-  - `text-indent` is kept. A hanging indent, or one in centred or right-aligned text, makes the first line a text of its own.
-  - `::first-letter`, `::first-line` and `initial-letter` are written in their own style.
-  - Text under CSS `zoom`, or an even `scale`, has the size the page draws. So do its line height, spacing, padding and
-    borders. The report counts an uneven scale, a turn and a skew (`transform`), also when they are set by the `scale` or
-    `rotate` property.
-  - Plain text beside a longer bold block no longer turns bold.
-  - Text with `text-wrap: balance` or `pretty`, and text the page hyphenates, breaks where the page breaks it. The hyphen
-    the page draws there is written too.
-  - Centred or right-aligned text with letter spacing is no longer half that spacing, or all of it, off.
-  - Text that just fills its box no longer breaks inside a word, also in a row or column, and centred, at the right or
-    justified. Figma can need up to a pixel more for a line than the browser, more for a very long one. The text gets that
-    room and stays where it is; in an auto-layout the space before such a line is that much narrower instead, by a pixel or
-    two at most, and the text still wraps with its frame. A line that would need more is left as it is and counted
-    (`tight-text`), such as one with a path or an address, which Figma breaks after a `/` and the browser does not. Texts of
-    up to 20,000 words get it. (#492)
-  - Lines with inline `<code>` on them no longer drift from the page's, nor from the boxes behind their words.
-  - An item with an `align-self` of its own is where the page has it. Figma aligns all children of an auto-layout alike, so
-    a text or a box in the middle or at the end of its column or row stood at the start. It is now in a frame, `aligned`, that places it.
-  - The last item of a full wrapping row, or of a grid, no longer drops to the next line because a text before it is a
-    little wider in Figma, or because the rounded widths added up to more than the row. Such a text is in a frame of its
-    item's size. (#395)
-  - Text in a see-through colour is left out. It came out black.
-  - `capture-page --verify` compares the space between words, the lines' indents, the style of a first letter and line, and
-    the place of an item that aligns itself. It no longer fails a right screen for a see-through element that holds all of
-    a text, for a word that does not show before the text, for `<b>Total</b> <span>$20</span>` and other texts whose words
-    are all in inline elements, or for the last items of a long menu, which Figma's whole-pixel text widths move by a few px.
-- `figma_write` takes `paragraphIndent` on a text's `runs`: how far a paragraph's first line starts in. Update the Figma plugin.
-- When a design sent again rebuilds a layer, the review card now says what you had set on that layer by hand and the new
-  one will not have: "'Total' is built anew, and what was set by hand on it (font size and line height) is lost". It
-  covers a text's font, size, line height, letter spacing, case, underline, text style, link, list, paragraph spacing
-  and alignment; a text's or a frame's stroke, effects, size, rotation, constraints, blend mode,
-  opacity and visibility; a frame's fill, corner radius, auto-layout and clipping; and what was overridden inside an
-  instance or on the instance itself, such as its own fill. A frame that becomes another kind of layer goes with its
-  layers, and the card counts the ones you had changed. Prototype links on a rebuilt text or frame are lost too,
-  whether you drew them or the agent set them, so the card does not call them set by hand: it says "the prototype
-  links on it are not made again, whoever made them", and the agent's reply tells it to send them again. A text whose text style the new design no longer names is
-  checked too. The card said nothing of these before, and the agent's reply named only a font. A card names five such
-  layers and counts the rest; the reply lists them all. Nothing is said when the edit is carried over, when the new
-  design sets the same value, or for a copy of a faded or hidden layer that nobody touched. Still not checked: edits
-  inside a drawing or a copy, and a layer you moved by hand. A dry run does not say what would be lost. Update the
-  Figma plugin. (#320)
-- A layer you approved for deletion is no longer deleted when you swap an instance inside it for another component in
-  the moment before the delete: the card comes up again with the file as it is. An edit, a move or a lock made then was
-  already caught. One case is still not seen: an instance you named by hand, swapped in those few milliseconds between two
-  components that have no layers and look the same. Update the Figma plugin. (#321)
-- A batch that makes a frame or a text and then moves another layer to a numbered place on the same page was put back
-  and run a second time once the review card was approved. The result was right, but the work was done twice. It now
-  runs once. (#321)
-- When very many changes (over 1,000) reach the plugin while a card that deletes layers waits, the card asks once more
-  and now says that this is why, and that the same answer goes through. The docs said that only pages you had opened
-  are watched for changes; a page such a card waits on is watched too. (#321)
-- Giving a locked layer a `handle` when a design is sent again does not wait for your review: nothing that Figma shows
-  changes, only the plugin's own note on the layer. This was so before; the docs now say it, with its limits: a changed
-  value, name or place still waits and names the layer, and leaving the handle out again later is refused, because the
-  locked layer would count as removed. (#443)
-- `bridge/README.md` lists `replaceWithInstance` among `figma_write`'s ops, in the tool list and in the op table, and
-  describes it. Both lists had left it out, though the server took it. (#411)
-- For those who work on Design Twin itself: `bun test/harness.ts` no longer waits for the 30-minute limit when one of
-  its cases never ends. The case fails by name after 60 s and the rest still run. The checks that failed on a busy
-  machine (a write's hold, the review picture's time limits, a file that reconnects, the probe's drive running out of
-  time in a real browser) no longer depend on the machine's speed. A `consent()` call taken out of a single write
-  now fails a check that names its file. (#297)
+- Writes (`figma_write`):
+  - A batch that fails leaves the design as it was before it, also around what it changed, and names what is not
+    back. Resized texts, layers held to a frame's edges, layers beside a changed instance, layers moved in or out of
+    an auto-layout and stretched groups could come back moved, mirrored, in another order or in another size; a text
+    could stay cut off or lose a variable, a grid its rows and columns, an instance its hand-made changes. A preview
+    that is put back does the same. What you change while the batch waits keeps your value and is named, and what
+    Figma lets no plugin put back (OpenType features on a part of a text, say) is named in the error.
+  - The dry run and the review card of a variable edit count the layers that show the variable, a text recoloured part
+    by part and a gradient included. The edit itself was right.
+  - Writes go by the paint a recoloured text shows. A `patchWhere` by `fill` or `variable` matched it by the colour it
+    had before, a keyed re-send did not see the new colour as a hand edit, the review card gave the old colour, and
+    `tokens: {fills: null}` painted the old colour back on. A text in several colours matches a `variable` rule only
+    when a part of it shows that variable.
+  - `bind: true` no longer binds a text to a text style when some of its words (`runs`) are in another family, size,
+    line height, spacing or case; those words lost theirs.
+  - A centred or right-aligned text that sizes to its content, and a middle- or bottom-aligned one of a fixed width,
+    stay where their spec says when a text style, styled words, other words or another width change their size. A
+    text you moved by hand stays where you put it.
+  - Re-sending a design by key counts each layer it removes once in `removed`, and no longer fails when its
+    auto-layout and `strokesInLayout` are both left out.
+  - A batch that makes a frame or a text and then moves another layer to a numbered place ran twice once its card was
+    approved (#321). The result was right.
+  - Sending a design again no longer freezes the plugin on many nested unnamed frames, and is several times faster
+    with hundreds of changed rows or texts; so are `setText`, `createText` and copies on many texts. The plugin loaded
+    a font it already had again for every text.
+  - A JSON token file (`seedTokens`) or spec (`treeFile`) saved with a UTF-8 byte order mark is read. An sRGB colour
+    with a component outside 0 to 1 is listed in `unmapped`, and a CSS `color(srgb …)` with such a channel in `partly`
+    as clipped; both were seeded or clipped without a word. Token files with very long white space, comments, digits
+    or escaped quotes no longer take seconds or minutes to read.
+  - `seedTokens` rounds an `hsl()` channel halfway between two steps up, as browsers do: `hsl(0 75% 40%)` is
+    `#b31a1a`, where it was `#b31919`.
+- The plugin window:
+  - It no longer stays on "Exporting…" after a pull from the CLI or an agent, and no longer says "Export cancelled —
+    nothing was delivered." after a write whose edits are in the file.
+  - Clicking Cancel just as an export ends no longer stops the next one waiting, and a cancel during a screenshot no
+    longer returns the picture.
+- Pulls and the export:
+  - A pull no longer loses what earlier pulls into the same directory wrote: a `--page` pull keeps the index rows of
+    screens pulled with `--node` and of other pages; two pages whose names become the same directory each get their
+    own; two pulls at once take turns writing; a pull of one page keeps the library variables earlier pulls found. A
+    `variables.json` or index that is not valid JSON is kept as `<file>.broken` and rebuilt, with a warning, where it
+    was silently started again. A page pulled again has only what that pull read: to keep its measurements, pull it
+    with `--measurements` again.
+  - `variables.json` keeps every library brand. A pull of a screen that uses one brand dropped the values of the brand
+    an earlier screen used. A brand that a pull did not read keeps its overrides and follows a changed base. A brand
+    deleted from the file is removed from `variables.json` and `design-system/tokens.json`, and the pull names it; a
+    library brand is kept until a pull reads it again. `variables.json` no longer keeps a `hygiene` warning about a
+    variable you fixed and pulled again.
+  - An older export of a screen is no longer read as its current design (#376). When a newer export's file is lost and
+    an older one is still on disk, its index row stays and the pull names both files on a `MISSING:` line, or says on
+    an `UNDATED:` line that it cannot tell which is older. A row without a date (from 0.3.1 or earlier) counts as the
+    older one. When only `pages/index.json` is out of date, the page's own index decides. `resolve-screen` warns on
+    stderr, with the same row and exit code as before, and `dtwin outline`, `plan-skeleton`, `audit`, `cross-check`,
+    `verify-screen --expect`, `design-diff` and `verify-build` name the missing file and the pull that brings it back.
+  - A pull no longer warns that vectors at 0% opacity "fell back to raw geometry" (#486): Figma gives no SVG for a
+    layer that does not show. They are on an `info` line of their own, and the warning names only vectors that show. A
+    layer pulled on its own at 0%, or under a layer at 0%, gets a warning that its reference picture may be blank. An
+    icon at 0% opacity keeps its paths, no longer counts as a failed asset that blocks the audit, and has the same
+    layers with and without `--no-assets`, as do the layers in an icon frame with no width or height.
+  - Prototype conditions name their variables, library slot properties keep `preferredValues` and `slotSettings`, and
+    inlined paths keep their fill rule.
+  - `--node` with a page's id says it is a page and what to run instead. A screenshot that fails says why.
+  - `dtwin changes` (MCP: `figma_get_changes`) no longer lists a library's styles as created, which could push real
+    edits out of the feed, nor a style after Undo removed it.
+- The bridge and the CLI:
+  - A pasted link is read from the file it points at, or the command is refused with both files named (`--node`,
+    `--children`, `--screenshot`, and the MCP tools that take a link). The same id in another connected file was read
+    instead. A link from before a file was renamed is refused: pass the bare id, or name the file with `--client`.
+  - A file renamed while its plugin is connected goes by its new name within about a second, and `dtwin list clients`
+    and `figma_list_clients` show the page that is open now.
+  - A `dtwin serve` that is busy for more than 1.5 seconds no longer counts as stopped. `dtwin --stop` said "no daemon
+    is running" and exited 0 while it ran on. Commands now wait up to 10 seconds for its answer; if none comes,
+    `--stop`, `--serve` and `--daemon-status` say so and exit 1, and `dtwin doctor` no longer reports "none running".
+  - Large replies through `dtwin serve` or a shared MCP session no longer get slower with the square of their size:
+    40 MB took about 2 seconds, during which the daemon answered nobody else, and now takes about 0.1.
+  - The log of `dtwin serve` and of the MCP server writes a line again only when what it says has changed. When two
+    plugin windows are refused, one no longer hides the other: the limit counts for each wrong token and each window,
+    at most eight of either in 30 seconds.
+  - An older `dtwin` no longer replaces the Figma plugin a newer one installed; `dtwin plugin status` and
+    `dtwin doctor` say the copy is newer. This holds from 0.4.0 on: a dtwin 0.3.1 that starts a bridge still writes
+    its own plugin files over the copy.
+  - `dtwin doctor` explains every exit code 1: with no token the plugin check is a ✗, and when it could not run because
+    the port is held, the last line says so. `dtwin init --dry-run` with no token says it would create one.
+  - `dtwin serve` names the port it holds, not always 8787, and `dtwin init --mcp` goes by `FIGMA_BRIDGE_PORT` too.
+- `tokens`:
+  - A text token can no longer break `tokens.css`: an unclosed `[`, a bare `!`, and a malformed `var()`, `env()`,
+    `attr()`, `if()` or custom function call are written as CSS escapes, with a warning that names every mode and the
+    brand. The browser dropped such a token, or the rest of its block. Well-formed values stay as they are.
+  - A folder where one of its files goes, an output path that is a file or goes through one, and a file named `tokens`
+    in the output folder are named in plain words; the run writes nothing and exits 1. These ended in a stack trace
+    and could leave files behind. `tokens --native` exits 2 for a style file it cannot read before it writes anything.
+  - It no longer warns that a font family "contains CSS-structural characters" when it only put the name in quotes.
+  - `design-diff --against <file>` with a file that is missing or not JSON says so in one line.
+- `dtwin seed` no longer replaces a `components.json` it cannot read (merge conflict markers, a trailing comma, a list,
+  not UTF-8), which lost every `import` and `props` written by hand, nor ends in a stack trace on an entry that is not
+  an object. It names the problem, writes nothing and exits 2. It also stops when you saved the file while it was
+  scanning, and reads a file with a UTF-8 byte order mark.
+- `capture-page` no longer loses, doubles or moves content without saying so: a picture saved as a screenshot shows
+  that element alone; content that does not show is left out, and a see-through text no longer comes out black; text
+  in a shadow root, list markers, a textarea's line breaks, every background image and text cut off with an ellipsis
+  are kept; text a button, a table cell or a grid centres stays where the page draws it; the page is scrolled through
+  once before it is read; a text with an empty line is as tall as on the page; and a very long text after a block or
+  an icon no longer takes the page read past `--timeout`. A `--root` element with no background gets the colour the
+  page shows behind it, and a page that is dark by its `color-scheme` alone is no longer white.
+- `capture-page --verify` passes a page that matches (#515, #529, #520, #324, #539). Texts with styled words, lists,
+  floats, drop caps, emoji, pictures, a page without a background and content shown only when scrolled to were
+  reported as different or incomplete.
+- A component with two properties of one name (a variant `State` beside a text `State#4:0`) is written by
+  `capture-page`, and compared by the drift check, property by property when the component map has both keys. A
+  property the map lists under a whole key is always written under that key, and the drift check warns when Figma's
+  key for it has changed.
+- The verify step:
+  - It no longer reports a text that is built right (#546, #550, #551): a see-through colour drawn with `opacity`, a
+    text that hugs its words where Figma's box is a pixel wider, a letter spacing of more than about a pixel, a colour
+    set with `-webkit-text-fill-color`, a web font on Linux, styled words that are all an element says, and
+    preformatted text that starts or ends with spaces (#480). Where nobody can say whether a text's width or start
+    differs (the machine draws it with another font, a sign the font does not hold, raised or lowered letters), it is
+    listed to check by eye, which alone does not keep a page from passing.
+  - Fewer false alarms: a layer measured on an element tagged as another layer because the words match, the shared
+    line of a collapsed table border, an icon turned by CSS (now unverifiable, also when it is the right icon), a layer
+    that fades or slides in and keeps its last state, a date field's placeholder colour, a fully transparent stroke or
+    fill, an icon colour read from its `<mask>`, and a note about `mapModule` paths when run from the wrong folder.
+  - Of several solid fills, the colour they show together is expected. A colour at most 1 step out of 255 off in each
+    channel is rated low instead of high.
+  - The behaviour checks no longer fail the other tabs and radios of a group, a focus ring on a field's wrapper, a
+    dialog that moves focus within a second, an accordion inside a dialog, or a tooltip that takes the first Escape.
+  - The build check that runs when a screen build stops is no longer skipped when the session's shell is in a
+    subfolder of the project or outside it.
+- The audit and cross-check:
+  - They no longer report what nobody can see (#506): a border, fill or text at opacity 0, fully transparent or under
+    an opaque paint is no token pair, and its variables count neither as colours in another mode nor as missing. A text
+    of only spaces draws nothing either. For a fill or border switched off in Figma, pull again.
+  - A screen that uses the right variable is no longer blocked by a `token-name-collision` because the design system
+    has another variable of that name, and `foreign-token-library` looks at this screen's collections only. A layer
+    named "Placeholder" is not a loading state, and "1,500 customers" is not an error state.
+  - A whole text painted with a gradient or an image gets "check by eye" (`contrast-manual`). Cross-check judges the
+    variable of each part of a text, also where two variables are equal in the mode drawn, and the variable on top
+    where an opaque solid hides another.
+- The build check and the hooks:
+  - The Stop hook's "declared nowhere" warning no longer names a colour token declared in a source folder called
+    `design`, in a Sass, Less or Stylus file, or under a name Sass or Less puts together (`--color-#{$name}`). In
+    those files it now also reads what follows `url(//host/x)` on the same line, for raw colours too, and a name
+    inside a string no longer counts as declared.
+  - A call to another function (`custom-hsl(…)`), an HTML character such as `&#169;`, a fragment, a bit mask and a
+    colour in an `@supports` condition are no longer taken for raw colours, and more ways to define a token are
+    recognised (#405, #420).
+  - The visual-verifier's guard refuses a pattern kill or an install inside `if`, a loop, `{ … }` or a function, and a
+    kill through a variable. It no longer refuses `command -v yarn`, `kill -0` or `pkill -P $DEV_PID`.
+- Updating a built screen after a design change:
+  - Re-running the plan (`plan-skeleton --out`) asks again about a token once the hidden layer that used it is shown,
+    and about an instance swapped for another component. Your own answers stay.
+  - `design-diff` no longer lists a moved frame as a change, nor an icon's layers as removed or added when the icon is
+    one file in one export and its layers in the other, or when one pull used `--no-assets`. It no longer says
+    "Nothing changed" when one of two same-named library brands changes, and prints a value only one side has as `—`,
+    not `undefined`.
+- Docs that no longer matched the code are corrected, among them the `figma_write` op count and op table
+  (`replaceWithInstance` was missing, #411), the MCP options, custom stack profiles and the README's command table.
+- For those who work on Design Twin itself: re-running a release no longer fails on an existing GitHub Release,
+  `bun run release:bump` refuses a version npm would refuse, and the timed tests no longer depend on the machine's
+  speed (#297).
 
 ## [0.3.1] - 2026-12-22
 
@@ -1844,7 +1409,8 @@ The first release on npm: `@design-twin/dtwin`, published from CI with provenanc
 - Verify: compares a built screen with the design, including per-side borders and inset rings (#114), form-control
   values (#85), focus and hover states (#115), and the cause of size differences (#117).
 
-[Unreleased]: https://github.com/its-magdy/design-twin/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/its-magdy/design-twin/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/its-magdy/design-twin/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/its-magdy/design-twin/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/its-magdy/design-twin/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/its-magdy/design-twin/compare/v0.2.1...v0.2.2

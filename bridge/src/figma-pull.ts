@@ -36,7 +36,7 @@ import { TIMEOUTS, MAX_TIMER_MS, SILENT_ASK_MS } from "./timeouts.ts";
 import { errMsg } from "./errmsg.ts";
 import { emitTimings, stageClock, timingsTarget } from "./timings.ts";
 import * as tokenStore from "./token-store.ts";
-import { pluginStalenessNote, daemonRowStalenessNote } from "./staleness.ts";
+import { pluginStalenessNote, daemonRowStalenessNote, holderVersionProblem } from "./staleness.ts";
 import { presence } from "./presence.ts";
 import { oldPluginNote, pickClient, runPlugin, sentence, whoHolds } from "./hints.ts";
 import type { ClientRow } from "./server-core.ts";
@@ -913,6 +913,8 @@ async function daemonStatus(settings: BridgeSettings): Promise<void> {
     ? `${st.holder === "one-shot" ? "a dtwin command holds the bridge while it runs" : "daemon up"} (pid ${st.pid ?? "?"}, port ${st.port ?? "?"}) — plugin ${st.pluginConnected ? "CONNECTED" : "not connected"}` +
       (st.idleMs ? `, idle ${humanMs(st.idleForMs ?? 0)}/${humanMs(st.idleMs)} before auto-shutdown.` : ", no idle shutdown.")
     : "no daemon is running — start one with --serve."));
+  const other = st && holderVersionProblem({ version: st.version, pid: st.pid, port: st.port ?? settings.port });
+  if (other) console.error("[dtwin] " + other);
   await nameOthers(settings);
 }
 
@@ -925,6 +927,9 @@ async function serveDaemon(settings: BridgeSettings): Promise<void> {
     // What was asked for is there: a bridge that stays up and that every command uses.
     if (!(e instanceof daemon.AlreadyRunningError)) throw e;
     const st = await daemonSide(settings).status().catch(() => null);
+    // One of another version (left running across an update) is not used by this dtwin's commands: it is in the way.
+    const other = st && holderVersionProblem({ version: st.version, pid: st.pid, port: st.port ?? settings.port });
+    if (other) throw new Error(other);
     console.error("[dtwin] " + e.message + ". Nothing to start: every dtwin command and session uses that one.");
     if (st?.holder === "session") console.error("[dtwin] it belongs to an MCP session and may end with it; run `dtwin serve` again then to have one that stays.");
     return;
@@ -1017,7 +1022,23 @@ async function openSession(parsed: ParsedArgs, settings: BridgeSettings): Promis
     console.error("[dtwin] " + sentence(runPlugin));
     console.error("[dtwin] tip: --serve keeps this connection open so later pulls skip the reconnect.");
   }
-  const route = routeForLink(createRoute(async () => up, { connectWaitMs, oneShot: true }), parsed.link);
+  const routed = routeForLink(createRoute(async () => up, { connectWaitMs, oneShot: true }), parsed.link);
+  // The file that answered runs a plugin older than this dtwin (its row says so: server-core describe): said once, on
+  // stderr, after the answer — a pull through it works, with the old plugin's reading of the file. `whoami` prints
+  // the same line itself.
+  let staleSaid = false;
+  const route: Route = {
+    ...routed,
+    async request(cmd, args, o) {
+      const sent = await routed.request(cmd, args, o);
+      const stale = sent.client?.pluginStale;
+      if (stale && !staleSaid && cmd !== "whoami") {
+        staleSaid = true;
+        console.error(`[dtwin] note: ${stale}. If it still says so afterwards, run \`dtwin plugin update\` first.`);
+      }
+      return sent;
+    },
+  };
   // Our own bridge spends the connect window here, once, before anything is sent — timed for the done line.
   // --list-clients IS meaningful with nothing ever connecting ("which files can I talk to?" → "none, open
   // one"), but with no daemon running it is talking to a bridge it JUST opened, and every plugin window
