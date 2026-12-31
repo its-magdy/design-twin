@@ -1870,6 +1870,95 @@ function modeFor(modes, name, key) {
 // design-to-code/token-naming.ts
 var KEY_TAG_LEN = 8;
 var SUFFIX_SEP = { css: "-", native: "_" };
+var CSS_IDENT = "\\u{c0}-\\u{d6}\\u{d8}-\\u{f6}\\u{f8}-\\u{37d}\\u{37f}-\\u{1fff}\\u{2070}-\\u{218f}\\u{2c00}-\\u{2fef}\\u{3001}-\\u{d7ff}\\u{f900}-\\u{fdcf}\\u{fdf0}-\\u{fffd}\\u{10000}-\\u{10ffff}";
+var LETTER = `(?![\\p{Extended_Pictographic}\\p{Default_Ignorable_Code_Point}])(?=[${CSS_IDENT}])[\\p{L}\\p{N}]`;
+var MARK = `(?!\\p{Default_Ignorable_Code_Point})(?=[${CSS_IDENT}])[\\p{Mn}\\p{Mc}]`;
+var UNITS = new RegExp(`((?:[A-Za-z0-9]|${LETTER})(?:${MARK})*(?:[\\u200c\\u200d](?=${LETTER}))?)|[\\s\\S]`, "gu");
+var HAS_LETTER = new RegExp(`[A-Za-z0-9]|${LETTER}`, "u");
+var isAscii = (s) => /^[\x00-\x7f]*$/.test(s);
+var composed = (s) => s.replace(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu, (w) => w.normalize("NFC"));
+var unitsCache = /* @__PURE__ */ new Map();
+function unitsOf(name) {
+  let v = unitsCache.get(name);
+  if (v === void 0) unitsCache.set(name, v = [...composed(name).matchAll(UNITS)].map((m) => ({ text: m[0], letter: m[1] !== void 0 })));
+  return v;
+}
+var LATIN = new Map(Object.entries({
+  \u00DF: "ss",
+  \u00E6: "ae",
+  \u0153: "oe",
+  \u00F8: "o",
+  \u0142: "l",
+  \u0111: "d",
+  \u00F0: "d",
+  \u00FE: "th",
+  \u0131: "i",
+  \u014B: "ng",
+  \u0127: "h",
+  \u0167: "t",
+  \u0259: "e",
+  "\u02BB": "",
+  "\u02BC": "",
+  "\xB7": "",
+  \u0430: "a",
+  \u0431: "b",
+  \u0432: "v",
+  \u0433: "g",
+  \u0434: "d",
+  \u0435: "e",
+  \u0451: "yo",
+  \u0436: "zh",
+  \u0437: "z",
+  \u0438: "i",
+  \u0439: "y",
+  \u043A: "k",
+  \u043B: "l",
+  \u043C: "m",
+  \u043D: "n",
+  \u043E: "o",
+  \u043F: "p",
+  \u0440: "r",
+  \u0441: "s",
+  \u0442: "t",
+  \u0443: "u",
+  \u0444: "f",
+  \u0445: "kh",
+  \u0446: "ts",
+  \u0447: "ch",
+  \u0448: "sh",
+  \u0449: "shch",
+  \u044A: "",
+  \u044B: "y",
+  \u044C: "",
+  \u044D: "e",
+  \u044E: "yu",
+  \u044F: "ya",
+  \u0456: "i",
+  \u0457: "yi",
+  \u0454: "ye",
+  \u0491: "g",
+  \u045E: "u",
+  \u0452: "dj",
+  \u0458: "j",
+  \u0459: "lj",
+  \u045A: "nj",
+  \u045B: "c",
+  \u045F: "dz",
+  \u0455: "dz",
+  \u04D9: "a",
+  \u0493: "g",
+  \u049B: "q",
+  \u04A3: "ng",
+  \u04E9: "o",
+  \u04B1: "u",
+  \u04AF: "u",
+  \u04BB: "h"
+}));
+function comparableName(name) {
+  if (isAscii(name)) return name.toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const units = unitsOf(name), letters = units.filter((u) => u.letter);
+  return (letters.length ? letters : units.filter((u) => !isAscii(u.text))).map((u) => u.text).join("").toLowerCase().normalize("NFC");
+}
 var TW_NAMESPACE = { color: "color", dimension: "spacing", radius: "radius", fontSize: "text", fontFamily: "font" };
 var RESERVED = new Set("default,class,object,in,is,as,do,if,else,for,while,return,var,val,let,func,fun,import,package,switch,case,break,continue,true,false,null,nil,self,super,this,new,static,final,const,enum,struct,extension,protocol,init,internal,public,private,open,operator,typealias,interface,when,try,catch,throw,void,with,get,set,dynamic,external,factory,mixin,part,required,show,hide,on,type,function,delete,export,yield,await,async,inout,repeat,guard,defer,where,any,some,lerp,copyWith,hashCode,toString,description,typeof,assert,extends,finally,rethrow,runtimeType,noSuchMethod,double,bool,lerpDouble,associatedtype,deinit,fallthrough,fileprivate,precedencegroup,rethrows,subscript,throws".split(","));
 var CATEGORY_PREFIXES = [.../* @__PURE__ */ new Set([
@@ -1916,6 +2005,11 @@ var CATEGORY_PREFIXES = [.../* @__PURE__ */ new Set([
 ])].sort((a, b) => b.length - a.length);
 var CATEGORY = new RegExp(`^(${CATEGORY_PREFIXES.join("|")})-`);
 var KEY_TAG = new RegExp(`[${Object.values(SUFFIX_SEP).join("")}][0-9a-f]{${KEY_TAG_LEN}}$`);
+var NAME_CHAR = String.raw`[\w\u0080-\uffff-]`;
+var CUSTOM_PROPERTY = `--${NAME_CHAR}+`;
+var VAR_WITH_FALLBACK = new RegExp(String.raw`var\(\s*(${CUSTOM_PROPERTY})\s*,[^)]*\)`, "g");
+var VAR_CALL = new RegExp(String.raw`^var\((${CUSTOM_PROPERTY})\)$`);
+var V4_PROPERTY = new RegExp(String.raw`^[a-z-]+-\((${CUSTOM_PROPERTY})\)$`);
 
 // design-to-code/variable-resolve.ts
 function extensionOverrides(v) {
@@ -2017,13 +2111,13 @@ function variableResolver(input) {
       return { ...r, mode, via: [raw.aliasOf, ...r.via] };
     }
     if (isComposed(raw)) {
-      const c = composed(v, raw.composed, req, next);
+      const c = composed2(v, raw.composed, req, next);
       return c ? { value: formatHex(c), variable: v, mode, via: [], fold: c } : none(mode);
     }
     if (raw === void 0 || !!raw && typeof raw === "object" && "composed" in raw) return none(mode);
     return { value: raw, variable: v, mode, via: [] };
   }
-  function composed(owner, half, req, seen) {
+  function composed2(owner, half, req, seen) {
     const c = isAlias(half.color) ? colourOf(walk2(target(half.color.aliasOf, owner), req, seen)) : readColour(half.color);
     const o = isAlias(half.opacity) ? readNumber(walk2(target(half.opacity.aliasOf, owner), req, seen).value) : readNumber(half.opacity);
     return c && o !== null ? { ...c, a: composeAlpha(c.a, o) } : null;
@@ -2072,6 +2166,7 @@ function variableResolver(input) {
 // design-to-code/cross-check-core.ts
 var SEVERITY_ORDER = { blocker: 0, warning: 1, info: 2 };
 var ABSURD_NUMBER = 1e4;
+var looseKey = (name) => comparableName(String(name || ""));
 var WRONG_CATALOG_PCT = 5;
 function crossCheck(input) {
   const screens = input.screens || [];
@@ -2223,7 +2318,7 @@ function collectionProvenance(cc, sv) {
   const dsCollByName = /* @__PURE__ */ new Map();
   for (const c of tokens && tokens.collections || []) {
     if (c.key) dsCollByKey.set(c.key, c);
-    if (c.name) dsCollByName.set(alnumKey(c.name), c);
+    if (c.name) dsCollByName.set(looseKey(c.name), c);
   }
   const screenColls = screenCollections(cc, sv);
   let foreignPatch = null;
@@ -2239,7 +2334,7 @@ function collectionProvenance(cc, sv) {
     const foreign = [];
     for (const c of screenColls) {
       if (c.key && dsCollByKey.has(c.key)) continue;
-      const twin = dsCollByName.get(alnumKey(c.name));
+      const twin = dsCollByName.get(looseKey(c.name));
       foreign.push({ name: c.name, ...ifDefined("key", c.key), ...ifDefined("twinKey", twin && twin.key), ...ifDefined("twinName", twin && twin.name) });
     }
     if (foreign.length) {
@@ -2379,14 +2474,12 @@ function nameCollisions(cc, vars) {
   const { dsVarsByName, varScope, screenVarsByName, screenVarByName, shortKey, fromWhere } = vars;
   if (tokens && screenVarByName.size) {
     const collisions = [], missing = [];
+    const dsByNorm = /* @__PURE__ */ new Map();
+    for (const [dname, twins] of dsVarsByName) getOrInit(dsByNorm, looseKey(dname), () => []).push({ name: dname, twins });
     for (const [name, list] of screenVarsByName) {
       const twins = dsVarsByName.get(name);
       if (!twins) {
-        let near = null;
-        for (const dname of dsVarsByName.keys()) if (alnumKey(dname) === alnumKey(name) && dname !== name) {
-          near = dname;
-          break;
-        }
+        const near = dsByNorm.get(looseKey(name))?.[0]?.name ?? null;
         if (usedTokenNames.has(name) || near) missing.push({ name, near });
         continue;
       }
@@ -2397,11 +2490,9 @@ function nameCollisions(cc, vars) {
         }
       }
     }
-    const dsByNorm = /* @__PURE__ */ new Map();
-    for (const [dname, twins] of dsVarsByName) getOrInit(dsByNorm, alnumKey(dname), () => []).push({ name: dname, twins });
     for (const [name, list] of screenVarsByName) {
       if (dsVarsByName.has(name)) continue;
-      const near = dsByNorm.get(alnumKey(name)) || [];
+      const near = dsByNorm.get(looseKey(name)) || [];
       for (const sv of list) {
         const itself = near.filter((c) => sv.key && c.twins.some((t) => t.key === sv.key));
         for (const cand of itself.length ? itself : near) {
@@ -2667,11 +2758,11 @@ function textStyleStrays(cc) {
   if (stylesText && stylesText.styles && textStyles.size) {
     const dsByName = new Map((stylesText.styles || []).map((s) => [s.name, s]));
     const dsNorm = /* @__PURE__ */ new Map();
-    for (const s of stylesText.styles || []) dsNorm.set(alnumKey(s.name), s.name);
+    for (const s of stylesText.styles || []) dsNorm.set(looseKey(s.name), s.name);
     const absent = [], nearMiss = [];
     for (const name of textStyles.keys()) {
       if (dsByName.has(name)) continue;
-      const near = dsNorm.get(alnumKey(name));
+      const near = dsNorm.get(looseKey(name));
       if (near) nearMiss.push({ name, near });
       else absent.push(name);
     }

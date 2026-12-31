@@ -11,6 +11,47 @@ list of merged PRs.
 
 ### Changed
 
+- **Tokens whose names are not in English get new names** (#299). The generated files folded every letter outside
+  English away: `Größe/klein` was `--Gr--e-klein` in `tokens.css` and `grEKlein` natively, and a Chinese colour name was
+  `token`. Now the name keeps its meaning:
+
+  | In Figma | `tokens.css` | `theme.css` | native |
+  |---|---|---|---|
+  | `Größe/klein` | `--Größe-klein` | `--spacing-figma-grosse-klein` | `grosseKlein` |
+  | `Цвет/Основной` | `--Цвет-Основной` | `--color-figma-tsvet-osnovnoy` | `tsvetOsnovnoy` |
+  | `颜色/主要` | `--颜色-主要` | `--color-figma-u989c8272-u4e3b8981` | `u989c8272U4e3b8981` |
+
+  - **To migrate:** run `tokens` again into the folder that holds the earlier files. For each file it replaces, it lists
+    every renamed token, old name and new. Change those in your code, in `codeToken` in the plans and in
+    `code-map.json`, in the order given. Do not lose the list: the next run does not print it. An old name that stood
+    for several tokens cannot be found and replaced; the list gives each one's Figma name. Migrate before you change the
+    design's tokens: with the same catalog in the same order the list is exact; with another catalog it has only what
+    the earlier file shows. A native token's old name is the one that has its Figma name beside it, in its own type, in
+    the earlier file, so it is also found when the variables are in another order. Not covered, in the native files:
+    - Two tokens with names in English letters that only trade the key at their end, because their order changed, are
+      not listed.
+    - A token added since, with the earlier name of another and its value in every mode (`a` beside `é/a`, which was
+      `a`), is listed with it as two tokens that had one name. Only the other had it.
+    - Types that had one earlier name with a counter (`TokenTokens`, `TokenTokens2`), when their collections are in
+      another order now or one was added before them: the types and their modes are listed under each other's earlier
+      name, and a line can name a type the earlier file never had. Of their tokens, one whose Figma name is in both
+      types can be listed under the other type's name, and the others are not listed.
+    - A text or effect style that had a key at its end, and has the name without it now because the style before it
+      is gone or comes after it, is not listed.
+  - A script other than Latin and Cyrillic is spelled as `u` and its code points where only ASCII goes. The comment at
+    the top of `theme.css`, and the one on each native token, gives the Figma name. A name with no letter or digit
+    (`★/◆`) is its code points in every file.
+  - Text and effect styles, modes and collections in the native files, `data-theme-<collection>` and the file names in
+    `tokens/` change the same way. The earlier files in `tokens/` are not removed. The paths in `tokens.dtcg.json` do not
+    change.
+  - A name in English letters does not change, also with an emoji beside them, except for the key at its end
+    (`primary-1a2b3c4d`), which tells apart two names that meet. It loses the key when only a name that lost its letters met
+    it, and gets one when a name meets it now: `Größe/M` is `grosse-m` in `theme.css`, and so is `Grosse (M)`. The list has
+    both.
+  - `tokens --check` compares the catalog only, so it calls the earlier files current. A note says how many names a new
+    run would change; the exit code is the same.
+- `tokens` ends with exit 2 and writes nothing when a style file beside the catalog is there but cannot be read. Before,
+  only a run with `--native` read those files (#299).
 - **The descriptions say Figma ↔ code.** The README taglines, the npm package description and the Claude Code plugin
   and marketplace descriptions now say that Design Twin also writes to Figma, and name the `verify` and
   `design-in-figma` skills.
@@ -49,6 +90,20 @@ list of merged PRs.
 - When the Figma plugin refuses a batch that this dtwin accepts, `figma_write` says that the plugin is older than dtwin
   and to run `dtwin plugin update` (#298). Before, the plugin's own words ("'gradient' cannot be written yet") read as
   if nothing could write it. For a plugin newer than dtwin it says to update dtwin.
+- `tokens.css` and `theme.css` hold Figma's text styles, shadows and blurs, when the catalog is a design system's or a
+  library's `tokens.json` (#299). Only the native files had them.
+  - `tokens.css`: `--text-<Name>` for `font:`, one property for each value (`--text-<Name>-font-size`, …),
+    `--shadow-<Name>`, `--blur-<Name>` and `--backdrop-blur-<Name>`. `theme.css`: `text-figma-<name>` with
+    `font-figma-<name>`, `shadow-figma-<name>`, `blur-figma-<name>` and `backdrop-blur-figma-<name>`; its first comment
+    lists the classes of each style, with those to add for italic, case, underline and wrap.
+  - A value bound to a variable follows its modes and brands. Several shadows are in CSS order, the top one first, which
+    is the reverse of Figma's list. What CSS cannot hold (a progressive blur, noise, a shadow's blend mode, paragraph
+    spacing, …) is named in a warning.
+  - The JSON files still hold variables only. `seedTokens` leaves the styles of such a file out and names them.
+  - `tokens --check` also tells when a style changed, and says when a file from before holds no styles.
+- `tokens` says when the Figma file is Display P3, on stderr and in a comment in each CSS and native file: its colours are
+  written as their P3 hex, which code reads as sRGB, so they look more muted than in Figma. `tokens.dtcg.json` has them as
+  `display-p3` (#299).
 - Verify measures a page in dark mode or as a touch device (#332). Before, every page was measured light, with a mouse,
   so a dark design or a phone design could not be checked. A screen with neither is verified as before.
   - `verify-screen --expect --color-scheme dark` and `--mobile` record it in the expectation. A later `--expect` without
@@ -65,6 +120,13 @@ list of merged PRs.
 ### Fixed
 
 - `capture-page` no longer loses a shadow beside a ring without saying so (#298). It was neither written nor counted.
+- The Stop hook no longer blocks a build for a colour in the generated `tokens.css` whose token has a Chinese, Arabic or
+  other non-Latin name, and no longer reports such a token as declared nowhere. The plan skeleton joins those tokens to the
+  project's code. Custom properties and Sass variables (`$größe`) in other scripts are read, and the line that defines a
+  Sass or Less variable (`@größe`) is no hard-coded colour, as with an English name (#299).
+- `tokens` no longer calls letters outside English "illegal in a CSS custom property" (#299).
+- Cross-check took any two Chinese (or other non-Latin) token or text style names for one name spelled two ways, and
+  could block a build for it (#299).
 - **The docs and the skills say what 0.4.0 does.** Every guide, reference and skill was checked against the code.
   About a hundred statements were corrected or completed: which writes wait for review, what a dry run returns, the
   files a pull writes, the `display_p3` colour profile value, audit finding codes, quoted error messages and limits.

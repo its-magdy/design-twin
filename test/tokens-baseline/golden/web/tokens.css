@@ -1,0 +1,67 @@
+/* designtwin-source: catalog/variables.json · 19 variables · sha256 4ab6d792e829 */
+:root {
+  --Gray-100: #f5f5f5;
+  --gray-100: #f0f0f0;
+  --Space-3: 16px;
+  ---Space-3-: 12px;
+  --default: #336699;
+  --2xl: 24px;
+  -----Hot: #ff4400;
+  --Font-Body: "Example Sans Display", sans-serif;
+  --Label-Weight: Semi Bold;
+  --Opacity-Muted: 40%;
+  --Weight-Bold: 700;
+  --Size-Body: 16px;
+  --Flag-Dense: true;
+  --Surface-Base: var(--Gray-100);
+  --Text-Primary: #111111;
+  --Text-Muted: color-mix(in srgb, var(--Text-Primary) var(--Opacity-Muted), transparent);
+  --Card-Surface: var(--Surface-Base);
+  --Gap-Stack: var(--Space-3);
+  --Radius-Pill: 9999px;
+}
+
+/* Modes: set the attribute on any element. The base values and the aliases are said again below, for a section in another mode. */
+:root, [data-theme="Light"] {
+  --Surface-Base: var(--Gray-100);
+  --Text-Primary: #111111;
+  --Text-Muted: color-mix(in srgb, var(--Text-Primary) var(--Opacity-Muted), transparent);
+}
+
+:root, [data-theme="Roomy"] {
+  --Gap-Stack: var(--Space-3);
+  --Radius-Pill: 9999px;
+}
+
+[data-theme="Dark"] {
+  --Surface-Base: #101010;
+  --Text-Primary: #eeeeee;
+  --Text-Muted: color-mix(in srgb, var(--Text-Primary) 60%, transparent);
+}
+
+[data-theme="Tight"] {
+  --Gap-Stack: 8px;
+  --Radius-Pill: 4px;
+}
+
+/* A brand mode has the values of the parent mode it belongs to in Figma, whatever theme is set around it. */
+:is([data-theme-brand="Sunny"]) {
+  --Surface-Base: var(--Gray-100);
+  --Text-Primary: #111111;
+  --Text-Muted: color-mix(in srgb, var(--Text-Primary) var(--Opacity-Muted), transparent);
+}
+
+:is([data-theme-brand="Night"]) {
+  --Surface-Base: #101010;
+  --Text-Primary: #eeeeee;
+  --Text-Muted: color-mix(in srgb, var(--Text-Primary) 60%, transparent);
+}
+
+[data-theme-brand="Night"] {
+  --Surface-Base: #201030;
+}
+
+/* Aliases, declared again where a mode changes what they point at: var() is resolved where it is declared. */
+[data-theme="Light"], [data-theme="Dark"], [data-theme-brand="Night"], [data-theme-brand="Sunny"] {
+  --Card-Surface: var(--Surface-Base);
+}

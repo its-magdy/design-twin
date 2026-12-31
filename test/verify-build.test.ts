@@ -165,6 +165,14 @@ check("[defs] allowedLiterals may name a FILE instead of a value", (() => {
   return problems({ "gen.css": "/* generated */ .x{background:#5B5FC7}" },
     { files: ["gen.css"], tokens: [brand], allowedLiterals: [{ file: "gen.css", reason: "generated token source" }], verification: STATIC }).length === 0;
 })());
+check("[defs] a style's shadow line in a generated theme.css is no hard-coded colour; the same colour in the screen, or in a hand-written shadow, is (#299)", (() => {
+  const scrim = { figmaName: "Scrim", value: "#0000001a", kind: "color", codeToken: "bg-figma-scrim", verdict: "reused" as const };
+  const css = "@theme {\n  --color-figma-scrim: #0000001a;\n  /* Figma text and effect styles, not variables (from the style files beside the catalog). */\n  --shadow-figma-card: inset 0 1px 0 0 #0000001a, 0 4px 8px 0 #0000001a;\n  /* End of the Figma styles: 1 lines. */\n}\n";
+  const go = (theme: string, screen: string): string[] => problems({ "theme.css": theme, "Card.tsx": screen }, { files: ["theme.css", "Card.tsx"], tokens: [scrim], verification: STATIC });
+  const ours = "/* designtwin-source: design-system/tokens.json · 1 variables · sha256 0123456789ab · 1 styles · sha256 0123456789ab */\n" + css, card = '<div className="bg-figma-scrim shadow-figma-card" />';
+  return go(ours, card).length === 0 && has(go(ours, "<div style={{ color: '#0000001a' }} />"), /raw colour #0000001a in Card\.tsx, but/) && has(go(css, card), /raw colour #0000001a in theme\.css, but/)
+    && has(go(ours + ".btn { --shadow-tint: #0000001a; background: var(--shadow-tint); }\n", card), /raw colour #0000001a in theme\.css, but/);
+})());
 check("[defs] and the failure message says allowedLiterals matches an exact value string", (() => {
   const pr = problems({ "a.tsx": "color: #5b5fc7" }, { files: ["a.tsx"], tokens: [brand], verification: STATIC });
   const msg = must(pr[0], "pr[0]");

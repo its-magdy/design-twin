@@ -2213,6 +2213,82 @@ function modeFor(modes, name, key) {
 // design-to-code/token-naming.ts
 var KEY_TAG_LEN = 8;
 var SUFFIX_SEP = { css: "-", native: "_" };
+var CSS_IDENT = "\\u{c0}-\\u{d6}\\u{d8}-\\u{f6}\\u{f8}-\\u{37d}\\u{37f}-\\u{1fff}\\u{2070}-\\u{218f}\\u{2c00}-\\u{2fef}\\u{3001}-\\u{d7ff}\\u{f900}-\\u{fdcf}\\u{fdf0}-\\u{fffd}\\u{10000}-\\u{10ffff}";
+var LETTER = `(?![\\p{Extended_Pictographic}\\p{Default_Ignorable_Code_Point}])(?=[${CSS_IDENT}])[\\p{L}\\p{N}]`;
+var MARK = `(?!\\p{Default_Ignorable_Code_Point})(?=[${CSS_IDENT}])[\\p{Mn}\\p{Mc}]`;
+var UNITS = new RegExp(`((?:[A-Za-z0-9]|${LETTER})(?:${MARK})*(?:[\\u200c\\u200d](?=${LETTER}))?)|[\\s\\S]`, "gu");
+var HAS_LETTER = new RegExp(`[A-Za-z0-9]|${LETTER}`, "u");
+var LATIN = new Map(Object.entries({
+  \u00DF: "ss",
+  \u00E6: "ae",
+  \u0153: "oe",
+  \u00F8: "o",
+  \u0142: "l",
+  \u0111: "d",
+  \u00F0: "d",
+  \u00FE: "th",
+  \u0131: "i",
+  \u014B: "ng",
+  \u0127: "h",
+  \u0167: "t",
+  \u0259: "e",
+  "\u02BB": "",
+  "\u02BC": "",
+  "\xB7": "",
+  \u0430: "a",
+  \u0431: "b",
+  \u0432: "v",
+  \u0433: "g",
+  \u0434: "d",
+  \u0435: "e",
+  \u0451: "yo",
+  \u0436: "zh",
+  \u0437: "z",
+  \u0438: "i",
+  \u0439: "y",
+  \u043A: "k",
+  \u043B: "l",
+  \u043C: "m",
+  \u043D: "n",
+  \u043E: "o",
+  \u043F: "p",
+  \u0440: "r",
+  \u0441: "s",
+  \u0442: "t",
+  \u0443: "u",
+  \u0444: "f",
+  \u0445: "kh",
+  \u0446: "ts",
+  \u0447: "ch",
+  \u0448: "sh",
+  \u0449: "shch",
+  \u044A: "",
+  \u044B: "y",
+  \u044C: "",
+  \u044D: "e",
+  \u044E: "yu",
+  \u044F: "ya",
+  \u0456: "i",
+  \u0457: "yi",
+  \u0454: "ye",
+  \u0491: "g",
+  \u045E: "u",
+  \u0452: "dj",
+  \u0458: "j",
+  \u0459: "lj",
+  \u045A: "nj",
+  \u045B: "c",
+  \u045F: "dz",
+  \u0455: "dz",
+  \u04D9: "a",
+  \u0493: "g",
+  \u049B: "q",
+  \u04A3: "ng",
+  \u04E9: "o",
+  \u04B1: "u",
+  \u04AF: "u",
+  \u04BB: "h"
+}));
 var TW_NAMESPACE = { color: "color", dimension: "spacing", radius: "radius", fontSize: "text", fontFamily: "font" };
 var RESERVED = new Set("default,class,object,in,is,as,do,if,else,for,while,return,var,val,let,func,fun,import,package,switch,case,break,continue,true,false,null,nil,self,super,this,new,static,final,const,enum,struct,extension,protocol,init,internal,public,private,open,operator,typealias,interface,when,try,catch,throw,void,with,get,set,dynamic,external,factory,mixin,part,required,show,hide,on,type,function,delete,export,yield,await,async,inout,repeat,guard,defer,where,any,some,lerp,copyWith,hashCode,toString,description,typeof,assert,extends,finally,rethrow,runtimeType,noSuchMethod,double,bool,lerpDouble,associatedtype,deinit,fallthrough,fileprivate,precedencegroup,rethrows,subscript,throws".split(","));
 var CATEGORY_PREFIXES = [.../* @__PURE__ */ new Set([
@@ -2259,6 +2335,11 @@ var CATEGORY_PREFIXES = [.../* @__PURE__ */ new Set([
 ])].sort((a, b) => b.length - a.length);
 var CATEGORY = new RegExp(`^(${CATEGORY_PREFIXES.join("|")})-`);
 var KEY_TAG = new RegExp(`[${Object.values(SUFFIX_SEP).join("")}][0-9a-f]{${KEY_TAG_LEN}}$`);
+var NAME_CHAR = String.raw`[\w\u0080-\uffff-]`;
+var CUSTOM_PROPERTY = `--${NAME_CHAR}+`;
+var VAR_WITH_FALLBACK = new RegExp(String.raw`var\(\s*(${CUSTOM_PROPERTY})\s*,[^)]*\)`, "g");
+var VAR_CALL = new RegExp(String.raw`^var\((${CUSTOM_PROPERTY})\)$`);
+var V4_PROPERTY = new RegExp(String.raw`^[a-z-]+-\((${CUSTOM_PROPERTY})\)$`);
 
 // design-to-code/variable-resolve.ts
 function extensionOverrides(v) {
@@ -2713,12 +2794,13 @@ function isCodeMap(x) {
 isCodeMap.expected = 'a code map: {"version": 1, "tokens"?, "icons"?, "tokenFiles"?, "tailwind"?}';
 var ROOTISH = /^(?::root|html|:host|@theme(?:\s+[\w-]+)*|@layer(?:\s[\s\S]*)?)$/i;
 var rootish = (prelude) => prelude.split(",").every((p) => ROOTISH.test(p.trim()));
+var DECLARED = new RegExp(String.raw`^(${CUSTOM_PROPERTY}|\$${NAME_CHAR}+)\s*:\s*([\s\S]*?)\s*(?:!important|!default)?\s*$`);
 function stylesheetTokens(text, out) {
   const src = text.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " ")).replace(/(^|[^:])\/\/[^\n]*/g, "$1");
   const stack = [];
   let start = 0;
   const declare = (raw) => {
-    const m = /^(--[\w-]+|\$[\w-]+)\s*:\s*([\s\S]*?)\s*(?:!important|!default)?\s*$/.exec(raw.trim());
+    const m = DECLARED.exec(raw.trim());
     if (!m || m[1] === void 0 || m[2] === void 0 || m[2] === "") return;
     const scss = m[1].startsWith("$");
     if (scss ? stack.length === 0 : stack.length > 0 && stack.every(rootish)) out.set(m[1], m[2]);
@@ -2743,7 +2825,7 @@ function stylesheetTokens(text, out) {
     }
   }
 }
-var VAR_REF = /^var\(\s*(--[\w-]+)\s*(?:,([\s\S]*))?\)$/;
+var VAR_REF = new RegExp(String.raw`^var\(\s*(${CUSTOM_PROPERTY})\s*(?:,([\s\S]*))?\)$`);
 function codeTokensOf(files) {
   const raw = /* @__PURE__ */ new Map();
   const warnings = [];

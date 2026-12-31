@@ -67,7 +67,8 @@ token (`tokens.strokes`), never a nearby grey and never the hex beside it.
   blur(radius/2 px)` with a translucent background; `layer_blur` → `filter: blur(radius/2 px)`.
   `blurType:"progressive"` → a `mask-image` gradient over the blurred layer (approximate) or the asset.
 - `drop_shadow` → `box-shadow: x y radius spread color` (Figma `radius` == CSS blur radius); `inner_shadow` →
-  `inset`; several → a comma list; on a TEXT node → `text-shadow: x y radius color` (no spread).
+  `inset`; several → a comma list in reverse order (the last in `effects[]` is on top, the first in CSS is); on a
+  TEXT node → `text-shadow: x y radius color` (no spread; several: reversed too).
 - `noise`/`glass`/`texture`/`shader` have no CSS equivalent. A subtle `noise` may be a repeating SVG-noise
   background; otherwise **use the exported `asset`** (the flattened render) — don't invent a shader.
 - Node `blendMode` → `mix-blend-mode`; paint `blend` → `background-blend-mode`; `pass_through`/`normal` → omit.

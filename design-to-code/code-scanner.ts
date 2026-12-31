@@ -8,10 +8,12 @@ import path from "node:path";
 import { colorKey, formatHex, parseCssColor } from "./color.ts";
 import { getOrInit } from "./map-util.ts";
 import { DESIGN_DIR, isDesignTwinDir } from "../bridge/src/project-layout.ts";
-import { namesToken } from "./token-naming.ts";
+import { cssStylesParts, isCssStyleLine } from "../bridge/src/css-styles.ts";
+import { CUSTOM_PROPERTY, NAME_CHAR, namesToken } from "./token-naming.ts";
 
-/** One file with its text (rel is project-relative). */
-export interface FileText { rel: string; text: string }
+/** One file with its text (rel is project-relative). `styleShadows` (codeOf): where a generated stylesheet has the shadows of
+ *  Figma's effect styles, each `[start, end)` one declaration's value. */
+export interface FileText { rel: string; text: string; styleShadows?: ReadonlyArray<readonly [number, number]> }
 
 // ================================================================ the text that is code
 
@@ -73,7 +75,10 @@ export const withoutStrings = (text: string): string =>
   text.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, (s) => s.charAt(0) + " ".repeat(s.length - 2) + s.charAt(0));
 
 /** The source files among `files`, each as its scanText (the text the literal checks read). */
-export const codeOf = (files: readonly FileText[]): FileText[] => files.filter((f) => isSourceFile(f.rel)).map((f) => ({ rel: f.rel, text: scanText(f.rel, f.text) }));
+export const codeOf = (files: readonly FileText[]): FileText[] => files.filter((f) => isSourceFile(f.rel)).map((f) => {
+  const text = scanText(f.rel, f.text), styleShadows = styleShadowsOf(f, text);
+  return { rel: f.rel, text, ...(styleShadows.length ? { styleShadows } : {}) };
+});
 
 // ================================================================ literals
 
@@ -93,7 +98,7 @@ function inArbitraryValue(text: string, index: number): boolean {
     if (/\s/.test(c)) return false;
     if (c === "]") closed++;
     else if (c === "[" && closed > 0) closed--;
-    else if (c === "[") return text.charAt(i - 1) === "-" || (/["'`]/.test(text.charAt(i - 1)) && !text.slice(i, index).includes("=")) || (!/[\w$)\]]/.test(text.charAt(i - 1)) && /^\[[\w-]+:/.test(text.slice(i, index)));
+    else if (c === "[") return text.charAt(i - 1) === "-" || (/["'`]/.test(text.charAt(i - 1)) && !text.slice(i, index).includes("=")) || (!/[\w$)\]]/.test(text.charAt(i - 1)) && /^\[(?:[\w-]|[^\x00-\x7f])+:/.test(text.slice(i, index)));
   }
   return false;
 }
@@ -215,16 +220,16 @@ export function arbitraryPx(source: string): Map<number, PxHit[]> {
 // `--color-figma-brand-600: #5b5fc7` (web-tailwind's `figma-` namespace, profile web-tailwind.md),
 // `--brand-600: #5b5fc7`, `brand600: "#5b5fc7"`, `val brand600 = Color(0xFF5B5FC7)`. The declared
 // name must be the TOKEN's (token-naming.ts namesToken) — `color: #5b5fc7` inside a component declares a CSS property.
-const DECLARATION = /(^|[\s;{,(])(--[\w-]+|[\w$][\w$-]*)\s*[:=]\s*[^;,}\n]*$/;
+const DECLARATION = new RegExp(String.raw`(^|[\s;{,(])(${CUSTOM_PROPERTY}|[\w$][\w$-]*)\s*[:=]\s*[^;,}\n]*$`);
 // Forms DECLARATION does not see. Each keeps to its own quotes and brackets, so nothing after the value counts as it:
 // a quoted key that starts its line (`'brand-600': "#5b5fc7"`)…
 const QUOTED_KEY = /^\s*(["'])([\w$-]+)\1\s*:\s*["'`]?[^;,}\n"'`[\]]*$/;
 // …a Sass or Less variable at the top level of its file (an indented one is local to a rule, and one inside an open `(` is
 // an argument or a parameter: inParens)…
-const SASS_VARIABLE = /^[$@]([\w-]+)\s*:[^;,}\n]*$/;
+const SASS_VARIABLE = new RegExp(String.raw`^[$@](${NAME_CHAR}+)\s*:[^;,}\n]*$`);
 // …and a custom property further along the line: in a style object or attribute, in a Tailwind class
 // (`[--brand-600:#5b5fc7]`), or either colour of a light-dark(…).
-const INLINE_PROPERTY = /(?:^|[\s;{,("'`[])(--[\w-]+)(?:["'`]\s*:\s*["'`]?|\s*:\s*)(?:[^;,}\n"'`\]]*|light-dark\((?:[^();}\n"'`]|\([^()\n]*\))*)$/;
+const INLINE_PROPERTY = new RegExp(String.raw`(?:^|[\s;{,("'\x60[])(${CUSTOM_PROPERTY})(?:["'\x60]\s*:\s*["'\x60]?|\s*:\s*)(?:[^;,}\n"'\x60\]]*|light-dark\((?:[^();}\n"'\x60]|\([^()\n]*\))*)$`);
 
 // The bracketed blocks of a text — `{…}`, `(…)`, `[…]` — each with its HEAD: the text of its opening line up to the
 // bracket (`data class ColorsTokens(`, `export const colorsTokens = {`, `val ColorsTokensLight = ColorsTokens(`), from
@@ -312,6 +317,43 @@ export function isDefinitionAt(file: FileText, index: number, codeToken: string)
   // asked at the name: a call in the value (`$brand-600: darken(#…)`) is not around it
   return sass !== undefined ? names("--" + sass, 0) && !inParens(file.text, lineStart) : !stylesheet && !inTernary(lineStart) && names(QUOTED_KEY.exec(before)?.[2], before.search(/\S/));
 }
+// A Figma effect style's own line in a generated stylesheet (`--shadow-figma-card: 0 4px 8px 0 #0000001a, …;`): the colours in
+// its list are the shadow's definition, whatever token shares their value. That exempts them from the hard-coded colour check,
+// so it holds only for what the tokens command surely wrote; anything else is judged as before:
+//   · the file's first line is the command's source line (tokens.ts provenanceLine), counting styles;
+//   · the line is a shadow list as the command writes one, between the styles' two comments in a top-level `:root` or `@theme`,
+//     with no more lines there than the second comment counts (css-styles.ts);
+//   · or it says such a line again, value and all, in a top-level block of modes (`[data-theme="Dark"], …`).
+// Still not seen: such a line whose value was edited by hand into another shadow list, or one put in the place of another; the
+// line of a file whose comments were copied. Nothing in the file tells those from the command's own.
+const SOURCE_LINE = /^\uFEFF?\/\* designtwin-source: [^\n]*? · \d+ variables · sha256 [0-9a-f]{12} · [1-9]\d* styles · sha256 [0-9a-f]{12} \*\/\r?\n/;
+/** A block of modes: attribute selectors alone, their values in the command's double quotes or a formatter's single ones. */
+const MODE = /\[data-[\w-]+=(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\]/.source, MODES_PRELUDE = new RegExp(`^${MODE}(?:,\\s*${MODE})*$`);
+/** `f` as it is on disk (its comments are what is looked for), `code` its scanText, which has every character at the same place. */
+function styleShadowsOf(f: FileText, code: string): Array<readonly [number, number]> {
+  if (extOf(f.rel) !== "css" || code.length !== f.text.length || !SOURCE_LINE.test(f.text)) return [];
+  const [part, more] = cssStylesParts(f.text);
+  if (part === undefined || more !== undefined || part.lines === null) return [];
+  const all = blocksOf(code).filter((b) => code.charAt(b.open) === "{");
+  const top = all.filter((b) => !all.some((o) => o.open < b.open && b.open < o.close));
+  // (a brace or a semicolon in a quoted mode name ends nothing)
+  const bare = withoutStrings(code);
+  const prelude = (b: Block): string => code.slice(Math.max(...["{", "}", ";"].map((c) => bare.lastIndexOf(c, b.open - 1))) + 1, b.open).trim();
+  const root = top.find((b) => b.open < part.start && part.end < b.close);
+  if (!root || !/^(?::root|@theme)$/.test(prelude(root))) return [];
+  interface Line { name: string; value: string; range: readonly [number, number] }
+  const linesIn = (start: number, end: number): Line[] => [...code.slice(start, end).matchAll(/(?<=^|;)\s*--([^\s:;{}]+)\s*:([^;{}]*)(?=;|$)/g)].map((m) => {
+    const to = start + m.index + m[0].length, value = m[2] ?? "";
+    return { name: m[1] ?? "", value: value.trim().replace(/\s+/g, " "), range: [to - value.length, to] };
+  });
+  const own = linesIn(part.start, part.end).filter((l) => isCssStyleLine(l.name, l.value));
+  if (own.length > part.lines) return [];
+  const shadows = new Map(own.filter((l) => l.name.startsWith("shadow-")).map((l) => [l.name, l]));
+  if (!shadows.size) return [];
+  const again = top.filter((b) => b !== root && MODES_PRELUDE.test(prelude(b))).flatMap((b) => linesIn(b.open + 1, b.close)).filter((l) => shadows.get(l.name)?.value === l.value);
+  return [...shadows.values(), ...again].map((l) => l.range);
+}
+const isShadowDefinition = (file: FileText, index: number): boolean => (file.styleShadows ?? []).some(([start, end]) => start <= index && index < end);
 // An occurrence is a DEFINITION when it is the value of a declaration of one of `codeTokens` — every plan token that resolves
 // to this value, not only the row being checked: `--color-surface: #1d1d1f; --color-canvas: #1d1d1f;` defines two tokens that
 // share a value, and neither definition is a "usage" of the other.
@@ -344,7 +386,7 @@ export function colorUses(code: readonly FileText[], codeTokensOf: (key: string)
   for (const f of code) {
     if (exempt.includes(f.rel)) continue;
     for (const { key, literal, index } of colorHits(f.text)) {
-      if (uses.get(key)?.get(literal)?.includes(f.rel) || !isUse(f, index, getOrInit(tokens, key, () => codeTokensOf(key)))) continue;
+      if (uses.get(key)?.get(literal)?.includes(f.rel) || isShadowDefinition(f, index) || !isUse(f, index, getOrInit(tokens, key, () => codeTokensOf(key)))) continue;
       getOrInit(getOrInit(uses, key, () => new Map<string, string[]>()), literal, () => []).push(f.rel);
     }
   }
@@ -353,7 +395,7 @@ export function colorUses(code: readonly FileText[], codeTokensOf: (key: string)
 
 // In Sass, Less and Stylus `$--color-x:` and `@--color-x:` are the preprocessor's own variables, and `&--color-x:hover` and
 // `#{$b}--color-x:hover` are selectors: none declares the CSS property.
-const CUSTOM_PROP = /(--[\w-]+)\s*:/g, PREPROCESSED_PROP = /(?<![\w$@&-]|[#@]\{[^{}]*\})(--[\w-]+)\s*:/g;
+const CUSTOM_PROP = new RegExp(String.raw`(${CUSTOM_PROPERTY})\s*:`, "g"), PREPROCESSED_PROP = new RegExp(String.raw`(?<![\w$@&-]|[^\x00-\x7f]|[#@]\{[^{}]*\})(${CUSTOM_PROPERTY})\s*:`, "g");
 /** Every CSS custom property DECLARED in the files (`--color-x:`, lower-cased), comments stripped. A name Sass or Less puts
  *  together is built-names.ts's. */
 export function declaredCustomProps(files: readonly FileText[]): Set<string> {

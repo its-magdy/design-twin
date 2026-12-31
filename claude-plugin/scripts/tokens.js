@@ -894,8 +894,8 @@ function isSentinel(v, raw) {
 var sharedCollectionName = (name, key) => name + " (" + key + ")";
 function modeFor(modes, name, key) {
   if (!modes) return void 0;
-  const own = key === void 0 ? void 0 : modes[sharedCollectionName(name, key)];
-  return own !== void 0 ? own : modes[name];
+  const own2 = key === void 0 ? void 0 : modes[sharedCollectionName(name, key)];
+  return own2 !== void 0 ? own2 : modes[name];
 }
 
 // design-to-code/map-util.ts
@@ -912,25 +912,194 @@ var KEY_TAG_LEN = 8;
 var keyTag = (key) => typeof key === "string" && key ? key.slice(0, KEY_TAG_LEN).toLowerCase() : null;
 var SUFFIX_SEP = { css: "-", native: "_" };
 var disambiguated = (id, suffix, target) => id + SUFFIX_SEP[target] + suffix;
+var CSS_IDENT = "\\u{c0}-\\u{d6}\\u{d8}-\\u{f6}\\u{f8}-\\u{37d}\\u{37f}-\\u{1fff}\\u{2070}-\\u{218f}\\u{2c00}-\\u{2fef}\\u{3001}-\\u{d7ff}\\u{f900}-\\u{fdcf}\\u{fdf0}-\\u{fffd}\\u{10000}-\\u{10ffff}";
+var LETTER = `(?![\\p{Extended_Pictographic}\\p{Default_Ignorable_Code_Point}])(?=[${CSS_IDENT}])[\\p{L}\\p{N}]`;
+var MARK = `(?!\\p{Default_Ignorable_Code_Point})(?=[${CSS_IDENT}])[\\p{Mn}\\p{Mc}]`;
+var UNITS = new RegExp(`((?:[A-Za-z0-9]|${LETTER})(?:${MARK})*(?:[\\u200c\\u200d](?=${LETTER}))?)|[\\s\\S]`, "gu");
+var HAS_LETTER = new RegExp(`[A-Za-z0-9]|${LETTER}`, "u");
+var isAscii = (s) => /^[\x00-\x7f]*$/.test(s);
+var composed = (s) => s.replace(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu, (w) => w.normalize("NFC"));
+var unitsCache = /* @__PURE__ */ new Map();
+function unitsOf(name) {
+  let v = unitsCache.get(name);
+  if (v === void 0) unitsCache.set(name, v = [...composed(name).matchAll(UNITS)].map((m) => ({ text: m[0], letter: m[1] !== void 0 })));
+  return v;
+}
+var codePoints = (s) => [...s].map((c) => (c.codePointAt(0) ?? 0).toString(16).padStart(4, "0")).join("");
+var LATIN = new Map(Object.entries({
+  \u00DF: "ss",
+  \u00E6: "ae",
+  \u0153: "oe",
+  \u00F8: "o",
+  \u0142: "l",
+  \u0111: "d",
+  \u00F0: "d",
+  \u00FE: "th",
+  \u0131: "i",
+  \u014B: "ng",
+  \u0127: "h",
+  \u0167: "t",
+  \u0259: "e",
+  "\u02BB": "",
+  "\u02BC": "",
+  "\xB7": "",
+  \u0430: "a",
+  \u0431: "b",
+  \u0432: "v",
+  \u0433: "g",
+  \u0434: "d",
+  \u0435: "e",
+  \u0451: "yo",
+  \u0436: "zh",
+  \u0437: "z",
+  \u0438: "i",
+  \u0439: "y",
+  \u043A: "k",
+  \u043B: "l",
+  \u043C: "m",
+  \u043D: "n",
+  \u043E: "o",
+  \u043F: "p",
+  \u0440: "r",
+  \u0441: "s",
+  \u0442: "t",
+  \u0443: "u",
+  \u0444: "f",
+  \u0445: "kh",
+  \u0446: "ts",
+  \u0447: "ch",
+  \u0448: "sh",
+  \u0449: "shch",
+  \u044A: "",
+  \u044B: "y",
+  \u044C: "",
+  \u044D: "e",
+  \u044E: "yu",
+  \u044F: "ya",
+  \u0456: "i",
+  \u0457: "yi",
+  \u0454: "ye",
+  \u0491: "g",
+  \u045E: "u",
+  \u0452: "dj",
+  \u0458: "j",
+  \u0459: "lj",
+  \u045A: "nj",
+  \u045B: "c",
+  \u045F: "dz",
+  \u0455: "dz",
+  \u04D9: "a",
+  \u0493: "g",
+  \u049B: "q",
+  \u04A3: "ng",
+  \u04E9: "o",
+  \u04B1: "u",
+  \u04AF: "u",
+  \u04BB: "h"
+}));
+function digitValue(c) {
+  const at = c.codePointAt(0) ?? 0;
+  let n = 0;
+  while (/^\p{Nd}$/u.test(String.fromCodePoint(at - n - 1))) n++;
+  return n % 10;
+}
+function latinOf(letter) {
+  const lower = letter.toLowerCase(), known = LATIN.get(lower);
+  if (known !== void 0) return known;
+  let out = "";
+  for (const c of lower.normalize("NFKD").replace(/\p{M}+/gu, "")) {
+    const latin = /^[a-z0-9]$/.test(c) ? c : LATIN.get(c) ?? (/^\p{Nd}$/u.test(c) ? String(digitValue(c)) : null);
+    if (latin === null) return null;
+    out += latin;
+  }
+  return out;
+}
+function asciiPieces(name, bare = !HAS_LETTER.test(name), codeAll = false) {
+  if (isAscii(name) || asciiNamesOnly) return [{ text: name, coded: false }];
+  const units = unitsOf(name);
+  const out = [];
+  const add = (text, coded) => {
+    const last = out.at(-1);
+    if (last?.coded === coded) last.text += text;
+    else out.push({ text: coded ? "u" + text : text, coded });
+  };
+  const isUpper = (u) => u?.letter ? u.text !== u.text.toLowerCase() : void 0;
+  units.forEach((u, i) => {
+    if (isAscii(u.text)) {
+      add(u.text, false);
+      return;
+    }
+    const latin = u.letter && !codeAll ? latinOf(u.text) : null;
+    if (latin === null) {
+      if (u.letter || bare) add(codePoints(u.text), true);
+      else add("-", false);
+      return;
+    }
+    add(!isUpper(u) ? latin : latin.length < 2 || (isUpper(units[i + 1]) ?? isUpper(units[i - 1])) ? latin.toUpperCase() : latin.charAt(0).toUpperCase() + latin.slice(1), false);
+  });
+  return codeAll || !HAS_LETTER.test(name) || out.some((p) => /[A-Za-z0-9]/.test(p.text)) ? out : asciiPieces(name, bare, true);
+}
+var asciiFold = (name) => asciiPieces(name).map((p) => p.coded ? `-${p.text}-` : p.text).join("");
+var isCoded = (name) => asciiPieces(segs(name).join("-")).some((p) => p.coded);
+var hasLetter = (name) => HAS_LETTER.test(name);
+var isRespelled = (name) => !isAscii(name) && (!HAS_LETTER.test(name) || unitsOf(name).some((u) => u.letter && !isAscii(u.text)));
+function respelledNote(file, names, why) {
+  return `${file} spells ${names.length} token name(s) in ASCII, ${why}: ${names.slice(0, 4).map((n) => `'${n.name}' is ${n.id}`).join(", ")}${names.length > 4 ? `, \u2026 +${names.length - 4} more` : ""}`;
+}
+var asciiNamesOnly = false;
+function withNamesBefore(run) {
+  const was = asciiNamesOnly;
+  asciiNamesOnly = true;
+  try {
+    return run();
+  } finally {
+    asciiNamesOnly = was;
+  }
+}
 var varNameCache = /* @__PURE__ */ new Map();
 function cssVarName(tokenName) {
   const key = String(tokenName || "");
+  if (asciiNamesOnly) return "--" + segs(key).join("-").replace(/[^A-Za-z0-9-]/g, "-");
   let v = varNameCache.get(key);
-  if (v === void 0) varNameCache.set(key, v = "--" + segs(key).join("-").replace(/[^A-Za-z0-9-]/g, "-"));
+  if (v === void 0) varNameCache.set(key, v = "--" + cssNamePart(segs(key).join("-")));
   return v;
+}
+function cssNamePart(name) {
+  if (isAscii(name)) return name.replace(/[^A-Za-z0-9-]/g, "-");
+  if (!HAS_LETTER.test(name)) return asciiPieces(name).map((p) => p.coded ? p.text : p.text.replace(/[^A-Za-z0-9-]/g, "-")).join("");
+  return unitsOf(name).map((u) => u.letter || u.text === "-" ? u.text : "-".repeat(u.text.length)).join("");
 }
 var TW_NAMESPACE = { color: "color", dimension: "spacing", radius: "radius", fontSize: "text", fontFamily: "font" };
 var TW_PREFIX = "figma-";
 function twSlug(name) {
-  const slug = segs(name).join("-").replace(/[^A-Za-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").toLowerCase();
+  const slug = asciiFold(segs(name).join("-")).replace(/[^A-Za-z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").toLowerCase();
   return slug || "token";
 }
 var tailwindVarName = (tokenName, kind) => "--" + (kind ? TW_NAMESPACE[kind] + "-" : "") + TW_PREFIX + twSlug(tokenName);
+var styleStem = (styleName, file) => file === "tokens.css" ? cssVarName(styleName).slice(2) : twSlug(styleName);
+var styleStemExact = (styleName, file) => file === "tokens.css" ? cssVarName(styleName) === "--" + segs(styleName).join("-") : /^[A-Za-z0-9-]+$/.test(segs(styleName).join("-"));
+var cssStyleVarName = (ns, stem, part) => `--${ns}-${stem}${part ? "-" + part : ""}`;
+var tailwindStyleVarName = (ns, stem, part) => `--${ns}-${TW_PREFIX}${stem}${part ? "--" + part : ""}`;
+var TW_CLASSES = [
+  ["--color-", ["text-", "shadow-"]],
+  ["--text-", ["text-"]],
+  ["--font-", ["font-"]],
+  ["--shadow-", ["shadow-"]],
+  ["--backdrop-blur-", ["backdrop-blur-"]],
+  ["--blur-", ["blur-", "backdrop-blur-"]]
+];
+function tailwindClasses(prop) {
+  const row = TW_CLASSES.find(([prefix]) => prop.startsWith(prefix));
+  if (!row) return [];
+  const name = prop.slice(row[0].length);
+  return name.includes("--") ? [] : row[1].map((c) => c + name);
+}
 var RESERVED = new Set("default,class,object,in,is,as,do,if,else,for,while,return,var,val,let,func,fun,import,package,switch,case,break,continue,true,false,null,nil,self,super,this,new,static,final,const,enum,struct,extension,protocol,init,internal,public,private,open,operator,typealias,interface,when,try,catch,throw,void,with,get,set,dynamic,external,factory,mixin,part,required,show,hide,on,type,function,delete,export,yield,await,async,inout,repeat,guard,defer,where,any,some,lerp,copyWith,hashCode,toString,description,typeof,assert,extends,finally,rethrow,runtimeType,noSuchMethod,double,bool,lerpDouble,associatedtype,deinit,fallthrough,fileprivate,precedencegroup,rethrows,subscript,throws".split(","));
 var words = (s) => String(s).replace(/([a-z0-9])([A-Z])/g, "$1 $2").split(/[^A-Za-z0-9]+/).filter(Boolean);
-function nativeIdentifier(parts) {
-  const w = parts.flatMap(words);
-  let id = w.map((x, i) => i === 0 ? x.charAt(0).toLowerCase() + x.slice(1) : x.charAt(0).toUpperCase() + x.slice(1)).join("");
+function nativeIdentifier(parts, suffix = []) {
+  const bare = !HAS_LETTER.test(parts.join(""));
+  const w = [...parts.flatMap((p) => asciiPieces(p, bare)), ...suffix.map((text) => ({ text, coded: false }))].flatMap((p) => p.coded ? [p] : words(p.text).map((text) => ({ text, coded: false })));
+  let id = w.map(({ text: x }, i) => i === 0 ? x.charAt(0).toLowerCase() + x.slice(1) : (w[i - 1]?.coded && /^[0-9]/.test(x) ? "_" : "") + x.charAt(0).toUpperCase() + x.slice(1)).join("");
   if (!id) id = "token";
   if (/^[0-9]/.test(id)) id = "n" + id;
   if (RESERVED.has(id)) id += "Token";
@@ -980,6 +1149,11 @@ var CATEGORY_PREFIXES = [.../* @__PURE__ */ new Set([
 ])].sort((a, b) => b.length - a.length);
 var CATEGORY = new RegExp(`^(${CATEGORY_PREFIXES.join("|")})-`);
 var KEY_TAG = new RegExp(`[${Object.values(SUFFIX_SEP).join("")}][0-9a-f]{${KEY_TAG_LEN}}$`);
+var NAME_CHAR = String.raw`[\w\u0080-\uffff-]`;
+var CUSTOM_PROPERTY = `--${NAME_CHAR}+`;
+var VAR_WITH_FALLBACK = new RegExp(String.raw`var\(\s*(${CUSTOM_PROPERTY})\s*,[^)]*\)`, "g");
+var VAR_CALL = new RegExp(String.raw`^var\((${CUSTOM_PROPERTY})\)$`);
+var V4_PROPERTY = new RegExp(String.raw`^[a-z-]+-\((${CUSTOM_PROPERTY})\)$`);
 
 // design-to-code/variable-resolve.ts
 function extensionOverrides(v) {
@@ -1111,8 +1285,8 @@ function variableResolver(input) {
   function target(name, referrer) {
     const cands = entries(name, referrer);
     if (cands.length <= 1) return cands[0]?.v ?? null;
-    const own = (e) => referrer && sameCollection(e.v, referrer) ? 0 : 1;
-    return cands.slice().sort((a, b) => own(a) - own(b) || a.source - b.source || cmpStr(a.v.key || "", b.v.key || "") || a.order - b.order)[0]?.v ?? null;
+    const own2 = (e) => referrer && sameCollection(e.v, referrer) ? 0 : 1;
+    return cands.slice().sort((a, b) => own2(a) - own2(b) || a.source - b.source || cmpStr(a.v.key || "", b.v.key || "") || a.order - b.order)[0]?.v ?? null;
   }
   function modeOf(v, req = {}) {
     const modes = definedModes(v);
@@ -1144,13 +1318,13 @@ function variableResolver(input) {
       return { ...r, mode, via: [raw.aliasOf, ...r.via] };
     }
     if (isComposed(raw)) {
-      const c = composed(v, raw.composed, req, next);
+      const c = composed2(v, raw.composed, req, next);
       return c ? { value: formatHex(c), variable: v, mode, via: [], fold: c } : none(mode);
     }
     if (raw === void 0 || !!raw && typeof raw === "object" && "composed" in raw) return none(mode);
     return { value: raw, variable: v, mode, via: [] };
   }
-  function composed(owner, half, req, seen) {
+  function composed2(owner, half, req, seen) {
     const c = isAlias(half.color) ? colourOf(walk(target(half.color.aliasOf, owner), req, seen)) : readColour(half.color);
     const o = isAlias(half.opacity) ? readNumber(walk(target(half.opacity.aliasOf, owner), req, seen).value) : readNumber(half.opacity);
     return c && o !== null ? { ...c, a: composeAlpha(c.a, o) } : null;
@@ -1433,10 +1607,8 @@ var PLATFORMS = {
 };
 var PROFILE_ALIASES = { "android-compose": "compose", ios: "swiftui", swift: "swiftui", android: "compose", rn: "react-native", dart: "flutter" };
 var camel = nativeIdentifier;
-var pascal = (parts) => {
-  const c = camel(parts);
-  return c.charAt(0).toUpperCase() + c.slice(1);
-};
+var upperFirst = (id) => id.charAt(0).toUpperCase() + id.slice(1);
+var pascal = (parts) => upperFirst(camel(parts));
 var NATIVE_KIND = {
   color: "color",
   bool: "bool",
@@ -1460,7 +1632,7 @@ function model(designSystem, warnings, opts) {
   const resolver = variableResolver(designSystem);
   const brands = brandsOf(designSystem);
   const typeNames = /* @__PURE__ */ new Set();
-  const out = [];
+  const out = [], members = [];
   const emitted2 = /* @__PURE__ */ new Set();
   const twinTypes = [];
   for (const c of collections) {
@@ -1469,10 +1641,10 @@ function model(designSystem, warnings, opts) {
     const keyed = (v) => !!v.collectionKey && collections.some((o) => o.name === c.name && o.key === v.collectionKey);
     const named = (v) => v.collection === c.name && (!(namesake || brandTag) || (keyed(v) ? v.collectionKey === c.key : !brand || !namesake));
     const twins = brand ? [] : collections.filter((o) => o !== c && o.name === c.name && o.extended !== true);
-    const own = (v) => named(v) && (!twins.length || (keyed(v) ? v.collectionKey === c.key : !v.collectionKey || !c.key || twins.every((o) => !!o.key)));
+    const own2 = (v) => named(v) && (!twins.length || (keyed(v) ? v.collectionKey === c.key : !v.collectionKey || !c.key || twins.every((o) => !!o.key)));
     const views = (e) => (brand || !namesake) && brands.owns(c, e);
     const viewed = (v) => (v.extensions || []).some(views);
-    const mine = vars.filter((v) => own(v) || viewed(v));
+    const mine = vars.filter((v) => own2(v) || viewed(v));
     const modesIn = (list) => (c.modes && c.modes.length ? c.modes : [...new Set(list.flatMap((v) => Object.keys(v.values || {})))]).map(String);
     const modeNames = modesIn(mine);
     const [firstModeName, ...otherModeNames] = modeNames;
@@ -1584,9 +1756,10 @@ function model(designSystem, warnings, opts) {
     const modes = [modeOf(firstModeName), ...otherModeNames.map(modeOf)];
     const defMode = modes.find((m) => m.name === String(c.default)) ?? modes[0];
     if (!brand) emitted2.add(c.name);
+    members.push(cands.map((x) => ({ figma: x.v.name, key: tag(x.v), id: x.final ?? (byId.get(x.id) ?? []).find((o) => o.final !== void 0 && JSON.stringify(o.values) === JSON.stringify(x.values))?.final ?? x.id })));
     out.push({ name: brands.label(c.name, brand ? c.key : void 0), type, modes, default: defMode.name, defaultId: defMode.id, fields });
   }
-  return { cols: out, taken: /* @__PURE__ */ new Set([...out.map((c) => c.type), ...twinTypes.filter((u) => emitted2.has(u.name)).map((u) => u.type)]) };
+  return { cols: out, taken: /* @__PURE__ */ new Set([...out.map((c) => c.type), ...twinTypes.filter((u) => emitted2.has(u.name)).map((u) => u.type)]), members };
 }
 var finite = (x) => typeof x === "number" && Number.isFinite(x);
 function lenOf(spec) {
@@ -1621,7 +1794,7 @@ function aliasTargets(x, out) {
   }
   return out;
 }
-function modeBoundNotes(ds, warnings) {
+function modeBoundNotes(ds, warnings, written = "the native value") {
   const byName = /* @__PURE__ */ new Map();
   for (const v of ds && ds.variables || []) {
     const l = byName.get(v.name);
@@ -1651,7 +1824,7 @@ function modeBoundNotes(ds, warnings) {
       const themed = (Array.isArray(bound) ? bound : [bound]).map(String).filter((n) => (byName.get(n) || []).some((v) => varies(v)));
       if (themed.length) fields.push(`${field2} \u2192 ${themed.join(", ")}`);
     }
-    if (fields.length) warnings.push(`${label}: bound to a variable whose value differs between modes (${fields.join("; ")}) \u2014 the native value is the one mode Figma exported; a mode switch does not change it`);
+    if (fields.length) warnings.push(`${label}: bound to a variable whose value differs between modes (${fields.join("; ")}) \u2014 ${written} is the one mode Figma exported; a mode switch does not change it`);
   };
 }
 var APPLE_SYSTEM_FAMILY = /^\.?SF (Pro|Compact)( (Text|Display))?$/i;
@@ -1734,10 +1907,10 @@ function effectModel(styles, ds, typeName, warnings) {
       rows.push(typeof s.key === "string" ? { ...row, key: s.key } : row);
     };
     const drop = shadows.filter((x) => !x.inner), inner = shadows.filter((x) => x.inner);
-    if (drop.length) add({ id: camel([...base, ...EFFECT_SUFFIX.drop]), source: s.name, kind: "drop", shadows: drop });
-    if (inner.length) add({ id: camel([...base, ...EFFECT_SUFFIX.inner]), source: s.name, kind: "inner", shadows: inner });
-    if (blurs.blur !== void 0) add({ id: camel([...base, ...EFFECT_SUFFIX.blur]), source: s.name, kind: "blur", radius: blurs.blur });
-    if (blurs.backgroundBlur !== void 0) add({ id: camel([...base, ...EFFECT_SUFFIX.backgroundBlur]), source: s.name, kind: "backgroundBlur", radius: blurs.backgroundBlur });
+    if (drop.length) add({ id: camel(base, EFFECT_SUFFIX.drop), source: s.name, kind: "drop", shadows: drop });
+    if (inner.length) add({ id: camel(base, EFFECT_SUFFIX.inner), source: s.name, kind: "inner", shadows: inner });
+    if (blurs.blur !== void 0) add({ id: camel(base, EFFECT_SUFFIX.blur), source: s.name, kind: "blur", radius: blurs.blur });
+    if (blurs.backgroundBlur !== void 0) add({ id: camel(base, EFFECT_SUFFIX.backgroundBlur), source: s.name, kind: "backgroundBlur", radius: blurs.backgroundBlur });
     if (!drop.length && !inner.length && blurs.blur === void 0 && blurs.backgroundBlur === void 0) warnings.push(`${what}: no shadow or blur a native file can hold \u2014 left out`);
   }
   return uniqueIds(rows, (r) => r.key, typeName, warnings);
@@ -1920,7 +2093,7 @@ var valueIn = (f, mode) => {
 var HEADER = "GENERATED by Design Twin (tokens.js --native) from design-system/tokens.json \u2014 do not edit by hand; re-run after a token pull.";
 function compose(cols, styles, opts) {
   const T = { color: "Color", dimension: "Dp", fontSize: "TextUnit", number: "Float", bool: "Boolean", string: "String" };
-  const lit = (k, r) => r === FULL ? k === "fontSize" ? "9999.sp" : k === "number" ? "9999f" : "9999.dp /* Figma 'fully rounded' \u2014 use CircleShape */" : k === "color" ? `Color(${argb(r)})` : k === "dimension" ? `${num(r)}.dp` : k === "fontSize" ? `${num(r)}.sp` : k === "number" ? `${num(r)}f` : k === "bool" ? bool(r) : kotlinStr(r);
+  const lit2 = (k, r) => r === FULL ? k === "fontSize" ? "9999.sp" : k === "number" ? "9999f" : "9999.dp /* Figma 'fully rounded' \u2014 use CircleShape */" : k === "color" ? `Color(${argb(r)})` : k === "dimension" ? `${num(r)}.dp` : k === "fontSize" ? `${num(r)}.sp` : k === "number" ? `${num(r)}f` : k === "bool" ? bool(r) : kotlinStr(r);
   const text = styles.text;
   const L = [
     `// ${HEADER}`,
@@ -1958,13 +2131,13 @@ function compose(cols, styles, opts) {
   for (const c of cols) {
     if (c.modes.length === 1) continue;
     const local = claim(`Local${c.type}`);
-    topOf.set(c, { local, instances: new Map(c.modes.map((m) => [m.id, claim(`${c.type}${pascal([m.id])}`)])) });
+    topOf.set(c, { local, instances: new Map(c.modes.map((m) => [m.id, claim(`${c.type}${upperFirst(m.id)}`)])) });
   }
   for (const c of cols) {
     L.push("", `// Figma collection "${commentText(c.name)}"`);
     const [m0, m1] = c.modes;
     if (m1 === void 0) {
-      L.push(`object ${c.type} {`, ...c.fields.map((f) => `    val ${f.id}: ${T[f.kind]} = ${lit(f.kind, valueIn(f, m0.name))} // ${commentText(f.source)}`), "}");
+      L.push(`object ${c.type} {`, ...c.fields.map((f) => `    val ${f.id}: ${T[f.kind]} = ${lit2(f.kind, valueIn(f, m0.name))} // ${commentText(f.source)}`), "}");
       continue;
     }
     const names = topOf.get(c);
@@ -1975,7 +2148,7 @@ function compose(cols, styles, opts) {
       return n;
     };
     L.push("@Immutable", `data class ${c.type}(`, ...c.fields.map((f) => `    val ${f.id}: ${T[f.kind]}, // ${commentText(f.source)}`), ")");
-    for (const m of c.modes) L.push("", `val ${inst(m.id)} = ${c.type}(`, ...c.fields.map((f) => `    ${f.id} = ${lit(f.kind, valueIn(f, m.name))},`), ")");
+    for (const m of c.modes) L.push("", `val ${inst(m.id)} = ${c.type}(`, ...c.fields.map((f) => `    ${f.id} = ${lit2(f.kind, valueIn(f, m.name))},`), ")");
     const active = c.modes.find((m) => m.name !== c.default) ?? m1;
     L.push(
       "",
@@ -2039,16 +2212,20 @@ function composeEffects(L, effects, type) {
   });
   L.push("}");
 }
-function composeTypography(L, text, type, local, warnings) {
+function familyIds(text) {
   const famIds = /* @__PURE__ */ new Map();
   const taken = new Set(text.map((t) => t.id));
   for (const t of text) {
     if (t.family === void 0 || famIds.has(t.family)) continue;
-    let id = camel([t.family, "Family"]);
+    let id = camel([t.family], ["Family"]);
     for (let n = 2, base = id; taken.has(id); n++) id = `${base}${n}`;
     taken.add(id);
     famIds.set(t.family, id);
   }
+  return famIds;
+}
+function composeTypography(L, text, type, local, warnings) {
+  const famIds = familyIds(text);
   const len = (l) => "px" in l ? `${num(l.px)}.sp` : `${num(l.pct / 100)}.em`;
   const [firstFam] = famIds.values();
   L.push(
@@ -2096,7 +2273,7 @@ var swiftColor = (raw) => {
 };
 function swiftui(cols, styles) {
   const T = { color: "Color", dimension: "CGFloat", fontSize: "CGFloat", number: "Double", bool: "Bool", string: "String" };
-  const lit = (k, r) => {
+  const lit2 = (k, r) => {
     if (r === FULL) return ".infinity";
     if (k === "color") return swiftColor(r);
     return k === "bool" ? bool(r) : k === "string" ? swiftStr(r) : num(r);
@@ -2105,7 +2282,7 @@ function swiftui(cols, styles) {
   for (const c of cols) {
     L.push("", `// Figma collection "${commentText(c.name)}"`);
     if (c.modes.length === 1) {
-      L.push(`public enum ${c.type} {`, ...c.fields.map((f) => `    public static let ${f.id}: ${T[f.kind]} = ${lit(f.kind, valueIn(f, c.modes[0].name))} // ${commentText(f.source)}`), "}");
+      L.push(`public enum ${c.type} {`, ...c.fields.map((f) => `    public static let ${f.id}: ${T[f.kind]} = ${lit2(f.kind, valueIn(f, c.modes[0].name))} // ${commentText(f.source)}`), "}");
       continue;
     }
     L.push(
@@ -2116,7 +2293,7 @@ function swiftui(cols, styles) {
       ...c.fields.map((f) => `        self.${f.id} = ${f.id}`),
       "    }"
     );
-    for (const m of c.modes) L.push("", `    public static let ${m.id} = ${c.type}(`, c.fields.map((f) => `        ${f.id}: ${lit(f.kind, valueIn(f, m.name))}`).join(",\n"), "    )");
+    for (const m of c.modes) L.push("", `    public static let ${m.id} = ${c.type}(`, c.fields.map((f) => `        ${f.id}: ${lit2(f.kind, valueIn(f, m.name))}`).join(",\n"), "    )");
     const env = c.type.charAt(0).toLowerCase() + c.type.slice(1);
     const defId = c.defaultId;
     L.push(
@@ -2267,7 +2444,7 @@ function swiftTypography(L, text, type, warnings) {
 }
 function flutter(cols, styles) {
   const T = { color: "Color", dimension: "double", fontSize: "double", number: "double", bool: "bool", string: "String" };
-  const lit = (k, r) => r === FULL ? "double.infinity" : k === "color" ? `Color(${argb(r)})` : k === "bool" ? bool(r) : k === "string" ? dartStr(r) : num(r);
+  const lit2 = (k, r) => r === FULL ? "double.infinity" : k === "color" ? `Color(${argb(r)})` : k === "bool" ? bool(r) : k === "string" ? dartStr(r) : num(r);
   const lerp = (f) => f.kind === "color" ? `Color.lerp(this.${f.id}, other.${f.id}, t)!` : T[f.kind] === "double" ? `lerpDouble(this.${f.id}, other.${f.id}, t)!` : `t < 0.5 ? this.${f.id} : other.${f.id}`;
   const themed = cols.filter((c) => c.modes.length > 1);
   const needsLerpDouble = themed.some((c) => c.fields.some((f) => f.kind !== "color" && T[f.kind] === "double"));
@@ -2282,7 +2459,7 @@ function flutter(cols, styles) {
   for (const c of cols) {
     L.push("", `/// Figma collection "${commentText(c.name)}"`);
     if (c.modes.length === 1) {
-      L.push(`abstract final class ${c.type} {`, ...c.fields.map((f) => `  static const ${T[f.kind]} ${f.id} = ${lit(f.kind, valueIn(f, c.modes[0].name))}; // ${commentText(f.source)}`), "}");
+      L.push(`abstract final class ${c.type} {`, ...c.fields.map((f) => `  static const ${T[f.kind]} ${f.id} = ${lit2(f.kind, valueIn(f, c.modes[0].name))}; // ${commentText(f.source)}`), "}");
       continue;
     }
     L.push(
@@ -2295,7 +2472,7 @@ function flutter(cols, styles) {
       "",
       ...c.fields.map((f) => `  final ${T[f.kind]} ${f.id}; // ${commentText(f.source)}`)
     );
-    for (const m of c.modes) L.push("", `  static const ${m.id} = ${c.type}(`, ...c.fields.map((f) => `    ${f.id}: ${lit(f.kind, valueIn(f, m.name))},`), "  );");
+    for (const m of c.modes) L.push("", `  static const ${m.id} = ${c.type}(`, ...c.fields.map((f) => `    ${f.id}: ${lit2(f.kind, valueIn(f, m.name))},`), "  );");
     L.push(
       "",
       "  @override",
@@ -2377,13 +2554,13 @@ function flutterTypography(L, text, type, warnings) {
 }
 function reactNative(cols, styles) {
   const T = { color: "string", dimension: "number", fontSize: "number", number: "number", bool: "boolean", string: "string" };
-  const lit = (k, r) => r === FULL ? "9999" : k === "color" ? str(hexOf(r)) : k === "bool" ? bool(r) : k === "string" ? str(r) : num(r);
+  const lit2 = (k, r) => r === FULL ? "9999" : k === "color" ? str(hexOf(r)) : k === "bool" ? bool(r) : k === "string" ? str(r) : num(r);
   const L = [`// ${HEADER}`, "// Numbers are density-independent units, as React Native styles expect. Pick a mode with useColorScheme()."];
   for (const c of cols) {
     const v = c.type.charAt(0).toLowerCase() + c.type.slice(1);
     L.push("", `/** Figma collection "${commentText(c.name)}" */`);
     if (c.modes.length === 1) {
-      L.push(`export const ${v} = {`, ...c.fields.map((f) => `  ${f.id}: ${lit(f.kind, valueIn(f, c.modes[0].name))}, // ${commentText(f.source)}`), "} as const;");
+      L.push(`export const ${v} = {`, ...c.fields.map((f) => `  ${f.id}: ${lit2(f.kind, valueIn(f, c.modes[0].name))}, // ${commentText(f.source)}`), "} as const;");
       continue;
     }
     L.push(
@@ -2396,7 +2573,7 @@ function reactNative(cols, styles) {
       "",
       `export const ${v}: Record<${c.type}Mode, ${c.type}> = {`
     );
-    for (const m of c.modes) L.push(`  ${m.id}: {`, ...c.fields.map((f) => `    ${f.id}: ${lit(f.kind, valueIn(f, m.name))},`), "  },");
+    for (const m of c.modes) L.push(`  ${m.id}: {`, ...c.fields.map((f) => `    ${f.id}: ${lit2(f.kind, valueIn(f, m.name))},`), "  },");
     L.push("};");
   }
   if (styles.text.length) rnTypography(L, styles.text, styles.textType, styles.warnings);
@@ -2433,9 +2610,9 @@ function rnTypography(L, text, type, warnings) {
     if (t.italic) props.push(`fontStyle: "italic"`);
     for (const [what, prop, l] of [["line height", "lineHeight", t.lineHeight], ["letter spacing", "letterSpacing", t.letterSpacing]]) {
       if (!l) continue;
-      const px = lenPx(l, t.size);
-      if (px === null) warnings.push(`text style "${t.source}": a percent ${what} has no dp value without a font size \u2014 left out of the React Native file`);
-      else props.push(`${prop}: ${num(px)}`);
+      const px2 = lenPx(l, t.size);
+      if (px2 === null) warnings.push(`text style "${t.source}": a percent ${what} has no dp value without a font size \u2014 left out of the React Native file`);
+      else props.push(`${prop}: ${num(px2)}`);
     }
     if (t.decoration) props.push(`textDecorationLine: "${t.decoration === "underline" ? "underline" : "line-through"}"`);
     const tc = t.textCase === void 0 ? void 0 : RN_CASE.get(t.textCase);
@@ -2473,7 +2650,596 @@ function toNative(designSystem, platform, opts) {
   }
   const target = PLATFORMS[p], emit = EMIT[p];
   if (target === void 0 || emit === void 0) throw new Error(`tokens-native: platform "${p}" has no emitter`);
+  const respelled = [...cols.flatMap((c) => c.fields), ...styles.text, ...styles.effects].filter((r) => isRespelled(r.source)).map((r) => ({ name: r.source, id: r.id }));
+  if (respelled.length) warnings.push(respelledNote(target.file, respelled, "as an identifier has to be on every platform") + " \u2014 each one's comment has its Figma name");
   return { file: target.file, text: emit(cols, styles, opts), warnings };
+}
+function nativeNames(designSystem, platform, opts) {
+  const p = platformOf(platform), quiet = [];
+  const { cols, taken, members } = model(designSystem, quiet, opts);
+  const of = (type) => p === "react-native" ? type.charAt(0).toLowerCase() + type.slice(1) : type;
+  const rows = [];
+  const member = (type, figma, id, key, commented = true) => {
+    const plain = key === void 0 ? void 0 : camel(segs(figma));
+    rows.push({ figma, name: `${of(type)}.${id}`, word: id, commented, ...plain === void 0 ? {} : { also: [...key ? [disambiguated(plain, key, "native")] : [], plain] } });
+  };
+  cols.forEach((c, i) => {
+    rows.push({ figma: c.name, name: of(c.type) });
+    if (p === "react-native") rows.push({ figma: c.name, name: c.type });
+    if (p === "compose") rows.push({ figma: c.name, name: `Local${c.type}` });
+    for (const m of c.modes) {
+      if (p === "compose") rows.push({ figma: `${c.name}, mode ${m.name}`, name: c.type + upperFirst(m.id) });
+      else member(c.type, `${c.name}, mode ${m.name}`, m.id, void 0, false);
+    }
+    for (const x of members[i] ?? []) member(c.type, x.figma, x.id, x.key);
+  });
+  const textType = freeTypeName("Typography", taken), effectType = freeTypeName("Effect", taken);
+  const text = textModel(opts && opts.textStyles, designSystem, textType, quiet);
+  for (const t of text) member(textType, t.source, t.id);
+  if (p === "compose") for (const [family, id] of familyIds(text)) rows.push({ figma: `font ${family}`, name: id });
+  for (const e of effectModel(opts && opts.effectStyles, designSystem, effectType, quiet)) member(effectType, e.source, e.id);
+  return rows;
+}
+
+// design-to-code/tokens-web-styles.ts
+var lit = (css) => ({ css, deps: [] });
+var finite2 = (x) => typeof x === "number" && Number.isFinite(x);
+var round = (x) => Math.round(x * 1e4) / 1e4;
+var num2 = (x) => String(round(x));
+var px = (x) => round(x) === 0 ? "0" : num2(x) + "px";
+function boundNames(tokens, field2) {
+  if (!tokens || typeof tokens !== "object" || !Object.hasOwn(tokens, field2)) return [];
+  const b = tokens[field2];
+  return (Array.isArray(b) ? b : [b]).filter((x) => typeof x === "string" && x !== "");
+}
+function noteBadBindings(tokens, label, warnings) {
+  if (tokens === void 0 || tokens === null) return;
+  const bad = typeof tokens !== "object" || Array.isArray(tokens) ? [JSON.stringify(tokens)] : Object.entries(tokens).flatMap(([field2, b]) => (Array.isArray(b) ? b : [b]).filter((x) => x !== void 0 && x !== null && (typeof x !== "string" || x === "")).map((x) => `${field2} \u2192 ${JSON.stringify(x)}`));
+  if (bad.length) warnings.push(`${label}: a binding that is not a variable's name (${bad.join("; ")}) \u2014 written as the value Figma exported, not as var()`);
+}
+function noteLost(label, missing, loose, warnings) {
+  if (missing.length) warnings.push(`${label}: bound to a variable this catalog does not hold, or that has no line in the file (${missing.join("; ")}) \u2014 written as the value Figma exported, not as var()`);
+  if (loose.length) warnings.push(`${label}: bound to a variable that aliases one this catalog does not hold, or itself (${loose.join("; ")}) \u2014 written as the value Figma exported, not as var()`);
+}
+function binder(env, label, tokens, warnings) {
+  const missing = [], loose = [], literal2 = {};
+  noteBadBindings(tokens, label, warnings);
+  return {
+    /** `literalCss`: the value Figma exported, as CSS (undefined: the style has none). `form` null: no variable can be written here. */
+    value(field2, literalCss, form, wrap) {
+      const names = boundNames(tokens, field2), [name] = names;
+      if (name === void 0) return literalCss === void 0 ? void 0 : lit(literalCss);
+      const b = form === null || names.length > 1 ? { why: "form" } : env.bound(name, form, `${label} (${field2})`);
+      if ("prop" in b) return { css: wrap ? wrap(`var(${b.prop})`) : `var(${b.prop})`, deps: [b.prop] };
+      for (const n of names) {
+        const why = b.why === "missing" ? "missing" : env.broken(n);
+        if (why) (why === "missing" ? missing : loose).push(`${field2} \u2192 '${n}' (${literalCss ?? "the export has no value"})`);
+      }
+      literal2[field2] = names;
+      return literalCss === void 0 ? void 0 : lit(literalCss);
+    },
+    done() {
+      noteLost(label, missing, loose, warnings);
+      if (Object.keys(literal2).length) env.literalNote(label, literal2);
+    }
+  };
+}
+var CASE_TRANSFORM = { upper: "uppercase", lower: "lowercase", title: "capitalize" };
+var CASE_CAPS = { small_caps: "small-caps", small_caps_forced: "all-small-caps" };
+var DECORATION = { underline: "underline", strikethrough: "line-through" };
+var WRAP = { balance: "balance", pretty: "pretty" };
+var own = (table, key) => typeof key === "string" && Object.hasOwn(table, key) ? table[key] : void 0;
+function lengthCss(spec, pct, auto) {
+  if (!spec || typeof spec !== "object") return void 0;
+  if (spec.unit === "auto") return auto;
+  if (!finite2(spec.value)) return void 0;
+  return spec.unit === "px" ? px(spec.value) : spec.unit === "percent" ? pct(spec.value) : void 0;
+}
+function textModel2(s, env, warnings) {
+  const label = `text style "${s.name}"`;
+  const b = binder(env, label, s.tokens, warnings);
+  const t = { italic: false };
+  const set = (k, v) => {
+    if (v !== void 0) t[k] = v;
+  };
+  const odd = (what, v, is) => {
+    if (v !== void 0 && v !== null && !is(v)) warnings.push(`${label}: ${what} ${JSON.stringify(v)} is not a value this emitter can read \u2014 left out`);
+  };
+  const isWord = (v) => typeof v === "string";
+  odd("font family", s.font, (v) => typeof v === "string" && v.trim() !== "");
+  odd("font style", s.weight, (v) => typeof v === "string" && v.trim() !== "");
+  odd("paragraph indent", s.paragraphIndent, finite2);
+  odd("paragraph spacing", s.paragraphSpacing, finite2);
+  odd("list spacing", s.listSpacing, finite2);
+  odd("text case", s.case, isWord);
+  odd("text decoration", s.decoration, isWord);
+  odd("text wrap", s.textWrap, isWord);
+  odd("leading trim", s.leadingTrim, isWord);
+  const family = typeof s.font === "string" && s.font.trim() ? env.family(s.font, s.name) : void 0;
+  if (family?.escaped) warnings.push(`${label}: font family ${JSON.stringify(s.font)} contains CSS-structural characters; escaped for safety`);
+  set("family", b.value("fontFamily", family?.css, "family"));
+  const sizeOk = finite2(s.size) && s.size > 0;
+  if (s.size !== void 0 && !sizeOk) warnings.push(`${label}: font size ${JSON.stringify(s.size)} is not a positive number \u2014 left out`);
+  set("size", b.value("fontSize", sizeOk && finite2(s.size) ? px(s.size) : void 0, "length"));
+  let weight;
+  if (typeof s.weight === "string" && s.weight.trim()) {
+    t.italic = /italic|oblique/i.test(s.weight);
+    const bare = s.weight.replace(/\b(italic|oblique)\b/gi, "").trim();
+    const w = fontWeightOf({ weight: /^\d+(?:\.\d+)?$/.test(bare) ? bare : s.weight });
+    if (w === null) warnings.push(`${label}: font style "${s.weight}" names no weight from 1 to 1000 this emitter can read \u2014 written without a font weight`);
+    else weight = num2(w);
+  }
+  set("weight", b.value("fontWeight", weight, "number"));
+  b.value("fontStyle", weight, null);
+  const lhPx = s.lineHeight?.unit === "px", lsPx = s.letterSpacing?.unit === "px";
+  set("lineHeight", b.value("lineHeight", lengthCss(s.lineHeight, (v) => num2(v / 100), "normal"), lhPx ? "length" : null));
+  set("letterSpacing", b.value("letterSpacing", lengthCss(s.letterSpacing, (v) => round(v / 100) === 0 ? "0" : num2(v / 100) + "em"), lsPx ? "length" : null));
+  for (const [k, spec] of [["line height", s.lineHeight], ["letter spacing", s.letterSpacing]]) {
+    if (spec !== void 0 && spec !== null && (typeof spec !== "object" || spec.unit !== "auto" && (!finite2(spec.value) || spec.unit !== "px" && spec.unit !== "percent"))) warnings.push(`${label}: ${k} ${JSON.stringify(spec)} is not a px or percent length \u2014 left out`);
+  }
+  if (typeof s.case === "string" && s.case) {
+    set("transform", own(CASE_TRANSFORM, s.case));
+    set("caps", own(CASE_CAPS, s.case));
+    if (t.transform === void 0 && t.caps === void 0) warnings.push(`${label}: text case "${s.case}" has no CSS form this emitter knows \u2014 left out`);
+  }
+  if (typeof s.decoration === "string" && s.decoration) {
+    set("decoration", own(DECORATION, s.decoration));
+    if (t.decoration === void 0) warnings.push(`${label}: text decoration "${s.decoration}" has no CSS form this emitter knows \u2014 left out`);
+  }
+  set("indent", b.value("paragraphIndent", finite2(s.paragraphIndent) && s.paragraphIndent !== 0 ? px(s.paragraphIndent) : void 0, "length"));
+  if (typeof s.textWrap === "string" && s.textWrap) {
+    set("wrap", own(WRAP, s.textWrap));
+    if (t.wrap === void 0) warnings.push(`${label}: text wrap "${s.textWrap}" has no CSS form this emitter knows \u2014 left out`);
+  }
+  const extra = [];
+  for (const [field2, what, how] of [["paragraphSpacing", "paragraph spacing", "a margin between paragraphs"], ["listSpacing", "list spacing", "a margin between list items"]]) {
+    const v = s[field2], names = boundNames(s.tokens, field2);
+    if (finite2(v) && v !== 0 || names.length) extra.push(`${what} ${finite2(v) ? v : 0}${names.map((x) => `, bound to '${x}'`).join("")} (${how})`);
+  }
+  if (typeof s.leadingTrim === "string" && s.leadingTrim) extra.push(`leading trim ${s.leadingTrim} (text-box-trim on the element)`);
+  if (extra.length) warnings.push(`${label}: ${extra.join(", ")} \u2014 not a value of the text itself in CSS, so not written; set it where the style is used`);
+  b.done();
+  return t;
+}
+function textCss(t, stem) {
+  const p = (part) => cssStyleVarName("text", stem, part);
+  const out = [];
+  const add = (part, v) => {
+    if (!v) return null;
+    out.push({ prop: p(part), css: v.css, deps: v.deps });
+    return p(part);
+  };
+  const family = add("font-family", t.family), size = add("font-size", t.size), weight = add("font-weight", t.weight);
+  const style = add("font-style", t.italic ? lit("italic") : void 0), lineHeight = add("line-height", t.lineHeight);
+  add("letter-spacing", t.letterSpacing);
+  add("text-transform", t.transform === void 0 ? void 0 : lit(t.transform));
+  add("font-variant-caps", t.caps === void 0 ? void 0 : lit(t.caps));
+  add("text-decoration-line", t.decoration === void 0 ? void 0 : lit(t.decoration));
+  add("text-indent", t.indent);
+  add("text-wrap", t.wrap === void 0 ? void 0 : lit(t.wrap));
+  if (size !== null && family !== null) {
+    const parts = [style, weight].filter((x) => x !== null);
+    out.push({ prop: p(), css: [...parts.map((x) => `var(${x})`), `var(${size})` + (lineHeight !== null ? `/var(${lineHeight})` : ""), `var(${family})`].join(" "), deps: [...parts, size, ...lineHeight !== null ? [lineHeight] : [], family] });
+  }
+  return out;
+}
+function textTailwind(t, stem) {
+  const out = [], dropped = [];
+  const add = (ns, part, v) => {
+    if (v) out.push({ prop: tailwindStyleVarName(ns, stem, part), css: v.css, deps: v.deps });
+  };
+  if (t.size) {
+    add("text", void 0, t.size);
+    add("text", "line-height", t.lineHeight);
+    add("text", "letter-spacing", t.letterSpacing);
+    add("text", "font-weight", t.weight);
+  } else {
+    if (t.lineHeight) dropped.push(`line height ${t.lineHeight.css}`);
+    if (t.letterSpacing) dropped.push(`letter spacing ${t.letterSpacing.css}`);
+    if (t.weight) dropped.push(`font weight ${t.weight.css}`);
+  }
+  add("font", void 0, t.family);
+  const extras = [
+    ...t.italic ? ["italic"] : [],
+    ...t.transform !== void 0 ? [t.transform] : [],
+    ...t.caps !== void 0 ? [`[font-variant-caps:${t.caps}]`] : [],
+    ...t.decoration !== void 0 ? [t.decoration] : [],
+    ...t.indent ? [`[text-indent:${t.indent.css}]`] : [],
+    ...t.wrap !== void 0 ? [`text-${t.wrap}`] : []
+  ];
+  return { decls: out, extras, dropped };
+}
+function effectModel2(s, env, warnings) {
+  const what = `effect style "${s.name}"`;
+  const m = { shadows: [] };
+  const half = (v) => `calc(${v} / 2)`;
+  const read = /* @__PURE__ */ new Set();
+  for (const e of Array.isArray(s.effects) ? s.effects : []) {
+    if (!e || typeof e !== "object") {
+      warnings.push(`${what}: an effect that is no object (${JSON.stringify(e ?? null)}) \u2014 left out`);
+      continue;
+    }
+    for (const field2 of Object.keys(e.tokens || {})) for (const name of boundNames(e.tokens, field2)) read.add(name);
+    if (e.type === "drop_shadow" || e.type === "inner_shadow") {
+      const kind = e.type.replace("_", " "), label = `${what} (a ${kind})`;
+      const b = binder(env, label, e.tokens, warnings);
+      const hex = normHex(e.color);
+      const color = b.value("color", hex ?? void 0, "color");
+      if (!color) {
+        warnings.push(`${what}: a ${kind} with no readable colour (${JSON.stringify(e.color)}) \u2014 left out`);
+        continue;
+      }
+      if (e.blendMode) warnings.push(`${what}: a ${kind}'s blend mode "${e.blendMode}" has no box-shadow form \u2014 written as a normal shadow`);
+      if (e.type === "drop_shadow" && e.behindNode === true) warnings.push(`${what}: a drop shadow that shows behind the layer's own fill \u2014 a box-shadow is never drawn under its box, so it only shows around it`);
+      const zeroed = [];
+      const len = (field2, said, v, min = -Infinity) => {
+        const ok2 = finite2(v) && v >= min, val = b.value(field2, ok2 ? px(v) : "0", "length") ?? lit("0");
+        if (!ok2 && v !== void 0 && !val.deps.length) zeroed.push(`${said} ${JSON.stringify(v)}`);
+        return val;
+      };
+      const at = e.offset, isPoint = typeof at === "object" && at !== null;
+      if (at !== void 0 && !isPoint) zeroed.push(`offset ${JSON.stringify(at)}`);
+      m.shadows.push({ inset: e.type === "inner_shadow", x: len("offsetX", "offset x", isPoint ? e.offset?.x : void 0), y: len("offsetY", "offset y", isPoint ? e.offset?.y : void 0), blur: len("radius", "radius", e.radius, 0), spread: len("spread", "spread", e.spread), color });
+      if (zeroed.length) warnings.push(`${what}: a ${kind}'s ${zeroed.join(", ")} is not a length \u2014 written as 0`);
+      b.done();
+    } else if (e.type === "layer_blur" || e.type === "background_blur") {
+      const slot = e.type === "layer_blur" ? "blur" : "backdrop";
+      const kind = e.type === "layer_blur" ? "layer blur" : "background blur";
+      if (e.blurType === "progressive") {
+        warnings.push(`${what}: a progressive ${kind} has no CSS blur() form (a uniform blur would not be it) \u2014 left out`);
+        continue;
+      }
+      if (!finite2(e.radius) || e.radius < 0) {
+        warnings.push(`${what}: a ${kind} with no radius${e.radius === void 0 ? "" : ` (${JSON.stringify(e.radius)})`} \u2014 left out`);
+        continue;
+      }
+      const was = m[slot];
+      if (was !== void 0) {
+        warnings.push(`${what}: a second ${kind} \u2014 the first (${was.css}) is kept`);
+        continue;
+      }
+      const b = binder(env, `${what} (a ${kind})`, e.tokens, warnings);
+      m[slot] = b.value("radius", px(e.radius / 2), "half-length", half) ?? lit("0");
+      b.done();
+    } else {
+      warnings.push(`${what}: a ${String(e.type)} effect has no CSS token form \u2014 left out`);
+    }
+  }
+  noteBadBindings(s.tokens, what, warnings);
+  const rest = Object.keys(s.tokens || {}).map((field2) => [field2, boundNames(s.tokens, field2).filter((name) => !read.has(name))]);
+  const lost = (why) => rest.flatMap(([field2, names]) => names.filter((name) => env.broken(name) === why).map((name) => `${field2} \u2192 '${name}'`));
+  noteLost(what, lost("missing"), lost("loose"), warnings);
+  env.literalNote(what, Object.fromEntries(rest));
+  return m;
+}
+function effectDecls(m, stem, name) {
+  const out = [];
+  if (m.shadows.length) {
+    const shadows = [...m.shadows].reverse();
+    const parts = shadows.map((sh) => [sh.x, sh.y, sh.blur, sh.spread, sh.color]);
+    out.push({
+      prop: name("shadow", stem),
+      css: shadows.map((sh, i) => (sh.inset ? "inset " : "") + (parts[i] ?? []).map((v) => v.css).join(" ")).join(", "),
+      deps: [...new Set(parts.flat().flatMap((v) => v.deps))]
+    });
+  }
+  if (m.blur) out.push({ prop: name("blur", stem), css: m.blur.css, deps: m.blur.deps });
+  if (m.backdrop) out.push({ prop: name("backdrop-blur", stem), css: m.backdrop.css, deps: m.backdrop.deps });
+  return out;
+}
+var sig = (u) => JSON.stringify([u.build("\0").map((d) => [d.prop, d.css]), u.extras]);
+function planStems(units, env, warnings) {
+  const out = [];
+  for (const kind of ["text", "effect"]) {
+    const groups = /* @__PURE__ */ new Map();
+    for (const u of units) if (u.kind === kind) {
+      const g = groups.get(u.stem);
+      if (g) g.push(u);
+      else groups.set(u.stem, [u]);
+    }
+    const taken = new Set(groups.keys());
+    for (const [stem, list] of groups) {
+      const byKey = /* @__PURE__ */ new Map();
+      list.forEach((u, i) => byKey.set(u.key !== null ? "k:" + u.key : "i:" + i, u));
+      const members = [...byKey.values()];
+      const first = members[0];
+      if (first === void 0) continue;
+      if (members.length === 1) {
+        out.push(first);
+        continue;
+      }
+      const names = members.map((u) => `'${u.name}'`).join(", ");
+      if (members.every((u) => sig(u) === sig(first))) {
+        out.push(first);
+        warnings.push(`${members.length} Figma ${kind} styles (${names}) fold onto one name in ${env.file} and hold the same values \u2014 written ONCE, as ${first.build(stem)[0]?.prop ?? stem}`);
+        continue;
+      }
+      const exact = members.filter((u) => styleStemExact(u.name, env.file));
+      const exactOne = exact.length === 1 ? exact[0] : void 0;
+      const keeper = exactOne && members.filter((u) => u.name === exactOne.name).length === 1 ? exactOne : null;
+      const as = [];
+      for (const u of members) {
+        if (u !== keeper) {
+          const tag = keyTag(u.key);
+          let next = tag !== null ? disambiguated(stem, tag, "css") : "";
+          for (let n = 2; next === "" || taken.has(next); n++) next = disambiguated(tag !== null ? disambiguated(stem, tag, "css") : stem, String(n), "css");
+          taken.add(next);
+          u.stem = next;
+        }
+        out.push(u);
+        as.push(`'${u.name}' ${u.build(u.stem)[0]?.prop ?? u.stem}`);
+      }
+      warnings.push(`${members.length} different Figma ${kind} styles (${names}) fold onto one name in ${env.file} and DIFFER \u2014 none is dropped, each keeps its own name: ${as.join(" / ")}. The name spelled exactly as written keeps the plain one; the others carry their key (a counter without one).`);
+    }
+  }
+  return out.sort((a, b) => a.kind === b.kind ? units.indexOf(a) - units.indexOf(b) : a.kind === "text" ? -1 : 1);
+}
+function webStyles(text, effects, env) {
+  const warnings = [], units = [];
+  const tw = env.file === "theme.css";
+  const named = (s, kind) => {
+    if (!s || typeof s !== "object") return false;
+    if (typeof s.name === "string" && segs(s.name).length) return true;
+    warnings.push(`a${kind === "effect" ? "n" : ""} ${kind} style without a name (${JSON.stringify(s.name ?? null)}) \u2014 left out`);
+    return false;
+  };
+  for (const s of text || []) {
+    if (!named(s, "text")) continue;
+    const m = textModel2(s, env, warnings);
+    const t = tw ? textTailwind(m, "x") : null;
+    if (t && t.dropped.length) warnings.push(`text style "${s.name}" has no font size, so theme.css has no text-figma-\u2026 key for it and leaves out what that key carries: ${t.dropped.join(", ")}`);
+    units.push({
+      kind: "text",
+      name: s.name,
+      key: typeof s.key === "string" && s.key ? s.key : null,
+      stem: styleStem(s.name, env.file),
+      extras: t ? t.extras : [],
+      build: (stem) => tw ? textTailwind(m, stem).decls : textCss(m, stem)
+    });
+  }
+  for (const s of effects || []) {
+    if (!named(s, "effect")) continue;
+    const m = effectModel2(s, env, warnings);
+    units.push({
+      kind: "effect",
+      name: s.name,
+      key: typeof s.key === "string" && s.key ? s.key : null,
+      stem: styleStem(s.name, env.file),
+      extras: [],
+      build: (stem) => effectDecls(m, stem, tw ? tailwindStyleVarName : cssStyleVarName)
+    });
+  }
+  const decls = [], legend = [], held = new Map(env.holders);
+  const heldClass = /* @__PURE__ */ new Map();
+  const hold = (prop, who) => {
+    held.set(prop, who);
+    if (tw) {
+      for (const c of tailwindClasses(prop)) if (!heldClass.has(c)) heldClass.set(c, who);
+    }
+  };
+  for (const [prop, who] of env.holders) hold(prop, who);
+  const needExtras = [];
+  for (const u of planStems(units, env, warnings)) {
+    const who = `${u.kind} style '${u.name}'`;
+    let rows = u.build(u.stem);
+    if (!rows.length) {
+      warnings.push(`${u.kind} style "${u.name}": nothing ${env.file} can hold (${u.kind === "text" ? "no font size or family" : "no shadow or blur"}) \u2014 left out`);
+      continue;
+    }
+    const clash = (list) => {
+      for (const d of list) {
+        const h = held.get(d.prop);
+        if (h !== void 0) return `${d.prop} in ${env.file}, the name of ${h}`;
+        for (const c of tw ? tailwindClasses(d.prop) : []) {
+          const by = heldClass.get(c);
+          if (by !== void 0) return `${d.prop} in ${env.file}, whose class ${c} ${by} gives too (Tailwind applies only one of them)`;
+        }
+      }
+      return null;
+    };
+    const hit = clash(rows);
+    if (hit) {
+      const base = disambiguated(u.stem, "style", "css");
+      let stem = base;
+      for (let n = 2; clash(u.build(stem)); n++) stem = disambiguated(base, String(n), "css");
+      u.stem = stem;
+      rows = u.build(stem);
+      warnings.push(`${who} would be written as ${hit}: that one keeps it, and the style is written under ${rows[0]?.prop ?? stem}${rows.length > 1 ? " (all its properties)" : ""}`);
+    }
+    for (const d of rows) {
+      hold(d.prop, who);
+      decls.push(d);
+    }
+    if (tw) {
+      const classes = rows.filter((d) => !/--[a-z-]+$/.test(d.prop.slice(2))).map((d) => d.prop.slice(2));
+      legend.push(`${commentText(u.name)}: ${[...classes, ...u.extras].join(" ")}`);
+      if (u.extras.length) needExtras.push(u.name);
+    }
+  }
+  if (needExtras.length) {
+    warnings.push(`theme.css: ${needExtras.length} text style(s) have italic, case, decoration, indent or wrap, which no Tailwind theme key holds (${needExtras.slice(0, 4).map((x) => `'${x}'`).join(", ")}${needExtras.length > 4 ? `, \u2026 +${needExtras.length - 4} more` : ""}) \u2014 the comment at the top of theme.css lists, per style, the classes to add beside text-figma-\u2026`);
+  }
+  return { decls, warnings, legend };
+}
+
+// design-to-code/token-renames.ts
+var CSS_WORDS = new RegExp(String.raw`${CUSTOM_PROPERTY}|(?<=\[)data-theme[\w-]*`, "g");
+var CSS_VALUE = /\s*:([^;}]*)/y;
+var NATIVE_WORDS = /\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:[^"\\\n]|\\.)*"|\n|[A-Za-z_]\w*/g;
+function namesIn(text, kind) {
+  const out = /* @__PURE__ */ new Map();
+  const of = (name) => getOrInit(out, name, () => []);
+  if (kind === "resolver") {
+    for (const m of text.matchAll(/"(tokens\/[^"\n]+)"/g)) of(m[1] ?? "");
+  } else if (kind === "css") {
+    const code = text.replace(/\/\*[\s\S]*?\*\/|"(?:[^"\\\n]|\\.)*"/g, (m) => m.startsWith("/*") ? " " : m);
+    const bare = code.replace(/"(?:[^"\\\n]|\\.)*"/g, (m) => " ".repeat(m.length));
+    for (const m of bare.matchAll(CSS_WORDS)) {
+      const said = of(m[0]), end = CSS_VALUE.lastIndex = m.index + m[0].length, value = CSS_VALUE.exec(bare);
+      if (value) said.push(code.slice(end, end + value[0].length).trim().slice(1).trim());
+    }
+  } else {
+    let code = false, declared = null, above = null;
+    let top = false, around = [];
+    const say = (name, c) => {
+      for (const key of [name, ...around.map((a) => `${a}.${name}`)]) of(key).push(c);
+    };
+    for (const { 0: t, index } of text.matchAll(NATIVE_WORDS)) {
+      if (t.startsWith("/")) {
+        const c = t.replace(/^\/[/*]+|\*\/$/g, "").trim();
+        if (!code) above = c;
+        else if (declared !== null) say(declared, c);
+      } else if (t === "\n") {
+        if (code) above = null;
+        code = top = false;
+        declared = null;
+      } else if (!t.startsWith('"')) {
+        of(t);
+        if (!code && (index === 0 || text[index - 1] === "\n")) {
+          top = true;
+          around = [];
+        }
+        if (top) around.push(t);
+        code = true;
+        if (declared === null && /^ ?[:=;]/.test(text.slice(index + t.length, index + t.length + 2))) {
+          declared = t;
+          if (above !== null) say(t, above);
+        }
+      }
+    }
+  }
+  return out;
+}
+var wordOf = (r) => r.word ?? r.name;
+var NOTED = /^(?:$| — (?:drop shadows|inner shadows|layer blur|background blur)$| · (?:"|Figma case: |Figma decoration: |not part of a text style: ))/;
+var typesAround = (x) => {
+  const type = x.name.slice(0, x.name.length - wordOf(x).length);
+  return [type, type.charAt(0).toUpperCase() + type.slice(1)];
+};
+function renamesOf(before, now, old, text, sameCatalog = false) {
+  const rows = now.flatMap((n, i) => {
+    const b = before[i];
+    return n && b && text.has(wordOf(n)) ? [{ b, n, changed: b.name !== n.name }] : [];
+  });
+  const changed = rows.filter((r) => r.changed);
+  const isOf = (r, word) => {
+    if (!r.n.commented) {
+      const said = old.get(word)?.[0];
+      return said !== void 0 && said === text.get(wordOf(r.n))?.[0];
+    }
+    const name = commentText(r.n.figma).trim();
+    const types = [...word === wordOf(r.n) ? typesAround(r.n) : [], ...word !== wordOf(r.n) || word === wordOf(r.b) ? typesAround(r.b) : []];
+    return types.some((type) => (old.get(type + word) ?? []).some((c) => c.startsWith(name) && NOTED.test(c.slice(name.length))));
+  };
+  if (sameCatalog && changed.every((r) => old.has(wordOf(r.n)) && (!r.n.commented || isOf(r, wordOf(r.n))))) return [];
+  const spellings = (r) => [wordOf(r.b), ...sameCatalog && !r.n.commented ? [] : r.b.also ?? []];
+  const owners = /* @__PURE__ */ new Map(), called = /* @__PURE__ */ new Map(), together = /* @__PURE__ */ new Map();
+  for (const r of rows) {
+    getOrInit(owners, wordOf(r.n), () => []).push(r);
+    for (const x of [wordOf(r.n), ...spellings(r)]) getOrInit(called, x, () => /* @__PURE__ */ new Set()).add(r);
+    if (r.n.commented) getOrInit(together, r.b.name, () => []).push(r);
+  }
+  const theirs = /* @__PURE__ */ new Map();
+  const meant = (word) => getOrInit(theirs, word, () => [...called.get(word) ?? []].filter((o) => isOf(o, word)));
+  const written = (r, word) => isOf(r, word) || ![wordOf(r.n), ...spellings(r)].some((x) => x !== word && isOf(r, x)) && meant(word).some((o) => o !== r && o.b.name === r.b.name);
+  const earlier = (r, word) => (together.get(r.b.name) ?? []).some((o) => isRespelled(o.n.figma) && (sameCatalog ? written(o, word) : isOf(o, word)));
+  const answers = /* @__PURE__ */ new Map();
+  const claim = (r, word) => {
+    const known = getOrInit(answers, r, () => /* @__PURE__ */ new Map()), have = known.get(word);
+    if (have !== void 0) return have;
+    known.set(word, "no");
+    const answer = judged(r, word);
+    known.set(word, answer);
+    return answer;
+  };
+  const wasElsewhere = (o, word) => o.changed && spellings(o).some((x) => x !== word && old.has(x) && claim(o, x) === "yes");
+  const judged = (r, word) => {
+    if (r.n.commented) return !written(r, word) ? "no" : earlier(r, word) ? "yes" : "maybe";
+    if (sameCatalog) return "yes";
+    const mine = isOf(r, word), another = () => meant(word).length > (mine ? 1 : 0);
+    if (word === wordOf(r.n)) return !mine && another() ? "no" : "maybe";
+    const others = owners.get(word) ?? [];
+    if (others.length && others.every((o) => wasElsewhere(o, word))) return "yes";
+    if (old.has(wordOf(r.n)) && (others.length > 0 || isOf(r, wordOf(r.n)) && !mine)) return "no";
+    if (another() && !mine) return "no";
+    return isRespelled(r.n.figma) && (!others.length || mine !== another()) ? "yes" : "maybe";
+  };
+  const byWord = /* @__PURE__ */ new Map();
+  for (const r of rows) {
+    for (const word of new Set(spellings(r))) {
+      const is = old.has(word) ? claim(r, word) : "no";
+      if (is === "no") continue;
+      getOrInit(byWord, r.b.name.slice(0, r.b.name.length - wordOf(r.b).length) + word, () => []).push({ r, word, sure: is === "yes" });
+      break;
+    }
+  }
+  const isOld = [...byWord.values()].some((claims) => claims.some((c) => c.sure && c.r.changed && c.word !== wordOf(c.r.n)));
+  const renames = [];
+  for (const [from, claims] of byWord) {
+    const sure = claims.filter((c) => c.sure), those = sure.length ? sure : isOld ? claims : [];
+    const to = /* @__PURE__ */ new Map();
+    for (const { r } of those) getOrInit(to, r.n.name, () => /* @__PURE__ */ new Set()).add(r.n.figma);
+    if (to.size < 2 && those.every((c) => c.r.n.name === from || c.word === wordOf(c.r.n))) continue;
+    renames.push({ from, now: [...to].map(([name, figma]) => ({ to: name, figma: [...figma] })), reused: text.has(from) });
+  }
+  return inOrder(renames);
+}
+function inOrder(renames) {
+  const byFrom = new Map(renames.map((r) => [r.from, r])), members = /* @__PURE__ */ new Map();
+  const typeOf = (name) => name.includes(".") && !name.includes("/") ? name.slice(0, name.indexOf(".")) : null;
+  for (const r of renames) {
+    const type = typeOf(r.from);
+    if (type !== null) getOrInit(members, type, () => []).push(r);
+  }
+  const first = (r) => [r.from, ...r.now.map((n) => n.to)].flatMap((name) => {
+    const type = typeOf(name);
+    return [byFrom.get(name), ...type !== null ? [name === r.from ? void 0 : byFrom.get(type)] : typeOf(r.from) === null ? members.get(name) ?? [] : []];
+  }).filter((q) => q !== void 0 && q !== r);
+  const out = [], open = [], at = /* @__PURE__ */ new Map(), done = /* @__PURE__ */ new Set();
+  const visit = (r) => {
+    const mine = at.size;
+    let least = mine;
+    at.set(r, mine);
+    open.push(r);
+    for (const q of first(r)) if (!done.has(q)) least = Math.min(least, at.get(q) ?? visit(q));
+    if (least === mine) {
+      const group = open.splice(open.indexOf(r));
+      group.forEach((g) => done.add(g));
+      out.push(group);
+    }
+    return least;
+  };
+  const rank = (r) => r.now.length > 1 ? 0 : typeOf(r.from) !== null ? 1 : 2;
+  for (const r of [...renames].sort((a, b) => rank(a) - rank(b))) if (!at.has(r)) visit(r);
+  return out;
+}
+var renameCount = (renames) => renames.flat().reduce((n, r) => n + (r.now.length > 1 ? r.now.reduce((k, x) => k + x.figma.length, 0) : 1), 0);
+function renameNote(file, kind, renames) {
+  if (!renames.length) return [];
+  const out = [`note  ${renameCount(renames)} name(s) in '${file}' changed: names that are not in English now keep their meaning. ` + (kind === "resolver" ? "The JSON files have their new names; those under the old ones are still there, delete them:" : `Change them in your code, in the plans' codeToken (design/plan/) and in code-map.json. Replace whole names only, in this order${kind === "native" ? " (a token is given with its type; the code can read it through another object)" : file.endsWith("theme.css") ? " (a class has the part after the first word: bg-figma-\u2026)" : ""}:`)];
+  const named = (figma) => figma.map((f) => `'${commentText(f)}'`).join(", ");
+  let plain = true;
+  const say = (r) => {
+    const [only] = r.now;
+    if (r.now.length === 1 && only) {
+      if (!plain) out.push("      Then:");
+      plain = true;
+      out.push(`        ${r.from} -> ${only.to}` + (kind !== "resolver" ? `  (${named(only.figma)})` : r.reused ? "  (the old name is another collection's file now: keep that one)" : ""));
+      return;
+    }
+    plain = false;
+    const all = r.now.flatMap((n) => n.figma.map((f) => `        ${named([f])} is ${n.to}`));
+    out.push(`      ${r.from} was one name for ${all.length} tokens, so it cannot be found and replaced. Look at each place that uses it, and take the one Figma has there:`, ...all);
+  };
+  for (const group of renames) {
+    if (group.length > 1) {
+      out.push(`      The next ${group.length} old names are also new names of each other, so no order is safe. Change all of them in one step, or give each a name of its own first (${group.map((r) => r.from).join(", ")}):`);
+      plain = true;
+    }
+    group.forEach(say);
+    if (group.length > 1) plain = false;
+  }
+  return out;
 }
 
 // bridge/src/hash.ts
@@ -2505,16 +3271,33 @@ function renameOver(from, to) {
   }
 }
 
+// bridge/src/css-styles.ts
+var CSS_STYLES_NOTE = "/* Figma text and effect styles, not variables (from the style files beside the catalog). */";
+var cssStylesEnd = (lines) => `/* End of the Figma styles: ${lines} lines. */`;
+var VAR = "var\\(--[^\\s()]+\\)";
+var NUM2 = "-?\\d+(?:\\.\\d+)?";
+var LEN = `(?:0|${NUM2}px|${VAR})`;
+var SHADOW = `(?:inset )?${LEN} ${LEN} ${LEN} ${LEN} (?:#[0-9a-f]{6}(?:[0-9a-f]{2})?|${VAR})`;
+var whole = (re) => new RegExp(`^(?:${re})$`);
+var LENGTH = whole(LEN);
+var WEIGHT = whole(`${NUM2}|${VAR}`);
+var LINE_HEIGHT = whole(`normal|${NUM2}|${LEN}`);
+var SPACING = whole(`${NUM2}em|${LEN}`);
+var SHADOWS = whole(`${SHADOW}(?:, ${SHADOW})*`);
+var BLUR = whole(`${LEN}|calc\\(${VAR} / 2\\)`);
+var SHORTHAND = whole(`(?:${VAR} ){1,3}${VAR}|${VAR}/${VAR} ${VAR}|(?:${VAR} ){1,2}${VAR}/${VAR} ${VAR}`);
+
 // design-to-code/tokens.ts
 var isLeaf = (n) => n !== void 0 && n.$value !== void 0;
-var round = (x) => Math.round(x * 1e4) / 1e4;
+var round2 = (x) => Math.round(x * 1e4) / 1e4;
 var dtcgRef = (tokenName) => "{" + segs(tokenName).join(".") + "}";
 function identityOf(v) {
   if (v && typeof v.key === "string" && v.key) return "k:" + v.key;
   return "n:" + String(v && v.collection || "") + "\0" + String(v && v.name || "");
 }
 var shortKey = (v) => v ? keyTag(v.key) : null;
-var suffixSlug = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+var foldedSlug = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+var suffixSlug = (s) => foldedSlug(asciiFold(String(s || "")));
 function equivalentVars(a, b, collections, resolver, ctx = { memo: /* @__PURE__ */ new Map(), assumed: null }) {
   if (a.type !== b.type || (a.extensions || []).length !== (b.extensions || []).length) return false;
   const pair = identityOf(a) + "" + identityOf(b);
@@ -2608,7 +3391,7 @@ function planIds(vars, idOf, suffix, collections, output, exact) {
         memberIds.push({ v, id });
         continue;
       }
-      const s = shortKey(v) || suffixSlug(v.collection) || "alt";
+      const s = shortKey(v) || foldedSlug(v.collection) || "alt";
       let nid = suffix(id, s);
       for (let n = 2; taken.has(nid); n++) nid = suffix(id, s + "-" + n);
       taken.add(nid);
@@ -2624,13 +3407,13 @@ function planIds(vars, idOf, suffix, collections, output, exact) {
   }
   return { id: (v) => ids.get(v), canonical, notes, vars: resolver };
 }
-function aliasTargetId(plan, name, referrer, warn) {
+function aliasTargetId(plan, name, referrer, warn, who) {
   const v = plan.vars.target(name, referrer);
   const id = v ? plan.id(v) : void 0;
   if (!v || id === void 0) return null;
   const cands = plan.vars.candidates(name, referrer).filter((c) => plan.id(c) !== void 0);
   if (warn && new Set(cands.map((c) => plan.id(c))).size > 1) {
-    warn(`alias '${referrer ? referrer.name : "?"}' -> '${name}' is AMBIGUOUS: the export names an alias target by name, and ${cands.length} different variables are called '${name}' (${cands.map((c) => (shortKey(c) ? "key " + shortKey(c) + "\u2026" : "'" + (c.collection ?? "") + "'") + " " + JSON.stringify(c.values)).join(", ")}) \u2014 pointed at ${id}; confirm in Figma which one it really aliases`);
+    warn(`${who !== void 0 ? `${who}: its variable` : `alias '${referrer ? referrer.name : "?"}' ->`} '${name}' is AMBIGUOUS: the export names an alias target by name, and ${cands.length} different variables are called '${name}' (${cands.map((c) => (shortKey(c) ? "key " + shortKey(c) + "\u2026" : "'" + (c.collection ?? "") + "'") + " " + JSON.stringify(c.values)).join(", ")}) \u2014 pointed at ${id}; confirm in Figma which one it really ${who !== void 0 ? "is" : "aliases"}`);
   }
   return { v, id };
 }
@@ -2663,7 +3446,7 @@ function collisionMessages(notes, opts) {
     const subject = names.length === 1 ? `${members.length} different Figma variables share the name '${names[0]}'${oneColl ? ` (collection '${oneColl}')` : ""}` : `${members.length} different Figma variables (${names.map((n) => `'${n}'`).join(", ")}) fold onto one identifier`;
     const where = group.map((n) => `${n.output} ${n.members.map((m) => m.id).join(" / ")}`).join("; ");
     if (first.differ) {
-      out.push(`${subject} and resolve DIFFERENTLY \u2014 none is dropped, each keeps its own name: ${members.map(who).join(" vs ")}. Emitted as: ${where}. ` + (names.length === 1 ? `Pick by key, never by name. A screen's own .vars.json usually carries only one of them under the plain name \u2014 generate that screen's theme from it (or from design-system/tokens.json), not from the merged variables.json.` : `The name spelled exactly as the identifier keeps it; a name that only reached it by folding punctuation carries its key.`));
+      out.push(`${subject} and resolve DIFFERENTLY \u2014 none is dropped, each keeps its own name: ${members.map(who).join(" vs ")}. Emitted as: ${where}. ` + (names.length === 1 ? `Pick by key, never by name. A screen's own .vars.json usually carries only one of them under the plain name \u2014 generate that screen's theme from it (or from design-system/tokens.json), not from the merged variables.json.` : `The name spelled exactly as the identifier keeps it; a name that only reached it once its other characters were changed carries its key.`));
     } else {
       out.push(`${subject} but resolve identically in every mode \u2014 emitted ONCE: ${members.map(who).join(" and ")} \u2192 ${where}.`);
     }
@@ -2685,25 +3468,25 @@ function aliasNames(v) {
 var CSS_UNSAFE = /[\0\\\n\r\f;{}]/g;
 var hexEsc = (c) => "\\" + (c.codePointAt(0) ?? 0).toString(16) + " ";
 var NAME_START = String.raw`(?:(?<=<!--)|(?<![-\w#@\u0080-\uffff]|\\[0-9a-f]+ ))`;
-var NAME_CHAR = String.raw`(?:[-\w\u0080-\uffff]|\\[0-9a-f]+ )`;
-var IDENT = String.raw`(?:--|-?(?:[a-z_\u0080-\uffff]|\\[0-9a-f]+ ))${NAME_CHAR}*(?!${NAME_CHAR})`;
+var NAME_CHAR2 = String.raw`(?:[-\w\u0080-\uffff]|\\[0-9a-f]+ )`;
+var IDENT = String.raw`(?:--|-?(?:[a-z_\u0080-\uffff]|\\[0-9a-f]+ ))${NAME_CHAR2}*(?!${NAME_CHAR2})`;
 var CSS_URL_OPEN = new RegExp(String.raw`${NAME_START}url\((?!\s*["'])`, "iy");
 var CSS_URL = /url\([ \t]*(?:\\[0-9a-f]+ |[^"'()\\\x00-\x20\x7f])*[ \t]*\)/iy;
-var CSS_CALL_OPEN = new RegExp(String.raw`${NAME_START}(var|env|attr|if|--${NAME_CHAR}+)\(`, "iy");
+var CSS_CALL_OPEN = new RegExp(String.raw`${NAME_START}(var|env|attr|if|--${NAME_CHAR2}+)\(`, "iy");
 var ATTR_TYPE = String.raw`(?:<(?:length|number|percentage|length-percentage|color|image|integer|angle|time|resolution|transform-function|custom-ident|string)>[+#]?|<transform-list>|(?!(?:initial|inherit|unset|revert|revert-layer|revert-rule|default)[ \t|)+#])${IDENT}[+#]?)`;
 var CSS_CALL_HEAD = {
-  var: new RegExp(String.raw`[ \t]*--${NAME_CHAR}+[ \t]*(?=[,)])`, "iy"),
+  var: new RegExp(String.raw`[ \t]*--${NAME_CHAR2}+[ \t]*(?=[,)])`, "iy"),
   env: new RegExp(String.raw`[ \t]*${IDENT}(?:[ \t]*(?:\+?\d+|-0+)(?!\d))*[ \t]*(?=[,)])`, "iy"),
   attr: new RegExp(String.raw`[ \t]*${IDENT}(?:[ \t]*%(?=[,)])|[ \t]+${IDENT}|[ \t]+type\([ \t]*(?:\*|${ATTR_TYPE}(?:[ \t]*\|[ \t]*${ATTR_TYPE})*)[ \t]*\))?[ \t]*(?=[,)])`, "iy")
 };
-var CSS_BAD_ARG = new RegExp(String.raw`,[ \t]*[,)]|[(,][ \t]*--${NAME_CHAR}+[ \t]*:`, "iy");
+var CSS_BAD_ARG = new RegExp(String.raw`,[ \t]*[,)]|[(,][ \t]*--${NAME_CHAR2}+[ \t]*:`, "iy");
 var IF_TEST = String.raw`(?:${IDENT})?\(\)`;
 var CSS_IF_TEST = new RegExp(String.raw`^[ \t]*(?:else|not[ \t]+${IF_TEST}|${IF_TEST}(?:(?:[ \t]*and[ \t]+${IF_TEST})*|(?:[ \t]*or[ \t]+${IF_TEST})*))[ \t]*$`, "i");
 var CSS_QUERY_OPEN = /(?<=(?:^|[ \t])(?<!\\[0-9a-f]+ ))(?:style|supports|media)$/i;
 var CSS_QUERY_TESTS = new RegExp(String.raw`^[ \t]*(?:not[ \t]+)?${IF_TEST}`, "i");
-var queryRest = (op) => String.raw`(?:[ \t]*${op}[ \t]+${IF_TEST})*(?:[ \t]*${op}(?!${NAME_CHAR}|\(|[ \t]+${IF_TEST}).*)?`;
+var queryRest = (op) => String.raw`(?:[ \t]*${op}[ \t]+${IF_TEST})*(?:[ \t]*${op}(?!${NAME_CHAR2}|\(|[ \t]+${IF_TEST}).*)?`;
 var CSS_QUERY_OK = new RegExp(String.raw`^[ \t]*(?:not[ \t]+${IF_TEST}|${IF_TEST}(?:${queryRest("and")}|${queryRest("or")}))[ \t]*$`, "i");
-var CSS_COMPARES = new RegExp(String.raw`(?:[<=]|(?<!(?<!${NAME_CHAR})--)>)=?[ \t]*[^ \t=]`);
+var CSS_COMPARES = new RegExp(String.raw`(?:[<=]|(?<!(?<!${NAME_CHAR2})--)>)=?[ \t]*[^ \t=]`);
 var queryDropped = (query, text, held) => CSS_QUERY_TESTS.test(text) && !CSS_QUERY_OK.test(text) && !(query === "style" && CSS_COMPARES.test(text) && cssBareBangs(held) !== null);
 function cssBareBangs(s) {
   const open = [], bangs = [];
@@ -2778,8 +3561,8 @@ function hexToColorValue(hex, colorProfile) {
   const e = normHex(hex);
   if (!e) return null;
   const n = (i) => parseInt(e.slice(i, i + 2), 16) / 255;
-  const value = { colorSpace: isP3(colorProfile) ? "display-p3" : "srgb", components: [round(n(1)), round(n(3)), round(n(5))] };
-  if (e.length === 9) value.alpha = round(n(7));
+  const value = { colorSpace: isP3(colorProfile) ? "display-p3" : "srgb", components: [round2(n(1)), round2(n(3)), round2(n(5))] };
+  if (e.length === 9) value.alpha = round2(n(7));
   value.hex = e.slice(0, 7);
   return value;
 }
@@ -3180,13 +3963,13 @@ function planModeScopes(designSystem) {
   const tooDeep = /* @__PURE__ */ new Map();
   for (const v of vars) {
     if (!segs(v.name).length || !emitted(v) || !overridesOf(v).length) continue;
-    const own = new Set(overridesOf(v).map((o) => groupOf(extensionRow(v, o.extension)) + "\0" + o.mode));
-    for (const l of heirsOf(v)) if (l.via.length > MAX_VIA && l.modes.some((m) => !own.has(l.group + "\0" + m))) tooDeep.set(l.group, (tooDeep.get(l.group) ?? 0) + 1);
+    const own2 = new Set(overridesOf(v).map((o) => groupOf(extensionRow(v, o.extension)) + "\0" + o.mode));
+    for (const l of heirsOf(v)) if (l.via.length > MAX_VIA && l.modes.some((m) => !own2.has(l.group + "\0" + m))) tooDeep.set(l.group, (tooDeep.get(l.group) ?? 0) + 1);
   }
   for (const [g, n] of tooDeep) {
     warnings.push(`extended collection '${nameOf(g) ?? "(no collection)"}' ([${attrOf.get(g) ?? "data-theme"}]) inherits ${n} variable(s) through more than ${MAX_VIA} other extended collections: in tokens.css/theme.css, a section in a mode of it that does not override one of them keeps the value of the section around it`);
   }
-  return { groupOf, overridesOf, brandsOver, brandModesOf: (v) => brandModesByRoot.get(groupOf(v)) ?? [], depthOf, scope, modesOf: (v) => modesIn(groupOf(v), v), defaultScopes, warnings };
+  return { groupOf, overridesOf, brandsOver, brandModesOf: (v) => brandModesByRoot.get(groupOf(v)) ?? [], depthOf, scope, modesOf: (v) => modesIn(groupOf(v), v), defaultScopes, attributes: [...attrOf].map(([g, attribute]) => ({ collection: nameOf(g) ?? "(no collection)", attribute })), warnings };
 }
 var HEIR_NOTE = "/* A brand mode has the values of the parent mode it belongs to in Figma, whatever theme is set around it. */";
 var PIN_NOTE = "/* A theme set inside a brand mode's section has the parent's own values, without the brand's overrides, as in Figma. */";
@@ -3219,8 +4002,8 @@ function themeBlocks(scopes) {
       if (def !== void 0) add("default", group, def, baseValueOf);
     }
     for (const { extension, mode, value: raw } of scopes.overridesOf(v)) add("brand", scopes.groupOf(extensionRow(v, extension)), mode, value(raw));
-    const own = new Set(states.filter((s) => s.brand).map((s) => s.key));
-    if (modes.some(differs) || own.size) {
+    const own2 = new Set(states.filter((s) => s.brand).map((s) => s.key));
+    if (modes.some(differs) || own2.size) {
       const at = (m) => {
         const raw = values[m];
         return raw !== void 0 && m !== def && differs(m) ? value(raw) : baseValueOf;
@@ -3233,14 +4016,14 @@ function themeBlocks(scopes) {
         rootModes.add(b.rootMode);
         const heirKey = group + "\0" + b.rootMode;
         getOrInit(heirs, "heir\0" + heirKey, () => /* @__PURE__ */ new Set()).add(key);
-        if (own.has(key)) continue;
+        if (own2.has(key)) continue;
         const from = b.up.map((u) => u.group + "\0" + u.mode).find((k) => overridden.has(k));
         if (from !== void 0) getOrInit(heirs, "brand\0" + from, () => /* @__PURE__ */ new Set()).add(key);
         states.push({ key, group: b.group, brand: true, value: (from !== void 0 ? overridden.get(from) : void 0) ?? at(b.rootMode) });
       }
       for (const m of rootModes) getOrInit(layers.heir, group + "\0" + m, () => ({ group, mode: m, kind: "heir", lines: [] })).lines.push(line(prop, at(m)));
       const said = new Set(scopes.brandModesOf(v).map((b) => b.group));
-      if (!modes.some(differs) && def !== void 0 && modes.length && states.some((s) => s.brand && own.has(s.key) && said.has(s.group))) {
+      if (!modes.some(differs) && def !== void 0 && modes.length && states.some((s) => s.brand && own2.has(s.key) && said.has(s.group))) {
         getOrInit(layers.pin, group, () => ({ group, mode: def, kind: "pin", lines: [] })).lines.push(line(prop, baseValueOf));
         const all = getOrInit(pinModes, group, () => /* @__PURE__ */ new Set([def]));
         for (const m of [def, ...modes]) {
@@ -3249,13 +4032,13 @@ function themeBlocks(scopes) {
         }
       }
     }
-    const brands = !own.size ? [] : scopes.brandsOver(v).map(({ group: g, modes: names, via }) => {
+    const brands = !own2.size ? [] : scopes.brandsOver(v).map(({ group: g, modes: names, via }) => {
       const all = names.map((mode) => {
         const key = g + "\0" + mode;
         inheriting.set(key, { group: g, mode });
         return key;
       });
-      return { group: g, via, all, keys: all.filter((k) => !own.has(k)) };
+      return { group: g, via, all, keys: all.filter((k) => !own2.has(k)) };
     });
     decls.set(prop, { base: baseValueOf, states, brands: brands.some((b) => b.keys.length) ? brands : [] });
   };
@@ -3348,9 +4131,9 @@ ${b.lines.join("\n")}
     const placesOf = (d, value, via) => {
       const states = via ? seenBy(d, via) : d.states, isBase = value.css === d.base.css;
       const heirs2 = heirsOf(d, via ? d.brands.filter((b) => via.includes(b.group)) : d.brands);
-      const fixed = heirs2.filter((h) => h.fixed).map((h) => h.sel), following = heirs2.filter((h) => !h.fixed);
-      const from = [...isBase ? [ROOT, ...fixed] : [], ...pickSel(states.filter((s) => s.value.css === value.css).map((s) => s.key))];
-      const to = [...isBase ? [] : fixed, ...following.map((h) => h.sel), ...pickSel(states.filter((s) => s.value.css !== value.css).map((s) => s.key))];
+      const fixed2 = heirs2.filter((h) => h.fixed).map((h) => h.sel), following = heirs2.filter((h) => !h.fixed);
+      const from = [...isBase ? [ROOT, ...fixed2] : [], ...pickSel(states.filter((s) => s.value.css === value.css).map((s) => s.key))];
+      const to = [...isBase ? [] : fixed2, ...following.map((h) => h.sel), ...pickSel(states.filter((s) => s.value.css !== value.css).map((s) => s.key))];
       const picks = pickSel(states.map((s) => s.key));
       return [
         ...from.length ? [[scopeOf(from, to)]] : [],
@@ -3370,7 +4153,7 @@ ${b.lines.join("\n")}
         if (on.length) again(rules, [], listOf(on), line(prop, d.base));
         continue;
       }
-      const own = /* @__PURE__ */ new Set([...d.states.map((s) => s.key), ...d.brands.flatMap((b) => b.keys)]);
+      const own2 = /* @__PURE__ */ new Set([...d.states.map((s) => s.key), ...d.brands.flatMap((b) => b.keys)]);
       const values = new Map([d.base, ...d.states.map((s) => s.value)].map((v) => [v.css, v]));
       for (const h of heirsOf(d, d.brands)) {
         const on = `:where(${h.all})`;
@@ -3378,7 +4161,7 @@ ${b.lines.join("\n")}
         else for (const value of values.values()) for (const place of placesOf(d, value, h.via)) again(inherited, place, on, line(prop, value));
       }
       for (const value of values.values()) {
-        const on = pickSel([...switchesOf(value)].filter((k) => !own.has(k)));
+        const on = pickSel([...switchesOf(value)].filter((k) => !own2.has(k)));
         if (on.length) for (const place of placesOf(d, value)) again(rules, place, listOf(on), line(prop, value));
       }
     }
@@ -3395,9 +4178,51 @@ ${pad}}
     if (rules.size) out += "\n/* Aliases, declared again where a mode changes what they point at: var() is resolved where it is declared. */\n" + [...rules.values()].map(write).join("");
     return out;
   };
-  return { declare, root: () => [...decls].map(([prop, d]) => line(prop, d.base)), render };
+  const fixed = /* @__PURE__ */ new Set();
+  const root = () => {
+    const of = (styles) => [...decls].filter(([prop]) => fixed.has(prop) === styles).map(([prop, d]) => line(prop, d.base));
+    return [...of(false), ...fixed.size ? ["  " + CSS_STYLES_NOTE, ...of(true), "  " + cssStylesEnd(fixed.size)] : []];
+  };
+  return { declare, declareFixed: (prop, value) => {
+    fixed.add(prop);
+    decls.set(prop, { base: value, states: [], brands: [] });
+  }, has: (prop) => decls.has(prop), root, render };
 }
-function toCSS(designSystem, opts, notes) {
+function declareStyles(blocks, plan, fontIds, file, ds, opts) {
+  const text = opts?.textStyles ?? [], effects = opts?.effectStyles ?? [];
+  if (!text.length && !effects.length) return { decls: [], warnings: [], legend: [] };
+  const warnings = [];
+  const isZero = (raw) => (typeof raw === "number" || typeof raw === "string" && NUMERIC_TEXT.test(raw)) && Number(raw) === 0;
+  const hasForm = (v, id, form) => {
+    const { vars, complete } = plan.vars.closure(v);
+    if (!complete) return false;
+    if (form === "color") return v.type === "COLOR" && vars.every((x) => x.type === "COLOR" || x.type === "FLOAT");
+    if (form === "family") return fontIds.has(id);
+    const unit = form === "number" ? "" : "px";
+    if (!vars.every((x) => x.type === "FLOAT" && numberUnit(x, opts) === unit)) return false;
+    return form !== "half-length" || !vars.some((x) => [...Object.values(x.values || {}), ...extensionOverrides(x).map((o) => o.value)].some((raw) => raw !== void 0 && isZero(raw)));
+  };
+  const holders = /* @__PURE__ */ new Map();
+  for (const [v, id] of plan.canonical) if (blocks.has(id)) holders.set(id, `variable '${v.name}'`);
+  const out = webStyles(text, effects, {
+    file,
+    bound: (name, form, who) => {
+      const t = aliasTargetId(plan, name, null, (m) => warnings.push(m), who);
+      if (!t || !blocks.has(t.id)) return { why: "missing" };
+      return hasForm(t.v, t.id, form) ? { prop: t.id } : { why: "form" };
+    },
+    broken: (name) => {
+      const v = plan.vars.target(name, null);
+      return !v ? "missing" : plan.vars.closure(v).complete ? null : "loose";
+    },
+    holders,
+    family: fontFamilyValue,
+    literalNote: modeBoundNotes(ds, warnings, "the value written")
+  });
+  for (const d of out.decls) blocks.declareFixed(d.prop, d);
+  return { ...out, warnings: [...warnings, ...out.warnings] };
+}
+function toCSS(designSystem, opts, notes, warnings) {
   const collections = designSystem && designSystem.collections || [];
   const vars = designSystem && designSystem.variables || [];
   const plan = cssPlan(designSystem);
@@ -3422,6 +4247,8 @@ function toCSS(designSystem, opts, notes) {
     const val = (raw) => font && typeof raw === "string" ? cssFontFamily(raw, v.name) : cssValue(v.type, webNumber(v, raw), unit, r, p);
     blocks.declare(v, varName, base, (raw) => ({ css: val(raw), deps: aliasIds(plan, v, raw) }));
   }
+  const styles = declareStyles(blocks, plan, fontNames.format, "tokens.css", designSystem, opts);
+  if (warnings) warnings.push(...styles.warnings);
   const root = blocks.root();
   return (root.length ? ":root {\n" + root.join("\n") + "\n}\n" : "") + blocks.render(opts && opts.selector);
 }
@@ -3446,10 +4273,10 @@ function fontFamilyNames(plan, vars, opts) {
   const fonts = vars.filter((v) => classifyVariable(v, opts) === "fontFamily");
   const chain = /* @__PURE__ */ new Set(), fontIds = /* @__PURE__ */ new Set(), inChain = /* @__PURE__ */ new Set();
   for (const v of fonts) {
-    const own = plan.id(v);
-    if (own !== void 0) {
-      chain.add(own);
-      fontIds.add(own);
+    const own2 = plan.id(v);
+    if (own2 !== void 0) {
+      chain.add(own2);
+      fontIds.add(own2);
     }
     for (const t of plan.vars.closure(v).vars.slice(1)) {
       if (t.type !== "STRING") continue;
@@ -3481,17 +4308,18 @@ function genericOf(s) {
   if (/\bsans\b/i.test(s)) return "sans-serif";
   return null;
 }
+var themePlan = (ds, opts) => planIds(
+  ds && ds.variables || [],
+  (v) => segs(v.name).length ? twName(v, opts) : null,
+  (id, s) => disambiguated(id, s, "css"),
+  ds && ds.collections || [],
+  "theme.css",
+  (v) => /^[A-Za-z0-9-]+$/.test(segs(v.name).join("-"))
+);
 function toTailwind(designSystem, opts, notes) {
   const collections = designSystem && designSystem.collections || [];
   const vars = designSystem && designSystem.variables || [];
-  const plan = planIds(
-    vars,
-    (v) => segs(v.name).length ? twName(v, opts) : null,
-    (id, s) => disambiguated(id, s, "css"),
-    collections,
-    "theme.css",
-    (v) => /^[A-Za-z0-9-]+$/.test(segs(v.name).join("-"))
-  );
+  const plan = themePlan(designSystem, opts);
   const warnings = [];
   if (notes) notes.push(...plan.notes);
   else warnings.push(...collisionMessages(plan.notes, opts));
@@ -3499,7 +4327,7 @@ function toTailwind(designSystem, opts, notes) {
   const blocks = themeBlocks(scopes);
   warnings.push(...scopes.warnings);
   const fontNames = fontFamilyNames(plan, vars, opts);
-  const leftOut = [];
+  const leftOut = [], respelled = [];
   let utilities = 0;
   for (const v of vars) {
     if (!segs(v.name).length) continue;
@@ -3515,6 +4343,7 @@ function toTailwind(designSystem, opts, notes) {
       continue;
     }
     if (kind) utilities++;
+    if (isRespelled(v.name)) respelled.push({ name: v.name, id: name });
     const unit = numberUnit(v, opts);
     const ref = (n) => {
       const t = aliasTargetId(plan, n, v);
@@ -3527,18 +4356,30 @@ function toTailwind(designSystem, opts, notes) {
   if (leftOut.length) {
     warnings.push(`theme.css leaves out ${leftOut.length} STRING token(s) that are not font families (${leftOut.slice(0, 4).map((n) => `'${n}'`).join(", ")}${leftOut.length > 4 ? `, \u2026 +${leftOut.length - 4} more` : ""}) \u2014 a value like 'Semi Bold' is not usable in @theme and generates no utility. They are kept in tokens.dtcg.json and tokens.css (written with --also-generic); scope a font-family STRING to FONT_FAMILY in Figma to get a --font-figma-* utility`);
   }
-  let out = '@import "tailwindcss";\n/* GENERATED by Design Twin (tokens.js --web tailwind) \u2014 do not edit by hand; re-run after a token pull.\n   Every design-system variable sits under a `figma-` name (rounded-figma-xl, p-figma-space-4, bg-figma-\u2026),\n   so Tailwind\'s own scale (rounded-xl, p-4, \u2026) keeps its framework meaning. */\n';
+  const styles = declareStyles(blocks, plan, fontNames.format, "theme.css", designSystem, opts);
+  warnings.push(...styles.warnings);
+  let out = '@import "tailwindcss";\n/* GENERATED by Design Twin (tokens.js --web tailwind) \u2014 do not edit by hand; re-run after a token pull.\n   Every design-system variable sits under a `figma-` name (rounded-figma-xl, p-figma-space-4, bg-figma-\u2026),\n   so Tailwind\'s own scale (rounded-xl, p-4, \u2026) keeps its framework meaning. */\n' + (styles.legend.length ? `/* Figma styles, and the classes that give each one:
+${styles.legend.map((l) => `   ${l}
+`).join("")}*/
+` : "");
+  const coded = respelled.filter((r) => isCoded(r.name));
+  if (respelled.length) warnings.push(respelledNote("theme.css", respelled, "so that each makes a plain class name") + (coded.length ? " \u2014 the comment at the top of theme.css has the Figma name of each one written as code points (u\u2026)" : ""));
+  if (coded.length) out += `/* Names written as code points (u + hex), and what each is in Figma:
+${coded.map((r) => `   ${r.id.slice(r.id.indexOf(TW_PREFIX) + TW_PREFIX.length)}: ${commentText(r.name)}
+`).join("")}*/
+`;
   const theme = blocks.root();
   if (theme.length) out += "\n@theme {\n" + theme.join("\n") + "\n}\n";
   out += blocks.render();
-  return { text: out, utilities, tokens: theme.length, warnings };
+  const lines = styles.decls.length;
+  return { text: out, utilities: utilities + lines, tokens: theme.length - (lines ? 2 : 0), warnings };
 }
 var RESOLVER_VERSION = "2025.10";
 var RESOLVER_SCHEMA = "https://www.designtokens.org/schemas/2025.10/resolver.json";
 var RESOLVER_DIR = "tokens";
 var ptrEsc = (s) => String(s).replace(/~/g, "~0").replace(/\//g, "~1");
 function fileSlug(s, fallback) {
-  const out = String(s == null ? "" : s).trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/-{2,}/g, "-").replace(/^[-._]+|[-._]+$/g, "");
+  const out = asciiFold(String(s == null ? "" : s).trim()).toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/-{2,}/g, "-").replace(/^[-._]+|[-._]+$/g, "");
   return out || fallback;
 }
 function toResolver(designSystem, warnings, opts) {
@@ -3696,6 +4537,10 @@ function lintTokens(designSystem, opts) {
   notes.push(...cssPlan(designSystem).notes);
   warnings.push(...collisionMessages(notes, opts));
   lintNames(designSystem, opts, warnings);
+  if (opts?.textStyles?.length || opts?.effectStyles?.length) {
+    if (cssFilesOf(opts).includes("tokens.css")) toCSS(designSystem, opts, [], warnings);
+    if (opts.tailwind) warnings.push(...toTailwind(designSystem, opts, []).warnings);
+  }
   return dedupe(warnings);
 }
 var dedupe = (list) => [...new Set(list)];
@@ -3777,7 +4622,9 @@ function lintNames(designSystem, opts, warnings) {
     const s = segs(v.name);
     if (!s.length) continue;
     const folded = cssVarName(v.name);
-    if (folded !== "--" + s.join("-")) {
+    if (!hasLetter(v.name) && isRespelled(v.name)) {
+      if (files.includes("tokens.css")) warnings.push(`token '${v.name}' has no letter or digit, so its name is the code points of its characters: ${folded} in tokens.css`);
+    } else if (folded.normalize("NFC") !== ("--" + s.join("-")).normalize("NFC")) {
       const as = files.map((f) => `${f === "theme.css" ? twName(v, opts) : folded} in ${f}`).join(", ");
       warnings.push(`token '${v.name}' contains characters that are illegal in a CSS custom property; emitted as ${as}`);
     }
@@ -3788,13 +4635,45 @@ function emitTokens(designSystem, opts) {
   const warnings = [];
   const notes = [];
   const dtcg = toDTCG(designSystem, warnings, opts, notes);
-  const css = toCSS(designSystem, opts, notes);
+  const styleWarnings = [];
+  const css = toCSS(designSystem, opts, notes, cssFilesOf(opts).includes("tokens.css") ? styleWarnings : void 0);
   const tailwind = opts && opts.tailwind ? toTailwind(designSystem, opts, notes) : void 0;
   const { resolver, files } = toResolver(designSystem, warnings, opts);
   const collisions = collisionMessages(notes, opts);
   if (tailwind) warnings.push(...tailwind.warnings);
   lintNames(designSystem, opts, warnings);
+  warnings.push(...styleWarnings);
   return { dtcg, css, tailwind, resolver, resolverFiles: files, warnings: dedupe(collisions.concat(warnings)), collisions };
+}
+function webNames(ds, opts, file) {
+  const plan = file === "tokens.css" ? cssPlan(ds) : themePlan(ds, opts);
+  const plain = (v) => file === "tokens.css" ? cssVarName(v.name) : twName(v, opts);
+  return [...(ds.variables || []).map((v) => {
+    const name = plan.id(v), tag = shortKey(v);
+    return name === void 0 ? null : { figma: v.name, name, also: [...tag ? [disambiguated(plain(v), tag, "css")] : [], plain(v)] };
+  }), ...planModeScopes(ds).attributes.map((a) => ({ figma: a.collection, name: a.attribute }))];
+}
+function resolverNames(ds, opts) {
+  const { sets, modifiers } = toResolver(ds, [], opts).resolver;
+  const rows = (figma, refs) => refs.flatMap((s) => s && typeof s === "object" && "$ref" in s ? [{ figma, name: String(s.$ref) }] : []);
+  return [...Object.entries(sets ?? {}).flatMap(([name, s]) => rows(name, s.sources)), ...Object.entries(modifiers ?? {}).flatMap(([name, m]) => Object.entries(m.contexts).flatMap(([mode, refs]) => rows(`${name}, mode ${mode}`, refs)))];
+}
+var hasRespelled = (ds, styles) => [...(ds.variables || []).map((v) => v.name), ...(ds.collections || []).flatMap((c) => [c.name, ...c.modes || []]), ...styles.text.flatMap((s) => [s.name, s.font]), ...styles.effect.map((s) => s.name)].some((n) => typeof n === "string" && isRespelled(n));
+var cssWritten = (ds, opts, name, text) => ({ name, kind: "css", text, names: () => webNames(ds, opts, name) });
+var nativeWritten = (ds, platform, styles, out) => ({ name: out.file, kind: "native", text: out.text, names: () => nativeNames(ds, platform, { textStyles: styles.text, effectStyles: styles.effect }) });
+function renamesOver(f, was, source, sha) {
+  const m = source === void 0 ? null : sourceLineOf(source);
+  const same = m !== null && m[3] === sha.catalog && (f.kind !== "native" || m[5] === sha.styles);
+  return renamesOf(withNamesBefore(f.names), f.names(), namesIn(was, f.kind), namesIn(f.text, f.kind), same);
+}
+function renameNotes(files, old, shown, ds, styles) {
+  if (!old.size) return [];
+  const sha = { catalog: catalogProvenance(ds).sha, styles: stylesProvenance(styles).sha };
+  return files.flatMap((f) => {
+    const was = old.get(f.name);
+    if (was === void 0) return [];
+    return renameNote(shown(f.name), f.kind, renamesOver(f, was, f.kind === "resolver" ? old.get("tokens.css") : was, sha));
+  });
 }
 var canonJson = (x) => {
   if (Array.isArray(x)) return "[" + x.map(canonJson).join(",") + "]";
@@ -3817,9 +4696,25 @@ function stylesBeside(input) {
   const effect = readOptionalDoc(path4.join(dir, STYLE_KIND_ROWS.effect.file), "effect styles", isEffectStylesDoc);
   return { text: text ? text.styles : [], effect: effect ? effect.styles : [] };
 }
+function stylesNotIn(input) {
+  const dir = path4.dirname(input), out = { text: [], effect: [] };
+  const text = path4.join(dir, STYLE_KIND_ROWS.text.file), effect = path4.join(dir, STYLE_KIND_ROWS.effect.file);
+  if (fs4.existsSync(text)) {
+    const r = loadDocFile(text, "text styles", isTextStylesDoc);
+    if ("error" in r) return r;
+    out.text = r.doc.styles;
+  }
+  if (fs4.existsSync(effect)) {
+    const r = loadDocFile(effect, "effect styles", isEffectStylesDoc);
+    if ("error" in r) return r;
+    out.effect = r.doc.styles;
+  }
+  return out;
+}
+var stylesCount = (s) => `${s.text.length} text styles, ${s.effect.length} effect styles`;
 function stylesProvenance(s) {
-  const inOrder = (list) => list.map(canonJson).join(",");
-  return { count: s.text.length + s.effect.length, sha: sha256Hex(`{"text":[${inOrder(s.text)}],"effect":[${inOrder(s.effect)}]}`).slice(0, 12) };
+  const inOrder2 = (list) => list.map(canonJson).join(",");
+  return { count: s.text.length + s.effect.length, sha: sha256Hex(`{"text":[${inOrder2(s.text)}],"effect":[${inOrder2(s.effect)}]}`).slice(0, 12) };
 }
 function sourceName(input) {
   const abs = path4.resolve(input);
@@ -3830,6 +4725,14 @@ function provenanceLine(input, ds, comment, styles) {
   const { count, sha } = catalogProvenance(ds);
   const st = styles && stylesProvenance(styles);
   const body = `designtwin-source: ${commentText(sourceName(input))} \xB7 ${count} variables \xB7 sha256 ${sha}${st ? ` \xB7 ${st.count} styles \xB7 sha256 ${st.sha}` : ""}`;
+  return comment === "css" ? `/* ${body} */
+` : `// ${body}
+`;
+}
+var P3_SAYS = "its P3 values written as hex, which code reads as sRGB (more muted than in Figma). tokens.dtcg.json has them as display-p3";
+function p3Line(ds, comment) {
+  if (!isP3(ds.colorProfile)) return "";
+  const body = `This Figma file is Display P3: the colours below are ${P3_SAYS}.`;
   return comment === "css" ? `/* ${body} */
 ` : `// ${body}
 `;
@@ -3922,13 +4825,13 @@ var signalsHeld = false;
 function holdSignals() {
   if (signalsHeld) return;
   signalsHeld = true;
-  for (const sig of process.platform === "win32" ? ["SIGINT", "SIGTERM"] : ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  for (const sig2 of process.platform === "win32" ? ["SIGINT", "SIGTERM"] : ["SIGINT", "SIGTERM", "SIGHUP"]) {
     const on = () => {
-      process.off(sig, on);
-      process.kill(process.pid, sig);
+      process.off(sig2, on);
+      process.kill(process.pid, sig2);
     };
     try {
-      process.on(sig, on);
+      process.on(sig2, on);
     } catch {
     }
   }
@@ -4119,6 +5022,13 @@ ${done.length ? `Already replaced: ${done.join(", ")}; the other files are as th
   }
   return null;
 }
+function oldNamesIn(generated, text, ds, styles) {
+  if (!hasRespelled(ds, styles)) return 0;
+  const platform = Object.keys(PLATFORMS).find((p) => path4.extname(PLATFORMS[p]?.file ?? "") === path4.extname(generated).toLowerCase());
+  const theme = /^\s*@theme\b/m.test(text), opts = { tailwind: theme };
+  const now = platform !== void 0 ? nativeWritten(ds, platform, styles, toNative(ds, platform, { textStyles: styles.text, effectStyles: styles.effect })) : theme ? cssWritten(ds, opts, "theme.css", toTailwind(ds, opts).text) : cssWritten(ds, opts, "tokens.css", toCSS(ds, opts));
+  return renameCount(renamesOver(now, text, text, { catalog: catalogProvenance(ds).sha, styles: stylesProvenance(styles).sha }));
+}
 function checkGenerated(ds, input, generated, cmd) {
   let text;
   try {
@@ -4132,10 +5042,20 @@ function checkGenerated(ds, input, generated, cmd) {
     console.error(`no designtwin-source line in '${generated}' \u2014 it was generated before the line existed, or by hand: regenerate once with ${cmd} <outDir> [the same flags], then --check works (a file without the line is never replaced: move this one away first).`);
     return 2;
   }
+  if (m[5] === void 0) {
+    const there = stylesNotIn(input);
+    if ("error" in there) console.error(`note  ${generated} has no text or effect styles in its source line, so only its variables are checked; the style files beside ${input} cannot be read: ${there.error}`);
+    else if (there.text.length + there.effect.length) console.error(`note  ${generated} holds none of the styles beside ${input} (${stylesCount(there)}), so only its variables are checked \u2014 re-run ${cmd} <outDir> [the same flags] to add them`);
+  }
   const now = catalogProvenance(ds);
-  const stylesNow = m[5] === void 0 ? null : stylesProvenance(stylesBeside(input));
+  const styles = m[5] === void 0 ? { text: [], effect: [] } : stylesBeside(input), stylesNow = m[5] === void 0 ? null : stylesProvenance(styles);
   const stylesSame = stylesNow === null || stylesNow.sha === m[5];
+  const sayOldNames = () => {
+    const n = oldNamesIn(generated, text, ds, styles);
+    if (n) console.error(`note  ${n} name(s) in ${generated} are spelled as in 0.4.0 and earlier, without the letters that are not in English: a new run renames them. Write it over this file (its folder as <outDir>): only then does it list each old name with its new one, for you to change in the code`);
+  };
   if (m[3] === now.sha && stylesSame) {
+    sayOldNames();
     console.log(`current  ${generated} was generated from ${m[1]} (${m[2]} variables, sha ${m[3]}${stylesNow ? `; ${m[4]} styles, sha ${m[5]}` : ""}) \u2014 same content as ${input}${stylesNow ? " and the style files beside it" : ""}`);
     return 0;
   }
@@ -4144,6 +5064,7 @@ function checkGenerated(ds, input, generated, cmd) {
     console.error(`other source  ${generated} was generated from ${m[1]}, not ${here} \u2014 pass that file: ${scriptCmd("tokens")} <path to ${m[1]}> --check ${shellArg(generated)}`);
     return 2;
   }
+  sayOldNames();
   if (m[3] === now.sha && stylesNow !== null) {
     console.error(`stale  ${generated} was generated from ${m[4]} styles (sha ${m[5]}); the style files beside ${input} now hold ${stylesNow.count} (sha ${stylesNow.sha}) \u2014 re-run ${cmd} <outDir> [the same flags]`);
     return 1;
@@ -4160,10 +5081,14 @@ function main(args) {
        So does a run whose [outDir] is a file, or whose tokens/ folder in it is, or that finds a folder, or a read-only file, where one of its files goes.
        The files of a run are put in place together, once all are written: a run that cannot write one of them leaves the folder as it was.
        Without a target flag, only the generic set is written (unchanged).
-       --native also reads the style files beside the catalog (styles.text.json, styles.effect.json) into the file's typography and effects;
+       The style files beside the catalog (styles.text.json, styles.effect.json) are read too: into a native file's typography and effects, and into
+       tokens.css / theme.css as --text-\u2026, --shadow-\u2026, --blur-\u2026 and --backdrop-blur-\u2026 properties (not into the JSON files, which hold variables only);
        one that is there but cannot be read ends the run with exit 2 and nothing written.
        Every CSS / native file it writes starts with a \`designtwin-source:\` line (input as <parent dir>/<name>, variable count, hash of its content;
-       a native file's also counts and hashes those style files).
+       a native file's also counts and hashes those style files, and so does a CSS file's when there are styles).
+       Names that are not in English keep their letters in tokens.css and are spelled in ASCII in the other files. When a file this run replaces has names
+       made before that, every renamed token is listed, old name and new: change them in your code.
+       A Display P3 file's colours are written as their P3 hex, unconverted: a warning, and a comment under that line, say so.
        ${scriptCmd("tokens")} <catalog> --check <generated file>   writes nothing: exit 0 when the file is current, 1 when the catalog has changed since, 2 when it has no source line or was generated from a different file or the command line is wrong
        ${scriptCmd("tokens")} <catalog> --lookup <hex> [--lookup <hex> \u2026]   writes nothing (ffbc1c, or quote '#ffbc1c': an unquoted # is a shell comment): every COLOR variable that resolves to that hex, per mode, directly or through an alias (exit 1 when none, 2 on a usage error)`;
   const OPTIONS = { native: { type: "string" }, web: { type: "string" }, package: { type: "string" }, "also-generic": { type: "boolean" }, check: { type: "string" }, lookup: { type: "string", multiple: true }, help: { type: "boolean", short: "h" } };
@@ -4257,18 +5182,20 @@ ${USAGE}`);
     console.error(`Nothing was written. Pass another directory, or move ${refused.length > 1 ? "those files" : "that file"} away (or delete ${refused.length > 1 ? "them, if they are old generated ones" : "it, if it is an old generated one"}) and run this again.`);
     return 1;
   }
-  const { dtcg, css, tailwind, resolver, resolverFiles, warnings } = emitTokens(ds, { tailwind: web !== void 0, sources: sourcesOf(ds, input), cssFiles });
+  const styles = stylesBeside(input);
+  const hasStyles = styles.text.length + styles.effect.length > 0;
+  const { dtcg, css, tailwind, resolver, resolverFiles, warnings } = emitTokens(ds, { tailwind: web !== void 0, sources: sourcesOf(ds, input), cssFiles, textStyles: styles.text, effectStyles: styles.effect });
   const genericCount = Object.keys(resolverFiles).length;
-  const styles = native === void 0 ? null : stylesBeside(input);
-  const nativeOut = styles && toNative(ds, native, { ...ifDefined("package", kotlinPackage || void 0), textStyles: styles.text, effectStyles: styles.effect });
-  const nativeText = styles && nativeOut && provenanceLine(input, ds, "line", styles) + nativeOut.text;
+  const cssHead = provenanceLine(input, ds, "css", hasStyles ? styles : void 0) + p3Line(ds, "css");
+  const nativeOut = native === void 0 ? null : toNative(ds, native, { ...ifDefined("package", kotlinPackage || void 0), textStyles: styles.text, effectStyles: styles.effect });
+  const nativeText = nativeOut && provenanceLine(input, ds, "line", styles) + p3Line(ds, "line") + nativeOut.text;
   const files = [];
   const put = (text, ...at) => {
     files.push({ file: path4.join(outDir, ...at), text });
   };
   if (writeGeneric) {
     put(JSON.stringify(dtcg, null, 2), "tokens.dtcg.json");
-    put(provenanceLine(input, ds, "css") + css, "tokens.css");
+    put(cssHead + css, "tokens.css");
     put(JSON.stringify(resolver, null, 2), "tokens.resolver.json");
     for (const rel of Object.keys(resolverFiles)) put(JSON.stringify(resolverFiles[rel], null, 2), ...rel.split("/"));
   }
@@ -4276,15 +5203,14 @@ ${USAGE}`);
   const tw = tailwind;
   if (web !== void 0 && webFile !== void 0 && tw !== void 0) {
     const file = webFile;
-    put(provenanceLine(input, ds, "css") + tw.text, file);
+    put(cssHead + tw.text, file);
     canonicalFile = file;
     if (tw.tokens && !tw.utilities) warnings.push(`--web ${web}: no variable mapped to a Tailwind namespace, so ${file} generates no utilities \u2014 every token is a plain custom property you must reference with var()`);
     else if (tw.tokens > tw.utilities) warnings.push(`--web ${web}: ${tw.tokens - tw.utilities} of ${tw.tokens} token(s) match no Tailwind namespace (unitless FLOATs like opacity/font-weight, booleans, strings a font family aliases) \u2014 emitted as plain --figma-* properties, usable via var() but generating no utility`);
   }
-  let styleCounts = "";
-  if (styles && nativeOut && nativeText !== null) {
+  const styleCounts = nativeOut || hasStyles ? `, ${stylesCount(styles)}` : "";
+  if (nativeOut && nativeText !== null) {
     put(nativeText, nativeOut.file);
-    styleCounts = `, ${styles.text.length} text styles, ${styles.effect.length} effect styles`;
     warnings.push(...nativeOut.warnings);
     canonicalFile = nativeOut.file;
   }
@@ -4308,6 +5234,18 @@ Nothing was written. Pass another folder, or move '${found.at}' away and run thi
     console.error(`Nothing was written. Pass another folder, or move ${folders.length > 1 ? "those folders" : `'${folders[0]?.file}'`} away and run this again.`);
     return 1;
   }
+  const written = [];
+  const emitOpts = { tailwind: web !== void 0 };
+  if (writeGeneric) written.push(cssWritten(ds, emitOpts, "tokens.css", css), { name: "tokens.resolver.json", kind: "resolver", text: JSON.stringify(resolver, null, 2), names: () => resolverNames(ds, emitOpts) });
+  if (tw !== void 0) written.push(cssWritten(ds, emitOpts, "theme.css", tw.text));
+  if (native !== void 0 && nativeOut) written.push(nativeWritten(ds, native, styles, nativeOut));
+  const old = /* @__PURE__ */ new Map();
+  if (hasRespelled(ds, styles)) for (const f of written) {
+    try {
+      old.set(f.name, fs4.readFileSync(path4.join(outDir, f.name), "utf8"));
+    } catch {
+    }
+  }
   const failed = writeTogether(files);
   if (failed !== null) {
     console.error("error  " + failed);
@@ -4318,15 +5256,18 @@ Nothing was written. Pass another folder, or move '${found.at}' away and run thi
   if (!slice && vars.length && vars.every((v) => v.remote === true)) {
     warnings.push(`all ${vars.length} variable(s) in ${input} are remote:true \u2014 this is a design-system pull of a file that CONSUMES a library (only the library variables it references), not the library's catalog; open the library file and run \`dtwin pull --as-library "<name>"\` for the catalog`);
   }
+  if (isP3(ds.colorProfile)) warnings.push(`this Figma file is Display P3: ${[...cssFiles, ...nativeOut ? [nativeOut.file] : []].join(", ")} hold${cssFiles.length + (nativeOut ? 1 : 0) > 1 ? "" : "s"} ${P3_SAYS}${writeGeneric ? "" : " (pass --also-generic to write it)"}`);
   const mixedRoot = mixedRootModes(ds);
   if (mixedRoot) warnings.push(mixedRoot);
   warnings.forEach((w) => console.error("warn  " + w));
+  if (writeGeneric && hasStyles) console.error(`note  tokens.dtcg.json, tokens.resolver.json and ${RESOLVER_DIR}/ hold variables only: the ${stylesCount(styles)} beside the catalog are in ${[...cssFiles, ...nativeOut ? [nativeOut.file] : []].join(", ")}`);
+  for (const line of renameNotes(written, old, (name) => path4.join(outDir, name), ds, styles)) console.error(line);
   if (webFile !== void 0) console.error("note  " + TAILWIND_SOURCE_NOT_NOTE);
   if (hasTarget) {
     const genericNote = writeGeneric ? ` (+ the generic set: tokens.dtcg.json, tokens.css, tokens.resolver.json, ${genericCount} file(s) under ${RESOLVER_DIR}/ \u2014 also written here because --also-generic was passed)` : ` \u2014 the generic handoff set (tokens.dtcg.json, tokens.css, tokens.resolver.json, tokens/) was NOT written here; it belongs under design/, not the app's source tree (pass --also-generic to also write it to ${outDir})`;
     console.log(`wrote ${canonicalFile} to ${outDir} \u2014 this is the file your app should import${genericNote} (${(ds.variables || []).length} variables${styleCounts})`);
   } else {
-    console.log(`wrote tokens.dtcg.json + tokens.css + tokens.resolver.json (+${genericCount} set files under ${RESOLVER_DIR}/) (${(ds.variables || []).length} variables)`);
+    console.log(`wrote tokens.dtcg.json + tokens.css + tokens.resolver.json (+${genericCount} set files under ${RESOLVER_DIR}/) (${(ds.variables || []).length} variables${styleCounts})`);
   }
   return 0;
 }
