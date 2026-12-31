@@ -720,6 +720,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
         el.layers.push(...pictures);
         if (back.approx.length) el.approximated = [...(el.approximated ?? []), ...back.approx];
       }
+      if ((shot || el.backgroundImage?.from === "screenshot") && (e.backgrounds || e.boxShadow !== undefined)) el.pictured = true;
       if (e.boxShadow !== undefined) {
         // (a ring outside an element that is a picture is no stroke of it)
         const { effects, lost } = shadowsOf(e.boxShadow, el.image?.from === "screenshot" || el.backgroundImage?.from === "screenshot" ? null : ringOf(border));

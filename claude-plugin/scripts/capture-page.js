@@ -9220,7 +9220,7 @@ function specOf(doc, extras) {
     if (el.opacity < 1) n.opacity = r23(Math.max(0, el.opacity));
     if (el.clip) n.clip = true;
     const lost = [...el.unwritten ?? []];
-    if (shot) shots.push(at2);
+    if (el.pictured) shots.push(at2);
     if (el.effects?.length) {
       const drawn = el.effects.filter((e) => e.type === "drop_shadow" || !(shot || el.media));
       if (drawn.length < el.effects.length && !shot) lost.push({ kind: "shadow", why: "under-picture" });
@@ -11785,6 +11785,7 @@ async function captureWidth(browser, width, o) {
         el.layers.push(...pictures);
         if (back.approx.length) el.approximated = [...el.approximated ?? [], ...back.approx];
       }
+      if ((shot || el.backgroundImage?.from === "screenshot") && (e.backgrounds || e.boxShadow !== void 0)) el.pictured = true;
       if (e.boxShadow !== void 0) {
         const { effects, lost } = shadowsOf(e.boxShadow, el.image?.from === "screenshot" || el.backgroundImage?.from === "screenshot" ? null : ringOf(border));
         if (effects.length) el.effects = effects;

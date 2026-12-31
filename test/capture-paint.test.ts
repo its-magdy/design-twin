@@ -97,7 +97,7 @@ const BOXES: Record<string, { css: string; inside?: string; tag?: string; }> = {
   heading: { css: "color:#111;height:auto;text-shadow:0 1px 2px rgb(0 0 0 / .4)", inside: "Heading" },
   hero: { css: "background:linear-gradient(135deg, #6366f1, #ec4899)" },
   scrim: { css: `background:linear-gradient(to top, rgb(0 0 0 / .7), transparent), url("${PNG}") 0 0 / cover` },
-  bordered: { css: "background:linear-gradient(to bottom, #3b82f6 0%, #2563eb 100%);border:4px solid #1e40af" },
+  bordered: { css: "background:linear-gradient(to bottom, #f00 0%, #00f 100%);border:6px solid #1e40af" },
   three: { css: "background:linear-gradient(90deg, #f00 0%, #ff0 30%, #00f 100%)" },
   hard: { css: "background:linear-gradient(90deg, #111 50%, #eee 50%)" },
   glow: { css: "background:radial-gradient(circle at 30% 20%, #fde68a, transparent 60%) #0f172a" },
@@ -218,8 +218,8 @@ async function pages(browser: Browser): Promise<void> {
     is("--root: the element's gradient and shadow are the root's", [part.spec.fills?.map((f) => f.type), part.spec.effects?.length, counts(part.stats.approximated)], [["solid", "gradient"], 1, {}]);
     const svg = await capture(`<svg id="s" width="40" height="40" style="display:block;background:${G};box-shadow:0 0 0 2px #f00, inset 0 0 4px #000"><circle r="9"/></svg>`);
     is("a picture made of its element has its gradient and inset shadow in it; the ring round it is a shadow", [layer(svg, "s")?.fills?.map((f) => f.type), layer(svg, "s")?.effects, counts(svg.stats.dropped), svg.shots.length], [["image"], [{ type: "drop_shadow", color: "#ff0000", offset: { x: 0, y: 0 }, radius: 0, spread: 2 }], {}, 1]);
-    const plain = await capture(`<div style="background:#eee;border:1px solid #ccc;padding:8px">Plain <b>words</b></div>`);
-    check("a page without either says nothing of them", !/effects|gradient/.test(JSON.stringify(plain.spec)) && same(plain.stats.dropped, {}) && !plain.notes.some((n) => /not written/.test(n)));
+    const plain = await capture(`<div style="background:#eee;border:1px solid #ccc;padding:8px">Plain <b>words</b></div><svg width="9" height="9"><circle r="4"/></svg>`);
+    check("a page without either says nothing of them", !/effects|gradient/.test(JSON.stringify(plain.spec)) && same(plain.stats.dropped, {}) && plain.shots.length === 0 && !plain.notes.some((n) => /not written/.test(n)));
   } finally { await server.stop(true); }
 }
 

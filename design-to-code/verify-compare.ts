@@ -2262,11 +2262,13 @@ function comparePaintless(cx: CompareCtx, n: NodeCtx): void {
 /** A captured layer's shadows and gradients against what its element would be captured with now. */
 function comparePaints(cx: CompareCtx, n: NodeCtx): void {
   const { spec, got } = n;
-  if (cx.expectation.capture !== true || n.rawMatch !== "tag") return;
+  if (cx.expectation.capture !== true) return;
+  // (one the page map pairs with no element, found by its words or place: which element's they are is not known)
+  const paired = n.rawMatch === "tag";
   const one = <T>(field: "shadow" | "gradient", want: T[] | undefined, have: T[] | undefined, differ: (a: T[], b: T[]) => string | null, text: (l: T[]) => string): void => {
     if (!Array.isArray(want)) return;
-    if (!Array.isArray(have)) {
-      if (want.length) cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field, expected: text(want), why: `the page's ${field}s here are none this can hold the layer's to (words with several, a picture of the element, or an older probe) \u2014 check it by eye` });
+    if (!paired || !Array.isArray(have)) {
+      if (want.length) cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field, expected: text(want), why: `the page's ${field}s here are none this can hold the layer's to (words with several, a picture of the element, or a layer with no element of its own) \u2014 check it by eye` });
       return;
     }
     cx.fieldsChecked++;

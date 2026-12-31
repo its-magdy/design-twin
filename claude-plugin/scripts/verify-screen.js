@@ -10142,11 +10142,12 @@ function comparePaintless(cx, n) {
 }
 function comparePaints(cx, n) {
   const { spec, got } = n;
-  if (cx.expectation.capture !== true || n.rawMatch !== "tag") return;
+  if (cx.expectation.capture !== true) return;
+  const paired = n.rawMatch === "tag";
   const one = (field2, want, have, differ, text) => {
     if (!Array.isArray(want)) return;
-    if (!Array.isArray(have)) {
-      if (want.length) cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: field2, expected: text(want), why: `the page's ${field2}s here are none this can hold the layer's to (words with several, a picture of the element, or an older probe) \u2014 check it by eye` });
+    if (!paired || !Array.isArray(have)) {
+      if (want.length) cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: field2, expected: text(want), why: `the page's ${field2}s here are none this can hold the layer's to (words with several, a picture of the element, or a layer with no element of its own) \u2014 check it by eye` });
       return;
     }
     cx.fieldsChecked++;

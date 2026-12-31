@@ -205,6 +205,8 @@ export interface CapEl {
   layers?: Array<CapImage | CssGradient>;
   /** its shadows, bottom to top, but for the one that is its border */
   effects?: CssShadow[];
+  /** a gradient or a shadow of it is in the picture made of it */
+  pictured?: true;
   /** the shadows and gradients it has that are not in `effects` and `layers`, and why */
   unwritten?: Array<{ kind: "shadow" | "gradient" | "text-shadow"; why: Unwritten }>;
   /** the arrow the browser draws on a <select>, or a <textarea>'s resize handle (capture-control.ts): its picture and where it is on the page */
@@ -259,7 +261,7 @@ export interface CaptureStats {
 export type CaptureResult = { ok: true; spec: TreeNodeSpec; stats: CaptureStats; candidates: Candidate[]; paths: Array<string | null>;
   /** the reasons (UNWRITTEN_WORDS) of what `stats.dropped` counts as a shadow or a gradient, each with how many elements it is on */
   why: Record<string, Record<string, number>>;
-  /** the elements whose picture shows the background they have */
+  /** the elements whose picture has a gradient or shadow of theirs in it */
   shots: string[];
   /** …and for a TEXT that is part of what an element says, which part (as `paths`, one for every node) */
   textOf: Array<TextOf | null> } | { ok: false; error: string; stats: CaptureStats };
@@ -879,7 +881,7 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
     if (el.opacity < 1) n.opacity = r2(Math.max(0, el.opacity));
     if (el.clip) n.clip = true;
     const lost = [...(el.unwritten ?? [])];
-    if (shot) shots.push(at);
+    if (el.pictured) shots.push(at);
     if (el.effects?.length) {
       // (an inset shadow is in the picture of its element; under one the page loaded it does not show, where Figma draws it over it)
       const drawn = el.effects.filter((e) => e.type === "drop_shadow" || !(shot || el.media));

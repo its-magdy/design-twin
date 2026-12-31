@@ -41,7 +41,7 @@ export interface PageMapNode {
   ends?: [number, number];
   /** a frame that only aligns what is in it (capture-spec.ts place): where across it starts in the element it is in, px (one of the two) */
   aligns?: { x?: number; y?: number };
-  /** its background is a picture of its element, which has the element's gradients and inset shadows in it */
+  /** it paints a picture of its element, which has the element's gradients or inset shadows in it (absent: it has none) */
   shot?: true;
   children?: PageMapNode[];
 }
@@ -107,7 +107,7 @@ export function notCompared(lost: Lost | undefined, rows: ReadonlyArray<{ nodeId
 
 /** The page map's tree for a spec and its pre-order paths (capture-spec.ts CaptureResult.paths); `drawn`: the buttons the
  *  browser draws itself, by path; `textOf`: its texts that are part of what an element says (CaptureResult.textOf); `shots`: the
- *  elements whose picture is their layer's background (CaptureResult.shots). */
+ *  elements whose picture has a gradient or shadow of theirs in it (CaptureResult.shots). */
 export function pageMapTree(spec: TreeNodeSpec, paths: ReadonlyArray<string | null>, drawn?: ReadonlyMap<string, DrawnButton>, textOf?: ReadonlyArray<TextOf | null>, shots: readonly string[] = []): PageMapNode {
   let i = 0;
   const shot = new Set(shots);
