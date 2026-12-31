@@ -124,7 +124,7 @@ and are written there in plain CSS. This file gives the Tailwind form and what i
 **Effects** (the rules: `web-common.md`) — a named effect style → its `shadow-figma-*` / `blur-figma-*` /
 `backdrop-blur-figma-*` class. Else `background_blur` → `backdrop-blur-[radius/2 px]` + a translucent
 background; `layer_blur` → `blur-[radius/2 px]`. `drop_shadow` → `shadow-[x_y_radius_spread_color]`; `inner_shadow` →
-`shadow-[inset_x_y_radius_spread_color]`; several → comma-join in one arbitrary value; on a TEXT node →
+`shadow-[inset_x_y_radius_spread_color]`; several → comma-join in one arbitrary value, the last of `effects[]` first (it is on top); on a TEXT node →
 `[text-shadow:x_y_radius_color]`. `blendMode` → `mix-blend-{mode}`; paint `blend` → `bg-blend-{mode}`. `rotation` →
 `rotate-[${-rotation}deg]` (negate); `flipped` → `-scale-x-100`; `skew` → `skew-x-[${deg}deg]`.
 

@@ -77,7 +77,7 @@ On the web a style is custom properties after the variables' (`Heading/Large`, `
 | | `tokens.css` | `theme.css` (Tailwind class) |
 |---|---|---|
 | text style | `--text-Heading-Large`, a whole `font:` value, and one property per value: `--text-Heading-Large-font-size`, `-font-family`, `-font-weight`, `-font-style`, `-line-height`, `-letter-spacing`, `-text-transform`, `-font-variant-caps`, `-text-decoration-line`, `-text-indent`, `-text-wrap` (those the style has) | `text-figma-heading-large` (size, line height, letter spacing, weight) + `font-figma-heading-large` (family) |
-| shadows | `--shadow-Card-Raised`, a `box-shadow` list, inner ones `inset` | `shadow-figma-card-raised` |
+| shadows | `--shadow-Card-Raised`, a `box-shadow` list, inner ones `inset`, in reverse of `effects[]` (its last is on top, the first in CSS is) | `shadow-figma-card-raised` |
 | layer / background blur | `--blur-Card-Raised`, `--backdrop-blur-Card-Raised`, for `filter` / `backdrop-filter: blur(var(…))` (half of Figma's radius) | `blur-figma-card-raised`, `backdrop-blur-figma-card-raised` |
 
 - Italic, case, underline, indent and wrap have no Tailwind theme key: the comment at the top of `theme.css` lists each
@@ -89,7 +89,7 @@ On the web a style is custom properties after the variables' (`Heading/Large`, `
   `theme.css` whose class a colour already gives (`text-figma-x`, `shadow-figma-x`: Tailwind applies only one of them). Each is said.
 - The styles stand between two comments, the second with their count. Do not add lines there or move the comments: `seedTokens` and
   the Stop hook tell a style from your own variable by them, and take any line they are not sure of for yours.
-- Shadows are in the form `box-shadow` takes. `text-shadow` has no spread and no `inset`: write that one from the export.
+- Shadows are in the form `box-shadow` takes. `text-shadow` has no spread and no `inset`: write that one from the export, several in reverse too.
 - Said and not written: paragraph and list spacing, leading trim, a shadow's blend mode, a progressive blur, noise, glass, texture and shaders.
 
 In a `--native` file each style becomes that platform's text style — Compose `TextStyle` (each Figma family a `FontFamily`
