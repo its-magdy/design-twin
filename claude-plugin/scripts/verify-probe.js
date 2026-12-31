@@ -15484,7 +15484,7 @@ var USAGE = `usage:
       Dark mode and touch are the expectation's (verify-screen --expect --color-scheme dark / --mobile): every page the probe
       opens has them, and measured.emulate records them. --color-scheme / --mobile here only confirm what it records; one
       that differs is refused (exit 2) before a run or a browser starts. As a touch device nothing is hovered: a layer drawn
-      hovered is measured at rest only, with a note.
+      hovered is a gap in the report, openers are tapped, and one that shows only on hover is not driven.
       --browser-path: launch this Chromium executable instead of the one Playwright installed (a cached browser) \u2014 only
       guaranteed with the bundled Chromium; on macOS the binary inside the .app (\u2026/Contents/MacOS/\u2026). Not an executable
       file \u2192 exit 3. measured.probe.browser.executable says "custom"; the path is printed, never written to a file.

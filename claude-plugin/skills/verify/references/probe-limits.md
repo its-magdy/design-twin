@@ -1,4 +1,4 @@
-# What the probe's behaviour battery and visual diff can and cannot see
+# What the probe's behaviour battery, visual diff, dark mode and touch can and cannot see
 
 Read this when you report the behaviour or visual-diff result and need to say how far to trust it: which checks
 the battery refuses, what it cannot see, and when a visual diff is not run or not reliable. Neither result changes
@@ -8,6 +8,7 @@ the fidelity verdict.
 - Behaviour battery limits (write block, the drive, keyboard activation, an opener's own content, refusals, misses)
 - Visual diff: when it is not run
 - Visual diff: limits
+- Dark mode and touch: limits
 
 ## Behaviour battery limits
 
@@ -167,3 +168,24 @@ without colour management and colour differences are unreliable.
 - The hot-region total includes rasteriser-noise fragments — read the listed regions (the largest first), not the
   count.
 - The metric is not perceptual (no SSIM).
+
+## Dark mode and touch: limits
+
+`--color-scheme dark` and `--mobile` (given to `verify-screen --expect`) are Playwright's `colorScheme`, and `isMobile` with
+`hasTouch`. They change what the page is told, nothing else:
+
+- A page that turns dark by a class, an attribute or a saved setting does not react to `--color-scheme dark`: reach that
+  state with `--steps` or the URL. The probe does not detect that a page did not react (one that is always dark is right
+  too): it fails on its colours, and a note says why that may be.
+- The user agent stays a desktop one: a page chosen by user agent is the desktop page.
+- No hover on a touch device: layers drawn hovered, interactions triggered by hover and openers shown only on hover are not
+  checked, and are listed.
+- `--steps` clicks with a mouse, on a touch device too.
+- A page with no `<meta name="viewport">` is laid out 980 px wide, as on a phone: its widths fail, a note says why, and its
+  reflow at 320 px is `not-run`.
+- No pinch zoom, no on-screen keyboard, no safe areas and not a phone's own fonts.
+- The device scale factor stays 1 while measuring and is the reference's in the visual diff: styles for one pixel density
+  alone (`min-resolution`) are not seen.
+- Forced colours are checked in the page's scheme: with dark mode it is a dark high-contrast palette.
+- `capture-page` and its `--verify` stay light, with a mouse.
+- Chromium only, as everything the probe does.

@@ -8,6 +8,7 @@ the agent drives itself. The verify skill and the visual-verifier agent follow t
 - Reaching a screen that is a section of the app (`--steps`)
 - Which page loads belong to a step
 - The overlay drive and the dialog contract
+- On a touch device (`--mobile`)
 - Interactions the agent drives
 - Evidence precedence
 - States, painters and inferred rows
@@ -91,13 +92,30 @@ the first; a destination tag newly appearing without one is `selector-appeared`)
 
 It records the rows in `measured.json`'s `interactions[]` as `ok: true` or `ok: null` — never `ok: false`: a miss
 is `ok: null` with the missing piece in `detail`, and nothing detected is `not-probed`, not a failure. `ok: true`
-needs exactly one opener, a mouse activation, something of the contract opened (an allowed outcome), no document
+needs exactly one opener, a mouse activation (or a tap), something of the contract opened (an allowed outcome), no document
 load, and the destination frame's `data-dt-node` tag on or INSIDE the opened element (or on an ancestor of it that
 became visible with it — never on one that was already visible). A builder who does not tag the dialog's root with
 its destination frame id gets `not-probed`, never a pass.
 
 Do not re-drive a row the probe drove with `ok: true`. A row the probe left `ok: null` stays the agent's to drive if
 it can; that evidence is graded on its own terms (below), and a probe miss never overrides it.
+
+## On a touch device (`--mobile`)
+
+When the expectation records `emulate.mobile`, every page the probe opens is a touch device's, and nothing is hovered:
+
+- An opener is tapped (`activation: "tap"`, a user activation like the mouse's), and so are the controls and the backdrop
+  the behaviour checks press. A covered one still gets the `"synthetic"` click, which stays `ok: null`.
+- An opener that shows only on hover is not revealed: `ok: null`, "not visible, and a touch device has no hover to show
+  it". On a phone nobody reaches it either: a finding for the builder, never something to drive with a mouse.
+- A row triggered by hover (`on_hover`, `mouse_enter`, `mouse_leave`) is `not-probed` whatever the evidence says. Report
+  none for it.
+- A layer drawn hovered gets no `states.hover`. Focus is measured as always, by keyboard: a field takes focus from a tap,
+  and a keyboard can be attached.
+- `--steps` still clicks with a mouse: a step only reaches the screen, it is no evidence.
+- What the agent drives itself uses the same page: Playwright's `isMobile: true, hasTouch: true` and `tap()`, and
+  `colorScheme: "dark"` when the expectation records it. `--compare` cannot tell a mouse click from a tap in a row the
+  agent wrote, so say in `detail` that it was tapped.
 
 ## Interactions the agent drives
 

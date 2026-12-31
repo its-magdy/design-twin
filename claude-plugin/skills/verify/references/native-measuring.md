@@ -73,7 +73,10 @@ Check these before you call anything wrong:
 ## The measured file on a native stack
 
 Put `expectationSha256` (the sha256 of the `.expected.json` you measured against — `shasum -a 256`) at the top level,
-so a report can never be read against a newer expectation than it was measured on. Send `--phase measuring` before the
+so a report can never be read against a newer expectation than it was measured on. When the expectation has `emulate`
+(`{"colorScheme": "dark", "mobile": true}` or one of the two), put the device in that state first — the dark appearance; a
+touch device, where nothing is hovered — and copy the same `emulate` to the top level: without it the file reads as light
+with a mouse, and `--compare` is `incomplete`. Send `--phase measuring` before the
 first capture: it hashes the screen's code, and `measured` hashes it again — code edited in between, or after, needs a new
 measurement in a new run (with its own `measuredAt`). The file names no run: write it
 before sending `--status <Layer>__<id> --phase measured --run <id>`, which records its sha256 in your run — that record is
