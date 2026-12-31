@@ -246,7 +246,7 @@ rewritten only when its text changes, and a `SCHEMA.md` you wrote yourself is ne
 - `--design-system` → `design/export/design-system.json` (a slim pointer manifest — every entry under
   `files` resolves to something on disk) + `design/export/design-system/`: `tokens.json`,
   `components.local.json`, `components.library.json` (components this file *consumes* from
-  elsewhere), `styles.{paint,text,effect,grid}.json`, `hygiene.json`. No page walk, no assets.
+  elsewhere), `styles.{paint,text,effect,grid,animation}.json`, `hygiene.json`. No page walk, no assets.
 
 The filename carries the node id because frame names do not identify a frame: two `Popup`s on one
 page are two different screens, and a name ending in a space sanitises to a trailing `_`. Read the
