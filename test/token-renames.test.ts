@@ -119,6 +119,7 @@ console.log("a file that holds no old name:");
     check(`${flags[1]}: a token added beside an English one of the same last word is no renamed one`, !/ changed:/.test(added([brand], [brand, zh], flags)));
     check(`${flags[1]}: …nor with the same value`, !/ changed:/.test(added([brand], [brand, { ...zh, values: { M: "#111111" } }], flags)));
     check(`${flags[1]}: …nor one that was \`token\`, beside a token of that name`, !/ changed:/.test(added([colour("Token", "#111111", "aaaa0001x")], [colour("Token", "#111111", "aaaa0001x"), colour("颜色", "#222222", "aaaa0002x")], flags)));
+    check(`${flags[1]}: …nor one that has its new name already, when an English one of its earlier name is gone`, !/ changed:/.test(added([colour("颜色", "#222222", "aaaa0002x"), colour("Token", "#111111", "aaaa0001x")], [colour("颜色", "#222222", "aaaa0002x")], flags)));
     check(`${flags[1]}: …nor an English one that has a key from now on`, !/ changed:/.test(added([colour("Grosse!", "#111111", "aaaa0001x")], [colour("Grosse!", "#111111", "aaaa0001x"), colour("Größe", "#222222", "aaaa0002x"), colour("颜色/Grosse", "#333333", "aaaa0003x")], flags)));
     check(`${flags[1]}: …nor beside others that have their new names`, !/ changed:/.test(added([brand, colour("é", "#333333", "aaaa0003x")], [brand, colour("é", "#333333", "aaaa0003x"), zh, colour("颜色/e", "#444444", "aaaa0004x")], flags)));
   }

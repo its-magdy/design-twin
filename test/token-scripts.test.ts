@@ -48,6 +48,10 @@ for (const [name, css, tw, native] of NAMES) {
   const got = [cssVarName(name), tailwindVarName(name, "color"), nativeIdentifier(segs(name))];
   check(`${name} → ${css} · ${tw} · ${native}  (${got.join(" · ")})`, got.join(" ") === [css, `--color-figma-${tw}`, native].join(" "));
 }
+// the ten digits of Arabic, Persian, Devanagari, Bengali, Thai, Khmer, full width, and three of the mathematical alphabets, which stand in one row
+const DIGITS = [0x660, 0x6f0, 0x966, 0x9e6, 0xe50, 0x17e0, 0xff10, 0x1d7ce, 0x1d7d8, 0x1d7ec].map((zero) => String.fromCodePoint(...Array.from({ length: 10 }, (_, i) => zero + i)));
+const digits = DIGITS.filter((d) => tailwindVarName(`x${d}`, null) !== "--figma-x0123456789" || nativeIdentifier([`x${d}`]) !== "x0123456789" || cssVarName(`x${d}`) !== `--x${d}`);
+check(`each digit of another script is that digit in ASCII, and itself in tokens.css (${digits.join(" ")})`, digits.length === 0);
 const NFD: string = "Gro\u0308ße/klein", NFC: string = "Gr\u00f6ße/klein";
 check("a mark typed on its own and a letter that has it are one name (NFD, NFC)", NFD !== NFC && cssVarName(NFD) === cssVarName(NFC) && tailwindVarName(NFD, null) === tailwindVarName(NFC, null) && nativeIdentifier([NFD]) === nativeIdentifier([NFC]));
 check("a mark no letter comes with stays on its letter", cssVarName("x\u0302/y") === "--x\u0302-y" && tailwindVarName("x\u0302/y", null) === "--figma-x-y");
