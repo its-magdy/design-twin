@@ -1007,6 +1007,66 @@ console.log("verify-screen — an unmeasured expectation is not a passed one:");
   fs.rmSync(cwd, { recursive: true, force: true });
 })();
 
+// ---------- --expect --color-scheme / --mobile: how the page is to be measured, recorded in the expectation ----------
+(() => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "verify-emulate-"));
+  const run = (...a: string[]) => verifyScreen([...a], { cwd });
+  const vdir = path.join(cwd, "design", "verify"), target = path.join(vdir, "Screen__5_6.expected.json");
+  const screenFile = path.join(cwd, "Screen__5_6.json");
+  const put = (name: string, exportedAt = "2026-09-22T00:00:00.000Z"): void => fs.writeFileSync(screenFile, JSON.stringify({ exportedAt, screen: "Screen", nodes: [{ type: "FRAME", id: "5:6", name: "Screen", children: [{ type: "TEXT", id: "5:7", name, text: name }] }] }));
+  const text = (f = target): string => fs.readFileSync(f, "utf8");
+  const emulateOf = (f = target): string => { const d: unknown = JSON.parse(text(f)); return JSON.stringify(isJsonObject(d) ? d.emulate : null) ?? "none"; };
+  put("Title");
+  const plain = run("--expect", screenFile);
+  const light = text();
+  ok("[emulate] without the options: no `emulate` key, and nothing said about how it is measured", plain.status === 0 && emulateOf() === "none" && !/dark mode|touch|to be measured/.test(plain.stderr));
+  const both = run("--expect", screenFile, "--color-scheme", "dark", "--mobile");
+  ok(`[emulate] --color-scheme dark --mobile are recorded, and said (got ${both.status}: ${both.stderr.split("\n")[0] ?? ""})`,
+    both.status === 0 && emulateOf() === '{"colorScheme":"dark","mobile":true}' && /^to be measured in dark mode, touch$/m.test(both.stderr));
+  const dark: unknown = JSON.parse(text());
+  if (isJsonObject(dark)) delete dark.emulate;
+  ok("[emulate] …as the only difference: with the key removed the file is the plain run's, byte for byte", JSON.stringify(dark, null, 2) + "\n" === light);
+  ok("[emulate] the REPLACED note names that cause, not the generator or the export",
+    /REPLACED an existing [^\n]*: measured in light mode, mouse → dark mode, touch; the previous one is kept/.test(both.stderr) && !/generator changed|the export changed/.test(both.stderr));
+  const again = run("--expect", screenFile);
+  ok("[emulate] a re-run without the options keeps both, says so, and is byte-identical",
+    again.status === 0 && emulateOf() === '{"colorScheme":"dark","mobile":true}' && /byte-identical/.test(again.stderr)
+    && /note {2}kept from the expectation on disk: dark mode, touch \(--color-scheme light \/ --no-mobile to change it\)/.test(again.stderr));
+  put("Title", "2026-09-23T00:00:00.000Z");
+  const repulled = run("--expect", screenFile);
+  ok("[emulate] …a re-pull that changed only exportedAt keeps the file as it is", /only exportedAt changed/.test(repulled.stderr) && emulateOf() === '{"colorScheme":"dark","mobile":true}');
+  put("Heading");
+  const changed = run("--expect", screenFile);
+  ok("[emulate] …and one that changed the design keeps both in the new expectation: the cause is the export alone",
+    emulateOf() === '{"colorScheme":"dark","mobile":true}' && /: the export changed \(/.test(changed.stderr) && !/measured in .* →/.test(changed.stderr));
+  const noTouch = run("--expect", screenFile, "--no-mobile");
+  ok("[emulate] --no-mobile removes touch alone; dark mode is kept", emulateOf() === '{"colorScheme":"dark"}' && /kept from the expectation on disk: dark mode \(/.test(noTouch.stderr) && /measured in dark mode, touch → dark mode;/.test(noTouch.stderr));
+  put("Title");
+  const back = run("--expect", screenFile, "--color-scheme", "light");
+  ok("[emulate] --color-scheme light removes dark mode: the key is gone and the file is the plain run's again; the two causes are both named",
+    text() === light && !/kept from/.test(back.stderr) && /measured in dark mode → light mode, mouse; the export changed \(/.test(back.stderr));
+  // a variant's name sets nothing
+  run("--expect", screenFile, "--color-scheme", "dark");
+  const variant = run("--expect", screenFile, "--variant", "dark-narrow"), vfile = path.join(vdir, "Screen__5_6.dark-narrow.expected.json");
+  ok("[emulate] a new variant takes nothing from the base set, and says so", variant.status === 0 && emulateOf(vfile) === "none"
+    && /note {2}the set Screen__5_6 is to be measured in dark mode, this new variant is not: light mode, mouse/.test(variant.stderr));
+  // what cannot be read is not kept in silence
+  fs.writeFileSync(target, light.replace(/\n}\n$/, ',\n  "emulate": {"colorScheme": "sepia"}\n}\n'));
+  const odd = run("--expect", screenFile);
+  ok(`[emulate] an expectation on disk whose \`emulate\` cannot be read: nothing kept, with a warning (got ${odd.stderr.split("\n")[0] ?? ""})`,
+    odd.status === 0 && emulateOf() === "none" && /warn {2}[^\n]*cannot be read for how the page is to be measured — nothing kept from it: light mode, mouse now/.test(odd.stderr) && /measured in a way that cannot be read → light mode, mouse/.test(odd.stderr));
+  // the refusals write nothing
+  const refused = (want: RegExp, ...a: string[]): boolean => { const before = text(), r = run(...a); return r.status === 2 && want.test(r.stderr) && text() === before; };
+  ok("[emulate] a scheme that is neither light nor dark → exit 2", refused(/^--color-scheme must be light or dark, got 'Dark'$/m, "--expect", screenFile, "--color-scheme", "Dark"));
+  ok("[emulate] --mobile with --no-mobile → exit 2", refused(/^pass --mobile or --no-mobile, not both$/m, "--expect", screenFile, "--mobile", "--no-mobile"));
+  ok("[emulate] each of the three without --expect → exit 2: the expectation carries it", [["--color-scheme", "dark"], ["--mobile"], ["--no-mobile"]].every((fl) =>
+    refused(new RegExp(`^${fl[0]} only applies to --expect \\(the expectation carries it after that\\)$`, "m"), "--compare", target, "measured.json", ...fl)));
+  ok("[emulate] …and with --capture → exit 2: a captured page is light, with a mouse", [["--color-scheme", "dark"], ["--mobile"], ["--no-mobile"]].every((fl) =>
+    refused(/a captured page is checked as it was captured: light, with a mouse$/m, "--expect", screenFile, "--capture", ...fl)));
+  ok("[emulate] --status takes neither", refused(/--status takes none of --color-scheme, --mobile/, "--status", "Screen__5_6", "--phase", "starting", "--color-scheme", "dark", "--mobile"));
+  fs.rmSync(cwd, { recursive: true, force: true });
+})();
+
 // ================================================================= regressions from a recorded run
 // Every fixture below is the REAL export / probe output of a recorded run, pruned from a
 // live-test export, names replaced (the pruned exports gave byte-identical expectations and

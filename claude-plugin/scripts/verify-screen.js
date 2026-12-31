@@ -2542,6 +2542,15 @@ var measuredKeysDoc = () => ({
   "expectationSha256": "sha256 of the .expected.json you measured against"
 });
 var pctText = (n) => n > 0 && n < 0.05 ? "<0.1" : (Math.round(n * 10) / 10).toFixed(1);
+function emulationOf(flags, recorded = {}) {
+  const dark = flags["color-scheme"] === void 0 ? recorded.colorScheme === "dark" : flags["color-scheme"] === "dark";
+  const mobile = flags.mobile ? true : flags["no-mobile"] ? false : recorded.mobile === true;
+  return { ...dark ? { colorScheme: "dark" } : {}, ...mobile ? { mobile: true } : {} };
+}
+var schemeProblem = (v) => v === void 0 || v === "light" || v === "dark" ? null : `--color-scheme must be light or dark, got '${v}'`;
+var sameEmulation = (a, b) => a?.colorScheme === b?.colorScheme && a?.mobile === b?.mobile;
+var isEmulated = (e) => !sameEmulation(e, {});
+var emulationText = (e) => [...e?.colorScheme === "dark" ? ["dark mode"] : [], ...e?.mobile ? ["touch"] : []].join(", ") || "light mode, mouse";
 var fmt = (v) => Array.isArray(v) ? v.join("/") : String(v);
 
 // design-to-code/owner-decisions.ts
@@ -12901,6 +12910,7 @@ var planFor = (flagged, frameId) => choosePlan(flagged, plansFound(process.cwd()
 function main(argv) {
   const USAGE = `usage:
   ${scriptCmd("verify-screen")} --expect <screen.json>... [--out design/verify] [--variant <slug>] [--plan <plan.json>] [--capture]
+      [--color-scheme light|dark] [--mobile | --no-mobile]
       writes <Layer>__<id>.expected.json \u2014 the design's own numbers, as data, for VISIBLE layers only.
       --capture (capture-page --verify passes it): the design is a screen written from the page, so what Figma computed for
       itself is listed as not comparable instead of graded \u2014 an inferred layout's gap and padding, a hugging text's box (its
@@ -12916,9 +12926,15 @@ function main(argv) {
       it). Any other --out basename is refused (exit 2): one node, one set. --variant <slug> writes the variant set
       <Layer>__<id>.<slug> instead (a dark theme, a narrow width): lower-case letters and digits, words joined by single "-",
       at most 32; a file tail of the set is no slug, nor one that extends another variant of the node by "-" (exit 2).
+      --color-scheme dark: the page is to be measured with prefers-color-scheme: dark (a page that turns dark by a class or
+      a saved setting does not react to it: reach that state with the probe's --steps or --url). --mobile: as a touch device
+      (pointer: coarse, hover: none, touch events, a phone's layout viewport). The expectation records them and the probe
+      reads them there, so every measurement of the set uses the same. A re-run without them keeps what is recorded;
+      --color-scheme light and --no-mobile go back to the default (light, with a mouse). A variant's name sets neither, and a
+      new variant starts from the default. Not with --capture: a captured page is checked as it was captured.
       Replacing one that differs keeps the old bytes as
-      <Layer>__<id>.expected.prev.json (one generation) and says why: the export changed, or verify-screen did (same export
-      content). It notes a last run of <Layer>__<id> that failed, was blocked or never finished (its files are partial).
+      <Layer>__<id>.expected.prev.json (one generation) and says why: the export changed, how the page is to be measured
+      did, or verify-screen did (same export content). It notes a last run of <Layer>__<id> that failed, was blocked or never finished (its files are partial).
   ${scriptCmd("verify-screen")} --compare <Layer>__<id>.expected.json <measured.json> [--interactions <file>] [--against <report.json>] [--plan <plan.json>] [--record-plan] [--out <dir>]
       writes <Layer>__<id>.report.json + .md and exits 1 unless the verdict passes (pass / pass-with-deviations). It has NO browser: it compares
       two JSON files. Interaction results come from measured.json's interactions[] and/or --interactions <file>
@@ -13010,6 +13026,9 @@ exit (--migrate): 0 nothing skipped \xB7 1 a set skipped or refused, or an inter
     "all-fields": { type: "boolean" },
     capture: { type: "boolean" },
     drawn: { type: "string" },
+    "color-scheme": { type: "string" },
+    mobile: { type: "boolean" },
+    "no-mobile": { type: "boolean" },
     status: { type: "string" },
     wait: { type: "string" },
     phase: { type: "string" },
@@ -13050,7 +13069,7 @@ exit (--migrate): 0 nothing skipped \xB7 1 a set skipped or refused, or an inter
       console.error("pass --status or --wait, not both\n" + USAGE);
       return 2;
     }
-    const other = ["expect", "compare", "accept", "out", "interactions", "against", "variant", "node", "field", "group", "reason", "all-fields", "record-plan", "capture", "drawn"].filter((k) => flags[k] !== void 0);
+    const other = ["expect", "compare", "accept", "out", "interactions", "against", "variant", "node", "field", "group", "reason", "all-fields", "record-plan", "capture", "drawn", "color-scheme", "mobile", "no-mobile"].filter((k) => flags[k] !== void 0);
     if (other.length || files.length) {
       console.error(`--${flags.status !== void 0 ? "status" : "wait"} takes none of ${[...other.map((k) => `--${k}`), ...files].join(", ")}
 ` + USAGE);
@@ -13095,6 +13114,28 @@ exit (--migrate): 0 nothing skipped \xB7 1 a set skipped or refused, or an inter
   }
   if (flags.variant !== void 0 && !doExpect) {
     console.error("--variant only applies to --expect (the set's name carries it after that)\n" + USAGE);
+    return 2;
+  }
+  const emulationFlags = ["color-scheme", "mobile", "no-mobile"].filter((k) => flags[k] !== void 0);
+  for (const k of emulationFlags) {
+    if (!doExpect) {
+      console.error(`--${k} only applies to --expect (the expectation carries it after that)
+` + USAGE);
+      return 2;
+    }
+    if (flags.capture) {
+      console.error(`--${k} does not apply to --capture: a captured page is checked as it was captured: light, with a mouse
+` + USAGE);
+      return 2;
+    }
+  }
+  const schemeWhy = schemeProblem(flags["color-scheme"]);
+  if (schemeWhy !== null) {
+    console.error(schemeWhy + "\n" + USAGE);
+    return 2;
+  }
+  if (flags.mobile && flags["no-mobile"]) {
+    console.error("pass --mobile or --no-mobile, not both\n" + USAGE);
     return 2;
   }
   if (doAccept) return acceptMain(files, flags, USAGE);
@@ -13260,28 +13301,52 @@ function expectMain(files, flags, USAGE) {
   if (k.legacy.length) console.error(`note  legacy-named verify set(s) ${k.legacy.join(", ")} of node ${nodeId} \u2014 verify-screen --migrate renames them to ${k.name}`);
   const outBase = ob.base;
   const target = setFile(outBase, "expected");
-  const next = JSON.stringify(exp, null, 2) + "\n";
   const prev = fs22.existsSync(target) ? fs22.readFileSync(target, "utf8") : null;
   let prevContent = null;
-  try {
-    if (prev !== null) {
+  let recorded = {}, prevRest = null;
+  if (prev !== null) {
+    recorded = null;
+    try {
       const prevDoc = JSON.parse(prev);
-      prevContent = isJsonObject(prevDoc) ? prevDoc.exportContentSha256 : null;
+      if (isJsonObject(prevDoc)) {
+        prevContent = prevDoc.exportContentSha256;
+        const { emulate: had, ...rest } = prevDoc;
+        if (had === void 0) recorded = {};
+        else if (isEmulation(had)) recorded = had;
+        prevRest = JSON.stringify(rest, null, 2) + "\n";
+      } else prevContent = null;
+    } catch {
     }
-  } catch {
   }
+  const emulate = flags.capture ? {} : emulationOf(flags, recorded ?? {});
+  const schemeOpen = flags["color-scheme"] === void 0, touchOpen = flags.mobile === void 0 && flags["no-mobile"] === void 0;
+  if (!flags.capture) {
+    const kept = { ...schemeOpen && recorded?.colorScheme ? { colorScheme: recorded.colorScheme } : {}, ...touchOpen && recorded?.mobile ? { mobile: recorded.mobile } : {} };
+    if (isEmulated(kept)) console.error(`note  kept from the expectation on disk: ${emulationText(kept)} (--color-scheme light / --no-mobile to change it)`);
+    if (recorded === null && (schemeOpen || touchOpen)) console.error(`warn  ${target} cannot be read for how the page is to be measured \u2014 nothing kept from it: ${emulationText(emulate)} now (--color-scheme dark / --mobile if it was)`);
+    if (variant !== void 0 && prev === null && schemeOpen && touchOpen) {
+      const base = readJsonOrNull(setFile(path23.join(ob.dir, k.name), "expected"), isJsonObject)?.emulate;
+      if (isEmulation(base) && isEmulated(base)) console.error(`note  the set ${k.name} is to be measured in ${emulationText(base)}, this new variant is not: ${emulationText(emulate)} (--color-scheme dark / --mobile if it should be)`);
+    }
+  }
+  const doc = isEmulated(emulate) ? { ...exp, emulate } : exp;
+  const next = JSON.stringify(doc, null, 2) + "\n";
   const onlyExportedAt = prev !== null && prev !== next && !!prevContent && prevContent === exp.exportContentSha256 && prev.replace(/"exportedAt": "[^"]*"/, "") === next.replace(/"exportedAt": "[^"]*"/, "");
   const h = sha256Hex(onlyExportedAt && prev !== null ? prev : next);
   const prevFile = setFile(outBase, "expectedPrev");
   if (prev !== null && prev !== next && !onlyExportedAt) writeFileAtomic(prevFile, prev);
-  if (!onlyExportedAt) write(true, outBase, exp);
+  if (!onlyExportedAt) write(true, outBase, doc);
   const runNote = runStatusNote(outBase);
   if (runNote) console.error(`note  ${runNote}`);
   if (prev !== null && prev === next) console.error(`note  ${target} is byte-identical to the expectation on disk (same export inputs, sha256 ${h.slice(0, 12)}\u2026) \u2014 unchanged; this says nothing about the build: re-measure to check the code`);
   else if (onlyExportedAt) {
     console.error(`note  ${target}: only exportedAt changed (export content sha256 ${exp.exportContentSha256.slice(0, 12)}\u2026 unchanged) \u2014 kept as it is; existing measurements and report still apply`);
   } else if (prev !== null) {
-    const why = typeof prevContent === "string" && prevContent === exp.exportContentSha256 ? "same export content \u2014 the expectation generator changed (verify-screen upgrade)" : typeof prevContent === "string" ? `the export changed (content sha ${prevContent.slice(0, 12)}\u2026 \u2192 ${exp.exportContentSha256.slice(0, 12)}\u2026)` : `the expectation recorded no export hash (exportContentSha256) \u2014 cannot tell whether the export or the expectation generator changed`;
+    const remeasured = recorded !== null && sameEmulation(recorded, emulate) ? null : `measured in ${recorded === null ? "a way that cannot be read" : emulationText(recorded)} \u2192 ${emulationText(emulate)}`;
+    const undated = (s) => s.replace(/"exportedAt": "[^"]*"/, "");
+    const onlyRemeasured = remeasured !== null && prevRest !== null && undated(prevRest) === undated(JSON.stringify(exp, null, 2) + "\n");
+    const other = typeof prevContent === "string" && prevContent === exp.exportContentSha256 ? "same export content \u2014 the expectation generator changed (verify-screen upgrade)" : typeof prevContent === "string" ? `the export changed (content sha ${prevContent.slice(0, 12)}\u2026 \u2192 ${exp.exportContentSha256.slice(0, 12)}\u2026)` : `the expectation recorded no export hash (exportContentSha256) \u2014 cannot tell whether the export or the expectation generator changed`;
+    const why = remeasured === null ? other : onlyRemeasured ? remeasured : `${remeasured}; ${other}`;
     console.error(`note  REPLACED an existing ${target} that differed (sha256 ${sha256Hex(prev).slice(0, 12)}\u2026 \u2192 ${h.slice(0, 12)}\u2026): ${why}; the previous one is kept as ${prevFile}`);
     const stale = ["measured", "report", "reportMd"].map((k2) => setFile(outBase, k2)).filter((f) => fs22.existsSync(f));
     if (stale.length) console.error(`warn  ${stale.join(", ")} ${stale.length > 1 ? "were" : "was"} computed against the PREVIOUS expectation \u2014 re-measure and re-compare before reading ${stale.length > 1 ? "them" : "it"}.`);
@@ -13289,6 +13354,7 @@ function expectMain(files, flags, USAGE) {
   const hc = exp.counts.hidden;
   const lineBoxes = exp.notComparable.filter((g) => g.field === TEXT_BOX_HEIGHT).length;
   console.error(`${exp.counts.nodes} node spec(s), ${exp.counts.instances} instance(s), ${exp.counts.interactions} designed interaction(s) \u2014 visible layers only; skipped ${hc.layers} hidden layer(s) (${hc.specsSkipped} spec(s), ${hc.instancesSkipped} instance(s), ${hc.interactionsSkipped} interaction(s)); ${exp.counts.notComparable} design value(s) excluded by method (listed in notComparable${lineBoxes ? `; ${lineBoxes} a line box taller than its fixed text box \u2014 the build chooses its line-height` : ""}) \xB7 expectation sha256 ${h.slice(0, 12)}\u2026`);
+  if (isEmulated(emulate)) console.error(`to be measured in ${emulationText(emulate)}`);
   const ri = exp.referenceImage;
   if (ri) console.error(ri.usable ? `reference ${ri.path} ${ri.png.w}\xD7${ri.png.h} at ${scaleText(ri.scale)} (${ri.from})${ri.offset.x || ri.offset.y ? `, offset ${ri.offset.x},${ri.offset.y}` : ""}${ri.colorProfile ? ` \u2014 ${ri.colorProfile}: colours are compared without colour management` : ""}` : `note  no visual diff for this screen: ${ri.why}`);
   if (!exp.counts.interactions) console.error("note  this export declares no `reactions` on visible layers \u2014 interaction coverage cannot be checked, and the report will say so rather than passing.");
