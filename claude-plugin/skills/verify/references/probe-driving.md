@@ -114,8 +114,10 @@ When the expectation records `emulate.mobile`, every page the probe opens is a t
   and a keyboard can be attached.
 - `--steps` still clicks with a mouse: a step only reaches the screen, it is no evidence.
 - What the agent drives itself uses the same page: Playwright's `isMobile: true, hasTouch: true` and `tap()`, and
-  `colorScheme: "dark"` when the expectation records it. `--compare` cannot tell a mouse click from a tap in a row the
-  agent wrote, so say in `detail` that it was tapped.
+  `colorScheme: "dark"` when the expectation records it. Write `activation: "tap"` in the row. An `ok: true` row that says
+  `activation: "mouse"`, or names a `revealedBy` (a hover showed its opener), is `not-probed`: "the evidence was taken with
+  a mouse, and a touch device has neither a mouse nor a hover". A row that says nothing of how it was pressed is graded as
+  it is: `--compare` cannot tell a mouse click from a tap there.
 
 ## Interactions the agent drives
 

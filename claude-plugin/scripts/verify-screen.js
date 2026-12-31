@@ -8944,6 +8944,7 @@ function unmeasuredFrames({ expectation, specs, byId, multiFrame, frameMeasured 
 var HOVER_STATE = "hover state";
 var NOT_ON_TOUCH = "a touch device has no hover: not checked. Check it in a set without --mobile (--variant <slug>)";
 var HOVER_TRIGGERS = /* @__PURE__ */ new Set(["on_hover", "mouse_enter", "mouse_leave"]);
+var NOT_BY_MOUSE = (how) => `the evidence was ${how}, and a touch device has neither a mouse nor a hover: not checked. Tap it (Playwright's tap()), where it shows without a hover`;
 var undrawnOnTouch = (cx, l) => cx.expectation.emulate?.mobile === true && l.drawnState === "hover";
 var hoverGap = (cx, l) => {
   cx.gap(l, HOVER_STATE, `the designer drew this layer hovered${l.drawnStateWhy ? ` (${l.drawnStateWhy})` : ""}, and ${NOT_ON_TOUCH}`, true);
@@ -10764,17 +10765,19 @@ function gradeInteractions(cx, g) {
     } : {};
     const saidBy = fromProbe ? "probe said" : "agent evidence said";
     const noHover = expectation.emulate?.mobile === true && HOVER_TRIGGERS.has(String(i.trigger).toLowerCase());
+    const byMouse = expectation.emulate?.mobile === true && !noHover && hit?.ok === true && hit.result !== "not-probed" ? [...String(hit.activation).toLowerCase() === "mouse" ? ["taken with a mouse"] : [], ...str3(hit.revealedBy) !== void 0 ? [`reached by a hover (on ${hit.revealedBy})`] : []].join(" and ") : "";
     const scoped = scopes.descopeOf(i);
     if (scoped) return Object.assign(row, {
       result: "descoped",
       detail: `descoped by ${scoped.decidedBy} (${scoped.decidedAt}): ${scoped.reason}`,
-      ...worked && !noHover ? { note: "descoped but works \u2014 the probe drove it successfully; drop the descope?" } : {}
+      ...worked && !noHover && !byMouse ? { note: "descoped but works \u2014 the probe drove it successfully; drop the descope?" } : {}
     });
-    if (i.destinationExported === false && (!worked || noHover)) return Object.assign(
+    if (i.destinationExported === false && (!worked || noHover || byMouse)) return Object.assign(
       row,
       { result: "undesigned", detail: `destination ${i.destinationId} is not in this Figma file's export \u2014 nothing designed to check it against${hit && hit.detail ? `; ${saidBy}: ${hit.detail}` : ""}` }
     );
     if (noHover) return Object.assign(row, { result: "not-probed", detail: `${NOT_ON_TOUCH}${hit && hit.detail ? `; ${saidBy}: ${hit.detail}` : ""}` });
+    if (hit && byMouse) return Object.assign(row, { result: "not-probed", detail: `${NOT_BY_MOUSE(byMouse)}${hit.detail ? `; ${saidBy}: ${hit.detail}` : ""}`, ...ifDefined("selector", hit.selector), ...said });
     if (!hit) return Object.assign(row, { result: "not-probed", detail: "no probe result for this node and trigger" });
     const count2 = Number(hit.selectorCount);
     if (hit.result === "not-probed" || hit.ok === null || hit.ok === void 0) return Object.assign(row, { result: "not-probed", ...ifDefined("detail", hit.detail), ...probeBound ? said : {} });

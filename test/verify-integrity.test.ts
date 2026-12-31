@@ -20,7 +20,7 @@ import { readJsonOrNull } from "../bridge/src/read-json.ts";
 import { liveStatusFile } from "../design-to-code/verify-run.ts";
 import type { ArtifactCheck, BuildIdentity, CodeInputs, Emulation, InteractionEvidence, JsonObject, MeasuredBehaviour, MeasuredNode, MeasuredStyles, VerifyMeasured, VerifyReport, VerifyReportV2, VerifySpec } from "../design-to-code/types.ts";
 import { isJsonObject } from "../design-to-code/types.ts";
-import { screenExport } from "./fixtures.ts";
+import { screenExport, usingPlan } from "./fixtures.ts";
 import type { NodeInput } from "./fixtures.ts";
 import { check, report } from "./assert.ts";
 
@@ -177,6 +177,21 @@ console.log("a page measured another way than the expectation asks, and what a t
   const before = compare(hovered, at(undefined, { "7:2": { backgroundColor: "#ff0000" } }, true));
   const against = compare({ ...hovered, emulate: touch }, at(touch), { against: { file: "prev.report.json", report: prevReport(before) } }).against?.deltas;
   safe("a delta of the round with a mouse on a layer not checked now is lost coverage, not fixed", () => before.deltas.length === 1 && against?.fixed === 0 && against.lostCoverage.length === 1 && against.lostCoverage[0]?.nodeId === "7:2");
+
+  // a row of the agent's (or of a hand-written file) that itself says a mouse or a hover took it
+  const tapped = (rows: InteractionEvidence[], emulate: Emulation | null = touch, o: CompareOptions = {}): VerifyReportV2 => asks(emulate ?? undefined, { ...withEvidence(rows), ...(emulate ? { emulate } : {}) }, o);
+  const byMouse = ev("2:4", "dialog-opened", { activation: "mouse" }), shown = ev("3:2", "state-changed", { revealedBy: '[data-dt-node="3:1"]' });
+  const m = tapped([byMouse, shown]), m4 = ia(m, "2:4"), m32 = ia(m, "3:2");
+  safe(`as a touch device, an ok row that says it was taken with a mouse → not-probed, with the reason and what it said (got ${m4?.detail})`, () => m4?.result === "not-probed" && m4.activation === "mouse"
+    && m4.detail === "the evidence was taken with a mouse, and a touch device has neither a mouse nor a hover: not checked. Tap it (Playwright's tap()), where it shows without a hover; agent evidence said: driven");
+  safe(`…and so is one whose opener a hover showed; the verdict is incomplete, never fail (got ${m32?.detail})`, () => m32?.result === "not-probed" && /^the evidence was reached by a hover \(on \[data-dt-node="3:1"\]\), and a touch device has neither/.test(m32.detail ?? "")
+    && m.verdict === "incomplete" && m.coverage.interactionsPassed === 4);
+  safe("…both in one row are both named", () => /^the evidence was taken with a mouse and reached by a hover \(on main\), and /.test(ia(tapped([ev("2:4", "dialog-opened", { activation: "mouse", revealedBy: "main" })]), "2:4")?.detail ?? ""));
+  safe("a row that says it was tapped, or nothing of how it was pressed, passes as before (a silent click cannot be told from a tap)", () => { const r = tapped([ev("2:4", "dialog-opened", { activation: "tap" }), ev("3:2", "state-changed")]); return r.verdict === "pass" && r.coverage.interactionsPassed === 6; });
+  safe("a row that failed with a mouse is still a fail, and one not ok still not-probed in its own words", () => ia(tapped([{ ...byMouse, ok: false }]), "2:4")?.result === "fail" && ia(tapped([{ ...byMouse, ok: null, detail: "not driven" }]), "2:4")?.detail === "not driven");
+  safe("with a mouse the same rows pass: nothing changes without --mobile", () => { const r = tapped([byMouse, shown], null); return r.verdict === "pass" && r.coverage.interactionsPassed === 6 && ia(r, "2:4")?.detail === "driven"; });
+  const descoped = ia(tapped([byMouse], touch, { plan: usingPlan({ descopes: [{ nodeId: "2:4", trigger: "on_click", exportContentSha256: exp.exportContentSha256, reason: "the dialog ships next season", decidedBy: "Sam Doe", decidedAt: "2026-09-30T02:00:00Z" }] }) }), "2:4");
+  safe("an owner's descope still removes such a row, without the note that it works", () => descoped?.result === "descoped" && descoped.note === undefined);
 }
 
 // ---------------------------------------------------------------- lost coverage

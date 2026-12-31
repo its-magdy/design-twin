@@ -181,6 +181,8 @@ without colour management and colour differences are unreliable.
 - No hover on a touch device: layers drawn hovered, interactions triggered by hover and openers shown only on hover are not
   checked, and are listed.
 - `--steps` clicks with a mouse, on a touch device too.
+- A row the agent drove, or one written by hand, is refused on a touch device only when it says so itself (`activation:
+  "mouse"`, or `revealedBy`). One that states neither cannot be told from a tap, and passes on its evidence.
 - A page with no `<meta name="viewport">` is laid out 980 px wide, as on a phone: its widths fail, a note says why, and its
   reflow at 320 px is `not-run`.
 - No pinch zoom, no on-screen keyboard, no safe areas and not a phone's own fonts.

@@ -71,6 +71,11 @@ has one row in `fieldsNotMeasured` (`hover state`), as has a hovered layer that 
 verdict `incomplete`. Interactions triggered by hover are `not-probed` whatever the evidence says. Check both in a variant
 without `--mobile`; the user may descope an interaction, not a layer.
 
+**Evidence taken with a mouse, on a touch device.** With `--mobile` an `ok: true` row of any other trigger that itself says
+`activation: "mouse"`, or carries `revealedBy` (a hover showed its opener), is `not-probed` too: tap it, where it shows
+without a hover. A failed row stays a fail, and a descope still removes the row. Not caught: a row that states no
+`activation` and no `revealedBy` passes on its evidence, whatever pressed it.
+
 ## Page overflow at the design width (`overflowX`)
 
 The probe reads `measured.page` in the measurement pass (`scrollWidth` vs `clientWidth` of the document at the

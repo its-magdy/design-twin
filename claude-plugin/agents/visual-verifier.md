@@ -172,8 +172,9 @@ Rules:
   yours, measured as `native-measuring.md` says.
 - **An expectation with `emulate` is a dark or a touch page** (`{"colorScheme": "dark", "mobile": true}` or one of the two). The
   probe reads it there: pass no flag for it. Whatever you open yourself uses the same (`colorScheme: "dark"`; `isMobile: true,
-  hasTouch: true` and `tap()`). With `mobile` nothing is hovered: measure no hover state, and report no evidence for a row
-  triggered by hover (`probe-driving.md`, *On a touch device*).
+  hasTouch: true` and `tap()`). With `mobile` nothing is hovered: measure no hover state, report no evidence for a row
+  triggered by hover, and write `activation: "tap"` in a row you tapped: one that says `"mouse"`, or names a `revealedBy`,
+  is `not-probed` (`probe-driving.md`, *On a touch device*).
 - **Behaviour is the probe's too.** The probe runs the dialog, keyboard, landmark, name, forced-colours and
   overflow battery (and axe when the project has it) after the measurement; read `report.behaviour`
   once the caller has compared, and do not re-drive the battery the probe ran. Never accept "the tool cannot

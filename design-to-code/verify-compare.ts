@@ -889,6 +889,8 @@ function unmeasuredFrames({ expectation, specs, byId, multiFrame, frameMeasured 
 const HOVER_STATE = "hover state";
 const NOT_ON_TOUCH = "a touch device has no hover: not checked. Check it in a set without --mobile (--variant <slug>)";
 const HOVER_TRIGGERS = new Set(["on_hover", "mouse_enter", "mouse_leave"]);
+/** an interaction row whose own words say how it was pressed (`how`): "taken with a mouse", "reached by a hover (on …)" */
+const NOT_BY_MOUSE = (how: string): string => `the evidence was ${how}, and a touch device has neither a mouse nor a hover: not checked. Tap it (Playwright's tap()), where it shows without a hover`;
 /** Nothing of a layer drawn hovered is compared on a touch device: at rest its values are not the ones drawn, and one that is the
  *  same at rest would pass a state no one looked at. Each such layer is a gap, by name. */
 const undrawnOnTouch = (cx: CompareCtx, l: Pick<VerifySpec, "drawnState">): boolean => cx.expectation.emulate?.mobile === true && l.drawnState === "hover";
@@ -2893,14 +2895,19 @@ function gradeInteractions(
     const saidBy = fromProbe ? "probe said" : "agent evidence said";
     // removed from the graded set before grading; evidence that it works anyway is noted, never graded.
     const noHover = expectation.emulate?.mobile === true && HOVER_TRIGGERS.has(String(i.trigger).toLowerCase());
+    // …nor a mouse: a row that SAYS it was taken with one, or that a hover showed its opener, is no evidence of a tap
+    // (a row that says nothing of how it was pressed is graded as it is: a click cannot be told from a tap then)
+    const byMouse = expectation.emulate?.mobile === true && !noHover && hit?.ok === true && hit.result !== "not-probed"
+      ? [...(String(hit.activation).toLowerCase() === "mouse" ? ["taken with a mouse"] : []), ...(str(hit.revealedBy) !== undefined ? [`reached by a hover (on ${hit.revealedBy})`] : [])].join(" and ") : "";
     const scoped = scopes.descopeOf(i);
     if (scoped) return Object.assign(row, { result: "descoped" as const, detail: `descoped by ${scoped.decidedBy} (${scoped.decidedAt}): ${scoped.reason}`,
-      ...(worked && !noHover ? { note: "descoped but works — the probe drove it successfully; drop the descope?" } : {}) });
+      ...(worked && !noHover && !byMouse ? { note: "descoped but works — the probe drove it successfully; drop the descope?" } : {}) });
     // its destination was never exported — nothing designed to arrive at. A probe showing it working still passes.
-    if (i.destinationExported === false && (!worked || noHover)) return Object.assign(row,
+    if (i.destinationExported === false && (!worked || noHover || byMouse)) return Object.assign(row,
       { result: "undesigned" as const, detail: `destination ${i.destinationId} is not in this Figma file's export — nothing designed to check it against${hit && hit.detail ? `; ${saidBy}: ${hit.detail}` : ""}` });
     // (whatever the evidence says: it was taken with a mouse)
     if (noHover) return Object.assign(row, { result: "not-probed" as const, detail: `${NOT_ON_TOUCH}${hit && hit.detail ? `; ${saidBy}: ${hit.detail}` : ""}` });
+    if (hit && byMouse) return Object.assign(row, { result: "not-probed" as const, detail: `${NOT_BY_MOUSE(byMouse)}${hit.detail ? `; ${saidBy}: ${hit.detail}` : ""}`, ...ifDefined("selector", hit.selector), ...said });
     if (!hit) return Object.assign(row, { result: "not-probed" as const, detail: "no probe result for this node and trigger" });
     const count = Number(hit.selectorCount);
     if (hit.result === "not-probed" || hit.ok === null || hit.ok === undefined) return Object.assign(row, { result: "not-probed" as const, ...ifDefined("detail", hit.detail), ...(probeBound ? said : {}) });
