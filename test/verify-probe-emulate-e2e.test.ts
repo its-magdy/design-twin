@@ -220,15 +220,26 @@ const notes = (d: Done): string => (d.measured?.notes ?? []).join("\n");
 
 // ---- an option the expectation does not record
 {
+  /** what each refusal showed, for the check's name: a failure on a platform nobody has at hand is read from the log */
+  const saw: string[] = [];
   const refused = async (name: string, expected: string, want: RegExp, ...flags: string[]): Promise<boolean> => {
     const d = await go(name, "right", expected, flags);
+    saw.push(`${name}: exit ${d.run.status}, ${loads(name).length} loads, measured ${d.measured === null ? "none" : "written"}, status file ${fs.existsSync(liveStatusFile(d.at.base)) ? "written" : "none"}, stderr ${JSON.stringify(d.run.stderr.split("\n").filter((l) => /^verify-probe: /.test(l)).join(" | ").slice(0, 700))}`);
     return d.run.status === 2 && want.test(d.run.stderr) && d.measured === null && !/^(run|status) /m.test(d.run.stderr) && loads(name).length === 0 && !fs.existsSync(liveStatusFile(d.at.base));
   };
-  check("--color-scheme dark on an expectation of light: exit 2 before a run or a browser starts, with the --expect command", await refused("no-dark", asked.neither,
-    /--color-scheme dark, but .*\.expected\.json is to be measured in light mode, mouse\. .*verify-screen\.js"? --expect <export> --color-scheme dark \(add --variant <slug> to keep both\)/, "--color-scheme", "dark"));
-  check("…--mobile too; and light on an expectation of dark mode", await refused("no-touch", asked.neither, /--mobile, but .* light mode, mouse\./, "--mobile") && await refused("no-light", asked.both, /--color-scheme light, but .* dark mode, touch\./, "--color-scheme", "light"));
-  check("a scheme that is none, and either with --check: exit 2", await refused("sepia", asked.both, /--color-scheme must be light or dark, got 'sepia'/, "--color-scheme", "sepia")
-    && await refused("check", asked.both, /--mobile does not apply to --check/, "--check", "--mobile"));
+  // in full only when it fails: the messages are long
+  const sawThese = (ok: boolean): string => { const all = saw.splice(0); return ok ? all.map((s) => s.split(",")[0]).join("; ") : all.join("; "); };
+  // The script's path is double-quoted in the printed command, or single-quoted when it holds a backslash (cli-args.ts
+  // shellQuote): every Windows path.
+  const QUOTE = process.platform === "win32" ? "'" : '"';
+  const noDark = await refused("no-dark", asked.neither,
+    new RegExp(`--color-scheme dark, but .*\\.expected\\.json is to be measured in light mode, mouse\\. .*verify-screen\\.js${QUOTE} --expect <export> --color-scheme dark \\(add --variant <slug> to keep both\\)`), "--color-scheme", "dark");
+  check(`--color-scheme dark on an expectation of light: exit 2 before a run or a browser starts, with the --expect command (saw ${sawThese(noDark)})`, noDark);
+  const noTouch = await refused("no-touch", asked.neither, /--mobile, but .* light mode, mouse\./, "--mobile") && await refused("no-light", asked.both, /--color-scheme light, but .* dark mode, touch\./, "--color-scheme", "light");
+  check(`…--mobile too; and light on an expectation of dark mode (saw ${sawThese(noTouch)})`, noTouch);
+  const none = await refused("sepia", asked.both, /--color-scheme must be light or dark, got 'sepia'/, "--color-scheme", "sepia")
+    && await refused("check", asked.both, /--mobile does not apply to --check/, "--check", "--mobile");
+  check(`a scheme that is none, and either with --check: exit 2 (saw ${sawThese(none)})`, none);
 }
 finish();
 report();
