@@ -281,6 +281,18 @@ async function pages(browser: Browser): Promise<void> {
     const bd = "height:40px;background:#fff;box-shadow:inset 0 1px 0 #f00", kinds2 = (q: WidthResult): unknown => [counts(q.stats.dropped), counts(q.stats.approximated)];
     is("an inset shadow in a border that does not show is said to start elsewhere; in one that does, without a border, or with a ring for one, it does not",
       [kinds2(await capture(`<div style="${bd};border:1px solid #ccc"></div><div style="${bd};border:8px solid transparent"></div>`)), kinds2(await capture(`<div style="${bd}, 0 0 0 1px #ccc"></div><div style="height:40px;background:#fff;border:1px solid #ccc;box-shadow:0 1px 2px #000"></div>`))], [[{}, { "shadow-inset": 1 }], [{}, {}]]);
+    // (the page paints an outline over a line drawn by a hard inset shadow: one stroke is written, the outline, and the line stays a shadow)
+    const HARD = "inset 0 12px 0 #1f2937", OUT = "outline:4px solid #fbbf24;outline-offset:", box = (css2: string): string => `<div id="x" style="height:100px;background:#fff;${css2}"></div>`;
+    const lineOf = async (css2: string): Promise<unknown> => { const q = await capture(box(css2)), n = layer(q, "x"), s = n?.strokes; return [s ? [s.colors?.[0], s.align, s.weight ?? s.weights] : null, (n?.effects ?? []).map((e) => ("offset" in e ? `${e.type} ${e.offset?.x},${e.offset?.y}` : e.type)), counts(q.stats.dropped), counts(q.stats.approximated)]; };
+    const IN12 = ["inner_shadow 0,12"], AMBER = (align: string): unknown => ["#fbbf24", align, 4];
+    is("a line drawn by a hard inset shadow under an outline centred on the edge: the outline is the stroke, the line a shadow, and it is said, clipped or not",
+      [await lineOf(`overflow:hidden;${OUT}-2px;box-shadow:${HARD}`), await lineOf(`${OUT}-2px;box-shadow:${HARD}`)], [[AMBER("center"), IN12, {}, { "shadow-inset": 1 }], [AMBER("center"), IN12, {}, { "shadow-inset": 1 }]]);
+    is("…under an outline inside or outside: the outline is the stroke, the line a shadow under it",
+      [await lineOf(`${OUT}-4px;box-shadow:${HARD}`), await lineOf(`${OUT}0;box-shadow:${HARD}`)], [[AMBER("inside"), IN12, {}, {}], [AMBER("outside"), IN12, {}, {}]]);
+    is("…lines on two sides under an outline: the outline is the stroke, both lines are shadows",
+      await lineOf(`${OUT}-2px;box-shadow:${HARD}, inset 6px 0 0 #dc2626`), [AMBER("center"), ["inner_shadow 6,0", "inner_shadow 0,12"], {}, { "shadow-inset": 1 }]);
+    is("…without an outline the line is the stroke as before, and in a border it is a shadow",
+      [await lineOf(`box-shadow:${HARD}`), await lineOf(`border:12px solid #93c5fd;box-shadow:${HARD}`)], [[["#1f2937", "inside", { top: 12, right: 0, bottom: 0, left: 0 }], [], {}, {}], [["#93c5fd", "inside", 12], IN12, {}, {}]]);
     // A layer drawn here as Figma draws it (its shadow round it and its outside stroke, its inner one from its own edge, the stroke over
     // that: measured live) against the browser's own pixels.
     const figma = (n: TreeNodeSpec | undefined, w: number, h: number): string => {

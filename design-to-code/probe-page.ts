@@ -895,16 +895,23 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
       const distinct = rings.filter((r, i) => rings.findIndex((o) => o.key === r.key) === i);
       const insetOnes = distinct.filter((r) => r.inset);
       const ring = distinct.length === 1 ? distinct[0] : insetOnes.length === 1 ? insetOnes[0] : undefined;
+      const outline = (): Stroke | null => {
+        const os = cs.getPropertyValue("outline-style").trim(), ow = px(cs.getPropertyValue("outline-width")), oo = px(cs.getPropertyValue("outline-offset"));
+        const oc = rgba(cs.getPropertyValue("outline-color"));
+        if (!os || os === "none" || os === "auto" || ow === null || !(ow > 0) || oo === null || transparentColour(oc)) return null;
+        if (oo === -ow) return { width: ow, color: oc, from: "outline", align: "inside" };
+        if (oo === 0) return { width: ow, color: oc, from: "outline", align: "outside" };
+        // a CENTRE stroke (Figma's default for a frame) drawn without taking layout space: offset −width/2 straddles the edge
+        if (Math.abs(oo + ow / 2) < 0.01) return { width: ow, color: oc, from: "outline", align: "center" };
+        return null;
+      };
+      // (a capture writes the shadows that are no stroke as shadows: there the outline, which the page paints over them, is the
+      // stroke where the other would be a line along one side, or where several rings leave none)
+      const over = input.capture && (ring ? ring.sides !== undefined : distinct.length > 1) ? outline() : null;
+      if (over) return (strokeMemo = over);
       if (ring) return (strokeMemo = { width: ring.spread, color: ring.color, from: "box-shadow", align: ring.inset ? "inside" : "outside", ...(ring.sides ? { sides: ring.sides } : {}) });
       if (distinct.length > 1) return strokeMemo;
-      const os = cs.getPropertyValue("outline-style").trim(), ow = px(cs.getPropertyValue("outline-width")), oo = px(cs.getPropertyValue("outline-offset"));
-      const oc = rgba(cs.getPropertyValue("outline-color"));
-      if (!os || os === "none" || os === "auto" || ow === null || !(ow > 0) || oo === null || transparentColour(oc)) return strokeMemo;
-      if (oo === -ow) return (strokeMemo = { width: ow, color: oc, from: "outline", align: "inside" });
-      if (oo === 0) return (strokeMemo = { width: ow, color: oc, from: "outline", align: "outside" });
-      // a CENTRE stroke (Figma's default for a frame) drawn without taking layout space: offset −width/2 straddles the edge
-      if (Math.abs(oo + ow / 2) < 0.01) return (strokeMemo = { width: ow, color: oc, from: "outline", align: "center" });
-      return strokeMemo;
+      return (strokeMemo = outline());
     };
     // who paints an element whose own background-color is transparent — a transparent <html>: <body>, whose background
     // CSS draws over the whole canvas; else a <td> under a `tr:hover`

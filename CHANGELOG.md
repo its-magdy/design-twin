@@ -9,13 +9,21 @@ list of merged PRs.
 
 ## [Unreleased]
 
+### Changed
+
+- **The descriptions say Figma ↔ code.** The README taglines, the npm package description and the Claude Code plugin
+  and marketplace descriptions now say that Design Twin also writes to Figma, and name the `verify` and
+  `design-in-figma` skills.
+
 ### Added
 
 - `capture-page` carries a page's shadows and gradients into Figma (#298). Before, both were left out and only counted,
   so cards, dialogs and hero sections came out flat. This needs the new Figma plugin: run `dtwin plugin update` and
   reopen the plugin.
   - Box shadows become effects: outer and inset ones, several on one box, and one beside a ring. Text shadows are
-    written on the text. A shadow that is read as a ring stays a border, as before.
+    written on the text. A shadow that is read as a ring stays a border, as before. Where a box has an outline too, a
+    line along one side drawn by a hard inset shadow is written as a shadow and the outline as the border. Before, the
+    outline was left out and not counted.
   - Linear, radial and conic gradients that fill their box become gradient fills, the page's own background included.
   - What Figma cannot draw is not written and is counted as dropped, with why in the report's `notes`: a repeating,
     tiled or fixed gradient, one that fills only the letters or is blended, a colour that cannot be read, a shadow on a

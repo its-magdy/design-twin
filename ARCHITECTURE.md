@@ -1,6 +1,6 @@
 # Design Twin — architecture
 
-**Figma → code on the free plan, verified.**
+**Figma ↔ code on the free plan, verified.**
 
 Every API and behavior below was verified against official Figma / Claude Code docs
 (checked against those docs in a verification pass). Time-sensitive; re-verify if Figma changes plans/APIs.
