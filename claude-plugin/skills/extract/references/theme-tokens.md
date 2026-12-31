@@ -84,8 +84,11 @@ On the web a style is custom properties after the variables' (`Heading/Large`, `
   style's classes, those to add included (`italic`, `uppercase`, `text-balance`, …). Use that line as it is.
 - A value bound to a variable is `var()` of it, so the style follows modes and brands. One that cannot be (a percent
   line height, a weight bound by its name, a variable with another unit or not in the catalog) is the value Figma
-  exported, with a warning when the variable differs between modes.
-- Two different styles on one name are both written, under their keys; a style on a variable's name gets `-style`. Each is said.
+  exported, with a warning when the variable differs between modes, is not in the catalog, or aliases one that is not.
+- Two different styles on one name are both written, under their keys. A style on a variable's name gets `-style`; so does one in
+  `theme.css` whose class a colour already gives (`text-figma-x`, `shadow-figma-x`: Tailwind applies only one of them). Each is said.
+- The styles stand between two comments, the second with their count. Do not add lines there or move the comments: `seedTokens` and
+  the Stop hook tell a style from your own variable by them, and take any line they are not sure of for yours.
 - Shadows are in the form `box-shadow` takes. `text-shadow` has no spread and no `inset`: write that one from the export.
 - Said and not written: paragraph and list spacing, leading trim, a shadow's blend mode, a progressive blur, noise, glass, texture and shaders.
 
