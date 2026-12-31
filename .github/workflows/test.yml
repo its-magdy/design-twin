@@ -15,45 +15,38 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # One leg per runner, so the slow browser suites neither queue behind each other nor share a CPU (their Budget checks
-  # are load-sensitive). `fast` is every suite but the probe e2e ones (run-suites --fast) plus the repo checks; the other
-  # primary legs name exactly those suites between them, and a leg with `bun:` (another Bun version) or `os:` runs `--fast`
-  # alone on that Bun (or OS) — test/run-suites.test.ts holds this matrix to FAST_SKIP, so a suite cannot drop out of CI.
+  # The quick suites (run-suites --fast: every suite but the four probe e2e ones) run on four machines: the primary one
+  # (`fast`: the pinned Ubuntu image and the Bun package.json pins), the oldest Bun package.json's engines allows
+  # (`fast-bun-1.4.2`, >=1.4.2), macOS on Apple silicon (`fast-macos` — where Bun's child-process bugs show, see
+  # spawn-stress.yml) and Windows (`fast-windows` — where the dtwin daemon is a named pipe behind a token handshake:
+  # daemon-sock drives it end to end; the raw-socket daemon checks in bridge / mcp-lifecycle are POSIX's).
+  # Run whole they take 25-31 min each, so every one is split over four runners: `shard` k runs `--fast --shard=k/4`, and
+  # the four parts cover the quick suites exactly once (run-suites' own split). On each runner one browser suite runs
+  # beside one other suite (run-suites' lanes), so a part takes 4-6 min. The repo checks ride on `fast` part 1.
+  # The probe e2e suites keep a runner each, alone on it: their Budget checks are load-sensitive.
+  # test/run-suites.test.ts holds this matrix to the runner's FAST_SKIP and split, so a suite cannot drop out of CI.
+  # 16 + 3 jobs: under the 20 that run at once on a free plan, so none waits for another.
   test:
-    name: test (${{ matrix.leg }})
+    name: test (${{ matrix.leg }}${{ matrix.shard && format(' {0}/4', matrix.shard) || '' }})
     # pinned, not ubuntu-latest: the Budget checks' margins were measured on this image
     runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
-    timeout-minutes: ${{ matrix.timeout || 20 }}
+    timeout-minutes: 20
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
+        leg: [fast, fast-bun-1.4.2, fast-macos, fast-windows]
+        shard: [1, 2, 3, 4]
         include:
-          # The whole job takes 19-24 min on this image and grows with every suite added (it reached the old 25 min
-          # limit with no test failing), so both Linux quick legs get 40 min, not the usual 20.
-          - leg: fast
-            timeout: 40
-            suites: --fast
-          # the same quick suites on the oldest Bun package.json's engines allows (>=1.4.2); every other leg runs the
-          # version packageManager pins
+          # what a leg of the axis above runs on (added to each of its four parts)
           - leg: fast-bun-1.4.2
             bun: 1.4.2
-            timeout: 40
-            suites: --fast
-          # the same quick suites on macOS (Apple silicon) — where Bun's child-process bugs show (see spawn-stress.yml).
-          # The whole job takes 22-30 min there (it reached the old 30 min limit with no test failing), so this leg gets 45.
           - leg: fast-macos
             os: macos-15
-            timeout: 45
-            suites: --fast
-          # the same quick suites on Windows — where the dtwin daemon is a named pipe behind a token handshake
-          # (daemon-sock drives it end to end; the raw-socket daemon checks in bridge / mcp-lifecycle are POSIX's).
-          # The whole job takes 21-28 min there and varies a lot between runners, so this leg gets 45 min, not the usual 20.
           - leg: fast-windows
             os: windows-latest
-            timeout: 45
-            suites: --fast
+          # the legs that name their suites (no part: each is one job)
           - leg: drive-e2e
             suites: verify-probe-drive-e2e
           - leg: drive-tail-e2e
@@ -85,8 +78,8 @@ jobs:
       - name: Install
         run: bun install --frozen-lockfile
 
-      # Every leg runs browser suites (the probe e2e ones, and in `fast` verify-probe, verify-values, verify-own-pixels and
-      # the visual e2e); locally they skip when no browser is installed, in CI they must run.
+      # Every job runs browser suites (the probe e2e ones; each part of the quick suites has its share of the browser lane,
+      # and others such as verify-values and capture-page); locally they skip when no browser is installed, in CI they must run.
       # https://playwright.dev/docs/ci — in the background, overlapping the checks below; its failure fails the `wait`. Not
       # cached: that page advises against it (restoring takes about as long as downloading). bunx runs the playwright
       # bin bun install just linked (node_modules/.bin), so the browser matches the locked playwright version; --bun runs
@@ -99,13 +92,13 @@ jobs:
         run: bunx --bun playwright install ${{ runner.os != 'Windows' && '--with-deps' || '' }} chromium
 
       - name: Typecheck
-        if: matrix.leg == 'fast'
+        if: matrix.leg == 'fast' && matrix.shard == 1
         run: bun run typecheck
 
       # Committed build artifacts must match their sources: rebuild, then fail on any diff.
       # (claude-plugin/scripts/ is also checked byte-for-byte by test/verify-build.test.ts.)
       - name: Committed build artifacts are in sync
-        if: matrix.leg == 'fast'
+        if: matrix.leg == 'fast' && matrix.shard == 1
         run: |
           bun figma-plugin/build.ts
           bun claude-plugin/build-scripts.ts
@@ -113,14 +106,14 @@ jobs:
 
       # The bridge ships its TypeScript as is (no build): smoke the CLI the way a linked `dtwin` starts it.
       - name: Bridge CLI runs
-        if: matrix.leg == 'fast'
+        if: matrix.leg == 'fast' && matrix.shard == 1
         run: bun --no-install --no-env-file bridge/src/figma-pull.ts --help && bun --no-install --no-env-file bridge/src/figma-pull.ts --version
 
       - wait: chromium
 
-      # lint:any and lint:types run as the first two suites of the `fast` leg.
+      # lint:any and lint:types are suites of the quick run, so each lands in one of its parts.
       - name: Test
-        run: bun test/run-suites.ts ${{ matrix.suites }}
+        run: bun test/run-suites.ts ${{ matrix.suites || format('--fast --shard={0}/4', matrix.shard) }}
 
   # The one check a ruleset requires: a leg's check name changes when a leg is added or renamed, this one does not. It runs
   # even when a leg failed or was cancelled (a job skipped because its `needs` failed would not block a merge).
