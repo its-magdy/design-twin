@@ -48,13 +48,15 @@ import type {
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { namedLayers, unreadableIn } from "../bridge/src/unreadable.ts";
 import { modeFor, sharedCollectionName } from "../bridge/src/mode-names.ts";
-import { alnumKey, getOrInit } from "./map-util.ts";
+import { alnumKey, getOrInit, nameKey } from "./map-util.ts";
 
 export const SEVERITY_ORDER: Record<Severity, number> = { blocker: 0, warning: 1, info: 2 };
 
 // Figma's "fully rounded" idiom exports as a literal 1e9 (seen in live exports). Anything at or past this
 // is not a designed number, it is a sentinel, and it must never reach generated CSS as `1000000000px`.
 const ABSURD_NUMBER = 10000;
+// A variable's, collection's or style's name as two spellings of it are compared. A name of signs alone (`★`) has no key: itself.
+const looseKey = (name: unknown): string => nameKey(name) || String(name);
 
 // A component-key overlap at or below this is not "partial coverage", it is the wrong catalog.
 const WRONG_CATALOG_PCT = 5;
@@ -333,7 +335,7 @@ function collectionProvenance(cc: CrossCheckCtx, sv: ScreenVars): Provenance {
   const dsCollByName = new Map<string, VariableCollection>();
   for (const c of (tokens && tokens.collections) || []) {
     if (c.key) dsCollByKey.set(c.key, c);
-    if (c.name) dsCollByName.set(alnumKey(c.name), c);
+    if (c.name) dsCollByName.set(looseKey(c.name), c);
   }
   const screenColls = screenCollections(cc, sv);
   let foreignPatch: ForeignPatch | null = null;
@@ -353,7 +355,7 @@ function collectionProvenance(cc: CrossCheckCtx, sv: ScreenVars): Provenance {
     const foreign: Array<{ name: string; key?: string; twinKey?: string; twinName?: string }> = [];
     for (const c of screenColls) {
       if (c.key && dsCollByKey.has(c.key)) continue;
-      const twin = dsCollByName.get(alnumKey(c.name));
+      const twin = dsCollByName.get(looseKey(c.name));
       foreign.push({ name: c.name, ...ifDefined("key", c.key), ...ifDefined("twinKey", twin && twin.key), ...ifDefined("twinName", twin && twin.name) });
     }
     if (foreign.length) {
@@ -565,7 +567,7 @@ function nameCollisions(cc: CrossCheckCtx, vars: ScreenVars): void {
         // A near-miss on the name is worth more than a flat "missing": it is where a name-based
         // mapper silently binds to the wrong token.
         let near: string | null = null;
-        for (const dname of dsVarsByName.keys()) if (alnumKey(dname) === alnumKey(name) && dname !== name) { near = dname; break; }
+        for (const dname of dsVarsByName.keys()) if (looseKey(dname) === looseKey(name) && dname !== name) { near = dname; break; }
         if (usedTokenNames.has(name) || near) missing.push({ name, near });
         continue;
       }
@@ -582,10 +584,10 @@ function nameCollisions(cc: CrossCheckCtx, vars: ScreenVars): void {
     // `(Space 3)`=12 vs `Space 3`=16 is the live case, and it is worse than a missing token because a
     // slugger maps them onto the same CSS custom property.
     const dsByNorm = new Map<string, Array<{ name: string; twins: [Variable, ...Variable[]] }>>();
-    for (const [dname, twins] of dsVarsByName) getOrInit(dsByNorm, alnumKey(dname), () => []).push({ name: dname, twins });
+    for (const [dname, twins] of dsVarsByName) getOrInit(dsByNorm, looseKey(dname), () => []).push({ name: dname, twins });
     for (const [name, list] of screenVarsByName) {
       if (dsVarsByName.has(name)) continue;
-      const near = dsByNorm.get(alnumKey(name)) || [];
+      const near = dsByNorm.get(looseKey(name)) || [];
       for (const sv of list) {
         // The same variable under a respelled name is compared with itself only.
         const itself = near.filter((c) => sv.key && c.twins.some((t) => t.key === sv.key));
@@ -976,11 +978,11 @@ function textStyleStrays(cc: CrossCheckCtx): void {
   if (stylesText && stylesText.styles && textStyles.size) {
     const dsByName = new Map((stylesText.styles || []).map((s): [string, TextStyle] => [s.name, s]));
     const dsNorm = new Map<string, string>();
-    for (const s of stylesText.styles || []) dsNorm.set(alnumKey(s.name), s.name);
+    for (const s of stylesText.styles || []) dsNorm.set(looseKey(s.name), s.name);
     const absent: string[] = [], nearMiss: Array<{ name: string; near: string }> = [];
     for (const name of textStyles.keys()) {
       if (dsByName.has(name)) continue;
-      const near = dsNorm.get(alnumKey(name));
+      const near = dsNorm.get(looseKey(name));
       if (near) nearMiss.push({ name, near });
       else absent.push(name);
     }

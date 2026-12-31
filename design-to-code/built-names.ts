@@ -24,7 +24,7 @@ interface Asked extends Source { level: number }
 interface Built extends BuiltName { parts: string[]; heads: Heads }
 
 const isPreprocessed = (rel: string): boolean => ["scss", "sass", "less"].includes(extOf(rel));
-const HOLE = /(#\{[^{}]*\}|@\{[^{}]*\})/, PROPERTY = /^\s*(--(?:[\w-]|[#@]\{[^{}]*\})+)\s*:/;
+const HOLE = /(#\{[^{}]*\}|@\{[^{}]*\})/, PROPERTY = /^\s*(--(?:[\w-]|[^\x00-\x7f]|[#@]\{[^{}]*\})+)\s*:/;
 // Sass reads `$my_name` and `$my-name` as one variable.
 const varName = (v: string): string => (v.startsWith("$") ? v.replace(/_/g, "-") : v.replace(/[{}]/g, "")).toLowerCase();
 const VARIABLE = /(?<!\w)(?:\$[\w-]+|@\{[\w-]+\}|@[\w-]+)/g;
@@ -84,7 +84,7 @@ function readValue(whole: string, level: number): { words: string[]; variables: 
   // the open brackets. `call`: a function's or a lookup's (`@map[key]`). `skip`: the levels `map.get($m, a, b)` goes down; `past`: its first argument is read
   const stack: Array<{ map: boolean; call: boolean; skip: number; past: boolean }> = [];
   let depth = 0, keyed = false;
-  for (const m of text.matchAll(/""|''|(?<![\w$@.#!-])[\w-]{1,200}(?![\w(.-])|(?<!\w)(?:\$[\w-]+|@\{[\w-]+\}|@[\w-]+)|[#@]\{|[(){}[\],]/g)) {
+  for (const m of text.matchAll(/""|''|(?<![\w$@.#!-]|[^\x00-\x7f])(?:[\w-]|[^\x00-\x7f]){1,200}(?![\w(.-]|[^\x00-\x7f])|(?<!\w)(?:\$[\w-]+|@\{[\w-]+\}|@[\w-]+)|[#@]\{|[(){}[\],]/g)) {
     const t = m[0], end = m.index + t.length;
     if (t === ",") { const top = stack.at(-1); if (top?.skip) top.past = true; continue; }
     if (t === ")" || t === "}" || t === "]") { if (stack.pop()?.map) depth--; continue; }
@@ -145,7 +145,7 @@ function statementsOf(text: string, visit: (statement: string, heads: Heads, bod
 export function builtCustomProps(files: readonly FileText[]): BuiltNames {
   const built: Built[] = [], values = new Map<string, Source[]>(), calls = new Map<string, Source[]>();
   const sources = [...new Map(files.filter((f) => isPreprocessed(f.rel) && isSourceFile(f.rel)).map((f) => [f.rel, f])).values()];
-  if (!sources.some((f) => /(?<![\w-])--[\w-]*[#@]\{/.test(f.text))) return { makes: () => false, like: () => undefined };
+  if (!sources.some((f) => /(?<![\w-])--(?:[\w-]|[^\x00-\x7f])*[#@]\{/.test(f.text))) return { makes: () => false, like: () => undefined };
   for (const f of sources) {
     const code = scanText(f.rel, f.text), less = extOf(f.rel) === "less";
     statementsOf(extOf(f.rel) === "sass" ? braced(code) : code, (statement, heads, body) => {

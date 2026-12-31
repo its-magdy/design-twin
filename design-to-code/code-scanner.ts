@@ -9,7 +9,7 @@ import { colorKey, formatHex, parseCssColor } from "./color.ts";
 import { getOrInit } from "./map-util.ts";
 import { DESIGN_DIR, isDesignTwinDir } from "../bridge/src/project-layout.ts";
 import { cssStylesParts, isCssStyleLine } from "../bridge/src/css-styles.ts";
-import { namesToken } from "./token-naming.ts";
+import { CUSTOM_PROPERTY, namesToken } from "./token-naming.ts";
 
 /** One file with its text (rel is project-relative). `styleShadows` (codeOf): where a generated stylesheet has the shadows of
  *  Figma's effect styles, each `[start, end)` one declaration's value. */
@@ -98,7 +98,7 @@ function inArbitraryValue(text: string, index: number): boolean {
     if (/\s/.test(c)) return false;
     if (c === "]") closed++;
     else if (c === "[" && closed > 0) closed--;
-    else if (c === "[") return text.charAt(i - 1) === "-" || (/["'`]/.test(text.charAt(i - 1)) && !text.slice(i, index).includes("=")) || (!/[\w$)\]]/.test(text.charAt(i - 1)) && /^\[[\w-]+:/.test(text.slice(i, index)));
+    else if (c === "[") return text.charAt(i - 1) === "-" || (/["'`]/.test(text.charAt(i - 1)) && !text.slice(i, index).includes("=")) || (!/[\w$)\]]/.test(text.charAt(i - 1)) && /^\[(?:[\w-]|[^\x00-\x7f])+:/.test(text.slice(i, index)));
   }
   return false;
 }
@@ -220,7 +220,7 @@ export function arbitraryPx(source: string): Map<number, PxHit[]> {
 // `--color-figma-brand-600: #5b5fc7` (web-tailwind's `figma-` namespace, profile web-tailwind.md),
 // `--brand-600: #5b5fc7`, `brand600: "#5b5fc7"`, `val brand600 = Color(0xFF5B5FC7)`. The declared
 // name must be the TOKEN's (token-naming.ts namesToken) — `color: #5b5fc7` inside a component declares a CSS property.
-const DECLARATION = /(^|[\s;{,(])(--[\w-]+|[\w$][\w$-]*)\s*[:=]\s*[^;,}\n]*$/;
+const DECLARATION = new RegExp(String.raw`(^|[\s;{,(])(${CUSTOM_PROPERTY}|[\w$][\w$-]*)\s*[:=]\s*[^;,}\n]*$`);
 // Forms DECLARATION does not see. Each keeps to its own quotes and brackets, so nothing after the value counts as it:
 // a quoted key that starts its line (`'brand-600': "#5b5fc7"`)…
 const QUOTED_KEY = /^\s*(["'])([\w$-]+)\1\s*:\s*["'`]?[^;,}\n"'`[\]]*$/;
@@ -229,7 +229,7 @@ const QUOTED_KEY = /^\s*(["'])([\w$-]+)\1\s*:\s*["'`]?[^;,}\n"'`[\]]*$/;
 const SASS_VARIABLE = /^[$@]([\w-]+)\s*:[^;,}\n]*$/;
 // …and a custom property further along the line: in a style object or attribute, in a Tailwind class
 // (`[--brand-600:#5b5fc7]`), or either colour of a light-dark(…).
-const INLINE_PROPERTY = /(?:^|[\s;{,("'`[])(--[\w-]+)(?:["'`]\s*:\s*["'`]?|\s*:\s*)(?:[^;,}\n"'`\]]*|light-dark\((?:[^();}\n"'`]|\([^()\n]*\))*)$/;
+const INLINE_PROPERTY = new RegExp(String.raw`(?:^|[\s;{,("'\x60[])(${CUSTOM_PROPERTY})(?:["'\x60]\s*:\s*["'\x60]?|\s*:\s*)(?:[^;,}\n"'\x60\]]*|light-dark\((?:[^();}\n"'\x60]|\([^()\n]*\))*)$`);
 
 // The bracketed blocks of a text — `{…}`, `(…)`, `[…]` — each with its HEAD: the text of its opening line up to the
 // bracket (`data class ColorsTokens(`, `export const colorsTokens = {`, `val ColorsTokensLight = ColorsTokens(`), from
@@ -395,7 +395,7 @@ export function colorUses(code: readonly FileText[], codeTokensOf: (key: string)
 
 // In Sass, Less and Stylus `$--color-x:` and `@--color-x:` are the preprocessor's own variables, and `&--color-x:hover` and
 // `#{$b}--color-x:hover` are selectors: none declares the CSS property.
-const CUSTOM_PROP = /(--[\w-]+)\s*:/g, PREPROCESSED_PROP = /(?<![\w$@&-]|[#@]\{[^{}]*\})(--[\w-]+)\s*:/g;
+const CUSTOM_PROP = new RegExp(String.raw`(${CUSTOM_PROPERTY})\s*:`, "g"), PREPROCESSED_PROP = new RegExp(String.raw`(?<![\w$@&-]|[^\x00-\x7f]|[#@]\{[^{}]*\})(${CUSTOM_PROPERTY})\s*:`, "g");
 /** Every CSS custom property DECLARED in the files (`--color-x:`, lower-cased), comments stripped. A name Sass or Less puts
  *  together is built-names.ts's. */
 export function declaredCustomProps(files: readonly FileText[]): Set<string> {

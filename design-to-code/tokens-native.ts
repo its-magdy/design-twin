@@ -85,7 +85,7 @@ import { segs, commentText } from "./tokens-core.ts";
 import { classifyVariable, isSentinel, type UnitOpts, type VariableClass } from "./variable-class.ts";
 import { brandsOf, variableResolver, type ModeRequest, type VariableResolver } from "./variable-resolve.ts";
 import { nullProto } from "../bridge/src/json-util.ts";
-import { disambiguated, keyTag, nativeIdentifier } from "./token-naming.ts";
+import { disambiguated, isRespelled, keyTag, nativeIdentifier, respelledNote } from "./token-naming.ts";
 
 /** What toNative takes beside the design system. */
 export interface NativeOpts extends UnitOpts {
@@ -147,7 +147,8 @@ const PROFILE_ALIASES: Record<string, string> = { "android-compose": "compose", 
 // Identifiers (camelCase, legal in all four languages) are token-naming.ts nativeIdentifier's — the Stop hook reads
 // them back with the same module.
 const camel = nativeIdentifier;
-const pascal = (parts: string[]): string => { const c = camel(parts); return c.charAt(0).toUpperCase() + c.slice(1); };
+const upperFirst = (id: string): string => id.charAt(0).toUpperCase() + id.slice(1);
+const pascal = (parts: string[]): string => upperFirst(camel(parts));
 
 // variable-class.ts decides what a variable is; a native file only has these field types. A font size must scale with
 // the user's setting on Android (sp), every other length must not (dp) — a radius included. An opacity percentage is
@@ -441,10 +442,10 @@ function effectModel(styles: readonly EffectStyle[] | undefined, ds: TokensDoc |
     const base = segs(s.name);
     const add = (row: NativeEffect): void => { rows.push(typeof s.key === "string" ? { ...row, key: s.key } : row); };
     const drop = shadows.filter((x) => !x.inner), inner = shadows.filter((x) => x.inner);
-    if (drop.length) add({ id: camel([...base, ...EFFECT_SUFFIX.drop]), source: s.name, kind: "drop", shadows: drop });
-    if (inner.length) add({ id: camel([...base, ...EFFECT_SUFFIX.inner]), source: s.name, kind: "inner", shadows: inner });
-    if (blurs.blur !== undefined) add({ id: camel([...base, ...EFFECT_SUFFIX.blur]), source: s.name, kind: "blur", radius: blurs.blur });
-    if (blurs.backgroundBlur !== undefined) add({ id: camel([...base, ...EFFECT_SUFFIX.backgroundBlur]), source: s.name, kind: "backgroundBlur", radius: blurs.backgroundBlur });
+    if (drop.length) add({ id: camel(base, EFFECT_SUFFIX.drop), source: s.name, kind: "drop", shadows: drop });
+    if (inner.length) add({ id: camel(base, EFFECT_SUFFIX.inner), source: s.name, kind: "inner", shadows: inner });
+    if (blurs.blur !== undefined) add({ id: camel(base, EFFECT_SUFFIX.blur), source: s.name, kind: "blur", radius: blurs.blur });
+    if (blurs.backgroundBlur !== undefined) add({ id: camel(base, EFFECT_SUFFIX.backgroundBlur), source: s.name, kind: "backgroundBlur", radius: blurs.backgroundBlur });
     if (!drop.length && !inner.length && blurs.blur === undefined && blurs.backgroundBlur === undefined) warnings.push(`${what}: no shadow or blur a native file can hold — left out`);
   }
   return uniqueIds(rows, (r) => r.key, typeName, warnings);
@@ -601,7 +602,7 @@ function compose(cols: NativeCollection[], styles: NativeStyles, opts?: NativeOp
   for (const c of cols) {
     if (c.modes.length === 1) continue;
     const local = claim(`Local${c.type}`);
-    topOf.set(c, { local, instances: new Map(c.modes.map((m) => [m.id, claim(`${c.type}${pascal([m.id])}`)])) });
+    topOf.set(c, { local, instances: new Map(c.modes.map((m) => [m.id, claim(`${c.type}${upperFirst(m.id)}`)])) });
   }
   for (const c of cols) {
     L.push("", `// Figma collection "${commentText(c.name)}"`);
@@ -671,7 +672,7 @@ function composeTypography(L: string[], text: NativeText[], type: string, local:
   const taken = new Set(text.map((t) => t.id));
   for (const t of text) {
     if (t.family === undefined || famIds.has(t.family)) continue;
-    let id = camel([t.family, "Family"]);
+    let id = camel([t.family], ["Family"]);
     for (let n = 2, base = id; taken.has(id); n++) id = `${base}${n}`;
     taken.add(id);
     famIds.set(t.family, id);
@@ -1013,6 +1014,8 @@ function toNative(designSystem: TokensDoc | null | undefined, platform: unknown,
   // inherited ones), so this never fires
   const target = PLATFORMS[p], emit = EMIT[p];
   if (target === undefined || emit === undefined) throw new Error(`tokens-native: platform "${p}" has no emitter`);
+  const respelled = [...cols.flatMap((c) => c.fields), ...styles.text, ...styles.effects].filter((r) => isRespelled(r.source)).map((r) => ({ name: r.source, id: r.id }));
+  if (respelled.length) warnings.push(respelledNote(target.file, respelled, "as an identifier has to be on every platform") + " — each one's comment has its Figma name");
   return { file: target.file, text: emit(cols, styles, opts), warnings };
 }
 

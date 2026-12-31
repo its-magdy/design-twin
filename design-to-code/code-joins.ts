@@ -17,6 +17,7 @@
 import type { CodeJoin, CodeJoinWarning, CodeUsage, CodeUsageWarning, ComponentPropValues, JsonValue } from "./types.ts";
 import { isJsonObject } from "./types.ts";
 import { colorKey, formatHex, parseCssColor } from "./color.ts";
+import { CUSTOM_PROPERTY } from "./token-naming.ts";
 import { nullProto } from "../bridge/src/json-util.ts";
 
 /** Where the code map is committed, project-relative (plan-skeleton's default for --code-map). */
@@ -62,13 +63,15 @@ export interface CodeTokens { tokens: Map<string, CodeTokenValue>; warnings: str
 const ROOTISH = /^(?::root|html|:host|@theme(?:\s+[\w-]+)*|@layer(?:\s[\s\S]*)?)$/i;
 const rootish = (prelude: string): boolean => prelude.split(",").every((p) => ROOTISH.test(p.trim()));
 
+const DECLARED = new RegExp(String.raw`^(${CUSTOM_PROPERTY}|\$[\w-]+)\s*:\s*([\s\S]*?)\s*(?:!important|!default)?\s*$`);
+
 /** Every custom property (and top-level SCSS $variable) a stylesheet defines for its default theme, as written. */
 function stylesheetTokens(text: string, out: Map<string, CodeTokenValue>): void {
   const src = text.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " ")).replace(/(^|[^:])\/\/[^\n]*/g, "$1");
   const stack: string[] = [];
   let start = 0;
   const declare = (raw: string): void => {
-    const m = /^(--[\w-]+|\$[\w-]+)\s*:\s*([\s\S]*?)\s*(?:!important|!default)?\s*$/.exec(raw.trim());
+    const m = DECLARED.exec(raw.trim());
     if (!m || m[1] === undefined || m[2] === undefined || m[2] === "") return;
     const scss = m[1].startsWith("$");
     if (scss ? stack.length === 0 : stack.length > 0 && stack.every(rootish)) out.set(m[1], m[2]);
@@ -82,7 +85,7 @@ function stylesheetTokens(text: string, out: Map<string, CodeTokenValue>): void 
   }
 }
 
-const VAR_REF = /^var\(\s*(--[\w-]+)\s*(?:,([\s\S]*))?\)$/;
+const VAR_REF = new RegExp(String.raw`^var\(\s*(${CUSTOM_PROPERTY})\s*(?:,([\s\S]*))?\)$`);
 
 /** The code's tokens from its files (`rel` names the format: .json, else a stylesheet), with whole-value var() followed. */
 export function codeTokensOf(files: ReadonlyArray<{ rel: string; text: string }>): CodeTokens {

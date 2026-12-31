@@ -70,7 +70,7 @@ import { classifyVariable, isLengthClass, isSentinel, unitDecision, type UnitOpt
 import { variableResolver, defaultModeName, baseValue, extensionOverrides, extensionRow, brandsOf, type VariableResolver } from "./variable-resolve.ts";
 import { modeBoundNotes, toNative, platformOf, PLATFORMS } from "./tokens-native.ts";
 import { webStyles, type BoundForm, type WebStyleEnv, type WebStyles } from "./tokens-web-styles.ts";
-import { cssVarName, disambiguated, KEY_TAG_LEN, keyTag, tailwindVarName, type TwKind } from "./token-naming.ts";
+import { asciiFold, cssVarName, disambiguated, hasLetter, isCoded, isRespelled, KEY_TAG_LEN, keyTag, respelledNote, tailwindVarName, TW_PREFIX, type TwKind } from "./token-naming.ts";
 import { errCode, errMsg } from "../bridge/src/errmsg.ts";
 import { sha256Hex } from "../bridge/src/hash.ts";
 import { renameOver } from "../bridge/src/atomic-write.ts";
@@ -181,7 +181,7 @@ function identityOf(v: Variable): string {
   return "n:" + String((v && v.collection) || "") + "\u0000" + String((v && v.name) || "");
 }
 const shortKey = (v: Variable | null | undefined): string | null => (v ? keyTag(v.key) : null);
-const suffixSlug = (s: string | null | undefined): string => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const suffixSlug = (s: string | null | undefined): string => asciiFold(String(s || "")).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 // Equivalent = every mode either variable declares resolves to the same value (a mode one side lacks
 // falls back to that side's own default, which is exactly what every emitter below does with it).
@@ -1543,7 +1543,7 @@ function toTailwind(designSystem: TokensDoc | null | undefined, opts?: EmitOpts,
   // earns no utility, so it is left out — unless a font-family token aliases it (then the var() must resolve).
   // Decided per emitted declaration, not per variable: an equivalent row folded onto it keeps it too.
   const fontNames = fontFamilyNames(plan, vars, opts);
-  const leftOut: string[] = [];
+  const leftOut: string[] = [], respelled: Array<{ name: string; id: string }> = [];
   let utilities = 0;
   for (const v of vars) {
     if (!segs(v.name).length) continue;
@@ -1556,6 +1556,7 @@ function toTailwind(designSystem: TokensDoc | null | undefined, opts?: EmitOpts,
     const font = fontNames.format.has(name);
     if (v.type === "STRING" && !kind && !fontNames.chain.has(name)) { if (!leftOut.includes(v.name)) leftOut.push(v.name); continue; }
     if (kind) utilities++;
+    if (isRespelled(v.name)) respelled.push({ name: v.name, id: name });
     const unit = numberUnit(v, opts);
     // An alias must point at the TAILWIND name of its target (its own namespace, its own
     // disambiguated name), not the tokens.css one.
@@ -1575,6 +1576,9 @@ function toTailwind(designSystem: TokensDoc | null | undefined, opts?: EmitOpts,
     "   Every design-system variable sits under a `figma-` name (rounded-figma-xl, p-figma-space-4, bg-figma-…),\n" +
     "   so Tailwind's own scale (rounded-xl, p-4, …) keeps its framework meaning. */\n" +
     (styles.legend.length ? `/* Figma styles, and the classes that give each one:\n${styles.legend.map((l) => `   ${l}\n`).join("")}*/\n` : "");
+  const coded = respelled.filter((r) => isCoded(r.name));
+  if (respelled.length) warnings.push(respelledNote("theme.css", respelled, "so that each makes a plain class name") + (coded.length ? " — the comment at the top of theme.css has the Figma name of each one written as code points (u…)" : ""));
+  if (coded.length) out += `/* Names written as code points (u + hex), and what each is in Figma:\n${coded.map((r) => `   ${r.id.slice(r.id.indexOf(TW_PREFIX) + TW_PREFIX.length)}: ${commentText(r.name)}\n`).join("")}*/\n`;
   const theme = blocks.root();
   if (theme.length) out += "\n@theme {\n" + theme.join("\n") + "\n}\n";
   out += blocks.render();
@@ -1622,12 +1626,12 @@ const RESOLVER_DIR = "tokens"; // set files live in <outDir>/tokens/, the resolv
 const ptrEsc = (s: string): string => String(s).replace(/~/g, "~0").replace(/\//g, "~1");
 
 // File names come from DESIGNER-supplied collection/mode names, which may contain anything: spaces,
-// `/`, `..`, emoji, leading dots. Fold to [a-z0-9._-] so a name can never escape <outDir>/tokens/ nor
+// `/`, `..`, emoji, leading dots. Fold to [a-z0-9._-] (another script spelled in ASCII: token-naming.ts) so a name can never escape <outDir>/tokens/ nor
 // hide a file from a shell. Lowercased deliberately: "Light" and "light" are two names but ONE file on
 // a case-insensitive filesystem (macOS APFS default), so folding case makes that collision visible to
 // the collision check below instead of letting one mode silently overwrite the other.
 function fileSlug(s: string | null | undefined, fallback: string): string {
-  const out = String(s == null ? "" : s).trim().toLowerCase()
+  const out = asciiFold(String(s == null ? "" : s).trim()).toLowerCase()
     .replace(/[^a-z0-9._-]+/g, "-").replace(/-{2,}/g, "-").replace(/^[-._]+|[-._]+$/g, "");
   return out || fallback;
 }
@@ -1935,7 +1939,9 @@ function lintNames(designSystem: TokensDoc | null | undefined, opts: EmitOpts | 
     const s = segs(v.name);
     if (!s.length) continue;
     const folded = cssVarName(v.name);
-    if (folded !== "--" + s.join("-")) {
+    if (!hasLetter(v.name) && isRespelled(v.name)) {
+      if (files.includes("tokens.css")) warnings.push(`token '${v.name}' has no letter or digit, so its name is the code points of its characters: ${folded} in tokens.css`);
+    } else if (folded.normalize("NFC") !== ("--" + s.join("-")).normalize("NFC")) {
       const as = files.map((f) => `${f === "theme.css" ? twName(v, opts) : folded} in ${f}`).join(", ");
       warnings.push(`token '${v.name}' contains characters that are illegal in a CSS custom property; emitted as ${as}`);
     }
