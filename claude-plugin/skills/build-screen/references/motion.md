@@ -12,8 +12,8 @@ what to build from which field, and what never to do.
 Collect it once, before you write any animation code: walk the tree and list every node id that has one of
 these fields. Walk each reaction's `actions[]` **recursively**: a `conditional` action keeps its own actions under
 `conditionalBlocks[].actions`, and a transition there is as real as a top-level one. `motion.timelines` alone
-never means a node animates: it is membership metadata (measured live, every node of the frame carried it, static
-ones too). A node animates when it has `manualTracks`, `animations` or an applied `styles[]` row.
+never means a node animates: it is membership metadata (measured live, Figma gave it to every node of the frame,
+static ones too). A node animates when it has `manualTracks`, `animations` or an applied `styles[]` row.
 
 | IR field | What to build | Stack syntax |
 |---|---|---|

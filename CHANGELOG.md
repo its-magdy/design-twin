@@ -45,6 +45,9 @@ list of merged PRs.
 ### Fixed
 
 - `capture-page` no longer loses a shadow beside a ring without saying so (#298). It was neither written nor counted.
+- **The docs and the skills say what 0.4.0 does.** Every guide, reference and skill was checked against the code.
+  About a hundred statements were corrected or completed: which writes wait for review, what a dry run returns, the
+  files a pull writes, the `display_p3` colour profile value, audit finding codes, quoted error messages and limits.
 
 ## [0.4.0] - 2026-12-30
 

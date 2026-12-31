@@ -143,7 +143,7 @@ center → `outline outline-[w] -outline-offset-[w/2]`. Per-side `weights` → `
 
 **Fills** — `bg-[linear-gradient(...)]` with the angle from `transform` and `stops[].pos` as %; image `scaleMode`
 `fill` → `object-cover`, `fit` → `object-contain`, `tile` → `bg-repeat` + `bg-size-[…]`; node `opacity` →
-`opacity-*`; display-p3 → `[color:color(display-p3_r_g_b)]` with a hex fallback; `intrinsicSize` → `aspect-[w/h]`.
+`opacity-*`; `colorProfile` `display_p3` → `[color:color(display-p3_r_g_b)]` with a hex fallback; `intrinsicSize` → `aspect-[w/h]`.
 
 **Text overflow** — `truncate:true` → `truncate` (single line), or with `maxLines:N` → `line-clamp-{N}`;
 `font.textWrap` → `text-balance`/`text-pretty`.

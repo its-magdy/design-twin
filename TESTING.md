@@ -187,7 +187,7 @@ lifecycle commands), the
 `seed-components.ts` CLI driven as a subprocess against a temp directory, `write-out.ts` (the one
 writer both front-ends share), and `daemon.ts`. It also owns `figma-pull.ts`'s argument parsing and
 its `--list-libraries` renderer: the CLI/MCP layer is testable without a plugin on the other end
-(arg guards, table/empty-case output, and the built MCP bundle's tool schema), and the plugin-side
+(arg guards, table/empty-case output, and the MCP server's registered tools), and the plugin-side
 library reads are the harness's job, not this suite's.
 
 The daemon tests drive a **fake bridge** — no Figma, no WebSocket — so the parts that actually break
@@ -197,12 +197,12 @@ chunks for multi-megabyte replies, stale-socket recovery after a crash, and refu
 `--serve` rather than stealing a live socket. They bind port `19787`, never `8787`, so running the
 suite can't contend with a bridge you have open.
 
-Every suite that plays the Figma plugin (bridge, bridge-route, cli-pull, mcp-smoke, mcp-lifecycle) does it
+The suites that play the Figma plugin (bridge, bridge-route, cli-pull, mcp-smoke, mcp-lifecycle and others) do it
 through `test/fake-plugin.ts`: it dials with the token and the `null` Origin, sends a typed `hello`, answers
 each command through a handler typed by that command's reply (`bridge/src/commands.ts`), records what the
 bridge sent, and hangs (`HANG`), fails (`fail()`), redials or closes on cue. The frames on the wire are
-declared once, in `bridge/src/server-core.ts` (`CommandFrame`, `CancelFrame`, `HelloFrame`, `ProgressFrame`,
-`ReplyFrame`); `figma-plugin/ui.html` is plain JS, so those types are its contract. A socket whose point is
+declared once, in `bridge/src/plugin-frames.ts` (`CommandFrame`, `CancelFrame`, `HelloFrame`, `ProgressFrame`,
+`ReplyFrame`); the plugin's half (`figma-plugin/src/relay.ts`, bundled into `ui.html`) is typed against them too. A socket whose point is
 the handshake itself (a refused token, Origin or Host; the dead peer that never pongs) stays on
 `test/ws-client.ts`.
 
@@ -360,8 +360,8 @@ directory structure mirrors that containment instead of dumping every layer from
 flat folder. A deliberately-selected SCREEN files into the same tree, under the same
 `<name>__<id>.json` convention — the `__<id>` suffix keeps two frames with the same name from overwriting
 each other, and a single-screen project gets an index too. Both export paths write `design/export/pages/index.json` (the run-wide `manifest` + a lean
-`pageDirs[]` of `{page,dir,index,layers}` (`index` is the pointer to that page's own index file — open it verbatim, don't rebuild it from `dir`) — NOT the full layer list, so reading it never means loading every
-layer's metadata) plus, per page, `design/export/pages/<page>/index.json` (that page's own
+`pageDirs[]` of `{page,dir,index,layers}` (`index` is the pointer to that page's own index file — open it verbatim, don't rebuild it from `dir`; `layers` here is a count), and a `layers[]` with every page's
+index rows in one list) plus, per page, `design/export/pages/<page>/index.json` (that page's own
 `{name,id,type,page,file}` entries) and one `design/export/pages/<page>/<name>__<id>.json` per layer (`{name,
 id, page, tree, reference, devResources}`). Read the root index to find the PAGE you want, its own
 index.json to find the LAYER, then read only that file — never a whole directory.
@@ -533,7 +533,7 @@ contradicts it (`.every()`, not `.some()`); `[unit-mixed]`/`[unit-pure]` in `tes
 | `bun test/identity.test.ts` | Token + component identity on livetest-3's real export (key, not name; re-keyed catalogs) — expect all checks to pass |
 | `bun test/cross-check.test.ts` | Screen-vs-design-system join — expect all checks to pass |
 | `bun test/verify-screen.test.ts` | Per-node verification and its verdict — expect all checks to pass |
-| `bun test/bridge.test.ts` | Offline bridge test (handshake auth + seed CLI + request-timeout + figma-pull arg parsing + shared write-out writer + daemon lifecycle/forwarding/framing + snapshot freshness stamp + `--list-libraries` parsing/rendering and the `figma_list_libraries` tool schema + multi-client routing + `--whoami`/`--client`/`--list-clients` parsing + generated-bundle/source parity + component detail split + snapshot shapes + the multi-client doctor note + the merging `variables.json`, the nested single-screen layout and the per-screen asset index) — expect all checks to pass |
+| `bun test/bridge.test.ts` | Offline bridge test (handshake auth + seed CLI + request-timeout + figma-pull arg parsing + shared write-out writer + daemon lifecycle/forwarding/framing + snapshot freshness stamp + `--list-libraries` parsing/rendering and the `figma_list_libraries` tool schema + multi-client routing + `--whoami`/`--client`/`--list-clients` parsing + the MCP server's registered tools + component detail split + snapshot shapes + the multi-client doctor note + the merging `variables.json`, the nested single-screen layout and the per-screen asset index) — expect all checks to pass |
 | `bun bridge/src/figma-pull.ts --list-clients` | Cheap: which Figma files are connected (connId, name, fileKey) — the address book for `--client` |
 | `bun bridge/src/figma-pull.ts --whoami` | Cheap: who is connected — plugin instance id, file, `fileKey` availability, socket uptime, takeover count |
 | `bun bridge/src/figma-pull.ts --list-libraries` | Slowest discovery read (a few s to ~15 s): which design libraries this file draws on (prints a table to stdout) |

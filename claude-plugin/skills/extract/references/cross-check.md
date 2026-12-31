@@ -62,7 +62,8 @@ same name resolving the same in every shared mode, D resolve differently (each l
 cannot be compared (no shared mode), M have no same-name variable.
 
 - **D = 0 → mapping by NAME is safe for the A**: record that in the plan and carry on; the screen's own `.vars.json`
-  is the ground truth for names and values.
+  is the ground truth for names and values. When the message says some of the A share their name with another
+  design-system variable that resolves differently, map those by collection AND name, and check the value.
 - A = 0 with M = N → none of them exists here by name, so this is not the screen's library: pull the one it uses.
 
 The counts go by collection and variable NAME, not key: when the screen uses two collections of one name (two

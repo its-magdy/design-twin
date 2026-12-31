@@ -263,7 +263,7 @@ gradients, progressive blur, noise/glass, P3 colors, Figma-vs-platform text rast
 from "must match" — note their residual difference instead of iterating on them.
 
 **"The reference is downscaled" is not a reason to downgrade a difference.** The reference PNG is
-rendered above 1x (a 1440×1100 frame exports at ~2048px wide) and *is* what the designer sees, so
+rendered at up to 2x (a 1440×1100 frame exports at ~2048px wide; only a frame longer than 2048px comes out below 1x) and *is* what the designer sees, so
 when a build looks visibly worse than it at 1:1, that is a real delta — severity `medium` at least,
 with what you saw. Downscaling can hide a difference; it cannot invent one. Only call a difference
 cosmetic when you can name the mechanism that makes it invisible to a user.
