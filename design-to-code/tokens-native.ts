@@ -86,6 +86,7 @@ import { classifyVariable, isSentinel, type UnitOpts, type VariableClass } from 
 import { brandsOf, variableResolver, type ModeRequest, type VariableResolver } from "./variable-resolve.ts";
 import { nullProto } from "../bridge/src/json-util.ts";
 import { disambiguated, isRespelled, keyTag, nativeIdentifier, respelledNote } from "./token-naming.ts";
+import type { NameRow, NameRows } from "./token-renames.ts";
 
 /** What toNative takes beside the design system. */
 export interface NativeOpts extends UnitOpts {
@@ -170,13 +171,14 @@ function literal(vars: VariableResolver, v: Variable, req: ModeRequest): string 
 }
 // → cols: [{ name, type, modes:[{name,id}], default, fields:[{id, kind, source, values:{modeName: concrete}}] }], and
 // taken: the type names the styles' types must not use (every collection's, and those a same-named one left unused)
-function model(designSystem: TokensDoc | null | undefined, warnings: string[], opts?: NativeOpts): { cols: NativeCollection[]; taken: Set<string> } {
+// `members`: every variable of each type with the member it is, one of several equal ones included
+function model(designSystem: TokensDoc | null | undefined, warnings: string[], opts?: NativeOpts): { cols: NativeCollection[]; taken: Set<string>; members: Array<Array<{ figma: string; id: string; key: string | null }>> } {
   const collections = (designSystem && designSystem.collections) || [];
   const vars = (designSystem && designSystem.variables) || [];
   const resolver = variableResolver(designSystem);
   const brands = brandsOf(designSystem);
   const typeNames = new Set<string>();
-  const out: NativeCollection[] = [];
+  const out: NativeCollection[] = [], members: ReturnType<typeof model>["members"] = [];
   const emitted = new Set<string>(); // the plain collections' names with a type in the file
   const twinTypes: Array<{ name: string; type: string }> = []; // every same-named one's type name, used or not
   for (const c of collections) {
@@ -303,9 +305,10 @@ function model(designSystem: TokensDoc | null | undefined, warnings: string[], o
     // mode" is the mode whose name is `modeNames.includes(c.default) ? c.default : firstModeName`.
     const defMode = modes.find((m) => m.name === String(c.default)) ?? modes[0];
     if (!brand) emitted.add(c.name);
+    members.push(cands.map((x) => ({ figma: x.v.name, key: tag(x.v), id: x.final ?? (byId.get(x.id) ?? []).find((o) => o.final !== undefined && JSON.stringify(o.values) === JSON.stringify(x.values))?.final ?? x.id })));
     out.push({ name: brands.label(c.name, brand ? c.key : undefined), type, modes, default: defMode.name, defaultId: defMode.id, fields });
   }
-  return { cols: out, taken: new Set([...out.map((c) => c.type), ...twinTypes.filter((u) => emitted.has(u.name)).map((u) => u.type)]) };
+  return { cols: out, taken: new Set([...out.map((c) => c.type), ...twinTypes.filter((u) => emitted.has(u.name)).map((u) => u.type)]), members };
 }
 
 // ------------------------------------------------------------------------------------ styles
@@ -665,9 +668,8 @@ function composeEffects(L: string[], effects: NativeEffect[], type: string): voi
   });
   L.push("}");
 }
-// The text styles as one class: each Figma family a constructor parameter (Compose loads fonts from the app's resources,
-// never by name), each style a TextStyle member. Lengths in px → sp, in percent of the size → em.
-function composeTypography(L: string[], text: NativeText[], type: string, local: string, warnings: string[]): void {
+/** Each family's constructor parameter in the Compose file. */
+function familyIds(text: readonly NativeText[]): Map<string, string> {
   const famIds = new Map<string, string>();
   const taken = new Set(text.map((t) => t.id));
   for (const t of text) {
@@ -677,6 +679,12 @@ function composeTypography(L: string[], text: NativeText[], type: string, local:
     taken.add(id);
     famIds.set(t.family, id);
   }
+  return famIds;
+}
+// The text styles as one class: each Figma family a constructor parameter (Compose loads fonts from the app's resources,
+// never by name), each style a TextStyle member. Lengths in px → sp, in percent of the size → em.
+function composeTypography(L: string[], text: NativeText[], type: string, local: string, warnings: string[]): void {
+  const famIds = familyIds(text);
   const len = (l: Len): string => "px" in l ? `${num(l.px)}.sp` : `${num(l.pct / 100)}.em`;
   const [firstFam] = famIds.values();
   L.push("", ...(firstFam === undefined ? ["// Figma text styles (none names a family: the platform font)."] : [
@@ -1017,6 +1025,33 @@ function toNative(designSystem: TokensDoc | null | undefined, platform: unknown,
   const respelled = [...cols.flatMap((c) => c.fields), ...styles.text, ...styles.effects].filter((r) => isRespelled(r.source)).map((r) => ({ name: r.source, id: r.id }));
   if (respelled.length) warnings.push(respelledNote(target.file, respelled, "as an identifier has to be on every platform") + " — each one's comment has its Figma name");
   return { file: target.file, text: emit(cols, styles, opts), warnings };
+}
+
+/** What the native file calls each type, mode, token and style, as the app's code reads it, in the export's order: for
+ *  token-renames.ts, which compares two of these. A mode's instance or `Local…` in Compose that had to take a counter is
+ *  given without it. */
+export function nativeNames(designSystem: TokensDoc | null | undefined, platform: unknown, opts?: NativeOpts): NameRows {
+  const p = platformOf(platform), quiet: string[] = [];
+  const { cols, taken, members } = model(designSystem, quiet, opts);
+  const of = (type: string): string => (p === "react-native" ? type.charAt(0).toLowerCase() + type.slice(1) : type);
+  const rows: NameRow[] = [];
+  const member = (type: string, figma: string, id: string, key?: string | null): void => {
+    const plain = key === undefined || !isRespelled(figma) ? undefined : camel(segs(figma));
+    rows.push({ figma, name: `${of(type)}.${id}`, word: id, ...(plain === undefined ? {} : { also: [...(key ? [disambiguated(plain, key, "native")] : []), plain] }) });
+  };
+  cols.forEach((c, i) => {
+    rows.push({ figma: c.name, name: of(c.type) });
+    if (p === "react-native") rows.push({ figma: c.name, name: c.type });
+    if (p === "compose") rows.push({ figma: c.name, name: `Local${c.type}` });
+    for (const m of c.modes) { if (p === "compose") rows.push({ figma: `${c.name}, mode ${m.name}`, name: c.type + upperFirst(m.id) }); else member(c.type, `${c.name}, mode ${m.name}`, m.id); }
+    for (const x of members[i] ?? []) member(c.type, x.figma, x.id, x.key);
+  });
+  const textType = freeTypeName("Typography", taken), effectType = freeTypeName("Effect", taken);
+  const text = textModel(opts && opts.textStyles, designSystem, textType, quiet);
+  for (const t of text) member(textType, t.source, t.id);
+  if (p === "compose") for (const [family, id] of familyIds(text)) rows.push({ figma: `font ${family}`, name: id });
+  for (const e of effectModel(opts && opts.effectStyles, designSystem, effectType, quiet)) member(effectType, e.source, e.id);
+  return rows;
 }
 
 export { toNative, platformOf, PLATFORMS };

@@ -68,9 +68,10 @@ import { normHex, clampOpacityPct } from "./color.ts";
 import { segs, commentText } from "./tokens-core.ts";
 import { classifyVariable, isLengthClass, isSentinel, unitDecision, type UnitOpts, type VariableClass } from "./variable-class.ts";
 import { variableResolver, defaultModeName, baseValue, extensionOverrides, extensionRow, brandsOf, type VariableResolver } from "./variable-resolve.ts";
-import { modeBoundNotes, toNative, platformOf, PLATFORMS } from "./tokens-native.ts";
+import { modeBoundNotes, nativeNames, toNative, platformOf, PLATFORMS } from "./tokens-native.ts";
 import { webStyles, type BoundForm, type WebStyleEnv, type WebStyles } from "./tokens-web-styles.ts";
-import { asciiFold, cssVarName, disambiguated, hasLetter, isCoded, isRespelled, KEY_TAG_LEN, keyTag, respelledNote, tailwindVarName, TW_PREFIX, type TwKind } from "./token-naming.ts";
+import { asciiFold, cssVarName, disambiguated, hasLetter, isCoded, isRespelled, KEY_TAG_LEN, keyTag, respelledNote, tailwindVarName, TW_PREFIX, type TwKind, withNamesBefore } from "./token-naming.ts";
+import { namesIn, type NameRow, type NameRows, type NamesFile, renameNote, renamesOf } from "./token-renames.ts";
 import { errCode, errMsg } from "../bridge/src/errmsg.ts";
 import { sha256Hex } from "../bridge/src/hash.ts";
 import { renameOver } from "../bridge/src/atomic-write.ts";
@@ -181,7 +182,8 @@ function identityOf(v: Variable): string {
   return "n:" + String((v && v.collection) || "") + "\u0000" + String((v && v.name) || "");
 }
 const shortKey = (v: Variable | null | undefined): string | null => (v ? keyTag(v.key) : null);
-const suffixSlug = (s: string | null | undefined): string => asciiFold(String(s || "")).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const foldedSlug = (s: string | null | undefined): string => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const suffixSlug = (s: string | null | undefined): string => foldedSlug(asciiFold(String(s || "")));
 
 // Equivalent = every mode either variable declares resolves to the same value (a mode one side lacks
 // falls back to that side's own default, which is exactly what every emitter below does with it).
@@ -305,7 +307,8 @@ function planIds(vars: readonly Variable[], idOf: (v: Variable) => string | null
     const keeper = exactOne && members.filter((v) => v.name === exactOne.name).length === 1 ? exactOne : null;
     for (const v of members) {
       if (v === keeper) { assigned.set(identityOf(v), id); canonical.set(v, id); memberIds.push({ v, id }); continue; }
-      const s = shortKey(v) || suffixSlug(v.collection) || "alt";
+      // (without a key: the collection's name in ASCII, as it always was — tokens.dtcg.json has this suffix too)
+      const s = shortKey(v) || foldedSlug(v.collection) || "alt";
       let nid = suffix(id, s);
       for (let n = 2; taken.has(nid); n++) nid = suffix(id, s + "-" + n);
       taken.add(nid);
@@ -874,6 +877,8 @@ interface ModeScopePlan {
   /** where the default mode is set again inside another mode's section: the attributes the collection's other modes use,
    *  except a plain `data-theme` whose value would name another collection's mode too (the collection's own attribute then) */
   defaultScopes: (group: string, mode: string) => ModeScope[];
+  /** every collection that has an attribute of its own, in the export's order */
+  attributes: Array<{ collection: string; attribute: string }>;
   warnings: string[];
 }
 /** One mode of an extended collection as Figma has it: a view of the collection it extends in ONE of that collection's
@@ -1088,7 +1093,7 @@ function planModeScopes(designSystem: TokensDoc | null | undefined): ModeScopePl
   for (const [g, n] of tooDeep) {
     warnings.push(`extended collection '${nameOf(g) ?? "(no collection)"}' ([${attrOf.get(g) ?? "data-theme"}]) inherits ${n} variable(s) through more than ${MAX_VIA} other extended collections: in tokens.css/theme.css, a section in a mode of it that does not override one of them keeps the value of the section around it`);
   }
-  return { groupOf, overridesOf, brandsOver, brandModesOf: (v) => brandModesByRoot.get(groupOf(v)) ?? [], depthOf, scope, modesOf: (v) => modesIn(groupOf(v), v), defaultScopes, warnings };
+  return { groupOf, overridesOf, brandsOver, brandModesOf: (v) => brandModesByRoot.get(groupOf(v)) ?? [], depthOf, scope, modesOf: (v) => modesIn(groupOf(v), v), defaultScopes, attributes: [...attrOf].map(([g, attribute]) => ({ collection: nameOf(g) ?? "(no collection)", attribute })), warnings };
 }
 
 // --- the mode blocks of tokens.css and theme.css -------------------------------------------------
@@ -1524,6 +1529,10 @@ function genericOf(s: string): string | null {
   return null;
 }
 
+// The theme.css plan: one theme variable per distinct variable (see planIds).
+const themePlan = (ds: TokensDoc | null | undefined, opts?: EmitOpts): IdPlan =>
+  planIds((ds && ds.variables) || [], (v) => (segs(v.name).length ? twName(v, opts) : null), (id, s) => disambiguated(id, s, "css"), (ds && ds.collections) || [], "theme.css",
+    (v) => /^[A-Za-z0-9-]+$/.test(segs(v.name).join("-")));
 // → { text, utilities, tokens, warnings[] }. `warnings` carries the name collisions (the slug folds
 // case and punctuation, so `Space 3` and `(Space 3)` land on one Tailwind name even though tokens.css
 // kept them apart) unless the internal `notes` array is passed, as emitTokens does — plus the STRING
@@ -1531,8 +1540,7 @@ function genericOf(s: string): string | null {
 function toTailwind(designSystem: TokensDoc | null | undefined, opts?: EmitOpts, notes?: CollisionNote[]): TailwindResult {
   const collections = (designSystem && designSystem.collections) || [];
   const vars = (designSystem && designSystem.variables) || [];
-  const plan = planIds(vars, (v) => (segs(v.name).length ? twName(v, opts) : null), (id, s) => disambiguated(id, s, "css"), collections, "theme.css",
-    (v) => /^[A-Za-z0-9-]+$/.test(segs(v.name).join("-")));
+  const plan = themePlan(designSystem, opts);
   const warnings: string[] = [];
   if (notes) notes.push(...plan.notes);
   else warnings.push(...collisionMessages(plan.notes, opts));
@@ -1972,6 +1980,31 @@ function emitTokens(designSystem: TokensDoc | null | undefined, opts?: EmitOpts)
   lintNames(designSystem, opts, warnings);
   warnings.push(...styleWarnings);
   return { dtcg, css, tailwind, resolver, resolverFiles: files, warnings: dedupe(collisions.concat(warnings)), collisions };
+}
+
+// --- a run over a file whose tokens had other names (token-renames.ts). `old`: that file's text, by its name in outDir.
+/** The names of `file`'s variables and collection attributes, in the catalog's order. */
+function webNames(ds: TokensDoc, opts: EmitOpts, file: "tokens.css" | "theme.css"): NameRows {
+  const plan = file === "tokens.css" ? cssPlan(ds) : themePlan(ds, opts);
+  const plain = (v: Variable): string => (file === "tokens.css" ? cssVarName(v.name) : twName(v, opts));
+  return [...(ds.variables || []).map((v): NameRow | null => {
+    const name = plan.id(v), tag = shortKey(v);
+    // without the variables it met, or with some it does not meet now
+    return name === undefined ? null : { figma: v.name, name, ...(isRespelled(v.name) ? { also: [...(tag ? [disambiguated(plain(v), tag, "css")] : []), plain(v)] } : {}) };
+  }), ...planModeScopes(ds).attributes.map((a) => ({ figma: a.collection, name: a.attribute }))];
+}
+const resolverNames = (ds: TokensDoc, opts: EmitOpts): NameRows => Object.keys(toResolver(ds, [], opts).files).map((name) => ({ figma: name, name }));
+/** Is any name of the catalog, or of the styles beside it, spelled another way than before? */
+const hasRespelled = (ds: TokensDoc, styles: SiblingStyles): boolean =>
+  [...(ds.variables || []).map((v) => v.name), ...(ds.collections || []).flatMap((c) => [c.name, ...(c.modes || [])]), ...styles.text.flatMap((s) => [s.name, s.font]), ...styles.effect.map((s) => s.name)].some((n) => typeof n === "string" && isRespelled(n));
+interface Written { name: string; kind: NamesFile; text: string; names: () => NameRows }
+/** What the user has to change in the code, per file this run replaces: nothing when no old name is in one. */
+function renameNotes(files: readonly Written[], old: ReadonlyMap<string, string>, shown: (name: string) => string): string[] {
+  return files.flatMap((f) => {
+    const was = old.get(f.name);
+    if (was === undefined) return [];
+    return renameNote(shown(f.name), f.kind, renamesOf(withNamesBefore(f.names), f.names(), namesIn(was, f.kind), namesIn(f.text, f.kind)));
+  });
 }
 
 export { toDTCG, toCSS, toResolver, toTailwind, lintTokens, emitTokens, hexToColorValue, WEB_FULL_ROUND };
@@ -2475,6 +2508,14 @@ export function main(args: string[]): number {
     console.error(`Nothing was written. Pass another folder, or move ${folders.length > 1 ? "those folders" : `'${folders[0]?.file}'`} away and run this again.`);
     return 1;
   }
+  // What the files this run replaces called their tokens, read before they go. Only a name that is not in English can have changed.
+  const written: Written[] = [];
+  const emitOpts: EmitOpts = { tailwind: web !== undefined };
+  if (writeGeneric) written.push({ name: "tokens.css", kind: "css", text: css, names: () => webNames(ds, emitOpts, "tokens.css") }, { name: "tokens.resolver.json", kind: "resolver", text: JSON.stringify(resolver, null, 2), names: () => resolverNames(ds, emitOpts) });
+  if (tw !== undefined) written.push({ name: "theme.css", kind: "css", text: tw.text, names: () => webNames(ds, emitOpts, "theme.css") });
+  if (native !== undefined && nativeOut) written.push({ name: nativeOut.file, kind: "native", text: nativeOut.text, names: () => nativeNames(ds, native, { textStyles: styles.text, effectStyles: styles.effect }) });
+  const old = new Map<string, string>();
+  if (hasRespelled(ds, styles)) for (const f of written) { try { old.set(f.name, fs.readFileSync(path.join(outDir, f.name), "utf8")); } catch { /* not there: nothing had an old name */ } }
   const failed = writeTogether(files);
   if (failed !== null) { console.error("error  " + failed); return 1; }
   // a catalog whose variables are ALL library (remote) ones is a consuming file's design-system pull — the
@@ -2492,6 +2533,7 @@ export function main(args: string[]): number {
   warnings.forEach((w) => console.error("warn  " + w));
   // a suggestion only, printed — not written into theme.css, which the user moves into the app.
   if (writeGeneric && hasStyles) console.error(`note  tokens.dtcg.json, tokens.resolver.json and ${RESOLVER_DIR}/ hold variables only: the ${stylesCount(styles)} beside the catalog are in ${[...cssFiles, ...(nativeOut ? [nativeOut.file] : [])].join(", ")}`);
+  for (const line of renameNotes(written, old, (name) => path.join(outDir, name))) console.error(line);
   if (webFile !== undefined) console.error("note  " + TAILWIND_SOURCE_NOT_NOTE);
   if (hasTarget) {
     const genericNote = writeGeneric
