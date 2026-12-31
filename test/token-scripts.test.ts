@@ -9,7 +9,7 @@ import { emitTokens, lintTokens, toCSS, toResolver, toTailwind } from "../design
 import { toNative } from "../design-to-code/tokens-native.ts";
 import { cssVarName, namesToken, nativeIdentifier, requiredCustomProps, tailwindVarName } from "../design-to-code/token-naming.ts";
 import { segs } from "../design-to-code/tokens-core.ts";
-import { codeOf, colorUses, declaredCustomProps } from "../design-to-code/code-scanner.ts";
+import { codeOf, colorHits, colorUses, declaredCustomProps } from "../design-to-code/code-scanner.ts";
 import { colorKey } from "../design-to-code/color.ts";
 import { codeTokensOf, joinToken } from "../design-to-code/code-joins.ts";
 import { builtCustomProps } from "../design-to-code/built-names.ts";
@@ -182,8 +182,26 @@ const COLOURS: Array<[hex: string, tokensCss: string, themeCss: string]> = [
   check("…so a row joins by its value", joinToken({ figmaName: "颜色/主要", key: null, kind: "color", value: "#ff3b30" }, { map: { version: 1 }, codeTokens: code.tokens }).join?.codeToken === "--颜色-主要");
 }
 {
+  // a Sass or Less variable: read, and its line judged, as one with an English name (test/code-scanner.test.ts [defs])
+  const sass = codeTokensOf([{ rel: "a.scss", text: "$größe-klein: 8px;\n$颜色-主要: #ff3b30 !default;\n.x { $größe-groß: 2px; }" }]).tokens;
+  check("a Sass variable at the top level is a code token; one in a rule is not", [...sass].join("|") === "$größe-klein,8px|$颜色-主要,#ff3b30");
+  check("…so a row joins by its value", joinToken({ figmaName: "颜色/主要", key: null, kind: "color", value: "#ff3b30" }, { map: { version: 1 }, codeTokens: sass }).join?.codeToken === "$颜色-主要");
+  const used = (rel: string, text: string, token: string): number => [...colorUses(codeOf([{ rel, text }]), () => [token]).values()].length;
+  const judged = (rel: string, text: (name: string) => string): string => [["brand-600", "$brand-600"], ["größe", "$größe"], ["颜色-主要", "$颜色-主要"], ["颜色-主要", "@颜色-主要"], ["größe", "größe"]].map(([name = "", token = ""]) => used(rel, text(name), token)).join("");
+  check("its own line at the top level is its definition", judged("a.scss", (n) => `$${n}: #ff3b30;`) === "00000" && judged("a.less", (n) => `@${n}: #ff3b30;`) === "00000" && judged("a.scss", (n) => `@use "theme" with (\n$${n}: #ff3b30\n);`) === "00000");
+  check("…and nothing else is: another variable, one local to a rule, an argument, a property", judged("a.scss", (n) => `$x${n}: #ff3b30;`) === "11111" && judged("a.scss", (n) => `$${n}x: #ff3b30;`) === "11111" && judged("a.scss", (n) => `.x {\n  $${n}: #ff3b30;\n}`) === "11111"
+    && judged("a.scss", (n) => `@include btn(\n$${n}: #ff3b30\n);`) === "11111" && judged("a.scss", (n) => `.x { color: #ff3b30; a: $${n}; }`) === "11111" && judged("a.css", (n) => `.${n} { color: #ff3b30; }`) === "11111");
+}
+{
   const built = builtCustomProps([{ rel: "t.scss", text: "$farben: (主要: #ff3b30, größe: #34c759);\n:root { @each $n, $v in $farben { --颜色-#{$n}: #{$v}; } }" }]);
   check("a name Sass puts together", built.makes("--颜色-主要") && built.makes("--颜色-größe") && !built.makes("--颜色-次要") && built.like("--颜色-次要")?.name === "--颜色-#{$n}");
+  const names = builtCustomProps([{ rel: "t.scss", text: "$größen: (klein: 1px);\n$grün: (hell: 2px);\n:root { @each $größe, $v in $größen { --g-#{$größe}: #{$v}; } }" }, { rel: "t.less", text: "@größen: { klein: 1px; };\n:root { each(@größen, { --l-@{key}: @value; }); }\n@größe: mitte;\n:root { --m-@{größe}: 1px; }" }]);
+  check("…with variables whose own names are not in English, each its own", names.makes("--g-klein") && !names.makes("--g-hell") && names.makes("--l-klein") && names.makes("--m-mitte") && !names.makes("--m-klein"));
+}
+{
+  // `_` is a space in an arbitrary property, whatever its script; elsewhere it is part of a name
+  const reads = (text: string): boolean => colorHits(text).length === 1;
+  check("[--x:…] with a name in another script is an arbitrary value, as [--x:…] is", ["--shadow", "--阴影", "--Größe"].every((p) => reads(`className=" [${p}:0_0_4px_#ff3b30]"`) && reads(`className=" [${p}:0_1px_rgb(255_59_48)]"`)) && !reads("阴影:0_1px_rgb(255_59_48)"));
 }
 {
   const seeded = seedFromCss(css, { source: "tokens.css" });

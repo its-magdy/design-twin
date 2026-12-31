@@ -228,8 +228,10 @@ const CATEGORY_PREFIXES = [...new Set([
 ])].sort((a, b) => b.length - a.length);
 const CATEGORY = new RegExp(`^(${CATEGORY_PREFIXES.join("|")})-`);
 const KEY_TAG = new RegExp(`[${Object.values(SUFFIX_SEP).join("")}][0-9a-f]{${KEY_TAG_LEN}}$`);
-/** A custom property's name in code, as the source of a pattern: CSS allows other scripts in one, and tokens.css writes them. */
-export const CUSTOM_PROPERTY = String.raw`--(?:[\w-]|[^\x00-\x7f])+`;
+/** One character of a name in a stylesheet, as the source of a pattern: CSS, Sass and Less allow other scripts in one. */
+export const NAME_CHAR = String.raw`[\w\u0080-\uffff-]`;
+/** A custom property's name in code, as the source of a pattern; tokens.css writes them in every script. */
+export const CUSTOM_PROPERTY = `--${NAME_CHAR}+`;
 const VAR_WITH_FALLBACK = new RegExp(String.raw`var\(\s*(${CUSTOM_PROPERTY})\s*,[^)]*\)`, "g"), VAR_CALL = new RegExp(String.raw`^var\((${CUSTOM_PROPERTY})\)$`);
 const V4_PROPERTY = new RegExp(String.raw`^[a-z-]+-\((${CUSTOM_PROPERTY})\)$`); // Tailwind v4 `bg-(--brand)` reads the property directly
 function tokenCore(x: unknown): string {

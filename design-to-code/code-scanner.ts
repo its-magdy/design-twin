@@ -9,7 +9,7 @@ import { colorKey, formatHex, parseCssColor } from "./color.ts";
 import { getOrInit } from "./map-util.ts";
 import { DESIGN_DIR, isDesignTwinDir } from "../bridge/src/project-layout.ts";
 import { cssStylesParts, isCssStyleLine } from "../bridge/src/css-styles.ts";
-import { CUSTOM_PROPERTY, namesToken } from "./token-naming.ts";
+import { CUSTOM_PROPERTY, NAME_CHAR, namesToken } from "./token-naming.ts";
 
 /** One file with its text (rel is project-relative). `styleShadows` (codeOf): where a generated stylesheet has the shadows of
  *  Figma's effect styles, each `[start, end)` one declaration's value. */
@@ -226,7 +226,7 @@ const DECLARATION = new RegExp(String.raw`(^|[\s;{,(])(${CUSTOM_PROPERTY}|[\w$][
 const QUOTED_KEY = /^\s*(["'])([\w$-]+)\1\s*:\s*["'`]?[^;,}\n"'`[\]]*$/;
 // …a Sass or Less variable at the top level of its file (an indented one is local to a rule, and one inside an open `(` is
 // an argument or a parameter: inParens)…
-const SASS_VARIABLE = /^[$@]([\w-]+)\s*:[^;,}\n]*$/;
+const SASS_VARIABLE = new RegExp(String.raw`^[$@](${NAME_CHAR}+)\s*:[^;,}\n]*$`);
 // …and a custom property further along the line: in a style object or attribute, in a Tailwind class
 // (`[--brand-600:#5b5fc7]`), or either colour of a light-dark(…).
 const INLINE_PROPERTY = new RegExp(String.raw`(?:^|[\s;{,("'\x60[])(${CUSTOM_PROPERTY})(?:["'\x60]\s*:\s*["'\x60]?|\s*:\s*)(?:[^;,}\n"'\x60\]]*|light-dark\((?:[^();}\n"'\x60]|\([^()\n]*\))*)$`);

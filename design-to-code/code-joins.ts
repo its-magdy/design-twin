@@ -17,7 +17,7 @@
 import type { CodeJoin, CodeJoinWarning, CodeUsage, CodeUsageWarning, ComponentPropValues, JsonValue } from "./types.ts";
 import { isJsonObject } from "./types.ts";
 import { colorKey, formatHex, parseCssColor } from "./color.ts";
-import { CUSTOM_PROPERTY } from "./token-naming.ts";
+import { CUSTOM_PROPERTY, NAME_CHAR } from "./token-naming.ts";
 import { nullProto } from "../bridge/src/json-util.ts";
 
 /** Where the code map is committed, project-relative (plan-skeleton's default for --code-map). */
@@ -63,7 +63,7 @@ export interface CodeTokens { tokens: Map<string, CodeTokenValue>; warnings: str
 const ROOTISH = /^(?::root|html|:host|@theme(?:\s+[\w-]+)*|@layer(?:\s[\s\S]*)?)$/i;
 const rootish = (prelude: string): boolean => prelude.split(",").every((p) => ROOTISH.test(p.trim()));
 
-const DECLARED = new RegExp(String.raw`^(${CUSTOM_PROPERTY}|\$[\w-]+)\s*:\s*([\s\S]*?)\s*(?:!important|!default)?\s*$`);
+const DECLARED = new RegExp(String.raw`^(${CUSTOM_PROPERTY}|\$${NAME_CHAR}+)\s*:\s*([\s\S]*?)\s*(?:!important|!default)?\s*$`);
 
 /** Every custom property (and top-level SCSS $variable) a stylesheet defines for its default theme, as written. */
 function stylesheetTokens(text: string, out: Map<string, CodeTokenValue>): void {
