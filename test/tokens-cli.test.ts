@@ -297,6 +297,65 @@ console.log("tokens CLI — --native and the style files beside the catalog:");
   ok(`a style file that is not JSON fails loud (exit 2, names it) rather than being skipped (got ${bad.status}: ${bad.err.trim()})`, bad.status === 2 && /styles\.text\.json/.test(bad.err));
 }
 
+// ---------- the same style files in tokens.css and theme.css (#299) ----------
+console.log("tokens CLI — the style files beside the catalog, for the web:");
+{
+  const dir = path.join(tmp, "web-styles"), ds = path.join(dir, "design-system"); fs.mkdirSync(ds, { recursive: true });
+  const cat = path.join(ds, "tokens.json"), text = path.join(ds, "styles.text.json"), effect = path.join(ds, "styles.effect.json");
+  const at = (...p: string[]): string => path.join(dir, ...p);
+  fs.writeFileSync(cat, catalog(BASE));
+  const bare = run(dir, cat, "bare", "--web", "tailwind", "--also-generic");
+  const textDoc = (size: number): string => JSON.stringify({ styles: [{ name: "Body/Default", size, font: "Example Sans", weight: "Regular" }] });
+  fs.writeFileSync(text, textDoc(16));
+  fs.writeFileSync(effect, JSON.stringify({ styles: [{ name: "Raised", effects: [{ type: "drop_shadow", color: "#00000033", offset: { x: 0, y: 2 }, radius: 4 }, { type: "noise" }] }] }));
+  const g = run(dir, cat, "out", "--web", "tailwind", "--also-generic");
+  const css = readOr(at("out", "tokens.css")), theme = readOr(at("out", "theme.css"));
+  ok("tokens.css and theme.css hold the styles, and the summary counts them", g.status === 0 && css.includes("  --text-Body-Default-font-size: 16px;\n") && css.includes("  --shadow-Raised: 0 2px 4px 0 #00000033;\n")
+    && theme.includes("  --text-figma-body-default: 16px;\n") && theme.includes("  --shadow-figma-raised: 0 2px 4px 0 #00000033;\n") && /\(2 variables, 1 text styles, 1 effect styles\)/.test(g.out));
+  const LINE = /^\/\* designtwin-source: design-system\/tokens\.json · 2 variables · sha256 [0-9a-f]{12} · 2 styles · sha256 [0-9a-f]{12} \*\/\n/;
+  ok("both files' source lines count and hash the styles; without styles the line has no such part", LINE.test(css) && LINE.test(theme) && bare.status === 0 && !readOr(at("bare", "tokens.css")).includes("styles"));
+  ok("what a style has that CSS cannot hold is on stderr, once for both files", g.err.split("a noise effect has no CSS token form").length === 2);
+  ok("one note says the JSON files hold variables only, and they are what they were", g.err.split("hold variables only: the 1 text styles, 1 effect styles").length === 2 && !bare.err.includes("hold variables only")
+    && ["tokens.dtcg.json", "tokens.resolver.json"].every((f) => readOr(at("out", f)) === readOr(at("bare", f))));
+  const generic = run(dir, cat, "gen");
+  ok("the generic set alone counts them too, and says nothing of theme.css", generic.status === 0 && readOr(at("gen", "tokens.css")) === css && /1 text styles, 1 effect styles\)/.test(generic.out) && !generic.err.includes("theme.css"));
+  const alone = run(dir, cat, "alone", "--web", "tailwind");
+  ok("theme.css alone: no note about JSON files it did not write, and nothing about tokens.css", alone.status === 0 && readOr(at("alone", "theme.css")) === theme && !/variables only|tokens\.css can/.test(alone.err));
+  ok("our own file with styles is written again, byte for byte", run(dir, cat, "out", "--web", "tailwind", "--also-generic").status === 0 && readOr(at("out", "theme.css")) === theme);
+
+  ok("--check: current, then stale when a style alone changed", run(dir, cat, "--check", at("out", "theme.css")).status === 0 && (fs.writeFileSync(text, textDoc(17)), run(dir, cat, "--check", at("out", "theme.css")).status === 1));
+  const older = run(dir, cat, "--check", at("bare", "theme.css"));
+  ok(`--check on a file made without them: still current, and says the styles are not in it (got ${older.status}: ${older.err.trim()})`, older.status === 0 && /^note .*holds none of the styles beside .*\(1 text styles, 1 effect styles\)/m.test(older.err));
+  fs.writeFileSync(text, "{ not json");
+  const broken = run(dir, cat, "--check", at("bare", "theme.css"));
+  ok(`…and a style file it cannot read does not change its exit, but is said (got ${broken.status}: ${broken.err.trim()})`, broken.status === 0 && /^note .*cannot be read: .*styles\.text\.json/m.test(broken.err));
+  fs.rmSync(text); fs.rmSync(effect);
+  ok("…and with no style files there is nothing to say", run(dir, cat, "--check", at("bare", "theme.css")).err === "");
+}
+
+// ---------- a Display P3 file (#299) ----------
+console.log("tokens CLI — a Display P3 file:");
+{
+  const dir = path.join(tmp, "p3"); fs.mkdirSync(dir);
+  const vars = path.join(dir, "variables.json"), ALL = ["--web", "tailwind", "--also-generic"];
+  const files = (out: string): Array<[string, string]> => [["tokens.css", "/* "], ["theme.css", "/* "], ["DesignTokens.kt", "// "]].map(([f, open]): [string, string] => [readOr(path.join(dir, out, f ?? "")), open ?? ""]);
+  const go = (out: string, extra: Record<string, unknown>): { err: string; status: boolean } => {
+    fs.writeFileSync(vars, catalog(BASE, extra));
+    const a = run(dir, vars, out, ...ALL), b = run(dir, vars, out, "--native", "compose");
+    return { err: a.err + b.err, status: a.status === 0 && b.status === 0 };
+  };
+  const p3 = go("p3", { colorProfile: "display_p3" });
+  const COMMENT = "This Figma file is Display P3: the colours below are its P3 values written as hex, which code reads as sRGB (more muted than in Figma). tokens.dtcg.json has them as display-p3.";
+  ok("the comment is the second line of tokens.css, theme.css and the native file", p3.status && files("p3").every(([t, open]) => (t.split("\n")[1] ?? "") === open + COMMENT + (open === "/* " ? " */" : "")));
+  ok("each run warns once, naming the files it wrote", p3.err.split("warn  this Figma file is Display P3:").length === 3 && /Display P3: tokens\.css, theme\.css hold /.test(p3.err) && /Display P3: DesignTokens\.kt holds .*\(pass --also-generic to write it\)/.test(p3.err));
+  ok("the colours stay the export's hex", files("p3").every(([t]) => /#ffbc1c|0xFFFFBC1C/i.test(t)));
+  ok("--check still finds the source line", run(dir, vars, "--check", path.join(dir, "p3", "theme.css")).status === 0);
+  for (const [name, extra] of [["srgb", { colorProfile: "srgb" }], ["legacy", { colorProfile: "legacy" }], ["none", {}]] as const) {
+    const r = go(name, extra);
+    ok(`${name}: no comment, no warning, and otherwise the same files`, r.status && !/P3/.test(r.err) && files(name).every(([t, open], i) => !t.includes("P3") && files("p3")[i]?.[0].replace(`${open}${COMMENT}${open === "/* " ? " */" : ""}\n`, "") === t));
+  }
+}
+
 // ---------- a bad style file stops the run before its first write (#422) ----------
 console.log("tokens CLI — a style file that cannot be read, and what the run leaves on disk:");
 {
@@ -319,7 +378,10 @@ console.log("tokens CLI — a style file that cannot be read, and what the run l
     reset(); spoil(path.join(ds, name));
     const r = run(dir, cat, "out", ...ALL);
     ok(`${name} ${kind}: exit 2, the file named, no output directory made (got ${r.status}: ${r.err.trim()})`, r.status === 2 && r.err.includes(name) && r.out === "" && !fs.existsSync(out));
-    ok("…and a run without --native does not read it", run(dir, cat, "out", "--web", "tailwind", "--also-generic").status === 0 && run(dir, cat, "out").status === 0);
+    for (const flags of [["--web", "tailwind"], []]) {
+      const web = run(dir, cat, "out", ...flags);
+      ok(`…and so is a CSS run (${flags.join(" ") || "the generic set"}): exit 2, nothing written (got ${web.status})`, web.status === 2 && web.err.includes(name) && !fs.existsSync(out));
+    }
   }
   // over the output of an earlier run: every file stays as it was, though the catalog has changed since
   reset();

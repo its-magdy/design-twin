@@ -1,0 +1,122 @@
+{
+  "$schema": "https://www.designtokens.org/schemas/2025.10/resolver.json",
+  "version": "2025.10",
+  "sets": {
+    "Primitives": {
+      "description": "Primitives (default mode values)",
+      "sources": [
+        {
+          "$ref": "tokens/primitives.json"
+        }
+      ],
+      "$extensions": {
+        "figma.com": {
+          "collection": "Primitives"
+        }
+      }
+    },
+    "Theme": {
+      "description": "Theme (default mode values)",
+      "sources": [
+        {
+          "$ref": "tokens/theme.json"
+        }
+      ],
+      "$extensions": {
+        "figma.com": {
+          "collection": "Theme"
+        }
+      }
+    },
+    "Density": {
+      "description": "Density (default mode values)",
+      "sources": [
+        {
+          "$ref": "tokens/density.json"
+        }
+      ],
+      "$extensions": {
+        "figma.com": {
+          "collection": "Density"
+        }
+      }
+    }
+  },
+  "modifiers": {
+    "Theme": {
+      "description": "Theme mode",
+      "contexts": {
+        "Light": [],
+        "Dark": [
+          {
+            "$ref": "tokens/theme.dark.json"
+          }
+        ]
+      },
+      "default": "Light",
+      "$extensions": {
+        "figma.com": {
+          "collection": "Theme",
+          "defaultMode": "Light"
+        }
+      }
+    },
+    "Density": {
+      "description": "Density mode",
+      "contexts": {
+        "Roomy": [],
+        "Tight": [
+          {
+            "$ref": "tokens/density.tight.json"
+          }
+        ]
+      },
+      "default": "Roomy",
+      "$extensions": {
+        "figma.com": {
+          "collection": "Density",
+          "defaultMode": "Roomy"
+        }
+      }
+    },
+    "Brand": {
+      "description": "Brand overrides (extended collection)",
+      "contexts": {
+        "none": [],
+        "Sunny": [],
+        "Night": [
+          {
+            "$ref": "tokens/brand.night.json"
+          }
+        ]
+      },
+      "default": "none",
+      "$extensions": {
+        "figma.com": {
+          "collection": "Brand",
+          "defaultMode": "none"
+        }
+      }
+    }
+  },
+  "resolutionOrder": [
+    {
+      "$ref": "#/sets/Primitives"
+    },
+    {
+      "$ref": "#/sets/Theme"
+    },
+    {
+      "$ref": "#/sets/Density"
+    },
+    {
+      "$ref": "#/modifiers/Theme"
+    },
+    {
+      "$ref": "#/modifiers/Density"
+    },
+    {
+      "$ref": "#/modifiers/Brand"
+    }
+  ]
+}

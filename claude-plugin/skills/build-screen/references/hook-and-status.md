@@ -51,7 +51,7 @@ be valid JSON, or move it out of `design/plan/`.
 It **blocks** on: a raw colour in a source file of `files[]` whose value the plan resolved to a real token (`#hex`,
 `0xFF…`, `rgb()`, `hsl()`, `oklch()`, `oklab()`, `color(srgb …)`, also with Tailwind's underscores, `bg-[rgb(255_0_0)]`;
 comments, prose strings and `.svg`/`.json` files are not scanned, and a token's own *definition*, e.g.
-`--color-figma-brand-600: #5B5FC7`, is not a usage, though another spelling of that colour elsewhere is; a colour in an `@supports` condition is not a usage either), a visible design node with no anchor, — web
+`--color-figma-brand-600: #5B5FC7`, is not a usage, though another spelling of that colour elsewhere is; a colour in an `@supports` condition is not a usage either, nor one in the shadow of a Figma effect style as `tokens.js` wrote it in `tokens.css` / `theme.css`; a shadow you add or move is), a visible design node with no anchor, — web
 profiles — no `data-dt-node` tag in any plan's files, and a hand edit of `verification.recorded` (above).
 
 The rest warns: merged Figma tokens, missing a11y/coverage evidence, tag coverage below 50%, `[16px]` where a token

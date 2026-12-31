@@ -56,10 +56,14 @@ check("the absolute 'not the merged variables.json' is gone; the shared-shell ru
 check("web-tailwind names `data-theme-<collection>` scoping for shared mode names (declared modes, besides the default)", /data-theme-<collection>/.test(tw) && /only one collection declares \(besides its default\)/.test(tw));
 check("web-css-modules tokens.css note: `data-theme-<collection>` and the tokens.js warning", /data-theme-<collection>.{0,120}tokens\.js. warns which attributes/.test(cssm));
 check("web-tailwind: `--font-figma-*` and STRING tokens left out of theme.css", /font-figma-\*/.test(tw) && /STRING/.test(tw));
-// Tailwind v4: text-[…]/text-figma-* set only font-size; leading-normal is 1.5 (not CSS normal); font-[N] and a bare
+// #299: a named text or effect style is used by its generated name on both web profiles, not retyped
+check("web profiles: a node with styles.text / styles.effect takes the generated classes / properties, not retyped values",
+  /`text-figma-heading-large`.{0,120}`font-figma-heading-large`/.test(tw) && /`shadow-figma-card-raised`/.test(tw) && /font: var\(--text-Heading-Large\)/.test(cssm) && /box-shadow: var\(--shadow-Card-Raised\)/.test(cssm)
+  && [tw, cssm].every((p) => /`styles\.text` \/ `styles\.effect` takes .{0,20}, not retyped values/.test(p)));
+// Tailwind v4: text-[…] and a font-size variable's text-figma-* set only font-size; leading-normal is 1.5 (not CSS normal); font-[N] and a bare
 // font-(--x) are weights, a family needs a quoted arbitrary value or the family-name: hint.
 check("web-tailwind: line height set on every text element (text-[…] sets only font-size), px → rem, auto → leading-[normal]",
-  /Set the line height on every text element: `text-\[…\]` and the generated `text-figma-\*` set only `font-size`/.test(tw)
+  /Set the line height on every text element: `text-\[…\]` and a font-size variable's `text-figma-\*` set only `font-size`/.test(tw)
   && /`text-\[0\.875rem\]\/\[1\.25rem\]`/.test(tw) && /`px` → rem like the size, `leading-\[px\/16 rem\]`/.test(tw)
   && /`auto` → `leading-\[normal\]` \(`leading-normal` is Tailwind's 1\.5, not CSS `normal`\)/.test(tw) && !/leading-\[Npx\]/.test(tw));
 check("web-tailwind: font family vs weight — font-figma-* for a token, quoted family + fallback stack, family-name: hint",

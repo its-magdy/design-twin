@@ -1,0 +1,130 @@
+{
+  "Gray": {
+    "100": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.9608,
+          0.9608,
+          0.9608
+        ],
+        "hex": "#f5f5f5"
+      }
+    }
+  },
+  "gray": {
+    "100": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.9412,
+          0.9412,
+          0.9412
+        ],
+        "hex": "#f0f0f0"
+      }
+    }
+  },
+  "Space-3": {
+    "$type": "dimension",
+    "$value": {
+      "value": 16,
+      "unit": "px"
+    }
+  },
+  "(Space-3)": {
+    "$type": "dimension",
+    "$value": {
+      "value": 12,
+      "unit": "px"
+    }
+  },
+  "default": {
+    "$type": "color",
+    "$value": {
+      "colorSpace": "srgb",
+      "components": [
+        0.2,
+        0.4,
+        0.6
+      ],
+      "hex": "#336699"
+    }
+  },
+  "2xl": {
+    "$type": "dimension",
+    "$value": {
+      "value": 24,
+      "unit": "px"
+    }
+  },
+  "🔥-Hot": {
+    "$type": "color",
+    "$value": {
+      "colorSpace": "srgb",
+      "components": [
+        1,
+        0.2667,
+        0
+      ],
+      "hex": "#ff4400"
+    }
+  },
+  "Font": {
+    "Body": {
+      "$type": "string",
+      "$value": "Example Sans Display"
+    }
+  },
+  "Label": {
+    "Weight": {
+      "$type": "string",
+      "$value": "Semi Bold"
+    }
+  },
+  "Opacity": {
+    "Muted": {
+      "$type": "number",
+      "$value": 40,
+      "$extensions": {
+        "figma.com": {
+          "unit": "percent"
+        }
+      }
+    }
+  },
+  "Weight": {
+    "Bold": {
+      "$type": "number",
+      "$value": 700
+    }
+  },
+  "Size": {
+    "Body": {
+      "$type": "dimension",
+      "$value": {
+        "value": 16,
+        "unit": "px"
+      }
+    }
+  },
+  "Flag": {
+    "Dense": {
+      "$type": "string",
+      "$value": "true",
+      "$extensions": {
+        "figma.com": {
+          "originalType": "boolean"
+        }
+      }
+    }
+  },
+  "Card": {
+    "Surface": {
+      "$type": "color",
+      "$value": "{Surface.Base}"
+    }
+  }
+}

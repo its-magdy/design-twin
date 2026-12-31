@@ -276,7 +276,8 @@ Read these before writing ANY script against an export JSON (field names guessed
 
 - **`effects[]`**:
   - `drop_shadow` / `inner_shadow` — `color` (hex8), `offset{x,y}`, `radius` (= CSS blur radius),
-    `spread`, `blendMode`, `behindNode`, `tokens`. Multiple shadows stack in order.
+    `spread`, `blendMode`, `behindNode`, `tokens`. Several shadows stack bottom to top: the last one is on top.
+    CSS `box-shadow` / `text-shadow` put the first on top, so list them there in reverse.
   - `layer_blur` (blurs the node) vs `background_blur` (blurs what's behind it — needs a translucent
     fill to be visible) — `radius`, `blurType:"progressive"` with `startOffset`/`endOffset`/
     `startRadius` (a ramped blur; no platform has one — mask a blur with a gradient, or use the node's `fallback` PNG).
