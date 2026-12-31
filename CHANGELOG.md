@@ -34,7 +34,10 @@ list of merged PRs.
       `a`), is listed with it as two tokens that had one name. Only the other had it.
     - Types that had one earlier name with a counter (`TokenTokens`, `TokenTokens2`), when their collections are in
       another order now or one was added before them: the types and their modes are listed under each other's earlier
-      name, a line can name a type the earlier file never had, and the tokens of those types are not listed.
+      name, and a line can name a type the earlier file never had. Of their tokens, one whose Figma name is in both
+      types can be listed under the other type's name, and the others are not listed.
+    - A text or effect style that had a key at its end, and has the name without it now because the style before it
+      is gone or comes after it, is not listed.
   - A script other than Latin and Cyrillic is spelled as `u` and its code points where only ASCII goes. The comment at
     the top of `theme.css`, and the one on each native token, gives the Figma name. A name with no letter or digit
     (`★/◆`) is its code points in every file.

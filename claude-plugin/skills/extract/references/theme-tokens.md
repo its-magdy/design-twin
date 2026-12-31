@@ -159,14 +159,17 @@ now (`Grosse (M)` beside `Größe/M`). An old name that stood for several tokens
 note gives each one's Figma name, so look at each place. The note is printed once: after that run the file has the new names.
 Run it before the catalog changes: with another catalog it lists only what the earlier file shows. A native token's old name
 is the one that has its Figma name beside it, in its own type, in that file, so it is also found when the variables are in
-another order. Three things in the native files are not covered:
+another order. Four things in the native files are not covered:
 
 - Two tokens with names in English letters that only trade the key at their end, because their order changed, are not listed.
 - A token added since, with the earlier name of another and its value in every mode (`a` beside `é/a`, which was `a`), is
   listed with it as two tokens that had one name. Only the other had it.
 - Types that had one earlier name with a counter (`TokenTokens`, `TokenTokens2`), when their collections are in another
-  order now or one was added before them: the types and their modes are listed under each other's earlier name, a line can
-  name a type the earlier file never had, and the tokens of those types are not listed.
+  order now or one was added before them: the types and their modes are listed under each other's earlier name, and a line
+  can name a type the earlier file never had. Of their tokens, one whose Figma name is in both types can be listed under
+  the other type's name, and the others are not listed.
+- A text or effect style that had a key at its end, and has the name without it now because the style before it is gone or
+  comes after it, is not listed.
 
 `--check` on a file with the earlier names says `current`, with a note that a new run changes N names; for the list, that
 run has to write over the file.
