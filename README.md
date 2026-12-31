@@ -3,11 +3,12 @@
   <img alt="Design Twin" src="assets/wordmark-tile.svg" height="72">
 </h1>
 
-> Figma → code with Claude Code, on the **free** Figma plan. No REST API key, no cloud service in between: the plugin
-> hands the design to your coding agent over localhost.
+> Figma ↔ code with Claude Code, on the **free** Figma plan. No REST API key, no cloud service in between: the plugin
+> hands the design to your coding agent over localhost, and the agent can write back to the file.
 
 Design Twin reads a Figma screen through a local plugin and has Claude Code build it in your stack, with your own
-components and tokens, then checks the result against the design.
+components and tokens, then checks the result against the design. It also works the other way: Claude Code can design
+in the Figma file, once you allow edits, and by default you approve each change in the plugin window.
 
 <p align="center">
   <img src="assets/demo.gif" alt="Illustration of the Design Twin loop: the plugin connects over localhost, Claude Code runs extract, audit-design, build-screen and verify, a drifted node is fixed and the verify passes." width="800">

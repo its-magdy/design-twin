@@ -52,6 +52,9 @@ list of merged PRs.
     run would change; the exit code is the same.
 - `tokens` ends with exit 2 and writes nothing when a style file beside the catalog is there but cannot be read. Before,
   only a run with `--native` read those files (#299).
+- **The descriptions say Figma ↔ code.** The README taglines, the npm package description and the Claude Code plugin
+  and marketplace descriptions now say that Design Twin also writes to Figma, and name the `verify` and
+  `design-in-figma` skills.
 
 ### Added
 
