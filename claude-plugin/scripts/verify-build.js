@@ -2467,7 +2467,8 @@ function scanText(rel, text) {
   return out;
 }
 var withoutStrings = (text) => text.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, (s) => s.charAt(0) + " ".repeat(s.length - 2) + s.charAt(0));
-var codeOf = (files) => files.filter((f) => isSourceFile(f.rel)).map((f) => ({ rel: f.rel, text: scanText(f.rel, f.text) }));
+var isGeneratedCss = (f) => isStylesheet(f.rel) && /\/\* designtwin-source: /.test(f.text.slice(0, 4096));
+var codeOf = (files) => files.filter((f) => isSourceFile(f.rel)).map((f) => ({ rel: f.rel, text: scanText(f.rel, f.text), ...isGeneratedCss(f) ? { generated: true } : {} }));
 function inArbitraryValue(text, index) {
   let closed = 0;
   for (let i = index - 1; i >= Math.max(0, index - 2e3); i--) {
@@ -2638,6 +2639,7 @@ function isDefinitionAt(file, index, codeToken) {
   const sass = stylesheet ? SASS_VARIABLE.exec(before)?.[1] : void 0;
   return sass !== void 0 ? names("--" + sass, 0) && !inParens(file.text, lineStart) : !stylesheet && !inTernary(lineStart) && names(QUOTED_KEY.exec(before)?.[2], before.search(/\S/));
 }
+var isShadowDefinition = (file, index) => file.generated === true && /^\s*--shadow-[^\s:;{}]+\s*:/.test(file.text.slice(Math.max(file.text.lastIndexOf(";", index), file.text.lastIndexOf("{", index)) + 1, index));
 var isUse = (file, index, codeTokens) => !codeTokens.some((t) => isDefinitionAt(file, index, t));
 function literalUses(code, literal, codeTokens, exempt = []) {
   let found = false;
@@ -2659,7 +2661,7 @@ function colorUses(code, codeTokensOf, exempt = []) {
   for (const f of code) {
     if (exempt.includes(f.rel)) continue;
     for (const { key, literal, index } of colorHits(f.text)) {
-      if (uses.get(key)?.get(literal)?.includes(f.rel) || !isUse(f, index, getOrInit(tokens, key, () => codeTokensOf(key)))) continue;
+      if (uses.get(key)?.get(literal)?.includes(f.rel) || isShadowDefinition(f, index) || !isUse(f, index, getOrInit(tokens, key, () => codeTokensOf(key)))) continue;
       getOrInit(getOrInit(uses, key, () => /* @__PURE__ */ new Map()), literal, () => []).push(f.rel);
     }
   }

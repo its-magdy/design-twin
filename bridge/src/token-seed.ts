@@ -49,7 +49,7 @@ import { cellProblem, MAX_TABLE_ROWS, type VariableTypeName } from "./create-spe
 import { formatHex, parseHexColor } from "./hex-color.ts";
 import { isUnknownArray } from "./json-util.ts";
 import { checkStyleSet, type EffectSpec, type SourceValue, type StyleSet } from "./source-spec.ts";
-import { CSS_MODES_NOTE } from "./project-layout.ts";
+import { CSS_MODES_NOTE, CSS_STYLES_NOTE } from "./project-layout.ts";
 import { cssDeclarations, cssExcerpt, cssTokenValue, cssWins, THEME_AXIS, type CssDecl, type CssValue } from "./css-tokens.ts";
 
 /** A token that is not seeded (or, in `partly`, seeded only in part), and why. */
@@ -1150,7 +1150,18 @@ export function seedFromCss(text: string, opts: { collection?: string | undefine
   const source = opts.source || "the CSS file";
   const parsed = cssDeclarations(text);
   if ("error" in parsed) return { error: source + " cannot be read as CSS: " + parsed.error };
-  const { decls, rootNames } = parsed.read;
+  const { rootNames } = parsed.read;
+  // Our own file's Figma styles (a text style's `--text-…-font-size`, a `--shadow-…`) are no variables: seeded, each
+  // would come back as one. They are the names set between their comment and the end of that block, wherever else the file
+  // says them again.
+  const styleNames = new Set<string>();
+  const noteAt = text.indexOf(CSS_STYLES_NOTE);
+  if (noteAt >= 0) {
+    const from = text.slice(0, noteAt).split("\n").length, end = text.indexOf("\n}", noteAt);
+    const to = end < 0 ? Infinity : text.slice(0, end).split("\n").length;
+    for (const d of parsed.read.decls) if (d.line > from && d.line <= to) styleNames.add(d.name);
+  }
+  const decls = parsed.read.decls.filter((d) => !styleNames.has(d.name));
   // Our own tokens.css / theme.css says values again for a section in another mode, under @scope, `:where(…)` or `:is(…)`
   // (see below): those are no tokens of their own, so they do not count as tokens (each is still read once, bounded below).
   const generated = text.includes(CSS_MODES_NOTE);
@@ -1164,6 +1175,7 @@ export function seedFromCss(text: string, opts: { collection?: string | undefine
   if (filed > MAX_SEED_WORK) return { error: source + " sets " + filed + " values (a declaration once per theme selector of its rule), more than the " + MAX_SEED_WORK + " a seed reads: split it into smaller files" };
   const base = opts.collection || DEFAULT_SEED_COLLECTION;
   const g = new Gather();
+  if (styleNames.size) g.unmapped.push({ token: [...styleNames].slice(0, 3).join(", ") + (styleNames.size > 3 ? ", … (" + styleNames.size + " properties)" : ""), reason: "a value of a Figma text or effect style, not a variable (the file's own comment says so)" });
   /** One declaration, the specificity of the selector it is set under, and its bare selectors' (0: none). */
   interface At { d: CssDecl; spec: number; bareSpec: number }
   /** A base declaration; `named`: by set of modes, the specificity of the selector that named its default mode in the

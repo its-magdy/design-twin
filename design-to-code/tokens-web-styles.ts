@@ -67,10 +67,10 @@ export interface WebStyleEnv {
   bound: (name: string, form: BoundForm, who: string) => Bound;
   /** Who already holds a property name ("variable 'Text/Body'"), or null. */
   holder: (prop: string) => string | null;
-  /** A family name as a font-family value (quoted, with a generic fallback). */
-  family: (raw: string, hint: string) => string;
+  /** A family name as a font-family value (quoted, with a generic fallback); `escaped`: a character of it was rewritten. */
+  family: (raw: string, hint: string) => { css: string; escaped: boolean };
   /** Says when a field written as Figma exported it is bound to a variable that differs between modes. */
-  literalNote: (label: string, tokens: Record<string, string>) => void;
+  literalNote: (label: string, tokens: Readonly<Record<string, unknown>>) => void;
 }
 /** One custom property: its CSS, and the properties its value reads. */
 export interface WebStyleDecl { prop: string; css: string; deps: readonly string[] }
@@ -89,28 +89,26 @@ const num = (x: number): string => String(round(x));
 /** A length in px; 0 stays unitless. */
 const px = (x: number): string => (round(x) === 0 ? "0" : num(x) + "px");
 
-/** The one variable a field is bound to (null: not bound, or to several). */
-function boundName(tokens: unknown, field: string): string | null {
-  if (!tokens || typeof tokens !== "object") return null;
+/** The variables a field is bound to, by name. */
+function boundNames(tokens: unknown, field: string): string[] {
+  if (!tokens || typeof tokens !== "object" || !Object.hasOwn(tokens, field)) return [];
   const b: unknown = (tokens as Record<string, unknown>)[field];
-  if (typeof b === "string" && b) return b;
-  return Array.isArray(b) && b.length === 1 && typeof b[0] === "string" && b[0] ? b[0] : null;
+  return (Array.isArray(b) ? b : [b]).filter((x): x is string => typeof x === "string" && x !== "");
 }
 
 /** Reads one style's bound fields: `value` gives var() or the literal, and `done` reports what stayed a literal. */
 function binder(env: WebStyleEnv, label: string, warnings: string[]) {
-  const missing: string[] = [], literal: Record<string, string> = {};
+  const missing: string[] = [], literal: Record<string, string[]> = {};
   return {
     /** `literalCss`: the value Figma exported, as CSS (undefined: the style has none). `form` null: no variable can be written here. */
     value(tokens: unknown, field: string, literalCss: string | undefined, form: BoundForm | null, wrap?: (v: string) => string): Val | undefined {
-      const name = boundName(tokens, field);
-      if (name === null) return literalCss === undefined ? undefined : lit(literalCss);
-      const b: Bound = form === null ? { why: "form" } : env.bound(name, form, `${label} (${field})`);
+      const names = boundNames(tokens, field), [name] = names;
+      if (name === undefined) return literalCss === undefined ? undefined : lit(literalCss);
+      const b: Bound = form === null || names.length > 1 ? { why: "form" } : env.bound(name, form, `${label} (${field})`);
       if ("prop" in b) return { css: wrap ? wrap(`var(${b.prop})`) : `var(${b.prop})`, deps: [b.prop] };
-      if (literalCss === undefined) return undefined;
-      if (b.why === "missing") missing.push(`${field} → '${name}' (${literalCss})`);
-      literal[field] = name;
-      return lit(literalCss);
+      if (b.why === "missing") missing.push(`${field} → '${name}' (${literalCss ?? "the export has no value"})`);
+      literal[field] = names;
+      return literalCss === undefined ? undefined : lit(literalCss);
     },
     done(): void {
       if (missing.length) warnings.push(`${label}: bound to a variable this catalog does not hold, or that has no line in the file (${missing.join("; ")}) — written as the value Figma exported, not as var()`);
@@ -144,7 +142,9 @@ function textModel(s: TextStyle, env: WebStyleEnv, warnings: string[]): TextMode
   const t: TextModel = { italic: false };
   const set = <K extends keyof TextModel>(k: K, v: TextModel[K] | undefined): void => { if (v !== undefined) t[k] = v; };
 
-  set("family", b.value(s.tokens, "fontFamily", typeof s.font === "string" && s.font.trim() ? env.family(s.font, s.name) : undefined, "family"));
+  const family = typeof s.font === "string" && s.font.trim() ? env.family(s.font, s.name) : undefined;
+  if (family?.escaped) warnings.push(`${label}: font family ${JSON.stringify(s.font)} contains CSS-structural characters; escaped for safety`);
+  set("family", b.value(s.tokens, "fontFamily", family?.css, "family"));
   const sizeOk = finite(s.size) && s.size > 0;
   if (s.size !== undefined && !sizeOk) warnings.push(`${label}: font size ${JSON.stringify(s.size)} is not a positive number — left out`);
   set("size", b.value(s.tokens, "fontSize", sizeOk && finite(s.size) ? px(s.size) : undefined, "length"));
@@ -185,8 +185,10 @@ function textModel(s: TextStyle, env: WebStyleEnv, warnings: string[]): TextMode
   }
   // What CSS has no property of the text itself for: said, never dropped.
   const extra: string[] = [];
-  if (finite(s.paragraphSpacing) && s.paragraphSpacing !== 0) extra.push(`paragraph spacing ${s.paragraphSpacing} (a margin between paragraphs)`);
-  if (finite(s.listSpacing) && s.listSpacing !== 0) extra.push(`list spacing ${s.listSpacing} (a margin between list items)`);
+  for (const [field, what, how] of [["paragraphSpacing", "paragraph spacing", "a margin between paragraphs"], ["listSpacing", "list spacing", "a margin between list items"]] as const) {
+    const v = s[field], names = boundNames(s.tokens, field);
+    if ((finite(v) && v !== 0) || names.length) extra.push(`${what} ${finite(v) ? v : 0}${names.map((x) => `, bound to '${x}'`).join("")} (${how})`);
+  }
   if (typeof s.leadingTrim === "string" && s.leadingTrim) extra.push(`leading trim ${s.leadingTrim} (text-box-trim on the element)`);
   if (extra.length) warnings.push(`${label}: ${extra.join(", ")} — not a value of the text itself in CSS, so not written; set it where the style is used`);
   b.done();
@@ -248,8 +250,10 @@ function effectModel(s: EffectStyle, env: WebStyleEnv, warnings: string[]): Effe
   const m: EffectModel = { shadows: [] };
   const n = (x: unknown): number => (finite(x) ? x : 0);
   const half = (v: string): string => `calc(${v} / 2)`;
+  const read = new Set<string>(); // the variables the effects themselves name
   for (const e of Array.isArray(s.effects) ? s.effects : []) {
     if (!e || typeof e !== "object") continue;
+    for (const field of Object.keys(e.tokens || {})) for (const name of boundNames(e.tokens, field)) read.add(name);
     if (e.type === "drop_shadow" || e.type === "inner_shadow") {
       const kind = e.type.replace("_", " "), label = `${what} (a ${kind})`;
       const b = binder(env, label, warnings);
@@ -276,6 +280,8 @@ function effectModel(s: EffectStyle, env: WebStyleEnv, warnings: string[]): Effe
       warnings.push(`${what}: a ${String(e.type)} effect has no CSS token form — left out`);
     }
   }
+  // a binding on the style that no effect of it names: there is no value here to write it for
+  env.literalNote(what, Object.fromEntries(Object.keys(s.tokens || {}).map((field) => [field, boundNames(s.tokens, field).filter((name) => !read.has(name))])));
   return m;
 }
 

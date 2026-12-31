@@ -343,7 +343,8 @@ function aliasTargets(x: unknown, out: string[]): string[] {
   else if (x && typeof x === "object") for (const [k, y] of Object.entries(x)) { if (k === "aliasOf" && typeof y === "string") out.push(y); else aliasTargets(y, out); }
   return out;
 }
-function modeBoundNotes(ds: TokensDoc | null | undefined, warnings: string[]): BoundNote {
+/** `written`: how the message names the value in the file ("the native value"; tokens.ts says it of a CSS one). */
+export function modeBoundNotes(ds: TokensDoc | null | undefined, warnings: string[], written = "the native value"): BoundNote {
   const byName = new Map<string, Variable[]>();
   for (const v of (ds && ds.variables) || []) { const l = byName.get(v.name); if (l) l.push(v); else byName.set(v.name, [v]); }
   const memo = new Map<Variable, boolean>();
@@ -368,7 +369,7 @@ function modeBoundNotes(ds: TokensDoc | null | undefined, warnings: string[]): B
       const themed = (Array.isArray(bound) ? bound : [bound]).map(String).filter((n) => (byName.get(n) || []).some((v) => varies(v)));
       if (themed.length) fields.push(`${field} → ${themed.join(", ")}`);
     }
-    if (fields.length) warnings.push(`${label}: bound to a variable whose value differs between modes (${fields.join("; ")}) — the native value is the one mode Figma exported; a mode switch does not change it`);
+    if (fields.length) warnings.push(`${label}: bound to a variable whose value differs between modes (${fields.join("; ")}) — ${written} is the one mode Figma exported; a mode switch does not change it`);
   };
 }
 // Figma's family for Apple's system font: written as the platform's own font (no family), since none of SwiftUI, Flutter
