@@ -9,6 +9,12 @@ list of merged PRs.
 
 ## [Unreleased]
 
+### Changed
+
+- **The descriptions say Figma ↔ code.** The README taglines, the npm package description and the Claude Code plugin
+  and marketplace descriptions now say that Design Twin also writes to Figma, and name the `verify` and
+  `design-in-figma` skills.
+
 ### Fixed
 
 - **The docs and the skills say what 0.4.0 does.** Every guide, reference and skill was checked against the code.
