@@ -36,7 +36,8 @@
 //     (a button the browser draws itself: the border and corners it draws);
 //     opacity; overflow hidden → clip; images → image paints by file;
 //   - shadows → effects, but for the one read as a ring (its stroke); a spread is drawn by Figma only on a frame that clips, so
-//     one that nothing in it sticks out of clips its content (sticksOut), any other is counted (`shadow-spread`); gradients that
+//     one that nothing in it sticks out of clips its content (sticksOut), any other is counted (`shadow-spread`); an inset one beside
+//     a border starts at the frame's edge, not inside the border, and is counted (`shadow-inset`); gradients that
 //     fill their box once → gradient paints, in their place among the images (css-paint.ts makes both);
 //   - an element with no paint, stroke, clip or padding and exactly one child of the same box is that child; an empty
 //     unpainted leaf is left out (in an auto-layout parent it is kept: it takes space).
@@ -205,6 +206,8 @@ export interface CapEl {
   layers?: Array<CapImage | CssGradient>;
   /** its shadows, bottom to top, but for the one that is its border */
   effects?: CssShadow[];
+  /** it has a border, which the page starts its inset shadows inside of (one that does not show has none in `border`) */
+  insetBorder?: true;
   /** a gradient or a shadow of it is in the picture made of it */
   pictured?: true;
   /** the shadows and gradients it has that are not in `effects` and `layers`, and why */
@@ -889,7 +892,9 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
       if (drawn.length && (!fills.length || top === "document")) lost.push({ kind: "shadow", why: "no-fill" });
       else if (drawn.length) {
         n.effects = drawn;
-        if (drawn.some((e) => e.spread) && !el.clip && top === null) { if (sticksOut(el)) approx("shadow-spread", at); else n.clip = true; }
+        // (Figma starts one at the frame's own edge, where the border is)
+        if (el.insetBorder && drawn.some((e) => e.type === "inner_shadow")) approx("shadow-inset", at);
+        if (drawn.some((e) => e.spread) && !el.clip && top === null) { if (sticksOut(el)) approx("shadow-spread", at); else { n.clip = true; SPREAD_CLIP.add(n); } }
       }
     }
     unwritten(lost, at);
@@ -1513,6 +1518,8 @@ export const MAX_CANDIDATES = 20;
 
 /** The frames that hold the room beside a text's one line as their padding, which their element has not itself: [left, right], px. */
 const ENDS = new WeakMap<TreeNodeSpec, [number, number]>();
+/** the frames that clip only for their shadow's spread to show */
+const SPREAD_CLIP = new WeakSet<TreeNodeSpec>();
 /** The frames that only align what is in them: where across they start in the element they are in, px. */
 const ALIGNED_AT = new WeakMap<TreeNodeSpec, { x?: number; y?: number }>();
 export const alignedAt = (n: TreeNodeSpec): { x?: number; y?: number } | undefined => ALIGNED_AT.get(n);
@@ -1533,7 +1540,7 @@ function signatureOf(n: TreeNodeSpec, memo: Map<TreeNodeSpec, string>): string {
     const l = n.layout;
     const lay = l && l.display === "flex" ? (l.flexDirection === "column" ? "col" : "row") + (l.flexWrap ? "+wrap" : "") : "none";
     const paints = (n.fills || []).map((p) => p.type).join(",");
-    const look = [lay, paints, n.strokes ? "s" : "", n.radius !== undefined ? "r" : "", n.clip ? "c" : ""].join(";");
+    const look = [lay, paints, n.strokes ? "s" : "", n.radius !== undefined ? "r" : "", n.clip && !SPREAD_CLIP.has(n) ? "c" : "", n.effects ? "e" : ""].join(";");
     sig = "F(" + look + ")[" + shownIn(n).map((c) => signatureOf(c, memo)).join(",") + "]";
   }
   memo.set(n, sig);

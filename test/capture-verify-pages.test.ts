@@ -109,6 +109,9 @@ const cases: Record<string, Case> = {
     `<div class="b" id="field" style="background:#ffffff;box-shadow:inset 0 2px 4px rgb(0 0 0 / .2)"></div><div class="b" id="ringed" style="background:#ffffff;box-shadow:0 0 0 1px #cbd5e1,0 4px 6px -1px rgb(0 0 0 / .1)"></div><h2 style="text-shadow:0 1px 2px rgb(0 0 0 / .4)">Shaded heading</h2><h2 style="text-align:center;text-shadow:0 1px 2px rgb(0 0 0 / .4)">Shaded in the middle</h2>` +
     `<div class="b" id="hero" style="background:linear-gradient(135deg,#6366f1,#ec4899)">On a gradient</div><div class="b" id="glow" style="background:radial-gradient(circle at 30% 20%,#fde68a,transparent 60%),#0f172a"></div><div class="b" id="pie" style="background:conic-gradient(from 90deg,#ff0000,#0000ff)"></div><div class="b" id="scrim" style="background:linear-gradient(to top,rgb(0 0 0 / .7),transparent),url(${PNG}) 0 0/cover"></div><div class="b" id="edged" style="border:4px solid #1e40af;background:linear-gradient(#3b82f6,#2563eb)"></div>` +
     `<svg id="shot" width="40" height="40" style="display:block;background:linear-gradient(#dbeafe,#ffffff);box-shadow:0 0 0 2px #1d4ed8,inset 0 0 4px #000000"><circle r="9"/></svg><div class="b" id="bare" style="border:1px solid #d1d5db;box-shadow:0 4px 6px rgb(0 0 0 / .1)"></div><div class="b" id="dots" style="background:radial-gradient(#6b7280 1px,transparent 1px) 0 0/16px 16px"></div>` },
+  // an inset shadow in a border; words faded with their shadow; words with several shadows; a ring in a colour that is not read; a gradient on a low box
+  paints2: { body: `<div style="height:40px;background:#ffffff;border:4px solid #d1d5db;box-shadow:inset 0 2px 4px rgb(0 0 0 / .4)"></div><p><span style="opacity:.5;text-shadow:0 1px 2px #000000">Faded with it</span></p><p>One <b>word</b> of several</p><div style="height:40px;background:#ffffff;box-shadow:0 0 0 1px lab(50 20 20)"></div><div id="low" style="height:12px;background:linear-gradient(#ff0000,#0000ff)"></div>` },
+  "bordered-sky": { css: "body{background:linear-gradient(#dbeafe,#ffffff);border:2px solid #111827;min-height:1000px}", body: "<p>In a frame</p>" },
   skied: { css: "body{background:#f0f9ff linear-gradient(#dbeafe,rgb(255 255 255 / 0));min-height:1000px}", body: "<p>On a sky</p>" },
   "skied-html": { css: "html{background:linear-gradient(#dbeafe,#ffffff);min-height:1000px}body{background:#fef3c7;margin:20px}", body: "<p>On a sheet</p>" },
   "root-sky": { root: "#sky", css: "#sky{background:linear-gradient(90deg,#dbeafe,rgb(255 255 255 / 0));box-shadow:0 2px 6px 1px #000000}", body: `<div id="sky"><p>In a sky</p></div>` },
@@ -134,6 +137,7 @@ pages["paints-stop"] = now("paints", was, '#6366f1,#f43f5e)">On a gradient');
 pages["paints-turned"] = now("paints", "135deg", "45deg");
 pages["paints-flat"] = now("paints", "linear-gradient(135deg,#6366f1,#ec4899)", "#6366f1");
 pages["paints-words"] = now("paints", '<h2 style="text-shadow:0 1px 2px', '<h2 style="text-shadow:0 1px 6px');
+pages["paints2-word"] = now("paints2", "<b>word</b>", '<b style="text-shadow:0 1px 2px #ff0000">word</b>');
 pages["skied-now"] = now("skied", "#dbeafe", "#fecaca");
 pages["divided-now"] = now("divided", "Words beside a block", "Other words <i>here</i>");
 pages["chips-now"] = now("chips", "background:#f3f4f6;padding:2px", "background:#bbf7d0;padding:2px");
@@ -245,13 +249,16 @@ interface Row { nodeId: string; name?: string; field: string; why?: string; expe
 interface Report { verdict: string; deltas: Row[]; fieldsNotMeasured: Row[]; notMeasured: Row[] }
 interface Checked { run: ProcResult; report: Report | null; root: IrNode; verdict: { verdict?: string; notCompared?: string[] } }
 let made = 0;
-/** the captured `name`, written (and changed in the file: `edit`), checked against the page `at` */
-async function verify(name: string, at = name, edit?: (all: IrNode[]) => void): Promise<Checked> {
-  const root = written(readJson(`design/capture/${name}@1280.json`) as TreeNodeSpec, String(40 + ++made)), out = `design/check-${made}`, file = `${out}/export.json`, map = `${name}@1280.paths.json`;
+/** the captured `name`, written (and changed in the file: `edit`), checked against the page `at`; `old`: by a capture from before it had shadows and gradients (#298), which wrote none */
+async function verify(name: string, at = name, edit?: (all: IrNode[]) => void, old = false): Promise<Checked> {
+  const spec = readJson(`design/capture/${name}@1280.json`) as TreeNodeSpec, each = (n: TreeNodeSpec): void => { delete n.effects; if (n.fills) n.fills = n.fills.filter((p) => p.type !== "gradient"); (n.children ?? []).forEach(each); };
+  if (old) each(spec);
+  const root = written(spec, String(40 + ++made)), out = `design/check-${made}`, file = `${out}/export.json`, map = `${name}@1280.paths.json`;
   edit?.(walk(root));
   fs.mkdirSync(path.join(project, out), { recursive: true });
   fs.writeFileSync(path.join(project, file), JSON.stringify({ exportedAt: "2026-12-27T00:00:00Z", screen: root.name, page: "Page 1", pageId: "0:1", nodeId: root.id, sourceFile: "Sample App", nodes: [root] }));
   fs.copyFileSync(path.join(project, "design", "capture", map), path.join(project, out, map));
+  if (old) { const { paints, ...m } = readJson(`${out}/${map}`) as { paints?: true }; if (paints !== true) throw new Error("the page map does not say it has the page's shadows and gradients"); fs.writeFileSync(path.join(project, out, map), JSON.stringify(m)); }
   const run = await capturePage(["--verify", file, "--out", out, "--url", base + at]);
   const dir = path.join(project, out, "verify"), rep = fs.existsSync(dir) ? fs.readdirSync(dir).find((f) => f.endsWith(".report.json")) : undefined, verdict = `${out}/${name}@1280.verify.json`;
   return { run, root, report: rep ? readJson(`${out}/verify/${rep}`) as Report : null, verdict: fs.existsSync(path.join(project, verdict)) ? readJson(verdict) as Checked["verdict"] : {} };
@@ -438,6 +445,7 @@ async function e2e(): Promise<void> {
     ["a gradient changed on the page", "paints", "paints-stop", undefined, /^gradient$/],
     ["…turned", "paints", "paints-turned", undefined, /^gradient$/],
     ["…one flat colour now", "paints", "paints-flat", undefined, /^gradient$/],
+    ["one on a low, wide box that starts and ends 3 px in", "paints2", "paints2", (a) => { ramp(a, "low").transform = [[0, 2, -0.5], [-1, 0, 1]]; }, /^gradient$/],
     ["the page's own, changed", "skied", "skied-now", undefined, /^gradient$/],
     ["…the colour under it, in the file", "skied", "skied", (a) => { const n = a[0]; if (n?.fills) n.fills[0] = { type: "solid", color: "#111827" }; }, /^background$/],
     ["what shows on scroll, with other words", "reveal", "reveal", (a) => { text(a, "Shown on scroll").text = "Shown at once"; }, /^text$/, "Shown at once"],
@@ -497,6 +505,10 @@ async function e2e(): Promise<void> {
   const blur = results[right.length + wrong.findIndex(([what]) => what.startsWith("a shadow of another blur"))]?.report?.deltas ?? [], swapped = results[right.length + wrong.findIndex(([what]) => what.startsWith("a gradient whose stops"))]?.report?.deltas ?? [];
   const why = (rows: Row[]): string[] => rows.map((d) => String((d as { note?: string }).note));
   check(`one mistake is one difference, which says what (${JSON.stringify([why(blur), why(swapped)])})`, blur.length === 1 && why(blur)[0] === "radius 5 in the file, 15 on the page" && swapped.length === 1 && why(swapped)[0] === "stop 1 colour #ec4899 in the file, #6366f1 on the page");
+  const more = results[right.indexOf("paints2")]?.verdict.notCompared ?? [], given = await verify("paints2", "paints2-word"), older = await verify("paints", "paints", (all) => { text(all, "Shaded in the middle").renderBox = { x: 204.3, y: 0, w: 239.4, h: 12 } as NonNullable<IrNode["renderBox"]>; }, true); // (the ink of its letters alone)
+  check(`an inset shadow in a border is named (${JSON.stringify(more)})`, more[0]?.startsWith("place of an inset shadow beside a border") === true && !more.some((s) => /^(drop |inner )?shadow/.test(s)));
+  check(`a word given a shadow of its own is named to look at (${told(given)}; ${JSON.stringify(given.verdict.notCompared)})`, given.verdict.notCompared?.includes("shadow \u00d71") === true);
+  check(`written by a capture from before there were any: nothing is compared, a right build passes (${told(older)})`, older.run.status === 0 && older.report?.deltas.length === 0);
   const plain = results[right.indexOf("words")];
   check("…and a page all of which is compared has no such line", plain !== undefined && !/NOT COMPARED/.test(plain.run.stdout) && plain.verdict.notCompared === undefined);
 }

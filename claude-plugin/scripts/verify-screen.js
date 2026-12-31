@@ -5953,6 +5953,7 @@ function placedGradient(g, box) {
     kind: g.kind,
     stops: g.stops.map((s) => ({ pos: r4(s.pos), color: s.color ?? "" })),
     at: (g.kind === "GRADIENT_LINEAR" ? [h.start, h.end] : [h.start, h.end, h.width]).map((p) => [r22(p.x), r22(p.y)]),
+    box: [r22(box.w), r22(box.h)],
     ...g.opacity !== void 0 && g.opacity < 1 ? { opacity: g.opacity } : {},
     ...g.blend !== void 0 && g.blend !== "normal" ? { blend: g.blend } : {}
   };
@@ -5974,32 +5975,67 @@ function shadowsDiffer(want, got) {
   }
   return null;
 }
-function gradientsDiffer(want, got, side) {
+var apart = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+function along(at, x, y) {
+  const [o, e, s] = at;
+  if (!o || !e) return null;
+  const a = e[0] - o[0], b = e[1] - o[1], px = x - o[0], py = y - o[1];
+  let t;
+  if (s) {
+    const c = s[0] - o[0], d = s[1] - o[1], det = a * d - b * c;
+    t = Math.hypot((px * d - py * c) / det, (py * a - px * b) / det);
+  } else t = (px * a + py * b) / (a * a + b * b);
+  return Number.isFinite(t) ? Math.min(1, Math.max(0, t)) : null;
+}
+var GRID = [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1];
+function strays(kind, a, b, [w, h], slack) {
+  const [o, e, s] = b, [c] = a;
+  if (!o || !e || !c) return true;
+  if (kind === "GRADIENT_ANGULAR") {
+    const angle = (at, k) => {
+      const [m, p] = [at[0], at[k]];
+      return m && p ? Math.atan2(p[1] - m[1], p[0] - m[0]) : NaN;
+    };
+    const turned = [1, 2].some((k) => {
+      const by = Math.abs(angle(a, k) - angle(b, k)) % (2 * Math.PI);
+      return !(Math.min(by, 2 * Math.PI - by) <= Math.PI / 180);
+    });
+    return turned || !(Math.abs(c[0] - o[0]) <= Math.max(1, w / 100)) || !(Math.abs(c[1] - o[1]) <= Math.max(1, h / 100)) || !(Math.abs(stretch(a) / stretch(b) - 1) <= 0.1);
+  }
+  const tol = Math.max(0.01, 0.5 / Math.min(apart(o, e), s ? apart(o, s) : Infinity)) + slack;
+  const points = [...GRID.flatMap((u) => GRID.map((v) => [u * w, v * h])), ...[...a, ...b].filter(([x, y]) => x >= 0 && y >= 0 && x <= w && y <= h)];
+  return points.some(([x, y]) => {
+    const p = along(a, x, y), q = along(b, x, y);
+    return p === null || q === null || Math.abs(p - q) > tol;
+  });
+}
+var stretch = (at) => {
+  const [o, e, s] = at;
+  return o && e && s ? apart(s, o) / apart(e, o) : 1;
+};
+function gradientsDiffer(want, got) {
   if (want.length !== got.length) return `the file has ${want.length || "none"}, the page ${got.length || "none"}`;
   for (const [i, w] of want.entries()) {
-    const g = got[i], at = several2(want.length, "gradient", i), tol = Math.max(1, side / 100);
+    const g = got[i], at = several2(want.length, "gradient", i);
     if (!g) continue;
     if (w.kind !== g.kind) return at + off("a", gradientKindWord(w.kind) + " one", gradientKindWord(g.kind) + " one");
     if (Math.abs((w.opacity ?? 1) - (g.opacity ?? 1)) > 0.02) return at + off("opacity", w.opacity ?? 1, g.opacity ?? 1);
     if (w.blend !== g.blend) return at + off("blend", w.blend ?? "normal", g.blend ?? "normal");
     if (w.stops.length !== g.stops.length) return at + off("stops", w.stops.length, g.stops.length);
-    for (const [k, s] of w.stops.entries()) {
-      const t = g.stops[k];
-      if (t && !sameColour(s.color, t.color)) return at + off(`stop ${k + 1} colour`, s.color, t.color);
-      if (t && Math.abs(s.pos - t.pos) > 0.0101) return at + off(`stop ${k + 1} at`, s.pos, t.pos);
+    for (const [k2, s] of w.stops.entries()) {
+      const t = g.stops[k2];
+      if (t && !sameColour(s.color, t.color)) return at + off(`stop ${k2 + 1} colour`, s.color, t.color);
+      if (t && Math.abs(s.pos - t.pos) > 0.0101) return at + off(`stop ${k2 + 1} at`, s.pos, t.pos);
     }
-    const [a, b] = [w.at, g.at], names = w.kind === "GRADIENT_LINEAR" ? ["start", "end"] : ["centre", "end", "width"];
-    for (const [k, name] of names.entries()) {
-      const p = a[k], q = b[k], o = a[0], u = b[0];
-      if (!p || !q || !o || !u) return at + "its place cannot be read";
-      const turn = w.kind === "GRADIENT_ANGULAR" && k > 0 ? Math.abs(Math.atan2(p[1] - o[1], p[0] - o[0]) - Math.atan2(q[1] - u[1], q[0] - u[0])) % (2 * Math.PI) : null;
-      if (turn !== null ? Math.min(turn, 2 * Math.PI - turn) > Math.PI / 180 : Math.hypot(p[0] - q[0], p[1] - q[1]) > tol) return at + off(name, `at ${p[0]},${p[1]}`, `at ${q[0]},${q[1]}`);
-    }
-    const round = (h) => {
-      const [o, e, s] = h;
-      return o && e && s ? Math.hypot(s[0] - o[0], s[1] - o[1]) / Math.hypot(e[0] - o[0], e[1] - o[1]) : 1;
-    };
-    if (w.kind === "GRADIENT_ANGULAR" && !(Math.abs(round(a) / round(b) - 1) <= 0.1)) return at + off("its turn is stretched", `${r22(round(a))}:1`, `${r22(round(b))}:1`);
+    const sx = g.box[0] / w.box[0], sy = g.box[1] / w.box[1], slack = (Math.abs(1 - sx) + Math.abs(1 - sy)) / 2;
+    if (![w.at, w.at.map(([x, y]) => [x * sx, y * sy])].every((a) => strays(w.kind, a, g.at, g.box, slack))) continue;
+    const names = w.kind === "GRADIENT_LINEAR" ? ["start", "end"] : ["centre", "end", "width"], by = names.map((_, k2) => {
+      const [p2, q2] = [w.at[k2], g.at[k2]];
+      return p2 && q2 ? apart(p2, q2) : 0;
+    });
+    const k = w.kind === "GRADIENT_ANGULAR" && (by[0] ?? 0) <= 1 ? 1 : by.findIndex((d) => d >= 0.95 * Math.max(...by)), [p, q] = [w.at[k], g.at[k]];
+    if (w.kind === "GRADIENT_ANGULAR" && !(Math.abs(stretch(w.at) / stretch(g.at) - 1) <= 0.1)) return at + off("its turn is stretched", `${r22(stretch(w.at))}:1`, `${r22(stretch(g.at))}:1`);
+    return p && q ? at + off(names[k] ?? "", `at ${p[0]},${p[1]}`, `at ${q[0]},${q[1]}`) : at + "its place cannot be read";
   }
   return null;
 }
@@ -6873,8 +6909,8 @@ function isPlaceholder(n) {
 var indentedInk = (n, capture = false) => n.type === "TEXT" && typeof n.text === "string" && (/^\s+\S/.test(n.text) || /\S/.test(n.text) && indentsFirst(n) || spacedInBox(n, n.text) || !capture && blankIsWidest(n)) && num(n.renderBox?.x) && num(n.renderBox?.w) && !(Array.isArray(n.effects) && n.effects.length > 0) && !n.strokes && !n.font?.decoration && !(n.runs ?? []).some((r) => r.font?.decoration);
 var spacedInBox = (n, text) => (n.font?.align === "center" || n.font?.align === "right") && /(^|[\n\u2028\u2029])[^\S\n\u2028\u2029]+\S|\S[^\S\n\u2028\u2029]+[\n\u2028\u2029]|\S\s*[^\S \n\u2028\u2029] *$/.test(text);
 var blankIsWidest = (n) => {
-  const sizes = [n.font, ...(n.runs ?? []).map((r) => r.font)].flatMap((f) => num(f?.size) ? [f.size] : []), w = n.box?.w, apart = n.font?.letterSpacing;
-  const most = Math.max(...sizes), more = num(apart?.value) ? Math.max(0, apart.unit === "px" ? apart.value : apart.value / 100 * most) : 0;
+  const sizes = [n.font, ...(n.runs ?? []).map((r) => r.font)].flatMap((f) => num(f?.size) ? [f.size] : []), w = n.box?.w, apart2 = n.font?.letterSpacing;
+  const most = Math.max(...sizes), more = num(apart2?.value) ? Math.max(0, apart2.unit === "px" ? apart2.value : apart2.value / 100 * most) : 0;
   return n.type === "TEXT" && n.autoResize === "width_and_height" && typeof n.text === "string" && /\S/.test(n.text) && num(w) && n.text.split(/[\n\u2028\u2029]/).some((l) => l !== "" && l.trim() === "" && Array.from(l).reduce((s, c) => s + (/[ \t\u00a0]/.test(c) ? 0.65 : 1.15) * most + more, 0) >= w);
 };
 var indentsFirst = (n) => ((n.font?.paragraphIndent ?? n.runs?.[0]?.paragraphIndent) || 0) > 0;
@@ -7072,9 +7108,9 @@ function expectLineGaps({ n, spec, placeholder }) {
   for (const [i, part] of text.split(/([\n\u2028\u2029])/).entries()) {
     const r = own[at], next = own[at + 1];
     if (i % 2 === 1) {
-      const apart = r?.paragraphSpacing ?? font.paragraphSpacing ?? 0, items = font.listSpacing ?? 0, listed4 = runs.length ? !!r?.list : !!n.list;
-      if (part === "\n" && runs.length && listed4 !== !!(next ?? r)?.list && apart !== items) sum = null;
-      else if (part === "\n" && sum) sum[0] += listed4 ? items : apart;
+      const apart2 = r?.paragraphSpacing ?? font.paragraphSpacing ?? 0, items = font.listSpacing ?? 0, listed4 = runs.length ? !!r?.list : !!n.list;
+      if (part === "\n" && runs.length && listed4 !== !!(next ?? r)?.list && apart2 !== items) sum = null;
+      else if (part === "\n" && sum) sum[0] += listed4 ? items : apart2;
     } else if (part.trim() !== "") {
       if (began) gaps.push(sum && [r2(sum[0]), sum[1]]);
       began = true;
@@ -10048,8 +10084,8 @@ function compareUnseen(cx, n) {
 }
 function compareWordSpacing(cx, n) {
   const { got } = n;
-  const apart = cx.expectation.capture === true || got.wordSpacing === void 0 ? null : cssPx(got.wordSpacing);
-  if (apart !== null && Math.abs(apart) > TOLERANCE.letterSpacing) cx.push(n.spec, "word-spacing", "low", { want: 0, got: apart, delta: apart }, { unit: "px", ...matchedByOf(n), note: "the page's CSS word-spacing changes the gaps between the words; Figma has no such setting, so the design's are plain spaces" });
+  const apart2 = cx.expectation.capture === true || got.wordSpacing === void 0 ? null : cssPx(got.wordSpacing);
+  if (apart2 !== null && Math.abs(apart2) > TOLERANCE.letterSpacing) cx.push(n.spec, "word-spacing", "low", { want: 0, got: apart2, delta: apart2 }, { unit: "px", ...matchedByOf(n), note: "the page's CSS word-spacing changes the gaps between the words; Figma has no such setting, so the design's are plain spaces" });
 }
 function compareCopy(cx, n) {
   const { deltas, push, builtTexts } = cx;
@@ -10100,8 +10136,8 @@ function compareCopy(cx, n) {
     );
   }
   if (same || wsOnly || spaceKind || noWidth) {
-    const line = same && compareSteps(cx, n, designText), apart = same && compareWordGaps(cx, n);
-    ends.rows(!same || line || apart);
+    const line = same && compareSteps(cx, n, designText), apart2 = same && compareWordGaps(cx, n);
+    ends.rows(!same || line || apart2);
   }
   if (same || wsOnly || spaceKind || noWidth) {
     compareStyled(cx, n);
@@ -10147,7 +10183,7 @@ function comparePaints(cx, n) {
   const one = (field2, want, have, differ, text) => {
     if (!Array.isArray(want)) return;
     if (!paired || !Array.isArray(have)) {
-      if (want.length) cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: field2, expected: text(want), why: `the page's ${field2}s here are none this can hold the layer's to (words with several, a picture of the element, or a layer with no element of its own) \u2014 check it by eye` });
+      if (want.length || paired && field2 === "shadow" && got.shadowsMixed) cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: field2, expected: text(want), why: `the page's ${field2}s here are none this can hold the layer's to (words with several, a picture of the element, a layer with no element of its own, or a page map from before they were captured) \u2014 check it by eye` });
       return;
     }
     cx.fieldsChecked++;
@@ -10155,7 +10191,7 @@ function comparePaints(cx, n) {
     if (why !== null) cx.push(spec, field2, "medium", { want: text(want), got: text(have), delta: null }, { note: why, ...matchedByOf(n) });
   };
   one("shadow", spec.shadows, got.shadows, shadowsDiffer, shadowsText);
-  one("gradient", spec.gradients, got.gradients, (a, b) => gradientsDiffer(a, b, Math.max(spec.width ?? 0, spec.height ?? 0)), gradientsText);
+  one("gradient", spec.gradients, got.gradients, gradientsDiffer, gradientsText);
 }
 function compareTop(cx, n) {
   const want = n.spec.textTop, have = n.tb?.y;

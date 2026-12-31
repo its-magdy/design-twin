@@ -5,7 +5,7 @@
 import { check, report } from "./assert.ts";
 import { handlesOf } from "../bridge/src/gradient-spec.ts";
 import { checkTree } from "../bridge/src/tree-check.ts";
-import { backgroundsOf, gradientsDiffer, isGradientLayer, placedGradient, ringOf, shadowsDiffer, shadowsOf, textShadowsOf, type CssGradient, type CssShadow, type PaintRect, type PaintStrings, type PlacedGradient } from "../design-to-code/css-paint.ts";
+import { backgroundsOf, gradientsDiffer, isGradientLayer, onCanvas, placedGradient, ringOf, shadowsDiffer, shadowsOf, textShadowsOf, type CssGradient, type CssShadow, type PaintRect, type PaintStrings, type PlacedGradient } from "../design-to-code/css-paint.ts";
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 const is = (what: string, got: unknown, want: unknown): void => { check(`${what}${same(got, want) ? "" : ` (got ${JSON.stringify(got)}, want ${JSON.stringify(want)})`}`, same(got, want)); };
@@ -27,9 +27,12 @@ console.log("shadows:");
   const under = ringOf({ widths: [0, 0, 1, 0], color: "rgb(0, 0, 0)", from: "box-shadow", align: "inside" });
   is("a line along one side, read as a stroke of that side, is not one either; along another it is", [shadowsOf("rgb(0, 0, 0) 0px -1px 0px 0px inset", under).effects.length, shadowsOf("rgb(0, 0, 0) 0px 1px 0px 0px inset", under).effects.length], [0, 1]);
   is("a colour that is not read: that one is said, the other written", shadowsOf("color(display-p3 1 0 0) 0px 1px 2px 0px, rgb(0, 0, 0) 0px 1px 2px 0px"), { effects: [{ type: "drop_shadow", color: "#000000", offset: { x: 0, y: 1 }, radius: 2 }], lost: ["color"] });
+  is("a ring in a colour that is not read is the stroke, by its size: not said as lost; one beside it, or of another size, is",
+    [shadowsOf("lab(50 20 20) 0px 0px 0px 1px", ring), shadowsOf("rgb(203, 213, 225) 0px 0px 0px 1px, lab(50 20 20) 0px 0px 0px 1px", ring).lost, shadowsOf("lab(50 20 20) 0px 0px 0px 2px", ring).lost, shadowsOf("lab(50 20 20) 0px 0px 0px 1px").lost], [{ effects: [], lost: [] }, ["color"], ["color"], ["color"]]);
   is("a newer colour that is read (oklch, color(srgb))", shadowsOf("oklch(0 0 0 / 0.5) 0px 1px 2px 0px, color(srgb 1 0 0) 0px 1px 2px 0px").effects.map((e) => e.color), ["#ff0000", "#00000080"]);
   is("a text's: colour, offset, blur", textShadowsOf("rgba(0, 0, 0, 0.4) 0px 1px 2px, rgb(255, 0, 0) -1px 0px 0px"),
     { effects: [{ type: "drop_shadow", color: "#ff0000", offset: { x: -1, y: 0 }, radius: 0 }, { type: "drop_shadow", color: "#00000066", offset: { x: 0, y: 1 }, radius: 2 }], lost: [] });
+  is("…faded with its words", [textShadowsOf("rgb(0, 0, 0) 0px 1px 2px", 0.5).effects[0]?.color, textShadowsOf("rgba(0, 0, 0, 0.5) 0px 1px 2px", 0.5).effects[0]?.color], ["#00000080", "#00000040"]);
 }
 
 const BOX: PaintRect = { x: 100, y: 50, w: 200, h: 100 };
@@ -79,6 +82,13 @@ console.log("see-through colours, and what is only near:");
   is("…and it still runs where it says", at(one(`linear-gradient(to right in oklab, ${RB})`)), [[0, 50], [200, 50]]);
   is("one that draws nothing at all is neither written nor counted", read("linear-gradient(rgba(0, 0, 0, 0), rgba(255, 0, 0, 0))"), { layers: [], lost: [], approx: [] });
 }
+{
+  const near = (...g: string[]): unknown => g.map((x) => { const r = read(x); return [r.layers.length, r.approx]; }), space = [1, ["gradient-space"]], exact = [1, []];
+  is("the longer way round the hues goes through all of them, from a colour to the same one too: said; between greys there are none",
+    near("linear-gradient(in hsl longer hue, rgb(255, 0, 0), rgb(255, 0, 0))", "linear-gradient(90deg in oklch longer hue, rgb(255, 0, 0), rgba(0, 0, 0, 0))", "conic-gradient(in hsl longer hue, rgb(255, 0, 0), rgb(255, 0, 0))", "linear-gradient(in hsl longer hue, rgb(9, 9, 9), rgb(9, 9, 9))", "linear-gradient(in hsl shorter hue, rgb(255, 0, 0), rgb(255, 0, 0))"), [space, space, space, exact, exact]);
+  is("…and a see-through stop turns the hue on its way out: said; one with no hue of its own does not, nor does any in a space without hues",
+    near("linear-gradient(in hsl, rgb(255, 0, 0), rgba(0, 0, 255, 0))", "linear-gradient(in hsl, rgb(255, 0, 0), rgba(0, 0, 0, 0))", "linear-gradient(in oklab, rgb(255, 0, 0), rgba(0, 0, 255, 0))"), [space, exact, exact]);
+}
 console.log("radial and conic gradients:");
 {
   const R = Math.SQRT2;
@@ -111,6 +121,8 @@ console.log("where a gradient is on its element:");
   const two = read(`linear-gradient(${RB}), url("a,b.png"), repeating-linear-gradient(${RB}), radial-gradient(${RB})`, { size: "auto, 10px 10px" });
   is("several, in order, each with the size of its own place in the list; one that cannot be written leaves the others", [two.layers.map((l) => (isGradientLayer(l) ? l.kind : "url")), two.lost], [["GRADIENT_LINEAR", "url"], ["repeating", "tiled"]]);
   is("the page's own fills the canvas from a tile as big as the root element", [backgroundsOf(strings(L), { x: 0, y: 0, w: 800, h: 600 }, { x: 0, y: 0, w: 800, h: 600 }).layers.length, backgroundsOf(strings(L), { x: 0, y: 0, w: 800, h: 600 }, { x: 0, y: 0, w: 800, h: 84 }).lost], [1, ["tiled"]]);
+  const canvas = { x: 0, y: 0, w: 800, h: 600 }, own = strings(L, { border: [2, 2, 2, 2], padding: [9, 9, 9, 9], origin: "content-box" });
+  is("…by the root element's border and padding, not <body>'s", [backgroundsOf(onCanvas(own), canvas, canvas).lost, backgroundsOf(onCanvas(own, { border: [5, 5, 5, 5], padding: [0, 0, 0, 0] }), canvas, canvas).lost], [[], ["tiled"]]);
   is("the same twice is the same bytes", JSON.stringify(read(`linear-gradient(33deg, ${RB})`)), JSON.stringify(read(`linear-gradient(33deg, ${RB})`)));
 }
 console.log("a layer against its element, by value:");
@@ -120,10 +132,26 @@ console.log("a layer against its element, by value:");
   is("…the first part that differs is said", [shadowsDiffer([s(), s()], [s(), s({ radius: 12 })]), shadowsDiffer([s()], [s({ color: "#0000001d" })]), shadowsDiffer([s()], [s({ offset: { x: 0, y: 5 } })]), shadowsDiffer([s()], [s({ spread: -1 })]), shadowsDiffer([s()], [s({ type: "inner_shadow" })]), shadowsDiffer([s()], [])],
     ["shadow 2 of 2: radius 6 in the file, 12 on the page", "colour #0000001a in the file, #0000001d on the page", "y 4 in the file, 5 on the page", "spread 0 in the file, -1 on the page", "a drop shadow in the file, inner shadow on the page", "the file has 1, the page none"]);
   const on = (css: string, box = BOX, more: Partial<PlacedGradient> = {}): PlacedGradient[] => read(css, {}, box).layers.filter(isGradientLayer).flatMap((g) => placedGradient(g, box) ?? []).map((g) => ({ ...g, ...more }));
-  const L = `linear-gradient(90deg, ${RB})`, differ = (a: PlacedGradient[], b: PlacedGradient[]): string | null => gradientsDiffer(a, b, 200);
+  const L = `linear-gradient(90deg, ${RB})`, differ = (a: PlacedGradient[], b: PlacedGradient[]): string | null => gradientsDiffer(a, b);
   is("gradients as they are; on a layer a px wider; a turn's hand of another length", [differ(on(L), on(L)), differ(on(L), on(L, { ...BOX, w: 201 })), differ(on(`conic-gradient(${RB})`), on(`conic-gradient(${RB})`).map((g) => ({ ...g, at: g.at.map((p, i): [number, number] => (i === 1 ? [p[0], p[1] - 40] : i === 2 ? [p[0] + 40, p[1]] : p)) }))), differ(on(`conic-gradient(${RB})`), on(`conic-gradient(${RB})`).map((g) => ({ ...g, at: g.at.map((p, i): [number, number] => (i === 1 ? [p[0], p[1] - 40] : p)) })))], [null, null, null, "its turn is stretched 1:1 in the file, 0.56:1 on the page"]);
   is("…turned, of another kind, stop, place, opacity, number",
     [differ(on(L), on(`linear-gradient(100deg, ${RB})`))?.startsWith("start at 0,50 in the file"), differ(on(L), on(`radial-gradient(${RB})`)), differ(on(L), on("linear-gradient(90deg, rgb(255, 0, 0), rgb(0, 255, 0))")), differ(on(L), on("linear-gradient(90deg, rgb(255, 0, 0) 10%, rgb(0, 0, 255))")), differ(on(L, BOX, { opacity: 0.5 }), on(L)), differ([], on(L)), differ(on(`conic-gradient(${RB})`), on(`conic-gradient(from 5deg, ${RB})`))?.startsWith("end at 100,0 in the file")],
     [true, "a linear one in the file, radial one on the page", "stop 2 colour #0000ff in the file, #00ff00 on the page", "stop 1 at 0 in the file, 0.1 on the page", "opacity 0.5 in the file, 1 on the page", "the file has none, the page 1", true]);
+  // held to the gradient's own course, whatever the layer's size
+  const bar: PaintRect = { x: 0, y: 0, w: 1440, h: 60 }, down = `linear-gradient(${RB})`, shifted = (g: PlacedGradient[], f: (p: [number, number], i: number) => [number, number]): PlacedGradient[] => g.map((x) => ({ ...x, at: x.at.map(f) }));
+  is("on a wide, low box: from 14 to 46 and not 0 to 60, a little tilted, a glow 8 px lower, a turn 8 px lower: each is said",
+    [differ(shifted(on(down, bar), ([x], i) => [x, i ? 46 : 14]), on(down, bar)), differ(shifted(on(down, bar), ([x, y], i) => [x + i, y]), on(down, bar)), differ(shifted(on(`radial-gradient(${RB})`, bar), ([x, y]) => [x, y + 8]), on(`radial-gradient(${RB})`, bar)), differ(shifted(on(`conic-gradient(${RB})`, bar), ([x, y]) => [x, y + 8]), on(`conic-gradient(${RB})`, bar))].map((v) => v?.replace(/ on the page.*/, "") ?? null),
+    ["start at 720,14 in the file, at 720,0", "end at 721,60 in the file, at 720,60", "centre at 720,38 in the file, at 720,30", "centre at 720,38 in the file, at 720,30"]);
+  is("…a glow far smaller than its box, moved by half of itself", differ(shifted(on(`radial-gradient(circle 10px at 333px 21px, ${RB})`, bar), ([x, y]) => [x + 5, y]), on(`radial-gradient(circle 10px at 333px 21px, ${RB})`, bar))?.startsWith("centre"), true);
+  // and nothing false: what a file rounds, a layer a little bigger or smaller, scaled
+  const said: string[] = [], css = ["linear-gradient(to bottom, #)", "linear-gradient(90deg, #)", "linear-gradient(135deg, #)", "linear-gradient(to top right, #)", "linear-gradient(172deg, #)", "linear-gradient(93deg, rgb(255, 0, 0) -40px, rgb(0, 0, 255) 130%)", "radial-gradient(#)", "radial-gradient(circle at 30% 20%, #)", "radial-gradient(circle 20px at 40px 8px, #)", "radial-gradient(closest-side, #)", "conic-gradient(from 33deg at 20% 80%, #)"].map((c) => c.replace("#", RB));
+  let tried = 0;
+  for (const c of css) for (const [w, h] of [[1440, 60], [1440, 10.5], [600, 1], [48, 48], [33.3, 17.7], [90, 400], [1280.4, 2300.6]] as const) for (const [dw, dh] of [[0, 0], [0.5, 0], [0, 0.5], [-0.5, 0.5], [1, 1]] as const) {
+    const box = { x: 0, y: 0, w, h }, moved = { x: 0, y: 0, w: w + dw, h: h + dh };
+    const page = on(c, box), layer = one(c, {}, box), f32 = layer && { ...layer, transform: layer.transform.map((r) => r.map(Math.fround)) as CssGradient["transform"] };
+    // the file has the page's transform on a layer of another size, or the page has changed its size since
+    for (const [file, now] of [[f32 ? placedGradient(f32, moved) : null, page], [f32 ? placedGradient(f32, box) : null, on(c, moved)]] as const) { tried++; const d = differ(file ? [file] : [], now); if (d) said.push(`${c} on ${w}x${h} by ${dw},${dh}: ${d}`); }
+  }
+  check(`a right one is never said, on ${tried} boxes of every shape, a px bigger or smaller (${said.length}: ${said.slice(0, 4).join("; ")})`, said.length === 0);
 }
 report();

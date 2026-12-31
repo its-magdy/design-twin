@@ -65,6 +65,8 @@ export interface PageMap {
   ready: string | null;
   /** the browser viewport the capture used */
   viewport: { w: number; h: number };
+  /** its spec has the page's shadows and gradients (absent: a map from before they were captured, whose check compares none) */
+  paints?: true;
   /** what the page draws and the spec could not say, by kind (the capture report's `dropped`, and the approximations that
    *  show): how often, and where (page paths). The check compares none of it (absent: a map from before) */
   lost?: Lost;
@@ -86,7 +88,7 @@ export type Lost = Record<string, { count: number; samples: string[] }>;
 /** What of a capture's stats the check of the written screen cannot see is missing. (An approximated layout, `flex` or `grid`,
  *  is no loss: the places of what is in it are compared.) */
 export const lostOf = (s: { dropped: Lost; approximated: Lost }): Lost => ({ ...s.dropped, ...Object.fromEntries(Object.entries(s.approximated).filter(([k]) => KEPT_APPROX.has(k))) });
-const KEPT_APPROX = new Set(["image-fit", "mixed-inline", "justified-line", "border-style", "border-colors", "fieldset-legend", "text-indent", "writing-mode", "control-overflow", "inline-gap", "word-spacing", "tight-text", "text-direction", "align-self", "generic-font", "shadow-spread", "gradient-hint", "gradient-space", "gradient-alpha", "gradient-edge"]);
+const KEPT_APPROX = new Set(["image-fit", "mixed-inline", "justified-line", "border-style", "border-colors", "fieldset-legend", "text-indent", "writing-mode", "control-overflow", "inline-gap", "word-spacing", "tight-text", "text-direction", "align-self", "generic-font", "shadow-spread", "shadow-inset", "gradient-hint", "gradient-space", "gradient-alpha", "gradient-edge"]);
 const LOST_WORDS: Record<string, string> = {
   shadow: "shadow", gradient: "gradient", "pseudo-element": "::before/::after content", transform: "transform (turned, moved or scaled by CSS)", filter: "filter", "list-marker": "list marker",
   "text-shadow": "text shadow", "clip-path": "clip path or mask", "blend-mode": "blend mode", "text-stroke": "text outline", "border-image": "border image", overline: "overline", "background-picture": "background picture",
@@ -94,7 +96,7 @@ const LOST_WORDS: Record<string, string> = {
   "resize-handle": "text area's resize handle", "border-style": "border's style (dashed, dotted, double or shaded)", "border-colors": "border sides in several colours", "fieldset-legend": "gap in a fieldset's border for its legend",
   "inline-box": "box behind words inside a text", "tight-text": "room for text that just fills its box or row", "text-direction": "reading direction of a text whose first word runs the other way",
   "align-self": "place of an item aligned otherwise than those beside it", "text-indent": "first line's indent", "writing-mode": "vertical writing", "inline-gap": "room beside words that do not show", "word-spacing": "word spacing of a text with too many words", "control-overflow": "where a field cuts off its long words",
-  "shadow-spread": "shadow's spread on a layer that something sticks out of (Figma draws it only on one that clips)", "gradient-hint": "gradient's midpoint", "gradient-space": "gradient's colour space", "gradient-alpha": "gradient between see-through colours", "gradient-edge": "gradient under a see-through border",
+  "shadow-spread": "shadow's spread on a layer that something sticks out of (Figma draws it only on one that clips)", "shadow-inset": "place of an inset shadow beside a border (the page starts it inside the border, Figma at the layer's edge)", "gradient-hint": "gradient's midpoint", "gradient-space": "gradient's colour space", "gradient-alpha": "gradient between see-through colours", "gradient-edge": "gradient under a see-through border",
   "generic-font": "look of a generic font family's text (written in a stand-in for the font the browser drew, which Figma does not offer)",
 };
 /** What a check that ran did not compare, a line's worth each: what the capture could not write, then what the report of the
@@ -310,6 +312,7 @@ export function isPageMap(v: unknown): v is PageMap {
   return typeof v.name === "string" && typeof v.width === "number" && typeof v.spec === "string" && typeof v.url === "string" &&
     (v.root === null || typeof v.root === "string") && (v.ready === null || typeof v.ready === "string") &&
  (v.walk === undefined || (isWalkCount(v.walk) && isJsonObject(v.walk) && (v.walk.components === null || Array.isArray(v.walk.components)))) &&
+    (v.paints === undefined || v.paints === true) &&
     (v.lost === undefined || (isJsonObject(v.lost) && Object.values(v.lost).every((t) => isJsonObject(t) && typeof t.count === "number" && Array.isArray(t.samples)))) &&
     isJsonObject(vp) && typeof vp.w === "number" && typeof vp.h === "number" && isPageMapNode(v.tree);
 }

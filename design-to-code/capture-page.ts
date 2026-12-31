@@ -31,14 +31,14 @@ import { parseArgs } from "node:util";
 import type { Browser, Page } from "playwright";
 import { INIT_SCRIPT, browserPathError, launch, rendererUnavailable, resolvePlaywright } from "./probe-browser.ts";
 import { revealPage } from "./reveal-page.ts";
-import { walkCount, type TextOf } from "./probe-runs.ts";
+import { controlShade, shadeOf, walkCount, type TextOf } from "./probe-runs.ts";
 import type { WalkCount } from "./types.ts";
 import { drawnControls, hideChildren, showAlone, walkCapture, type WalkEl, type WalkFont, type WalkOutput, type WalkRun, type WalkSpace, type WalkStyles } from "./probe-capture.ts";
 import { measureElements, type MeasureItem, type MeasureResult, type PValue } from "./probe-page.ts";
 import { byPath } from "./page-runtime.ts";
 import { contextOptions } from "./probe-session.ts";
 import { STYLE_KEYS } from "./verify-shared.ts";
-import { backgroundsOf, isGradientLayer, ringOf, shadowsOf, textShadowsOf } from "./css-paint.ts";
+import { backgroundsOf, isGradientLayer, onCanvas, ringOf, shadowsOf, textShadowsOf } from "./css-paint.ts";
 import { drawnLooks, type DrawnLook } from "./capture-button.ts";
 import { arrowPng, arrowSize, readArrow, type ArrowShape } from "./capture-control.ts";
 import { fadedColor } from "./color.ts";
@@ -605,13 +605,13 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       return { ...t, font: drawn(t.font), ...(t.runs ? { runs: t.runs.map((r) => (r.font ? { ...r, font: drawn(r.font) } : r)) } : {}) };
     };
     /** a text's shadow, as CapText has it */
-    const shaded = (v: string | null | undefined): Pick<CapText, "effects" | "shade"> => {
-      if (v === null) return { shade: "mixed" };
-      const { effects, lost } = textShadowsOf(v);
+    const shaded = ({ value, fade }: ReturnType<typeof shadeOf>): Pick<CapText, "effects" | "shade"> => {
+      if (value === null) return { shade: "mixed" };
+      const { effects, lost } = textShadowsOf(value, fade);
       return { ...(effects.length ? { effects } : {}), ...(lost.length ? { shade: "color" as const } : {}) };
     };
     const runText = (r: WalkRun, parent: WalkEl): CapText => {
-      const t: CapText = { kind: "text", text: r.text, rect: r.rect, lines: r.lines, ...(r.unwrapped ? { unwrapped: true as const } : {}), ...(r.room ? { room: r.room } : {}), ...(r.fit ? { fit: r.fit } : {}), ...(r.paints ? { paints: r.paints } : {}), font: fontOf(parent), ...styled(r, parent, r.text), ...(r.spread ? { spread: true } : {}), ...(r.unsure ? { unsure: true } : {}), ...(r.over ? { over: true } : {}), ...(r.hyphen ? { hyphen: true } : {}), ...(r.letter ? { letter: r.letter } : {}), ...(r.cut !== undefined ? { cut: r.cut } : {}), ...shaded(r.textShadow) };
+      const t: CapText = { kind: "text", text: r.text, rect: r.rect, lines: r.lines, ...(r.unwrapped ? { unwrapped: true as const } : {}), ...(r.room ? { room: r.room } : {}), ...(r.fit ? { fit: r.fit } : {}), ...(r.paints ? { paints: r.paints } : {}), font: fontOf(parent), ...styled(r, parent, r.text), ...(r.spread ? { spread: true } : {}), ...(r.unsure ? { unsure: true } : {}), ...(r.over ? { over: true } : {}), ...(r.hyphen ? { hyphen: true } : {}), ...(r.letter ? { letter: r.letter } : {}), ...(r.cut !== undefined ? { cut: r.cut } : {}), ...shaded(shadeOf(r)) };
       const m = r.marker;
       const item = m ? parent.children.find((c): c is WalkEl => c.kind === "el" && c.path === m.of) : undefined;
       if (!m || !item) return handed(t);
@@ -655,7 +655,9 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
           for (const [k, v] of e.component.slots ?? []) Object.defineProperty(given, k, { value: v, enumerable: true, writable: true, configurable: true });
           const u = figmaUsageOf(hit.entry, codeProps, e.component.text, e.component.name, { given, index: o.map });
           el.instance = { component: u.component, props: u.props, name: hit.entry.figma.name };
-          const of = [...(shadowsOf(e.boxShadow, ringOf(border)).effects.length ? ["shadow" as const] : []), ...(e.dropped.includes("gradient") ? ["gradient" as const] : []), ...(e.component.text.trim() && textShadowsOf(e.textShadow).effects.length ? ["text-shadow" as const] : [])];
+          // (one in a colour that is not read is there as well)
+          const has = (s: { effects: unknown[]; lost: unknown[] }): boolean => s.effects.length + s.lost.length > 0;
+          const of = [...(has(shadowsOf(e.boxShadow, ringOf(border))) ? ["shadow" as const] : []), ...(e.dropped.includes("gradient") ? ["gradient" as const] : []), ...(e.component.text.trim() && has(textShadowsOf(e.textShadow)) ? ["text-shadow" as const] : [])];
           if (of.length) el.unwritten = of.map((kind) => ({ kind, why: "instance" }));
           instances.count++;
           instances.byComponent[hit.entry.figma.name] = (instances.byComponent[hit.entry.figma.name] ?? 0) + 1;
@@ -671,11 +673,11 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       if (e.text) {
         // the walk's drawn characters when part of the content is not drawn (the measured text counts it), else the measured text
         const text = e.text.drawn ?? str(s.text);
-        el.text = { kind: "text", text, rect: e.text.rect, lines: e.text.lines, ...(e.text.unwrapped ? { unwrapped: true as const } : {}), ...(e.text.room ? { room: e.text.room } : {}), ...(e.text.fit ? { fit: e.text.fit } : {}), ...(e.text.paints ? { paints: e.text.paints } : {}), font: fontOf(e), ...styled(e.text, e, text), ...(e.text.unsure ? { unsure: true } : {}), ...(e.text.over ? { over: true } : {}), ...(e.text.cut !== undefined ? { cut: e.text.cut } : {}), ...shaded(e.text.textShadow), of: { path: e.path } };
+        el.text = { kind: "text", text, rect: e.text.rect, lines: e.text.lines, ...(e.text.unwrapped ? { unwrapped: true as const } : {}), ...(e.text.room ? { room: e.text.room } : {}), ...(e.text.fit ? { fit: e.text.fit } : {}), ...(e.text.paints ? { paints: e.text.paints } : {}), font: fontOf(e), ...styled(e.text, e, text), ...(e.text.unsure ? { unsure: true } : {}), ...(e.text.over ? { over: true } : {}), ...(e.text.cut !== undefined ? { cut: e.text.cut } : {}), ...shaded(shadeOf(e.text)), of: { path: e.path } };
         el.text = el.text.text ? handed(el.text) : null;
       }
       const words = wordsOf.get(e.path);
-      if (e.control && e.control.text) el.text = handed({ kind: "text", text: controlText(e.control, e.tag, words), rect: e.rect, lines: 1, font: fontOf(e, e.control.placeholder), control: e.control.multiline ? "lines" : true, ...(e.control.unwrapped ? { unwrapped: true as const } : {}), ...(words ? { words } : {}), ...shaded(e.textShadow) });
+      if (e.control && e.control.text) el.text = handed({ kind: "text", text: controlText(e.control, e.tag, words), rect: e.rect, lines: 1, font: fontOf(e, e.control.placeholder), control: e.control.multiline ? "lines" : true, ...(e.control.unwrapped ? { unwrapped: true as const } : {}), ...(words ? { words } : {}), ...shaded(controlShade(e)) });
       if (e.arrow !== undefined) { const arrow = await arrowOf(e, str(s.color)); if (arrow) el.arrow = arrow; else el.dropped.push(e.tag === "textarea" ? "resize-handle" : "select-arrow"); }
       // what the element draws itself: an <img> as the page loaded it (else a screenshot), anything else a screenshot
       if (e.media) {
@@ -690,7 +692,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       }
       // (<body>'s are the page's, over the whole canvas, when <html> has none)
       const page = isRoot ? walked.canvas : undefined;
-      const back = e.backgrounds && (page ? (page.from === "html" ? backgroundsOf(e.backgrounds, page.body) : backgroundsOf(e.backgrounds, e.rect, page.html)) : backgroundsOf(e.backgrounds, e.rect));
+      const back = e.backgrounds && (page ? (page.from === "html" ? backgroundsOf(e.backgrounds, page.body) : backgroundsOf(onCanvas(e.backgrounds, page.edges), e.rect, page.html)) : backgroundsOf(e.backgrounds, e.rect));
       const shot = el.image?.from === "screenshot";
       if (back && !shot) el.unwritten = back.lost.map((why) => ({ kind: "gradient", why }));
       if (e.backgroundImages.length && !e.media) {
@@ -725,8 +727,11 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
         // (a ring outside an element that is a picture is no stroke of it)
         const { effects, lost } = shadowsOf(e.boxShadow, el.image?.from === "screenshot" || el.backgroundImage?.from === "screenshot" ? null : ringOf(border));
         if (effects.length) el.effects = effects;
+        if (e.insetBorder) el.insetBorder = true;
         if (lost.length) el.unwritten = [...(el.unwritten ?? []), ...lost.map((why) => ({ kind: "shadow" as const, why }))];
       }
+      // (a picture made of the element has it)
+      if (e.oddPicture && !e.media && el.backgroundImage?.from !== "screenshot" && !el.dropped.includes("image")) el.dropped.push("image");
       if (!el.unwritten?.length) delete el.unwritten;
       let run = 0;
       for (const c of e.children) el.children.push(c.kind === "el" ? await convert(c, false) : { ...runText(c, e), of: { path: e.path, run: run++ } });
@@ -752,7 +757,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
     const onPage: Pick<CapEl, "layers" | "unwritten"> = { ...(htmlBack?.layers.some(isGradientLayer) ? { layers: htmlBack.layers.filter(isGradientLayer) } : {}), ...(htmlBack?.lost.length ? { unwritten: htmlBack.lost.map((why) => ({ kind: "gradient" as const, why })) } : {}) };
     const { layers, unwritten: _unwritten, effects: _effects, ...bare } = root, { layers: _layers, ...own } = root, bodyPaints = ownHtml && (bodyBg !== null || layers !== undefined || root.backgroundImage !== null);
     // (a picture of <html>'s beside its gradient)
-    const htmlDropped = htmlBack?.layers.some((l) => !isGradientLayer(l)) ? ["image"] : [], htmlApprox = htmlBack?.approx.length ? { approximated: htmlBack.approx } : {};
+    const htmlDropped = htmlBack && (canvas?.oddPicture || htmlBack.layers.some((l) => !isGradientLayer(l))) ? ["image"] : [], htmlApprox = htmlBack?.approx.length ? { approximated: htmlBack.approx } : {};
     const onHtml: CapEl | null = o.root === null && ((htmlBg !== null && bodyBg !== null && htmlBg !== bodyBg) || root.border !== null || bodyPaints) && at && at.w > 0 && at.h > 0 && !root.instance
       ? { ...bare, path: walked.htmlPath, tag: "html", name: "html", display: "block", padding: [0, 0, 0, 0], background: null, border: null, radius: null, opacity: 1, image: null, backgroundImage: null, text: null, dropped: htmlDropped,
         ...(canvas ? (ownHtml ? { ...onPage, ...htmlApprox } : layers ? { layers } : {}) : {}),
@@ -927,7 +932,7 @@ export async function main(argv: string[]): Promise<number> {
   const readySel = f.ready === undefined || f.ready === "none" ? null : f.ready;
   results.forEach((r, i) => {
     const pm: PageMap = { schema: PAGE_MAP_SCHEMA, name, width: r.doc.width, spec: ops[i]?.treeFile ?? "", url, root: f.root ?? null, ready: readySel,
-      viewport: { w: r.doc.width, h: height }, ...(Object.keys(lostOf(r.stats)).length ? { lost: lostOf(r.stats) } : {}), walk: r.walk, tree: pageMapTree(r.spec, r.paths, drawnButtons(r.doc.root), r.textOf, r.shots) };
+      viewport: { w: r.doc.width, h: height }, paints: true, ...(Object.keys(lostOf(r.stats)).length ? { lost: lostOf(r.stats) } : {}), walk: r.walk, tree: pageMapTree(r.spec, r.paths, drawnButtons(r.doc.root), r.textOf, r.shots) };
     writeFileAtomic(fileOf(pageMapRel(r.doc.width)), JSON.stringify(pm) + "\n");
   });
   // each width's candidate components, in a directory of their own: one an earlier capture wrote is not left beside them

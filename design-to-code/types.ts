@@ -1047,6 +1047,8 @@ export interface MeasuredStyles {
    *  where it writes none for a reason of its own (words with several, a picture of the element) */
   shadows?: CssShadow[];
   gradients?: PlacedGradient[];
+  /** …its words have several shadows: none is written */
+  shadowsMixed?: true;
   /** px its first line starts in from where its lines do; `oneLine`: it has no other, so where it starts says it */
   indent?: { px: number; oneLine?: true;
     /** later paragraphs': [which, px] */

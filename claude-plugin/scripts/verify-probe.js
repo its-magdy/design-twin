@@ -5157,9 +5157,9 @@ function walkCapture(input) {
       if (n.nodeType !== 1) return;
       const e = n, s = getComputedStyle2(e), get = (p) => s.getPropertyValue(p).trim();
       if (fades(s)) return;
-      const opacity = around * (parseFloat(get("opacity")) || 1), sides = ["top", "right", "bottom", "left"];
+      const opacity = around * (parseFloat(get("opacity")) || 1), sides2 = ["top", "right", "bottom", "left"];
       const back = get("background-color"), inWords = /text/.test(get("background-clip") + get("-webkit-background-clip")), shown = get("visibility") !== "hidden" && get("display") !== "contents";
-      const widths = sides.map((k) => /^(none|hidden|)$/.test(get(`border-${k}-style`)) || transparent(get(`border-${k}-color`)) ? 0 : px(s, `border-${k}-width`)), ruled = sides.filter((_, i) => (widths[i] ?? 0) > 0);
+      const widths = sides2.map((k) => /^(none|hidden|)$/.test(get(`border-${k}-style`)) || transparent(get(`border-${k}-color`)) ? 0 : px(s, `border-${k}-width`)), ruled = sides2.filter((_, i) => (widths[i] ?? 0) > 0);
       const lost = [], none = (p) => /^(none|)$/.test(get(p));
       if (!inWords && !none("background-image") || !none("box-shadow") || ruled.length && !none("border-image-source")) lost.push("inline-paint");
       if (ruled.some((k) => get(`border-${k}-style`) !== "solid")) lost.push("border-style");
@@ -5351,10 +5351,10 @@ function walkCapture(input) {
     into.push({ kind: "run", text, rect: { x: r23(x + scrollX), y: r23(top + scrollY), w: r23(w), h: r23(h) }, lines: 1, unwrapped: true, .../^(none|)$/.test(shade) ? {} : { textShadow: shade } });
   };
   const gradientsOf = (e, cs) => {
-    const get = (p) => cs.getPropertyValue(p).trim(), image = get("background-image"), k = sizes.of(e), sides = ["top", "right", "bottom", "left"];
+    const get = (p) => cs.getPropertyValue(p).trim(), image = get("background-image"), k = sizes.of(e), sides2 = ["top", "right", "bottom", "left"];
     if (!/gradient\(/.test(image)) return void 0;
     const scaled = k === 1 ? image : listOf(image).map((l) => /^url\(/.test(l) ? l : l.replace(/-?[\d.]+(?:e-?\d+)?(?=px)/g, (n) => String(Math.round(Number(n) * k * 1e3) / 1e3))).join(", ");
-    const see = sides.some((s) => parseFloat(get(`border-${s}-width`)) > 0 && (get(`border-${s}-style`) !== "solid" || /^rgba\(|\//.test(get(`border-${s}-color`))));
+    const see = sides2.some((s) => parseFloat(get(`border-${s}-width`)) > 0 && (get(`border-${s}-style`) !== "solid" || /^rgba\(|\//.test(get(`border-${s}-color`))));
     return {
       image: scaled,
       size: get("background-size"),
@@ -5364,30 +5364,34 @@ function walkCapture(input) {
       clip: get("background-clip") || get("-webkit-background-clip"),
       attachment: get("background-attachment"),
       blend: get("background-blend-mode"),
-      border: sides.map((s) => px(cs, `border-${s}-width`)),
-      padding: sides.map((s) => px(cs, "padding-" + s)),
+      border: sides2.map((s) => px(cs, `border-${s}-width`)),
+      padding: sides2.map((s) => px(cs, "padding-" + s)),
       ...see ? { seeThrough: true } : {}
     };
   };
-  const shadeOf = (e, own, nodes) => {
-    const seen = /* @__PURE__ */ new Set(), get = (s) => s.getPropertyValue("text-shadow").trim() || "none";
-    const read2 = (n, s) => {
+  const shadeOf2 = (e, own, nodes) => {
+    const seen = /* @__PURE__ */ new Map(), get = (s) => s.getPropertyValue("text-shadow").trim() || "none";
+    const add = (v, by) => {
+      seen.set(v === "none" ? v : v + "|" + by, { v, by });
+    };
+    const read2 = (n, s, around) => {
       if (n.nodeType === 3) {
-        if ((n.nodeValue || "").trim() && s.getPropertyValue("visibility").trim() !== "hidden") seen.add(get(s));
+        if ((n.nodeValue || "").trim() && s.getPropertyValue("visibility").trim() !== "hidden") add(get(s), r23(around));
         return;
       }
       if (n.nodeType !== 1) return;
-      const by = getComputedStyle2(n);
-      if (!fades(by)) for (const c of inner(n)) read2(c, by);
+      const by = getComputedStyle2(n), part = by.getPropertyValue("display").trim() === "contents" ? 1 : parseFloat(by.getPropertyValue("opacity")) || 1;
+      if (!fades(by)) for (const c of inner(n)) read2(c, by, around * part);
     };
-    for (const n of nodes) read2(n, own);
+    for (const n of nodes) read2(n, own, 1);
     for (const rule of ["::first-letter", "::first-line"]) {
       const v = getComputedStyle2(e, rule).getPropertyValue("text-shadow").trim();
-      if (v && v !== get(own)) seen.add(v);
+      if (v && v !== get(own)) add(v, 1);
     }
-    const [one] = seen;
-    return seen.size > 1 ? { textShadow: null } : one !== void 0 && one !== "none" ? { textShadow: one } : {};
+    const [one] = seen.values();
+    return seen.size > 1 ? { textShadow: null } : one && one.v !== "none" ? { textShadow: one.v, ...one.by < 1 ? { textFade: one.by } : {} } : {};
   };
+  const oddPicture = (image) => listOf(image).some((l) => !/^(none|)$|^url\(|gradient\(/.test(l));
   const element = (e, cs) => {
     const tag = e.tagName.toLowerCase();
     const get = (p) => cs.getPropertyValue(p).trim();
@@ -5410,18 +5414,18 @@ function walkCapture(input) {
       if (shows2.trim()) {
         if (!transparent(get("color"))) control = { text: /^(button|submit|reset)$/.test(type) && !dt.whiteSpace(cs).spaces ? collapse(shows2) : shows2, placeholder: false, multiline: lines, ...unwrapped };
       } else if (own === "" && !ownLabel && (e.getAttribute("placeholder") || "").trim() && !transparent(of("color")) && parseFloat(of("opacity")) !== 0 && of("visibility") !== "hidden") {
-        const faded = parseFloat(of("opacity"));
+        const faded = parseFloat(of("opacity")), shade = of("text-shadow");
         control = {
           text: dt.asDrawn(e, lines ? e.getAttribute("placeholder") || "" : (e.getAttribute("placeholder") || "").replace(/[\r\n]+/g, ""), hint),
           placeholder: true,
           multiline: lines,
           ...unwrapped,
-          hint: { size: parseFloat(of("font-size")), letterSpacing: parseFloat(of("letter-spacing")) || 0, transform: of("text-transform"), opacity: Number.isFinite(faded) ? faded : 1, family: of("font-family") }
+          hint: { size: parseFloat(of("font-size")), letterSpacing: parseFloat(of("letter-spacing")) || 0, transform: of("text-transform"), opacity: Number.isFinite(faded) ? faded : 1, family: of("font-family"), .../^(none|)$/.test(shade) ? {} : { textShadow: shade } }
         };
       }
       if (tag === "select" && !listBox(e) && get("appearance") !== "none") {
-        const r = e.getBoundingClientRect(), sides = ["top", "right", "bottom", "left"];
-        arrow = [r23(r.width), r23(r.height), e.currentCSSZoom || 1, ...["appearance", "direction", "writing-mode", "font-size", "background-color", "background-image", "transform"].map(get), ...sides.flatMap((s) => [`border-${s}-width`, `border-${s}-style`, `border-${s}-color`, `padding-${s}`].map(get))].join("|");
+        const r = e.getBoundingClientRect(), sides2 = ["top", "right", "bottom", "left"];
+        arrow = [r23(r.width), r23(r.height), e.currentCSSZoom || 1, ...["appearance", "direction", "writing-mode", "font-size", "background-color", "background-image", "transform"].map(get), ...sides2.flatMap((s) => [`border-${s}-width`, `border-${s}-style`, `border-${s}-color`, `padding-${s}`].map(get))].join("|");
       }
       if (tag === "textarea" && get("resize") !== "none") {
         const r = e.getBoundingClientRect();
@@ -5446,13 +5450,13 @@ function walkCapture(input) {
     if (!/^(normal|)$/.test(get("mix-blend-mode"))) dropped.push("blend-mode");
     if (!/^(none|)$/.test(get("border-image-source"))) dropped.push("border-image");
     if (/overline/.test(get("text-decoration-line"))) dropped.push("overline");
-    const edges = ["top", "right", "bottom", "left"].filter((s) => parseFloat(get(`border-${s}-width`)) > 0 && !/^(none|hidden)$/.test(get(`border-${s}-style`)) && !transparent(get(`border-${s}-color`)));
+    const edges2 = ["top", "right", "bottom", "left"].filter((s) => parseFloat(get(`border-${s}-width`)) > 0 && !/^(none|hidden)$/.test(get(`border-${s}-style`)) && !transparent(get(`border-${s}-color`)));
     const approximated = [
       .../^(input|textarea|select)$/.test(tag) && !media && /^(vertical|sideways)/.test(get("writing-mode")) ? ["writing-mode"] : [],
-      ...edges.some((s) => get(`border-${s}-style`) !== "solid") ? ["border-style"] : [],
-      ...new Set(edges.map((s) => get(`border-${s}-color`))).size > 1 ? ["border-colors"] : [],
+      ...edges2.some((s) => get(`border-${s}-style`) !== "solid") ? ["border-style"] : [],
+      ...new Set(edges2.map((s) => get(`border-${s}-color`))).size > 1 ? ["border-colors"] : [],
       ...tag === "textarea" && parseFloat(get("text-indent")) !== 0 ? ["text-indent"] : [],
-      ...tag === "fieldset" && edges.length && Array.from(e.children).some((c) => c.tagName.toLowerCase() === "legend" && c.getClientRects().length > 0) ? ["fieldset-legend"] : []
+      ...tag === "fieldset" && edges2.length && Array.from(e.children).some((c) => c.tagName.toLowerCase() === "legend" && c.getClientRects().length > 0) ? ["fieldset-legend"] : []
     ];
     const boxShadow = get("box-shadow"), textShadow = get("text-shadow"), backgrounds = gradientsOf(e, cs);
     const z = parseInt(get("z-index"), 10);
@@ -5487,6 +5491,8 @@ function walkCapture(input) {
       ...drawsShadow(boxShadow) ? { boxShadow } : {},
       .../^(none|)$/.test(textShadow) ? {} : { textShadow },
       ...backgrounds ? { backgrounds } : {},
+      ...listOf(boxShadow).some((v) => /\binset\b/.test(v) && drawsShadow(v)) && ["top", "right", "bottom", "left"].some((s) => parseFloat(get(`border-${s}-width`)) > 0) ? { insetBorder: true } : {},
+      ...oddPicture(bgImage) ? { oddPicture: true } : {},
       fontStyle: get("font-style"),
       textAlign: get("text-align"),
       textDecoration: get("text-decoration-line"),
@@ -5770,7 +5776,7 @@ function walkCapture(input) {
           const tabbed = beside && start && (e.textContent || "").includes("	") ? drawnText(nodes, cs, start, null, true) : null;
           const wrapped = softWraps(nodes, cs, start), { rect, room, fit } = wrapped && box.lines > 1 && cutAt === null ? roomed(e, nodes, cs, start, null, box.rect, null, only?.room, indent?.inText ? indent.by + indent.lead : 0) : { rect: box.rect, room: box.lines === 1 && cutAt === null ? besideFloat(cs, box.rect, only?.room) : null, fit: void 0 };
           const paints2 = inlineBoxes(nodes).filter((q) => cutAt === null || q.rect.x < r.x + r.w && q.rect.y + q.rect.h / 2 < r.y + r.h).map((q) => cutAt === null ? q : { ...q, rect: { ...q.rect, w: r23(Math.min(q.rect.w, r.x + r.w - q.rect.x)) } });
-          el.text = { rect, lines: box.lines, ...shadeOf(e, cs, nodes), ...wrapped ? {} : { unwrapped: true }, ...room ? { room } : {}, ...fit ? { fit } : {}, ...paints2.length ? { paints: paints2 } : {}, ...spacedBy(stylesOf(e, nodes, cs, drawn === null ? null : start, null, tabbed ?? shown, said && { lead: said.lead, by: said.indent }), said?.indent ?? 0), ...drawn !== null || tabbed !== null && tabbed !== shown ? { drawn: tabbed ?? shown } : {}, ...cutAt !== null ? { cut: cutAt } : {}, ...beside?.unsure ? { unsure: true } : {}, ...beside?.over || only?.over ? { over: true } : {} };
+          el.text = { rect, lines: box.lines, ...shadeOf2(e, cs, nodes), ...wrapped ? {} : { unwrapped: true }, ...room ? { room } : {}, ...fit ? { fit } : {}, ...paints2.length ? { paints: paints2 } : {}, ...spacedBy(stylesOf(e, nodes, cs, drawn === null ? null : start, null, tabbed ?? shown, said && { lead: said.lead, by: said.indent }), said?.indent ?? 0), ...drawn !== null || tabbed !== null && tabbed !== shown ? { drawn: tabbed ?? shown } : {}, ...cutAt !== null ? { cut: cutAt } : {}, ...beside?.unsure ? { unsure: true } : {}, ...beside?.over || only?.over ? { over: true } : {} };
         }
       } else if (!el.control) kids(e, el.children);
     }
@@ -5892,11 +5898,11 @@ function walkCapture(input) {
     let chars = 0;
     const list = [];
     let row = null, above = null;
-    const takes = (q, w, sides = 0) => {
-      least = Math.min(least, w + sides);
+    const takes = (q, w, sides2 = 0) => {
+      least = Math.min(least, w + sides2);
       if (q && (!q[2] || w < q[2])) {
         q[2] = w;
-        if (sides > 0.1) q[4] = r23(sides);
+        if (sides2 > 0.1) q[4] = r23(sides2);
         else if (q.length > 4) q.length = 4;
       }
     };
@@ -6041,7 +6047,7 @@ function walkCapture(input) {
     };
     const done = nodes.some((n) => read2(n, style, true));
     if (!done || words <= MAX_WORDS) lineEnds();
-    return { less, right, all: words <= MAX_WORDS, ...flat && words <= MAX_WORDS && most > 0 ? { fit: { w: r23(most), ...sure && least < Infinity ? { next: r23(least) } : {}, ...parts0 > 0 && parts0 < most - 0.5 ? { parted: true } : {}, lines: list.map(([at, w, next, over, sides]) => [at, r23(w), r23(next), r23(over), ...sides ? [sides] : []]), chars } } : {} };
+    return { less, right, all: words <= MAX_WORDS, ...flat && words <= MAX_WORDS && most > 0 ? { fit: { w: r23(most), ...sure && least < Infinity ? { next: r23(least) } : {}, ...parts0 > 0 && parts0 < most - 0.5 ? { parted: true } : {}, lines: list.map(([at, w, next, over, sides2]) => [at, r23(w), r23(next), r23(over), ...sides2 ? [sides2] : []]), chars } } : {} };
   };
   const roomed = (e, nodes, style, start, to, rect, before, given, indent = 0) => {
     const lines = filled(nodes, style, start, to, before !== null, indent);
@@ -6744,7 +6750,7 @@ function walkCapture(input) {
       text,
       rect,
       lines: box.lines,
-      ...shadeOf(e, own, nodes),
+      ...shadeOf2(e, own, nodes),
       ...styles.styles ? {} : ownOf(e, nodes, start, to),
       ...wrapped ? {} : { unwrapped: true },
       ...room ? { room } : {},
@@ -6880,12 +6886,15 @@ function walkCapture(input) {
   }
   if (!root.component) kids(rootEl, root.children);
   const hs = getComputedStyle2(de), page = input.root ? void 0 : gradientsOf(de, hs);
+  const sides = ["top", "right", "bottom", "left"], edges = { border: sides.map((s) => px(hs, `border-${s}-width`)), padding: sides.map((s) => px(hs, "padding-" + s)) };
   const tints = [hs, ...document.body ? [getComputedStyle2(document.body)] : []].map((s) => s.getPropertyValue("background-color").trim()).filter((c) => c !== "" && !transparent(c));
   const canvas = !input.root && (page || root.backgrounds) ? {
     from: !transparent(hs.getPropertyValue("background-color").trim()) || !/^(none|)$/.test(hs.getPropertyValue("background-image").trim()) ? "html" : "body",
     html: pageRect(de.getBoundingClientRect()),
     body: pageRect(rootEl.getBoundingClientRect()),
-    ...page ? { backgrounds: page } : {}
+    ...page ? { backgrounds: page } : {},
+    ...edges.border.some((v) => v > 0) || edges.padding.some((v) => v > 0) ? { edges } : {},
+    ...oddPicture(hs.getPropertyValue("background-image").trim()) ? { oddPicture: true } : {}
   } : void 0;
   return { root, doc, elements: count, skipped, htmlPath, bodyPath, ...canvas ? { canvas } : {}, ...page || root.backgrounds ? { ground: (page && transparent(hs.getPropertyValue("background-color").trim()) ? void 0 : tints[0]) ?? "rgb(255, 255, 255)" } : {} };
 }
@@ -7562,16 +7571,17 @@ function entriesOf(v) {
 }
 function isRing(e, ring) {
   const c = parseCssColor(ring.color), at = (n, i) => Math.abs(n - (ring.widths[i] ?? 0)) < 0.011;
-  if (!c || !e.color || formatHex(c) !== formatHex(e.color) || e.blur !== 0 || e.inset !== ring.inset) return false;
+  if (!c || e.color && formatHex(c) !== formatHex(e.color) || e.blur !== 0 || e.inset !== ring.inset) return false;
   if (e.x === 0 && e.y === 0) return e.spread > 0 && [0, 1, 2, 3].every((i) => at(e.spread, i));
   return e.inset && e.spread === 0 && e.x === 0 !== (e.y === 0) && at(Math.max(0, e.y), 0) && at(Math.max(0, -e.x), 1) && at(Math.max(0, -e.y), 2) && at(Math.max(0, e.x), 3);
 }
 function shadowsOf(value, ring = null) {
   const effects = [];
   let unread = false;
-  for (const e of entriesOf(value ?? "")) {
+  const entries = entriesOf(value ?? ""), named = ring !== null && entries.some((e) => e.color && isRing(e, ring));
+  for (const e of entries) {
     if (!e.color) {
-      unread = true;
+      if (!ring || named || !isRing(e, ring)) unread = true;
       continue;
     }
     if (e.color.a <= 0 || ring && isRing(e, ring)) continue;
@@ -7581,9 +7591,9 @@ function shadowsOf(value, ring = null) {
   }
   return { effects, lost: unread ? ["color"] : [] };
 }
-var textShadowsOf = (value) => {
+var textShadowsOf = (value, fade = 1) => {
   const kept = entriesOf(value ?? "").filter((e) => !e.color || e.color.a > 0);
-  return { effects: kept.flatMap((e) => e.color ? [{ type: "drop_shadow", color: formatHex(e.color), offset: { x: r22(e.x), y: r22(e.y) }, radius: r22(e.blur) }] : []).reverse(), lost: kept.some((e) => !e.color) ? ["color"] : [] };
+  return { effects: kept.flatMap((e) => e.color ? [{ type: "drop_shadow", color: formatHex({ ...e.color, a: e.color.a * fade }), offset: { x: r22(e.x), y: r22(e.y) }, radius: r22(e.blur) }] : []).reverse(), lost: kept.some((e) => !e.color) ? ["color"] : [] };
 };
 var sameRgb = (a, b) => formatHex({ ...a, a: 1 }) === formatHex({ ...b, a: 1 });
 function between(a, b, at) {
@@ -7746,7 +7756,13 @@ function gradientOn(layer, w, h) {
   const approx = [];
   const pairs = stops.slice(1).map((b, i) => [stops[i] ?? b, b]).filter(([a, b]) => b.at > a.at && !sameRgb(a.color, b.color));
   if (read2.hint) approx.push("gradient-hint");
-  if (pairs.length && (said ? !/^srgb$/i.test(said[2] ?? "") : read2.modern)) approx.push("gradient-space");
+  const hued = (s) => Math.max(s.color.r, s.color.g, s.color.b) - Math.min(s.color.r, s.color.g, s.color.b) > 1.5, polar = /^(hsl|hwb|lch|oklch)$/i.test(said?.[2] ?? "");
+  const turns = polar && read2.stops.some((b, i) => {
+    const a = read2.stops[i - 1];
+    if (!a || b.at <= a.at || a.color.a <= 0 && b.color.a <= 0) return false;
+    return /longer/i.test(said?.[3] ?? "") ? hued(a) || hued(b) : (a.color.a <= 0 || b.color.a <= 0) && hued(a) && hued(b) && !sameRgb(a.color, b.color);
+  });
+  if (turns || pairs.length && (said ? !/^srgb$/i.test(said[2] ?? "") : read2.modern)) approx.push("gradient-space");
   if (pairs.some(([a, b]) => Math.abs(a.color.a - b.color.a) > 2e-3)) approx.push("gradient-alpha");
   const first = stops[0]?.at ?? 0, last = stops[stops.length - 1]?.at ?? 1;
   if (kind === "GRADIENT_ANGULAR") {
@@ -7769,6 +7785,7 @@ function gradientOn(layer, w, h) {
   }
   return { kind, start, end, ...width ? { width } : {}, stops, approx };
 }
+var onCanvas = (p, edges) => ({ ...p, border: edges?.border ?? [0, 0, 0, 0], padding: edges?.padding ?? [0, 0, 0, 0] });
 function backgroundsOf(p, box, canvas) {
   const layers = [], lost = /* @__PURE__ */ new Set(), approx = /* @__PURE__ */ new Set();
   const lists = { size: split(p.size, ","), repeat: split(p.repeat, ","), position: split(p.position, ","), origin: split(p.origin, ","), clip: split(p.clip, ","), attachment: split(p.attachment, ","), blend: split(p.blend, ",") };
@@ -7846,6 +7863,7 @@ function placedGradient(g, box) {
     kind: g.kind,
     stops: g.stops.map((s) => ({ pos: r4(s.pos), color: s.color ?? "" })),
     at: (g.kind === "GRADIENT_LINEAR" ? [h.start, h.end] : [h.start, h.end, h.width]).map((p) => [r22(p.x), r22(p.y)]),
+    box: [r22(box.w), r22(box.h)],
     ...g.opacity !== void 0 && g.opacity < 1 ? { opacity: g.opacity } : {},
     ...g.blend !== void 0 && g.blend !== "normal" ? { blend: g.blend } : {}
   };
@@ -7903,14 +7921,21 @@ function elsByPath(root) {
   return out;
 }
 function putShade(styles, run, e) {
-  const v = run ? run.textShadow : e?.text ? e.text.textShadow : e?.control ? e.textShadow : void 0;
-  if ((run || e?.text || e?.control) && v !== null) styles.shadows = textShadowsOf(v).effects;
+  if (!run && !e?.text && !e?.control) return;
+  const { value, fade } = run ?? e?.text ? shadeOf(run ?? e?.text ?? {}) : controlShade(e);
+  if (value !== null) styles.shadows = textShadowsOf(value, fade).effects;
+  else styles.shadowsMixed = true;
 }
+var shadeOf = (t) => ({ value: t.textShadow, fade: t.textFade ?? 1 });
+var controlShade = (e) => {
+  const hint = e?.control?.hint;
+  return hint ? { value: hint.textShadow, fade: hint.opacity } : { value: e?.textShadow, fade: 1 };
+};
 function putPaints(node, w, path18, e, shot) {
   const styles = node.styles;
   if (!styles) return;
   const c = w.canvas, page = path18 === w.htmlPath, body = path18 === w.bodyPath && w.root?.path === path18;
-  const back = page ? c?.from === "html" ? c.backgrounds && backgroundsOf(c.backgrounds, w.root?.rect ?? c.html, c.html) : c && w.root?.backgrounds && backgroundsOf(w.root.backgrounds, w.root.rect, c.html) : body && c ? c.from === "html" && e?.backgrounds ? backgroundsOf(e.backgrounds, c.body) : void 0 : e?.backgrounds && backgroundsOf(e.backgrounds, e.rect);
+  const back = page ? c?.from === "html" ? c.backgrounds && backgroundsOf(c.backgrounds, w.root?.rect ?? c.html, c.html) : c && w.root?.backgrounds && backgroundsOf(onCanvas(w.root.backgrounds, c.edges), w.root.rect, c.html) : body && c ? c.from === "html" && e?.backgrounds ? backgroundsOf(e.backgrounds, c.body) : void 0 : e?.backgrounds && backgroundsOf(e.backgrounds, e.rect);
   if (!page && !e) return;
   const box = page ? w.root?.rect : body && c ? c.body : e?.rect, layers = (back?.layers ?? []).filter(isGradientLayer).reverse();
   if (!shot && box) styles.gradients = layers.flatMap((g) => placedGradient(g, box) ?? []);
@@ -14907,7 +14932,7 @@ async function pass(page, log, o) {
       const node = nodes.get(spec.nodeId), whole = node && isMatch(m) && spec.type === "TEXT" && !runOf.has(spec.nodeId) && !controlOf.has(spec.nodeId) ? drawnTexts.get(m.path) : void 0;
       if (node && whole && isMatch(m)) asDrawnText(node, whole, m.path, frameRectOf(spec), ownParts.get(spec.nodeId));
     }
-    if (walked) {
+    if (walked && o.tags?.paints) {
       const elements = elsByPath(walked.root), shots = new Set((o.tags?.list ?? []).flatMap((t) => t.shot ? [t.nodeId] : [])), own = new Set((o.tags?.list ?? []).map((t) => t.nodeId));
       for (const { spec, m } of matches) {
         const node = nodes.get(spec.nodeId);
@@ -15397,7 +15422,7 @@ var USAGE = `usage:
       reference's scale and diffed against the Figma reference after the browser closes: measured.visual + <out>.diff.png
       (informational \u2014 never the verdict, never an exit 4; not skipped by --behaviour off). Its design/export/\u2026 PNG is read
       from the project that owns the expectation (the folder above design/verify/), else from --project.
-      --tags: {"tags": [{"nodeId", "path"}, \u2026], "document"?: true} \u2014 the element each page path names is matched
+      --tags: {"tags": [{"nodeId", "path"}, \u2026], "document"?: true, "paints"?: true} \u2014 the element each page path names is matched
       as if tagged data-dt-node="<nodeId>" (nothing is set on the page; an attribute of the page naming one of those ids
       is not read), so a screen written from this page is matched by its layers' ids (capture-page --verify writes the file
       from the capture's page map). document: the capture was the whole page \u2014 a frame root on <html> is measured as the
@@ -15584,6 +15609,7 @@ ${USAGE}`);
     tags = {
       list: list.map((t) => isJsonObject(t) ? { nodeId: String(t.nodeId), path: String(t.path), ...Array.isArray(t.ends) && typeof t.ends[0] === "number" && typeof t.ends[1] === "number" ? { ends: [t.ends[0], t.ends[1]] } : {}, ...t.shot === true ? { shot: true } : {} } : { nodeId: "", path: "" }),
       document: isJsonObject(r3.doc) && r3.doc.document === true,
+      paints: isJsonObject(r3.doc) && r3.doc.paints === true,
       root: isJsonObject(r3.doc) && typeof r3.doc.root === "string" ? r3.doc.root : null,
       components: isJsonObject(r3.doc) && Array.isArray(r3.doc.components) ? r3.doc.components.filter((c2) => typeof c2 === "string") : null,
       texts: isJsonObject(r3.doc) && Array.isArray(r3.doc.texts) ? r3.doc.texts.flatMap((t) => isTextTag(t) ? [t] : []) : []

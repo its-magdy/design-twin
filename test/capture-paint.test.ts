@@ -14,6 +14,7 @@ import { captureSpec, checkCaptured, type CapEl, type CapFont, type CapText, typ
 import type { CssGradient, CssShadow } from "../design-to-code/css-paint.ts";
 import { treeWorld } from "./harness/writes.ts";
 import type { FakeNode } from "./fake-figma.ts";
+import { mapEntriesByCode } from "../design-to-code/code-usage.ts";
 import { launch, resolvePlaywright } from "../design-to-code/probe-browser.ts";
 
 const ROOT = path.join(import.meta.dirname, "..");
@@ -73,6 +74,12 @@ console.log("the converter:");
   is("a text's shadow is the TEXT's; several in one text, or one in a colour that is not read, are said once", [text.n.text, text.n.effects, said(mixed.r), said(odd.r)], ["Words", [shade({ radius: 2 })], [{}, { "mixed-inline": 1 }], [{ "text-shadow": 1 }, {}]]);
   const inst = convert(el({ rect: CARD, instance: { component: "Card", props: {}, name: "Card" }, unwritten: [{ kind: "shadow", why: "instance" }] }));
   is("an instance's are its component's: counted, not written", [inst.n.effects, said(inst.r)], [undefined, [{ shadow: 1 }, {}]]);
+  const inner = (o: Partial<CapEl>): unknown => { const { n, r } = convert(el({ rect: CARD, background: WHITE, insetBorder: true, effects: [shade({ type: "inner_shadow" })], ...o })); return [n.effects?.length ?? 0, said(r)]; };
+  is("an inset shadow beside a border is written from the frame's edge, and said; not one in a picture, or that is dropped, nor an outer one",
+    [inner({}), inner({ image: { ...pic, from: "screenshot" }, media: "svg" }), inner({ background: null }), inner({ effects: [shade()] })], [[1, [{}, { "shadow-inset": 1 }]], [0, [{}, {}]], [0, [{ shadow: 1 }, {}]], [1, [{}, {}]]]);
+  const same3 = (o: Array<Partial<CapEl>>): number[] => convert(el({ rect: { x: 0, y: 0, w: 400, h: 700 }, children: o.map((p, i) => el({ rect: { x: 20, y: 20 + i * 120, w: 200, h: 100 }, background: WHITE, children: [txt("Words", { x: 36, y: 36 + i * 120, w: 60, h: 24 }), chip(p.zIndex ?? 40, 80 + i * 120)], ...p, zIndex: 0 })) })).r.candidates.map((c) => c.count);
+  const low = { effects: [shade({ spread: -1 })] };
+  is("cards alike but for something that sticks out of one are still one candidate; one without the shadow is not among them", [same3([low, { ...low, zIndex: 200 }, low]), same3([low, low, {}])], [[3], [2]]);
   // nothing new on a page that has neither
   const plain = convert(el({ rect: CARD, background: WHITE, radius: 8, children: [chip(40, 40), txt("Words", { x: 36, y: 70, w: 60, h: 24 })] }));
   is("a page without either: the very spec it had", JSON.stringify(plain.r.spec), JSON.stringify({ name: "t @400", box: { w: 400, h: 800 }, children: [{ name: "div", box: { w: 200, h: 100 }, fills: [{ type: "solid", color: "#ffffff" }], radius: 8, children: [{ name: "div", box: { w: 40, h: 20 }, fills: [{ type: "solid", color: "#010203" }], x: 20, y: 20 },
@@ -142,9 +149,9 @@ async function pages(browser: Browser): Promise<void> {
   let served = "";
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(served, { headers: { "content-type": "text/html; charset=utf-8" } }) });
   const url = `http://127.0.0.1:${server.port}/`;
-  const capture = async (body: string, style = "", root: string | null = null): Promise<WidthResult> => {
+  const capture = async (body: string, style = "", root: string | null = null, map: Parameters<typeof captureWidth>[2]["map"] = null): Promise<WidthResult> => {
     served = `<!doctype html><html><head><style>*{box-sizing:border-box}body{margin:0;font:16px/24px Arial;color:#18181b;background:#fff}${style}</style></head><body>${body}</body></html>`;
-    return await captureWidth(browser, 800, { url, name: "t", root, height: 600, ready: null, timeout: 30_000, outRel: "out", budget: new ImageBudget(), map: null });
+    return await captureWidth(browser, 800, { url, name: "t", root, height: 600, ready: null, timeout: 30_000, outRel: "out", budget: new ImageBudget(), map });
   };
   const layer = (r: WidthResult, id: string): TreeNodeSpec | undefined => all(r.spec).find((n) => n.name?.endsWith("#" + id));
   try {
@@ -199,7 +206,7 @@ async function pages(browser: Browser): Promise<void> {
       const first = await w.api.applyWrites([{ op: "createTree", tree: one.spec }]), node = (id: string): FakeNode | undefined => w.alive().find((n) => typeof n.name === "string" && n.name.endsWith("#" + id));
       const types = (v: unknown): unknown => (Array.isArray(v) ? v.map((x: unknown) => (typeof x === "object" && x !== null && "type" in x ? x.type : null)) : null);
       is("each lands on its layer", [first.ok, types(node("card")?.effects), types(node("field")?.effects), types(node("hero")?.fills), types(node("glow")?.fills), types(node("pie")?.fills), node("card")?.clipsContent], [true, ["DROP_SHADOW", "DROP_SHADOW"], ["INNER_SHADOW"], ["GRADIENT_LINEAR"], ["SOLID", "GRADIENT_RADIAL"], ["GRADIENT_ANGULAR"], true]);
-      is("no warning of a spread Figma would not draw, but for the one that is counted", (first.warnings ?? []).filter((x) => /spread/i.test(x)).length <= 1, true);
+      is("no warning of a spread Figma would not draw, but for the one that is counted", (first.warnings ?? []).filter((x) => /spread/i.test(x)).length, 1);
       const second = await w.api.applyWrites([{ op: "createTree", tree: two.spec }]);
       check(`the unchanged page, captured and sent again, writes nothing (${second.error ?? JSON.stringify(second.applied)})`, second.ok && second.applied[0]?.unchanged === true);
     }
@@ -218,6 +225,19 @@ async function pages(browser: Browser): Promise<void> {
     is("--root: the element's gradient and shadow are the root's", [part.spec.fills?.map((f) => f.type), part.spec.effects?.length, counts(part.stats.approximated)], [["solid", "gradient"], 1, {}]);
     const svg = await capture(`<svg id="s" width="40" height="40" style="display:block;background:${G};box-shadow:0 0 0 2px #f00, inset 0 0 4px #000"><circle r="9"/></svg>`);
     is("a picture made of its element has its gradient and inset shadow in it; the ring round it is a shadow", [layer(svg, "s")?.fills?.map((f) => f.type), layer(svg, "s")?.effects, counts(svg.stats.dropped), svg.shots.length], [["image"], [{ type: "drop_shadow", color: "#ff0000", offset: { x: 0, y: 0 }, radius: 0, spread: 2 }], {}, 1]);
+    const bd = "height:40px;background:#fff;box-shadow:inset 0 1px 0 #f00", kinds2 = (q: WidthResult): unknown => [counts(q.stats.dropped), counts(q.stats.approximated)];
+    is("an inset shadow in a border, one that does not show too, is said to start elsewhere; without a border, or with a ring for one, it does not",
+      [kinds2(await capture(`<div style="${bd};border:1px solid #ccc"></div><div style="${bd};border:8px solid transparent"></div>`)), kinds2(await capture(`<div style="${bd}, 0 0 0 1px #ccc"></div><div style="height:40px;background:#fff;border:1px solid #ccc;box-shadow:0 1px 2px #000"></div>`))], [[{}, { "shadow-inset": 2 }], [{}, {}]]);
+    const SET = `image-set(url('${PNG}') 1x)`;
+    is("a picture that is no url(), beside a gradient or alone, is said", [kinds2(await capture(`<div style="height:40px;background-image:${SET}, ${G}"></div>`)), kinds2(await capture(`<div style="height:40px;background-image:${SET}"></div>`)), kinds2(await capture(`<div style="height:40px;background-image:url('${PNG}'), ${G}"></div>`)), kinds2(await capture(tall, `html{background-image:${SET}, ${G}}`))],
+      [[{ image: 1 }, {}], [{ image: 1 }, {}], [{}, {}], [{ image: 1 }, {}]]);
+    const faded = await capture(`<p><span style="opacity:.5;text-shadow:0 1px 2px #000">All of it</span></p><p style="text-shadow:0 1px 2px #000">Part <span style="opacity:.5">of it</span></p><p>None <span style="opacity:.5">here</span></p><style>#h::placeholder{opacity:.5;color:#000}#o::placeholder{text-shadow:none}</style><input id="h" placeholder="Hint" style="text-shadow:0 1px 2px #000"><input id="o" placeholder="Other" style="text-shadow:0 1px 2px #000">`);
+    is("a shadow fades with its words: all of them, or a placeholder's; words that fade otherwise have several", [all(faded.spec).flatMap((n) => (n.text !== undefined ? [[n.text, n.effects?.map((e) => ("color" in e ? e.color : "")) ?? []]] : [])), counts(faded.stats.approximated)["mixed-inline"]],
+      [[["All of it", ["#00000080"]], ["Part of it", []], ["None here", []], ["Hint", ["#00000080"]], ["Other", []]], 1]);
+    is("<body>'s border is not in the way of its gradient on the page", await pageOf(`body{background:${G};border:2px solid #000;margin:20px}`), [["#ffffff", "gradient"], [], {}]);
+    const map = mapEntriesByCode({ components: { s: { figma: { name: "Card", key: "c3".repeat(20) }, code: { module: "@/ui/card", export: "Card" }, props: {} } } });
+    const cards = await capture(["0 1px 2px lab(50 20 20)", "0 1px 2px #000", "none"].map((s) => `<div data-component="Card" style="height:40px;background:#fff;box-shadow:${s};text-shadow:${s}">Card</div>`).join(""), "", null, map);
+    is("an instance's in a colour that is not read are said like the others", [counts(cards.stats.dropped), cards.instances.count], [{ shadow: 2, "text-shadow": 2 }, 3]);
     const plain = await capture(`<div style="background:#eee;border:1px solid #ccc;padding:8px">Plain <b>words</b></div><svg width="9" height="9"><circle r="4"/></svg>`);
     check("a page without either says nothing of them", !/effects|gradient/.test(JSON.stringify(plain.spec)) && same(plain.stats.dropped, {}) && plain.shots.length === 0 && !plain.notes.some((n) => /not written/.test(n)));
   } finally { await server.stop(true); }

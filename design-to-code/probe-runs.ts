@@ -9,7 +9,7 @@
 import { fadedColor, parseCssColor } from "./color.ts";
 import { normText } from "./probe-match.ts";
 import { spacedParts, spacesOf, withHyphen } from "./text-spacing.ts";
-import { backgroundsOf, isGradientLayer, placedGradient, ringOf, shadowsOf, textShadowsOf } from "./css-paint.ts";
+import { backgroundsOf, isGradientLayer, onCanvas, placedGradient, ringOf, shadowsOf, textShadowsOf } from "./css-paint.ts";
 import type { InlineBox, WalkEl, WalkOutput, WalkRun } from "./probe-capture.ts";
 import type { PageDocument, PageWindow } from "./page-dom.ts";
 import type { MeasuredNode, TextPart, WalkCount } from "./types.ts";
@@ -71,16 +71,21 @@ type Styles = NonNullable<MeasuredNode["styles"]>;
 /** A text's own shadows, as the capture writes them: of the run it is, else of the element (`e`) that is it. Its words have
  *  several: none are said, as none are written. */
 export function putShade(styles: Styles, run: WalkRun | undefined, e: WalkEl | undefined): void {
-  const v = run ? run.textShadow : e?.text ? e.text.textShadow : e?.control ? e.textShadow : undefined;
-  if ((run || e?.text || e?.control) && v !== null) styles.shadows = textShadowsOf(v).effects;
+  if (!run && !e?.text && !e?.control) return;
+  const { value, fade } = run ?? e?.text ? shadeOf(run ?? e?.text ?? {}) : controlShade(e);
+  if (value !== null) styles.shadows = textShadowsOf(value, fade).effects; else styles.shadowsMixed = true;
 }
+/** The text-shadow of a text of the walk (null: its words have several), and how much of it an opacity on its words leaves. */
+export const shadeOf = (t: { textShadow?: string | null; textFade?: number }): { value: string | null | undefined; fade: number } => ({ value: t.textShadow, fade: t.textFade ?? 1 });
+/** …of the words a control shows: its placeholder's are that rule's. */
+export const controlShade = (e: WalkEl | undefined): { value: string | null | undefined; fade: number } => { const hint = e?.control?.hint; return hint ? { value: hint.textShadow, fade: hint.opacity } : { value: e?.textShadow, fade: 1 }; };
 /** The shadows and gradients of the element at `path` (`e`), as the capture writes them on its layer (capture-page.ts convert,
  *  capture-spec.ts look). `shot`: its layer is a picture of it, which has its gradients and inset shadows in it. */
 export function putPaints(node: MeasuredNode, w: WalkOutput, path: string, e: WalkEl | undefined, shot: boolean): void {
   const styles = node.styles;
   if (!styles) return;
   const c = w.canvas, page = path === w.htmlPath, body = path === w.bodyPath && w.root?.path === path;
-  const back = page ? (c?.from === "html" ? c.backgrounds && backgroundsOf(c.backgrounds, w.root?.rect ?? c.html, c.html) : c && w.root?.backgrounds && backgroundsOf(w.root.backgrounds, w.root.rect, c.html))
+  const back = page ? (c?.from === "html" ? c.backgrounds && backgroundsOf(c.backgrounds, w.root?.rect ?? c.html, c.html) : c && w.root?.backgrounds && backgroundsOf(onCanvas(w.root.backgrounds, c.edges), w.root.rect, c.html))
     : body && c ? (c.from === "html" && e?.backgrounds ? backgroundsOf(e.backgrounds, c.body) : undefined) : e?.backgrounds && backgroundsOf(e.backgrounds, e.rect);
   if (!page && !e) return;
   const box = page ? w.root?.rect : body && c ? c.body : e?.rect, layers = (back?.layers ?? []).filter(isGradientLayer).reverse();

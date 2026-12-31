@@ -2268,7 +2268,8 @@ function comparePaints(cx: CompareCtx, n: NodeCtx): void {
   const one = <T>(field: "shadow" | "gradient", want: T[] | undefined, have: T[] | undefined, differ: (a: T[], b: T[]) => string | null, text: (l: T[]) => string): void => {
     if (!Array.isArray(want)) return;
     if (!paired || !Array.isArray(have)) {
-      if (want.length) cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field, expected: text(want), why: `the page's ${field}s here are none this can hold the layer's to (words with several, a picture of the element, or a layer with no element of its own) \u2014 check it by eye` });
+      // (words with several now, one of them given since maybe: the capture writes none for those)
+      if (want.length || (paired && field === "shadow" && got.shadowsMixed)) cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field, expected: text(want), why: `the page's ${field}s here are none this can hold the layer's to (words with several, a picture of the element, a layer with no element of its own, or a page map from before they were captured) \u2014 check it by eye` });
       return;
     }
     cx.fieldsChecked++;
@@ -2276,7 +2277,7 @@ function comparePaints(cx: CompareCtx, n: NodeCtx): void {
     if (why !== null) cx.push(spec, field, "medium", { want: text(want), got: text(have), delta: null }, { note: why, ...matchedByOf(n) });
   };
   one("shadow", spec.shadows, got.shadows, shadowsDiffer, shadowsText);
-  one("gradient", spec.gradients, got.gradients, (a, b) => gradientsDiffer(a, b, Math.max(spec.width ?? 0, spec.height ?? 0)), gradientsText);
+  one("gradient", spec.gradients, got.gradients, gradientsDiffer, gradientsText);
 }
 /** Where a captured text's first line starts: its layer's box, placed in its frame, against the line on the page. (Seen live on 172 texts:
  *  at most 1 px apart.) */

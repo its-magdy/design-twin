@@ -392,9 +392,9 @@ export interface ProbeOptions {
   /** replayed after every load, before --ready is waited for */
   steps?: ProbeStep[];
   /** --tags: the element each path names carries that id in the collect pass (capture-verify.ts) — nothing is set on the
-   *  page; `document`: the capture was the whole page, whose root is the canvas (MeasureInput.canvas); `result` what the
+   *  page; `paints`: the capture has the page's shadows and gradients (a page map from before says none); `document`: the capture was the whole page, whose root is the canvas (MeasureInput.canvas); `result` what the
    *  measured pass found */
-  tags?: { list: Array<{ nodeId: string; path: string; ends?: [number, number]; shot?: true }>; document: boolean; texts?: TextTag[]; root?: string | null; components?: string[] | null; result?: { found: number; missing: Array<{ nodeId: string; path: string }> } };
+  tags?: { list: Array<{ nodeId: string; path: string; ends?: [number, number]; shot?: true }>; document: boolean; paints?: boolean; texts?: TextTag[]; root?: string | null; components?: string[] | null; result?: { found: number; missing: Array<{ nodeId: string; path: string }> } };
 }
 
 // ---------------------------------------------------------------- reaching the screen (goto, --steps, --ready)
@@ -932,7 +932,7 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       if (node && whole && isMatch(m)) asDrawnText(node, whole, m.path, frameRectOf(spec), ownParts.get(spec.nodeId));
     }
     // (--tags: the shadows and gradients of each layer's element, by the same reading as the capture's)
-    if (walked) {
+    if (walked && o.tags?.paints) {
       const elements = elsByPath(walked.root), shots = new Set((o.tags?.list ?? []).flatMap((t) => (t.shot ? [t.nodeId] : []))), own = new Set((o.tags?.list ?? []).map((t) => t.nodeId));
       for (const { spec, m } of matches) {
         const node = nodes.get(spec.nodeId);
@@ -1429,7 +1429,7 @@ const USAGE =
   "      reference's scale and diffed against the Figma reference after the browser closes: measured.visual + <out>.diff.png\n" +
   "      (informational — never the verdict, never an exit 4; not skipped by --behaviour off). Its design/export/… PNG is read\n" +
   "      from the project that owns the expectation (the folder above design/verify/), else from --project.\n" +
-  "      --tags: {\"tags\": [{\"nodeId\", \"path\"}, …], \"document\"?: true} — the element each page path names is matched\n" +
+  "      --tags: {\"tags\": [{\"nodeId\", \"path\"}, …], \"document\"?: true, \"paints\"?: true} — the element each page path names is matched\n" +
   "      as if tagged data-dt-node=\"<nodeId>\" (nothing is set on the page; an attribute of the page naming one of those ids\n" +
   "      is not read), so a screen written from this page is matched by its layers' ids (capture-page --verify writes the file\n" +
   "      from the capture's page map). document: the capture was the whole page — a frame root on <html> is measured as the\n" +
@@ -1561,7 +1561,7 @@ async function probeMain(argv: string[], own: OwnRunGuard, seam?: ProbeTestSeam)
     }
   }
   // --tags: the elements a captured screen was made from, by its layers' ids (capture-page --verify writes it)
-  let tags: { list: Array<{ nodeId: string; path: string; ends?: [number, number]; shot?: true }>; document: boolean; texts: TextTag[]; root: string | null; components: string[] | null } | null = null;
+  let tags: { list: Array<{ nodeId: string; path: string; ends?: [number, number]; shot?: true }>; document: boolean; paints: boolean; texts: TextTag[]; root: string | null; components: string[] | null } | null = null;
   if (f.tags !== undefined) {
     if (f.check) { console.error(`verify-probe: --tags does not apply to --check\n${USAGE}`); return 2; }
     const r = readJson(f.tags, anyJson);
@@ -1570,7 +1570,7 @@ async function probeMain(argv: string[], own: OwnRunGuard, seam?: ProbeTestSeam)
     const ok = list !== null && list.every((t: unknown) => isJsonObject(t) && typeof t.nodeId === "string" && t.nodeId !== "" && typeof t.path === "string" && t.path !== "");
     if (!ok || list === null) { console.error(`verify-probe: --tags '${f.tags}' is not {"tags": [{"nodeId", "path"}, …]}\n${USAGE}`); return 2; }
     tags = { list: list.map((t: unknown) => (isJsonObject(t) ? { nodeId: String(t.nodeId), path: String(t.path), ...(Array.isArray(t.ends) && typeof t.ends[0] === "number" && typeof t.ends[1] === "number" ? { ends: [t.ends[0], t.ends[1]] as [number, number] } : {}), ...(t.shot === true ? { shot: true as const } : {}) } : { nodeId: "", path: "" })),
-      document: isJsonObject(r.doc) && r.doc.document === true, root: isJsonObject(r.doc) && typeof r.doc.root === "string" ? r.doc.root : null,
+      document: isJsonObject(r.doc) && r.doc.document === true, paints: isJsonObject(r.doc) && r.doc.paints === true, root: isJsonObject(r.doc) && typeof r.doc.root === "string" ? r.doc.root : null,
       components: isJsonObject(r.doc) && Array.isArray(r.doc.components) ? r.doc.components.filter((c): c is string => typeof c === "string") : null,
       texts: isJsonObject(r.doc) && Array.isArray(r.doc.texts) ? r.doc.texts.flatMap((t: unknown) => (isTextTag(t) ? [t] : [])) : [] };
   }

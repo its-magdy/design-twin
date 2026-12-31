@@ -158,7 +158,8 @@ bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/capture-page.js" -
   Figma cannot draw: a repeating or tiled gradient (stripes, dot grids), one in the letters of a text or fixed to the window,
   the shadow of a box that paints nothing (`notes` says how many and why). What was mapped to the nearest thing is under
   `approximated`: among others a gradient mixed in another colour space (`gradient-space`: every Tailwind 4 gradient of two hues)
-  and a shadow's spread on a layer something sticks out of (`shadow-spread`: Figma does not draw it there). Tell the user of both. A
+  and a shadow's spread on a layer something sticks out of (`shadow-spread`: Figma does not draw it there),
+  and an inset shadow beside a border (`shadow-inset`: the page starts it inside the border, Figma at the layer's edge). Tell the user of both. A
   paragraph that runs on below a float lands as one text per width (a Figma text has one), in a frame of its own. So
   does one with a hanging indent. The room around padded words (`<code>`, a link) is spacing on the letters beside them, or on a
   character without width (U+2060) where a line starts with them; their

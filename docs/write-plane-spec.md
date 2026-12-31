@@ -209,7 +209,10 @@ Shadows and gradients (#298) are read as computed strings by the walk and conver
 which the check uses too. The rules:
 - `box-shadow` and `text-shadow` become `effects`: offset, blur (Figma's radius) and spread one to one, in reverse (CSS paints the
   first of a list on top, Figma the last). A ring that was read as the stroke is not a shadow as well; what is beside it is.
-  A text's shadow is on its TEXT, wherever the page sets it; a text whose words have several gets none (`mixed-inline`).
+  A text's shadow is on its TEXT, wherever the page sets it; a text whose words have several, or are
+  not all as see-through, gets none (`mixed-inline`); an opacity round all of its words, or a placeholder's, fades it with them.
+- An inset shadow beside a border is written, but near only: CSS starts it inside the border (also a transparent one), Figma at the
+  frame's own edge, where the border is. Counted as approximated (`shadow-inset`), and the check names it.
 - Figma draws a spread only on a frame that clips and has a fill. A frame nothing sticks out of (no child, text, shadow or
   ring, nor a square corner over a round one) gets `clip: true`; any other keeps the number and is counted (`shadow-spread`).
 - `linear-gradient`, `radial-gradient` and `conic-gradient` that fill their box once become gradient fills in their place among the
@@ -217,12 +220,13 @@ which the check uses too. The rules:
   `background-size` are worked out as CSS does (each held against the browser's own pixels in `test/capture-paint.test.ts`).
   A see-through stop is written in its neighbour's colour, as CSS mixes it. `<body>`'s gradient is the page's, on the root frame.
 - Written, but only near, each counted as approximated: a colour hint (`gradient-hint`), mixing in another colour space than sRGB,
-  which is what Tailwind 4 asks for (`gradient-space`), two hues of different opacity (`gradient-alpha`), a gradient under a
+  which is what Tailwind 4 asks for (`gradient-space`; also the longer way round the hues, from a colour to itself), two hues of different opacity (`gradient-alpha`), a gradient under a
   see-through or dashed border, where the page starts it again (`gradient-edge`).
 - Not written, counted as dropped, with how many of which in the report's `notes`: a repeating or tiled gradient (stripes, a dot grid; also a
   page's own when the page is shorter than its window), one with `background-attachment: fixed`, `background-clip: text` or a
   `background-blend-mode`, a colour or form that is not read; the shadow of a box that paints nothing (Figma would shadow
-  its contents); an inset one under a picture; those of a component's instance, whose look is the component's.
+  its contents); an inset one under a picture; those of a component's instance, whose look is the component's. A background picture
+  that is neither a `url()` nor a gradient (`image-set()`, `cross-fade()`) is counted as `image`.
 
 3. Values that equal a variable or style in the file are bound to it, and an element the component map
    names arrives as an instance. The component map is used in the write direction: a code component and
@@ -1086,8 +1090,11 @@ screens.
       frame's gradients, none among them (`shadows`, `gradients`), the probe reads the element with the capture's own conversion
       (`css-paint.ts`), and one row, `shadow` or `gradient`, names the first thing that differs (`radius 5 in the file, 15 on the
       page`). So a wrong, lost or added one is a difference, on either side. Tolerances: a channel or opacity one step of 255; a
-      shadow's offset, radius and spread 0.5 px; a stop's place 0.01; a gradient's handles 1 px or a hundredth of the layer's longer
-      side, a turn 1 degree. Limits: what the capture did not write is not compared and is named; which picture a gradient
+      shadow's offset, radius and spread 0.5 px; a stop's place 0.01; where a gradient puts its colours on the
+      box, a hundredth of its own length or half a px (not of the layer's size: on a low, wide one that would hide a wrong one),
+      and what a layer of another size than its element makes of it, which its size row says; a turn 1 degree, its centre 1 px or a
+      hundredth of the box each way. A page map from before shadows and gradients were captured (without `paints`) has none
+      compared: those in the file are named to check by eye. So is a text whose words have several shadows now. Limits: what the capture did not write is not compared and is named; which picture a gradient
       lies over is not compared; Figma's ink of a text with a shadow has the shadow in it, so the width of one that hugs, and
       where the letters of one that is centred or set at the right start, are listed to check by eye. A design→code check
       still lists every shadow and gradient to check by eye.
