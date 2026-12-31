@@ -78,7 +78,8 @@ import { runCli } from "./proc.ts";
 import { ifDefined, nullProto } from "../bridge/src/json-util.ts";
 import { sharedCollectionName } from "../bridge/src/mode-names.ts";
 import { getOrInit } from "./map-util.ts";
-import { CSS_MODES_NOTE, CSS_STYLES_NOTE, MERGED_VARIABLES_FILE, TAILWIND_SOURCE_NOT_NOTE } from "../bridge/src/project-layout.ts";
+import { CSS_STYLES_NOTE, cssStylesEnd } from "../bridge/src/css-styles.ts";
+import { CSS_MODES_NOTE, MERGED_VARIABLES_FILE, TAILWIND_SOURCE_NOT_NOTE } from "../bridge/src/project-layout.ts";
 
 /** The options every emitter shares (opts.unitless is honoured by the ONE classifyVariable, in variable-class.ts). */
 export interface EmitOpts extends UnitOpts {
@@ -1131,7 +1132,7 @@ interface ThemeBlocks {
   /** a property of a Figma style: one value in every mode, declared again where a mode changes what it reads */
   declareFixed: (prop: string, value: DeclValue) => void;
   has: (prop: string) => boolean;
-  /** the root lines, in the order declared; the styles' under their comment */
+  /** the root lines, in the order declared; the styles' between their two comments (css-styles.ts) */
   root: () => string[];
   render: (selector?: EmitOpts["selector"]) => string;
 }
@@ -1343,7 +1344,7 @@ function themeBlocks(scopes: ModeScopePlan): ThemeBlocks {
   const fixed = new Set<string>();
   const root = (): string[] => {
     const of = (styles: boolean): string[] => [...decls].filter(([prop]) => fixed.has(prop) === styles).map(([prop, d]) => line(prop, d.base));
-    return [...of(false), ...(fixed.size ? ["  " + CSS_STYLES_NOTE] : []), ...of(true)];
+    return [...of(false), ...(fixed.size ? ["  " + CSS_STYLES_NOTE, ...of(true), "  " + cssStylesEnd(fixed.size)] : [])];
   };
   return { declare, declareFixed: (prop, value) => { fixed.add(prop); decls.set(prop, { base: value, states: [], brands: [] }); }, has: (prop) => decls.has(prop), root, render };
 }
@@ -1578,7 +1579,7 @@ function toTailwind(designSystem: TokensDoc | null | undefined, opts?: EmitOpts,
   out += blocks.render();
   // every style line is a theme key Tailwind reads, so it counts on both sides
   const lines = styles.decls.length;
-  return { text: out, utilities: utilities + lines, tokens: theme.length - (lines ? 1 : 0), warnings };
+  return { text: out, utilities: utilities + lines, tokens: theme.length - (lines ? 2 : 0), warnings };
 }
 
 // --- DTCG Resolver Module (2025.10) -------------------------------------------------------------

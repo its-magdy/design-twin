@@ -8,10 +8,12 @@ import path from "node:path";
 import { colorKey, formatHex, parseCssColor } from "./color.ts";
 import { getOrInit } from "./map-util.ts";
 import { DESIGN_DIR, isDesignTwinDir } from "../bridge/src/project-layout.ts";
+import { cssStylesParts, isCssStyleLine } from "../bridge/src/css-styles.ts";
 import { namesToken } from "./token-naming.ts";
 
-/** One file with its text (rel is project-relative). `generated` (codeOf): a stylesheet the tokens command wrote. */
-export interface FileText { rel: string; text: string; generated?: true }
+/** One file with its text (rel is project-relative). `styleShadows` (codeOf): where a generated stylesheet has the shadows of
+ *  Figma's effect styles, each `[start, end)` one declaration's value. */
+export interface FileText { rel: string; text: string; styleShadows?: ReadonlyArray<readonly [number, number]> }
 
 // ================================================================ the text that is code
 
@@ -72,12 +74,11 @@ export function scanText(rel: string, text: string): string {
 export const withoutStrings = (text: string): string =>
   text.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, (s) => s.charAt(0) + " ".repeat(s.length - 2) + s.charAt(0));
 
-// The source line at the top of every tokens.css / theme.css the tokens command writes (tokens.ts provenanceLine). A comment,
-// so it is looked for before scanText blanks it.
-const isGeneratedCss = (f: FileText): boolean => isStylesheet(f.rel) && /\/\* designtwin-source: /.test(f.text.slice(0, 4096));
 /** The source files among `files`, each as its scanText (the text the literal checks read). */
-export const codeOf = (files: readonly FileText[]): FileText[] => files.filter((f) => isSourceFile(f.rel))
-  .map((f) => ({ rel: f.rel, text: scanText(f.rel, f.text), ...(isGeneratedCss(f) ? { generated: true as const } : {}) }));
+export const codeOf = (files: readonly FileText[]): FileText[] => files.filter((f) => isSourceFile(f.rel)).map((f) => {
+  const text = scanText(f.rel, f.text), styleShadows = styleShadowsOf(f, text);
+  return { rel: f.rel, text, ...(styleShadows.length ? { styleShadows } : {}) };
+});
 
 // ================================================================ literals
 
@@ -317,9 +318,39 @@ export function isDefinitionAt(file: FileText, index: number, codeToken: string)
   return sass !== undefined ? names("--" + sass, 0) && !inParens(file.text, lineStart) : !stylesheet && !inTernary(lineStart) && names(QUOTED_KEY.exec(before)?.[2], before.search(/\S/));
 }
 // A Figma effect style's own line in a generated stylesheet (`--shadow-figma-card: 0 4px 8px 0 #0000001a, …;`): the colours in
-// its list are the shadow's definition, whatever token shares their value. A `--shadow-…` line someone wrote by hand is judged as before.
-const isShadowDefinition = (file: FileText, index: number): boolean => file.generated === true
-  && /^\s*--shadow-[^\s:;{}]+\s*:/.test(file.text.slice(Math.max(file.text.lastIndexOf(";", index), file.text.lastIndexOf("{", index)) + 1, index));
+// its list are the shadow's definition, whatever token shares their value. That exempts them from the hard-coded colour check,
+// so it holds only for what the tokens command surely wrote; anything else is judged as before:
+//   · the file's first line is the command's source line (tokens.ts provenanceLine), counting styles;
+//   · the line is a shadow list as the command writes one, between the styles' two comments in a top-level `:root` or `@theme`,
+//     with no more lines there than the second comment counts (css-styles.ts);
+//   · or it says such a line again, value and all, in a top-level block of modes (`[data-theme="Dark"], …`).
+// Still not seen: such a line whose value was edited by hand into another shadow list, or one put in the place of another; the
+// line of a file whose comments were copied. Nothing in the file tells those from the command's own.
+const SOURCE_LINE = /^\uFEFF?\/\* designtwin-source: [^\n]*? · \d+ variables · sha256 [0-9a-f]{12} · [1-9]\d* styles · sha256 [0-9a-f]{12} \*\/\r?\n/;
+const MODES_PRELUDE = /^\[data-[\w-]+="(?:[^"\\]|\\.)*"\](?:,\s*\[data-[\w-]+="(?:[^"\\]|\\.)*"\])*$/;
+/** `f` as it is on disk (its comments are what is looked for), `code` its scanText, which has every character at the same place. */
+function styleShadowsOf(f: FileText, code: string): Array<readonly [number, number]> {
+  if (extOf(f.rel) !== "css" || code.length !== f.text.length || !SOURCE_LINE.test(f.text)) return [];
+  const [part, more] = cssStylesParts(f.text);
+  if (part === undefined || more !== undefined || part.lines === null) return [];
+  const all = blocksOf(code).filter((b) => code.charAt(b.open) === "{");
+  const top = all.filter((b) => !all.some((o) => o.open < b.open && b.open < o.close));
+  const prelude = (b: Block): string => code.slice(Math.max(...["{", "}", ";"].map((c) => code.lastIndexOf(c, b.open - 1))) + 1, b.open).trim();
+  const root = top.find((b) => b.open < part.start && part.end < b.close);
+  if (!root || !/^(?::root|@theme)$/.test(prelude(root))) return [];
+  interface Line { name: string; value: string; range: readonly [number, number] }
+  const linesIn = (start: number, end: number): Line[] => [...code.slice(start, end).matchAll(/(?<=^|;)\s*--([^\s:;{}]+)\s*:([^;{}]*)(?=;|$)/g)].map((m) => {
+    const to = start + m.index + m[0].length, value = m[2] ?? "";
+    return { name: m[1] ?? "", value: value.trim().replace(/\s+/g, " "), range: [to - value.length, to] };
+  });
+  const own = linesIn(part.start, part.end).filter((l) => isCssStyleLine(l.name, l.value));
+  if (own.length > part.lines) return [];
+  const shadows = new Map(own.filter((l) => l.name.startsWith("shadow-")).map((l) => [l.name, l]));
+  if (!shadows.size) return [];
+  const again = top.filter((b) => b !== root && MODES_PRELUDE.test(prelude(b))).flatMap((b) => linesIn(b.open + 1, b.close)).filter((l) => shadows.get(l.name)?.value === l.value);
+  return [...shadows.values(), ...again].map((l) => l.range);
+}
+const isShadowDefinition = (file: FileText, index: number): boolean => (file.styleShadows ?? []).some(([start, end]) => start <= index && index < end);
 // An occurrence is a DEFINITION when it is the value of a declaration of one of `codeTokens` — every plan token that resolves
 // to this value, not only the row being checked: `--color-surface: #1d1d1f; --color-canvas: #1d1d1f;` defines two tokens that
 // share a value, and neither definition is a "usage" of the other.

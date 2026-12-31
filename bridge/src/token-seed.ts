@@ -49,7 +49,8 @@ import { cellProblem, MAX_TABLE_ROWS, type VariableTypeName } from "./create-spe
 import { formatHex, parseHexColor } from "./hex-color.ts";
 import { isUnknownArray } from "./json-util.ts";
 import { checkStyleSet, type EffectSpec, type SourceValue, type StyleSet } from "./source-spec.ts";
-import { CSS_MODES_NOTE, CSS_STYLES_NOTE } from "./project-layout.ts";
+import { cssStylesParts, isCssStyleLine } from "./css-styles.ts";
+import { CSS_MODES_NOTE } from "./project-layout.ts";
 import { cssDeclarations, cssExcerpt, cssTokenValue, cssWins, THEME_AXIS, type CssDecl, type CssValue } from "./css-tokens.ts";
 
 /** A token that is not seeded (or, in `partly`, seeded only in part), and why. */
@@ -1152,15 +1153,24 @@ export function seedFromCss(text: string, opts: { collection?: string | undefine
   if ("error" in parsed) return { error: source + " cannot be read as CSS: " + parsed.error };
   const { rootNames } = parsed.read;
   // Our own file's Figma styles (a text style's `--text-…-font-size`, a `--shadow-…`) are no variables: seeded, each
-  // would come back as one. They are the names set between their comment and the end of that block, wherever else the file
-  // says them again.
-  const styleNames = new Set<string>();
-  const noteAt = text.indexOf(CSS_STYLES_NOTE);
-  if (noteAt >= 0) {
-    const from = text.slice(0, noteAt).split("\n").length, end = text.indexOf("\n}", noteAt);
-    const to = end < 0 ? Infinity : text.slice(0, end).split("\n").length;
-    for (const d of parsed.read.decls) if (d.line > from && d.line <= to) styleNames.add(d.name);
+  // would come back as one. They are left out wherever the file says them, but only what is surely one (css-styles.ts):
+  // a line between their two comments that the command could have written, when there are no more of those than it
+  // wrote. Any other line there may be the project's own, so it is seeded, and said.
+  const styleNames = new Set<string>(), unsure = new Map<string, string>();
+  // the lines as cssDeclarations counts them
+  const lined = text.replace(/\r\n?|\f/g, "\n");
+  const lineOf = (i: number): number => lined.slice(0, i).split("\n").length;
+  for (const part of cssStylesParts(lined)) {
+    const from = lineOf(part.start), to = part.lines === null && part.end === lined.length ? Infinity : lineOf(part.end);
+    const inside = parsed.read.decls.filter((d) => d.line > from && d.line < to && d.target?.root === true);
+    const like = inside.filter((d) => isCssStyleLine(d.name, d.value)), names = new Set(like.map((d) => d.name));
+    if (part.lines !== null && names.size <= part.lines) {
+      for (const n of names) styleNames.add(n);
+      for (const d of inside) if (!names.has(d.name)) unsure.set(d.name, "it stands among the Figma styles, but is no line the tokens command writes for one: seeded as a variable");
+    } else for (const n of names) unsure.set(n, part.lines === null ? "it may be a value of a Figma style, not a variable: the comment that ends the Figma styles is gone, so it cannot be told. Seeded; regenerate the file to leave the styles out"
+      : "it may be a value of a Figma style, not a variable: " + names.size + " lines there look like one and the file's own comment counts " + part.lines + ", so which were added cannot be told. Seeded; move the added ones below that comment to leave the styles out");
   }
+  for (const n of styleNames) unsure.delete(n);
   const decls = parsed.read.decls.filter((d) => !styleNames.has(d.name));
   // Our own tokens.css / theme.css says values again for a section in another mode, under @scope, `:where(…)` or `:is(…)`
   // (see below): those are no tokens of their own, so they do not count as tokens (each is still read once, bounded below).
@@ -1176,6 +1186,7 @@ export function seedFromCss(text: string, opts: { collection?: string | undefine
   const base = opts.collection || DEFAULT_SEED_COLLECTION;
   const g = new Gather();
   if (styleNames.size) g.unmapped.push({ token: [...styleNames].slice(0, 3).join(", ") + (styleNames.size > 3 ? ", … (" + styleNames.size + " properties)" : ""), reason: "a value of a Figma text or effect style, not a variable (the file's own comment says so)" });
+  for (const [n, why] of unsure) g.part(n, why, true);
   /** One declaration, the specificity of the selector it is set under, and its bare selectors' (0: none). */
   interface At { d: CssDecl; spec: number; bareSpec: number }
   /** A base declaration; `named`: by set of modes, the specificity of the selector that named its default mode in the

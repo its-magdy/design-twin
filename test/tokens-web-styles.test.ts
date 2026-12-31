@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { emitTokens, lintTokens, toCSS, toTailwind } from "../design-to-code/tokens.ts";
 import { codeOf, colorUses } from "../design-to-code/code-scanner.ts";
+import { isCssStyleLine } from "../bridge/src/css-styles.ts";
 import { seedFromCss } from "../bridge/src/token-seed.ts";
 import type { Effect, EffectStyle, TextStyle, TokensDoc } from "../design-to-code/types.ts";
 import { check, report } from "./assert.ts";
@@ -13,15 +14,22 @@ import { baselineRuns } from "./tokens-baseline/runs.ts";
 
 const NOTHING: TokensDoc = tokens({ collections: [], variables: [] });
 interface Out { css: string; theme: string; warnings: string[]; root: string[]; themeRoot: string[] }
-/** The style lines of the first block: what stands between the styles' comment and the block's end, without the indent. */
+/** The style lines of the first block: what stands between the styles' two comments, without the indent. The second one
+ *  counts them, and ends the block. */
 const styleLines = (text: string): string[] => {
   const at = text.indexOf("  /* Figma text and effect styles");
-  return at < 0 ? [] : text.slice(at, text.indexOf("\n}", at)).split("\n").slice(1).map((l) => l.trim());
+  if (at < 0) return [];
+  const lines = text.slice(at, text.indexOf("\n}", at)).split("\n").slice(1).map((l) => l.trim()), end = lines.pop();
+  return end === `/* End of the Figma styles: ${lines.length} lines. */` ? lines : [...lines, `no end comment for ${lines.length} lines: ${end}`];
 };
+/** Every style line this suite had written, for the check that the readers know each one (css-styles.ts). */
+const written: string[] = [];
 const make = (textStyles: TextStyle[], effectStyles: EffectStyle[] = [], ds: TokensDoc = NOTHING): Out => {
   const r = emitTokens(ds, { tailwind: true, textStyles, effectStyles });
   const theme = r.tailwind?.text ?? "";
-  return { css: r.css, theme, warnings: r.warnings, root: styleLines(r.css), themeRoot: styleLines(theme) };
+  const root = styleLines(r.css), themeRoot = styleLines(theme);
+  written.push(...root, ...themeRoot);
+  return { css: r.css, theme, warnings: r.warnings, root, themeRoot };
 };
 const text = (s: Omit<TextStyle, "name">, ds?: TokensDoc): Out => make([{ name: "T", ...s }], [], ds);
 const fx = (effects: Effect[], ds?: TokensDoc): Out => make([], [{ name: "E", effects }], ds);
@@ -248,13 +256,52 @@ console.log("web styles — beside the variables' lines, and what reads them:");
     check(`…with CRLF line endings too (${file})`, names(seedFromCss(now.replaceAll("\n", "\r\n"))) === names(after));
   }
 
-  // the Stop hook: a colour in a style's shadow line is its definition, whatever token has the same value
-  const SHADOW = "@theme {\n  --shadow-figma-card: 0 1px 2px 0 #0000001a, inset 0 1px 0 0 #ffffff33;\n}\n.x { box-shadow: 0 0 1px #0000001a; }";
-  const uses = (css: string): string => [...colorUses(codeOf([{ rel: "theme.css", text: css }]), () => ["bg-figma-scrim"]).keys()].join();
-  const LINE = "/* designtwin-source: design-system/tokens.json · 1 variables · sha256 0123456789ab */\n";
-  check("the hook: neither shadow of a generated file's style line is a use of a colour", uses(LINE + SHADOW.slice(0, SHADOW.indexOf(".x"))) === "");
-  check("…a use further down that file still is", uses(LINE + SHADOW) === "#0000001a");
-  check("…and so are both in a file someone wrote", uses(SHADOW) === "#0000001a,#ffffff33");
+  // …and only a style is left out: a line that may be the project's own is seeded, and said when it cannot be told
+  const seeded = (css: string): { names: string[]; left: string; partly: string } => {
+    const r = seedFromCss(css);
+    if ("error" in r) return { names: [], left: r.error, partly: "" };
+    return { names: r.ops.flatMap((o) => (o.op === "createVariables" ? o.variables.map((row) => row[0]) : [])), left: JSON.stringify(r.unmapped), partly: JSON.stringify(r.partly) };
+  };
+  const plain = seeded(without.css), END = "  /* End of the Figma styles: 4 lines. */\n";
+  const minus = (a: readonly string[], b: readonly string[]): string => a.filter((x) => !b.includes(x)).join();
+  check("the fixture: tokens.css ends its styles with a comment that counts them", withThem.css.includes(END));
+  for (const [how, css] of [["@layer, indented", "@layer base {\n" + withThem.css.split("\n").map((l) => (l ? "  " + l : l)).join("\n") + "}\n"], ["@layer, as it is", "@layer base {\n" + withThem.css + "}\n"]] as const) {
+    const r = seeded(css);
+    check(`wrapped in ${how}: every variable is seeded, none is called a style`, r.names.join() === plain.names.join() && plain.names.length > 5 && r.left === seeded(withThem.css).left);
+  }
+  const appended = seeded(withThem.css.replace("\n}\n", "\n  --my-brand: #123456;\n  --shadow-tint: #654321;\n  --blur-mine: 3px;\n}\n"));
+  check("a variable added at the end of :root is seeded, also one named like a style", minus(appended.names, plain.names) === "my-brand,shadow-tint,blur-mine" && !/my-brand|tint|mine/.test(appended.left));
+  const among = seeded(withThem.css.replace(END, "  --my-brand: #123456;\n  --shadow-tint: #654321;\n" + END));
+  check("one added among the styles that is no style line is seeded, said", minus(among.names, plain.names) === "my-brand,shadow-tint" && /my-brand.*stands among the Figma styles/.test(among.partly) && !/"E"/.test(among.partly));
+  const alike = seeded(withThem.css.replace(END, "  --blur-mine: 3px;\n" + END));
+  check("one more style-like line than the command wrote: none can be told apart, so all are seeded, said", minus(alike.names, plain.names).includes("blur-mine") && minus(alike.names, plain.names).includes("text-T-font-size") && /blur-mine.*5 .*4/.test(alike.partly));
+  const open = seeded(withThem.css.replace(END, ""));
+  check("no end comment: the same, said", minus(open.names, plain.names).includes("text-T-font-size") && /text-T-font-size.*comment that ends the Figma styles/.test(open.partly));
+
+  // the Stop hook: a colour in a style's shadow line is its definition, whatever token has the same value — where the
+  // tokens command wrote it, and nowhere else
+  const uses = (css: string, rel = "theme.css"): string => [...colorUses(codeOf([{ rel, text: css }]), () => ["bg-figma-scrim"]).keys()].join();
+  const LINE = "/* designtwin-source: design-system/tokens.json · 1 variables · sha256 0123456789ab · 1 styles · sha256 0123456789ab */\n";
+  const E2: EffectStyle[] = [{ name: "E", effects: [{ type: "drop_shadow", color: "#0000001a", radius: 8 }, { type: "inner_shadow", color: "#ffffff33", radius: 1, tokens: { radius: "Len" } }] }];
+  const ours = emitTokens(BOUND, { tailwind: true, effectStyles: E2 });
+  const shadowUses = (css: string): string => uses(css).split(",").filter((k) => k === "#0000001a" || k === "#ffffff33" || k === "#5b5fc7ff").join();
+  const noVars = (css: string): string => css.replaceAll("--Shade: #0000001a", "--Shade: #0000001b").replaceAll("--color-figma-shade: #0000001a", "--color-figma-shade: #0000001b");
+  for (const [file, body] of [["tokens.css", noVars(ours.css)], ["theme.css", noVars(ours.tailwind?.text ?? "")]] as const) {
+    check(`the hook: no shadow of a generated ${file} is a use of a colour, also where a mode says the style again`, (body.match(/inset 0 0 var/g) ?? []).length === 2 && shadowUses(LINE + body) === "" && shadowUses(LINE + body.replaceAll("\n", "\r\n")) === "");
+    check("…a shadow list over several lines (a formatter's) is the same", shadowUses(LINE + body.replaceAll("#0000001a, inset", "#0000001a,\n    inset")) === "");
+    for (const [what, css] of [
+      ["the file has no source line", body], ["its source line counts no styles", LINE.replace(" · 1 styles · sha256 0123456789ab", "") + body], ["the source line is not the first", "a { color: red }\n" + LINE + body],
+      ["the comments around the styles are gone", LINE + body.replace(/ {2}\/\* (?:Figma text and|End of).*\n/g, "")], ["the block is in another", LINE + "@layer base {\n" + body + "}\n"],
+    ] as const) check(`…both are uses when ${what}`, shadowUses(css) === "#0000001a,#ffffff33");
+  }
+  const T = LINE + noVars(ours.css), after = (rule: string): string => shadowUses(T + rule), inRoot = (l: string): string => shadowUses(T.replace("  /* End of", `  ${l}\n  /* End of`));
+  check("…in a rule someone wrote below, a colour, a custom property and a copy of the style's own line are uses", after(".x { box-shadow: 0 0 1px #0000001a; }") === "#0000001a" && after(".btn { --shadow-tint: #5b5fc7; background: var(--shadow-tint); }") === "#5b5fc7ff"
+    && after(".btn { --shadow-E: 0 0 8px 0 #0000001a, inset 0 0 var(--Len) 0 #ffffff33; }") === "#0000001a,#ffffff33");
+  check("…a lone colour among the styles is a use, and so is one after them", inRoot("--shadow-tint: #5b5fc7;") === "#5b5fc7ff" && shadowUses(T.replace("lines. */\n", "lines. */\n  --shadow-mine: 0 0 1px 0 #5b5fc7;\n")) === "#5b5fc7ff");
+  check("…one more shadow than the command wrote: none is taken for a definition", inRoot("--shadow-mine: 0 0 1px 0 #5b5fc7;") === "#0000001a,#ffffff33,#5b5fc7ff");
+  check("…a mode block with another value than the style's is a use", shadowUses(T + '[data-theme="Dark"] {\n  --shadow-E: 0 0 8px 0 #5b5fc7;\n}\n') === "#5b5fc7ff");
+  const unknown = written.filter((l) => { const m = /^--([^:]+): (.*);$/.exec(l); return !m || !isCssStyleLine(m[1] ?? "", m[2] ?? ""); });
+  check(`every one of the ${written.length} style lines written above is one the readers know as a style's${unknown.length ? ": " + unknown.join(" ") : ""}`, written.length > 100 && unknown.length === 0);
 }
 
 report();

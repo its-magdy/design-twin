@@ -2231,6 +2231,60 @@ isCodeConnectMap.expected = "a valid component map (the map-validate script list
 import fs12 from "node:fs";
 import path12 from "node:path";
 
+// bridge/src/css-styles.ts
+var CSS_STYLES_NOTE = "/* Figma text and effect styles, not variables (from the style files beside the catalog). */";
+var END = /\/\* End of the Figma styles: (\d{1,9}) lines\. \*\//g;
+function cssStylesParts(css) {
+  const out = [];
+  for (let at = css.indexOf(CSS_STYLES_NOTE); at >= 0; ) {
+    const start = at + CSS_STYLES_NOTE.length, next = css.indexOf(CSS_STYLES_NOTE, start), stop = next < 0 ? css.length : next;
+    END.lastIndex = start;
+    const m = END.exec(css);
+    out.push(m && m.index < stop ? { start, end: m.index, lines: Number(m[1]) } : { start, end: stop, lines: null });
+    at = next;
+  }
+  return out;
+}
+var VAR = "var\\(--[^\\s()]+\\)";
+var NUM2 = "-?\\d+(?:\\.\\d+)?";
+var LEN = `(?:0|${NUM2}px|${VAR})`;
+var SHADOW = `(?:inset )?${LEN} ${LEN} ${LEN} ${LEN} (?:#[0-9a-f]{6}(?:[0-9a-f]{2})?|${VAR})`;
+var whole = (re) => new RegExp(`^(?:${re})$`);
+var LENGTH = whole(LEN);
+var WEIGHT = whole(`${NUM2}|${VAR}`);
+var LINE_HEIGHT = whole(`normal|${NUM2}|${LEN}`);
+var SPACING = whole(`${NUM2}em|${LEN}`);
+var ANY = /\S/;
+var SHADOWS = whole(`${SHADOW}(?:, ${SHADOW})*`);
+var BLUR = whole(`${LEN}|calc\\(${VAR} / 2\\)`);
+var LINES = [
+  [/^text-figma-.+--line-height$/, LINE_HEIGHT],
+  [/^text-figma-.+--letter-spacing$/, SPACING],
+  [/^text-figma-.+--font-weight$/, WEIGHT],
+  [/^text-.+-font-family$/, ANY],
+  [/^text-.+-font-size$/, LENGTH],
+  [/^text-.+-font-weight$/, WEIGHT],
+  [/^text-.+-font-style$/, /^italic$/],
+  [/^text-.+-line-height$/, LINE_HEIGHT],
+  [/^text-.+-letter-spacing$/, SPACING],
+  [/^text-.+-text-transform$/, /^(?:uppercase|lowercase|capitalize)$/],
+  [/^text-.+-font-variant-caps$/, /^(?:all-)?small-caps$/],
+  [/^text-.+-text-decoration-line$/, /^(?:underline|line-through)$/],
+  [/^text-.+-text-indent$/, LENGTH],
+  [/^text-.+-text-wrap$/, /^(?:balance|pretty)$/],
+  [/^font-figma-./, ANY],
+  [/^shadow-./, SHADOWS],
+  [/^(?:backdrop-)?blur-./, BLUR]
+];
+var THEME_SIZE = /^text-figma-./;
+var SHORTHAND = whole(`(?:${VAR} ){1,3}${VAR}|${VAR}/${VAR} ${VAR}|(?:${VAR} ){1,2}${VAR}/${VAR} ${VAR}`);
+function isCssStyleLine(name, value) {
+  const v = value.trim().replace(/\s+/g, " ");
+  const row = LINES.find(([re]) => re.test(name));
+  if (row && row[1].test(v)) return true;
+  return THEME_SIZE.test(name) && LENGTH.test(v) || /^text-./.test(name) && SHORTHAND.test(v);
+}
+
 // design-to-code/token-naming.ts
 var KEY_TAG_LEN = 8;
 var SUFFIX_SEP = { css: "-", native: "_" };
@@ -2467,8 +2521,10 @@ function scanText(rel, text) {
   return out;
 }
 var withoutStrings = (text) => text.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, (s) => s.charAt(0) + " ".repeat(s.length - 2) + s.charAt(0));
-var isGeneratedCss = (f) => isStylesheet(f.rel) && /\/\* designtwin-source: /.test(f.text.slice(0, 4096));
-var codeOf = (files) => files.filter((f) => isSourceFile(f.rel)).map((f) => ({ rel: f.rel, text: scanText(f.rel, f.text), ...isGeneratedCss(f) ? { generated: true } : {} }));
+var codeOf = (files) => files.filter((f) => isSourceFile(f.rel)).map((f) => {
+  const text = scanText(f.rel, f.text), styleShadows = styleShadowsOf(f, text);
+  return { rel: f.rel, text, ...styleShadows.length ? { styleShadows } : {} };
+});
 function inArbitraryValue(text, index) {
   let closed = 0;
   for (let i = index - 1; i >= Math.max(0, index - 2e3); i--) {
@@ -2639,7 +2695,29 @@ function isDefinitionAt(file, index, codeToken) {
   const sass = stylesheet ? SASS_VARIABLE.exec(before)?.[1] : void 0;
   return sass !== void 0 ? names("--" + sass, 0) && !inParens(file.text, lineStart) : !stylesheet && !inTernary(lineStart) && names(QUOTED_KEY.exec(before)?.[2], before.search(/\S/));
 }
-var isShadowDefinition = (file, index) => file.generated === true && /^\s*--shadow-[^\s:;{}]+\s*:/.test(file.text.slice(Math.max(file.text.lastIndexOf(";", index), file.text.lastIndexOf("{", index)) + 1, index));
+var SOURCE_LINE = /^\uFEFF?\/\* designtwin-source: [^\n]*? · \d+ variables · sha256 [0-9a-f]{12} · [1-9]\d* styles · sha256 [0-9a-f]{12} \*\/\r?\n/;
+var MODES_PRELUDE = /^\[data-[\w-]+="(?:[^"\\]|\\.)*"\](?:,\s*\[data-[\w-]+="(?:[^"\\]|\\.)*"\])*$/;
+function styleShadowsOf(f, code) {
+  if (extOf(f.rel) !== "css" || code.length !== f.text.length || !SOURCE_LINE.test(f.text)) return [];
+  const [part, more] = cssStylesParts(f.text);
+  if (part === void 0 || more !== void 0 || part.lines === null) return [];
+  const all = blocksOf(code).filter((b) => code.charAt(b.open) === "{");
+  const top = all.filter((b) => !all.some((o) => o.open < b.open && b.open < o.close));
+  const prelude = (b) => code.slice(Math.max(...["{", "}", ";"].map((c) => code.lastIndexOf(c, b.open - 1))) + 1, b.open).trim();
+  const root = top.find((b) => b.open < part.start && part.end < b.close);
+  if (!root || !/^(?::root|@theme)$/.test(prelude(root))) return [];
+  const linesIn = (start, end) => [...code.slice(start, end).matchAll(/(?<=^|;)\s*--([^\s:;{}]+)\s*:([^;{}]*)(?=;|$)/g)].map((m) => {
+    const to = start + m.index + m[0].length, value = m[2] ?? "";
+    return { name: m[1] ?? "", value: value.trim().replace(/\s+/g, " "), range: [to - value.length, to] };
+  });
+  const own = linesIn(part.start, part.end).filter((l) => isCssStyleLine(l.name, l.value));
+  if (own.length > part.lines) return [];
+  const shadows = new Map(own.filter((l) => l.name.startsWith("shadow-")).map((l) => [l.name, l]));
+  if (!shadows.size) return [];
+  const again = top.filter((b) => b !== root && MODES_PRELUDE.test(prelude(b))).flatMap((b) => linesIn(b.open + 1, b.close)).filter((l) => shadows.get(l.name)?.value === l.value);
+  return [...shadows.values(), ...again].map((l) => l.range);
+}
+var isShadowDefinition = (file, index) => (file.styleShadows ?? []).some(([start, end]) => start <= index && index < end);
 var isUse = (file, index, codeTokens) => !codeTokens.some((t) => isDefinitionAt(file, index, t));
 function literalUses(code, literal, codeTokens, exempt = []) {
   let found = false;
@@ -2923,8 +3001,8 @@ function unwrapped(text) {
   const t = text.trim(), inside2 = t.slice(1, -1);
   return t.startsWith("(") && t.endsWith(")") && argumentsAt(t, 0).join().length === inside2.length && [":", ","].every((c) => splitTop(inside2, c).length === 1) ? unwrapped(inside2) : t;
 }
-function readValue(whole, level) {
-  const text = level ? unwrapped(whole) : whole;
+function readValue(whole2, level) {
+  const text = level ? unwrapped(whole2) : whole2;
   const all = [], keys = [], variables = [];
   const stack = [];
   let depth = 0, keyed = false;

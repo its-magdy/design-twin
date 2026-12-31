@@ -661,7 +661,6 @@ var VITE_WATCH_IGNORED_NOTE = `With Tailwind v4's automatic source detection, re
 var slashed = (p) => p.split(path2.sep).join("/");
 var VERIFY_GITIGNORE_NOTE = `${slashed(VERIFY_DIR)}/ is regenerated on every verify run (measurements, screenshots, reports) \u2014 consider adding \`${slashed(VERIFY_DIR)}/\` to .gitignore; decisions live in ${slashed(PLAN_DIR)}/ and are not affected`;
 var CSS_MODES_NOTE = "/* Modes: set the attribute on any element. The base values and the aliases are said again below, for a section in another mode. */";
-var CSS_STYLES_NOTE = "/* Figma text and effect styles, not variables (from the style files beside the catalog). */";
 
 // design-to-code/slice-sources.ts
 function sourcesOf(doc, docPath) {
@@ -926,6 +925,20 @@ var styleStem = (styleName, file) => file === "tokens.css" ? cssVarName(styleNam
 var styleStemExact = (styleName, file) => file === "tokens.css" ? cssVarName(styleName) === "--" + segs(styleName).join("-") : /^[A-Za-z0-9-]+$/.test(segs(styleName).join("-"));
 var cssStyleVarName = (ns, stem, part) => `--${ns}-${stem}${part ? "-" + part : ""}`;
 var tailwindStyleVarName = (ns, stem, part) => `--${ns}-${TW_PREFIX}${stem}${part ? "--" + part : ""}`;
+var TW_CLASSES = [
+  ["--color-", ["text-", "shadow-"]],
+  ["--text-", ["text-"]],
+  ["--font-", ["font-"]],
+  ["--shadow-", ["shadow-"]],
+  ["--backdrop-blur-", ["backdrop-blur-"]],
+  ["--blur-", ["blur-", "backdrop-blur-"]]
+];
+function tailwindClasses(prop) {
+  const row = TW_CLASSES.find(([prefix]) => prop.startsWith(prefix));
+  if (!row) return [];
+  const name = prop.slice(row[0].length);
+  return name.includes("--") ? [] : row[1].map((c) => c + name);
+}
 var RESERVED = new Set("default,class,object,in,is,as,do,if,else,for,while,return,var,val,let,func,fun,import,package,switch,case,break,continue,true,false,null,nil,self,super,this,new,static,final,const,enum,struct,extension,protocol,init,internal,public,private,open,operator,typealias,interface,when,try,catch,throw,void,with,get,set,dynamic,external,factory,mixin,part,required,show,hide,on,type,function,delete,export,yield,await,async,inout,repeat,guard,defer,where,any,some,lerp,copyWith,hashCode,toString,description,typeof,assert,extends,finally,rethrow,runtimeType,noSuchMethod,double,bool,lerpDouble,associatedtype,deinit,fallthrough,fileprivate,precedencegroup,rethrows,subscript,throws".split(","));
 var words = (s) => String(s).replace(/([a-z0-9])([A-Z])/g, "$1 $2").split(/[^A-Za-z0-9]+/).filter(Boolean);
 function nativeIdentifier(parts) {
@@ -2763,7 +2776,15 @@ function webStyles(text, effects, env) {
       build: (stem) => effectDecls(m, stem, tw ? tailwindStyleVarName : cssStyleVarName)
     });
   }
-  const decls = [], legend = [], held = /* @__PURE__ */ new Map();
+  const decls = [], legend = [], held = new Map(env.holders);
+  const heldClass = /* @__PURE__ */ new Map();
+  const hold = (prop, who) => {
+    held.set(prop, who);
+    if (tw) {
+      for (const c of tailwindClasses(prop)) if (!heldClass.has(c)) heldClass.set(c, who);
+    }
+  };
+  for (const [prop, who] of env.holders) hold(prop, who);
   const needExtras = [];
   for (const u of planStems(units, env, warnings)) {
     const who = `${u.kind} style '${u.name}'`;
@@ -2774,8 +2795,12 @@ function webStyles(text, effects, env) {
     }
     const clash = (list) => {
       for (const d of list) {
-        const h = env.holder(d.prop) ?? held.get(d.prop);
-        if (h !== void 0 && h !== null) return [d.prop, h];
+        const h = held.get(d.prop);
+        if (h !== void 0) return `${d.prop} in ${env.file}, the name of ${h}`;
+        for (const c of tw ? tailwindClasses(d.prop) : []) {
+          const by = heldClass.get(c);
+          if (by !== void 0) return `${d.prop} in ${env.file}, whose class ${c} ${by} gives too (Tailwind applies only one of them)`;
+        }
       }
       return null;
     };
@@ -2786,10 +2811,10 @@ function webStyles(text, effects, env) {
       for (let n = 2; clash(u.build(stem)); n++) stem = disambiguated(base, String(n), "css");
       u.stem = stem;
       rows = u.build(stem);
-      warnings.push(`${who} would be written as ${hit[0]} in ${env.file}, the name of ${hit[1]}: that one keeps it, and the style is written under ${rows[0]?.prop ?? stem}${rows.length > 1 ? " (all its properties)" : ""}`);
+      warnings.push(`${who} would be written as ${hit}: that one keeps it, and the style is written under ${rows[0]?.prop ?? stem}${rows.length > 1 ? " (all its properties)" : ""}`);
     }
     for (const d of rows) {
-      held.set(d.prop, who);
+      hold(d.prop, who);
       decls.push(d);
     }
     if (tw) {
@@ -2832,6 +2857,22 @@ function renameOver(from, to) {
     }
   }
 }
+
+// bridge/src/css-styles.ts
+var CSS_STYLES_NOTE = "/* Figma text and effect styles, not variables (from the style files beside the catalog). */";
+var cssStylesEnd = (lines) => `/* End of the Figma styles: ${lines} lines. */`;
+var VAR = "var\\(--[^\\s()]+\\)";
+var NUM2 = "-?\\d+(?:\\.\\d+)?";
+var LEN = `(?:0|${NUM2}px|${VAR})`;
+var SHADOW = `(?:inset )?${LEN} ${LEN} ${LEN} ${LEN} (?:#[0-9a-f]{6}(?:[0-9a-f]{2})?|${VAR})`;
+var whole = (re) => new RegExp(`^(?:${re})$`);
+var LENGTH = whole(LEN);
+var WEIGHT = whole(`${NUM2}|${VAR}`);
+var LINE_HEIGHT = whole(`normal|${NUM2}|${LEN}`);
+var SPACING = whole(`${NUM2}em|${LEN}`);
+var SHADOWS = whole(`${SHADOW}(?:, ${SHADOW})*`);
+var BLUR = whole(`${LEN}|calc\\(${VAR} / 2\\)`);
+var SHORTHAND = whole(`(?:${VAR} ){1,3}${VAR}|${VAR}/${VAR} ${VAR}|(?:${VAR} ){1,2}${VAR}/${VAR} ${VAR}`);
 
 // design-to-code/tokens.ts
 var isLeaf = (n) => n !== void 0 && n.$value !== void 0;
@@ -3726,7 +3767,7 @@ ${pad}}
   const fixed = /* @__PURE__ */ new Set();
   const root = () => {
     const of = (styles) => [...decls].filter(([prop]) => fixed.has(prop) === styles).map(([prop, d]) => line(prop, d.base));
-    return [...of(false), ...fixed.size ? ["  " + CSS_STYLES_NOTE] : [], ...of(true)];
+    return [...of(false), ...fixed.size ? ["  " + CSS_STYLES_NOTE, ...of(true), "  " + cssStylesEnd(fixed.size)] : []];
   };
   return { declare, declareFixed: (prop, value) => {
     fixed.add(prop);
@@ -3756,7 +3797,7 @@ function declareStyles(blocks, plan, fontIds, file, ds, opts) {
       if (!t || !blocks.has(t.id)) return { why: "missing" };
       return hasForm(t.v, t.id, form) ? { prop: t.id } : { why: "form" };
     },
-    holder: (prop) => holders.get(prop) ?? null,
+    holders,
     family: fontFamilyValue,
     literalNote: modeBoundNotes(ds, warnings, "the value written")
   });
@@ -3905,7 +3946,7 @@ ${styles.legend.map((l) => `   ${l}
   if (theme.length) out += "\n@theme {\n" + theme.join("\n") + "\n}\n";
   out += blocks.render();
   const lines = styles.decls.length;
-  return { text: out, utilities: utilities + lines, tokens: theme.length - (lines ? 1 : 0), warnings };
+  return { text: out, utilities: utilities + lines, tokens: theme.length - (lines ? 2 : 0), warnings };
 }
 var RESOLVER_VERSION = "2025.10";
 var RESOLVER_SCHEMA = "https://www.designtokens.org/schemas/2025.10/resolver.json";
