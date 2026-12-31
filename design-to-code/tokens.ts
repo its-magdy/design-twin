@@ -73,7 +73,7 @@ import { variableResolver, defaultModeName, baseValue, extensionOverrides, exten
 import { modeBoundNotes, nativeNames, toNative, platformOf, PLATFORMS } from "./tokens-native.ts";
 import { webStyles, type BoundForm, type WebStyleEnv, type WebStyles } from "./tokens-web-styles.ts";
 import { asciiFold, cssVarName, disambiguated, hasLetter, isCoded, isRespelled, KEY_TAG_LEN, keyTag, respelledNote, tailwindVarName, TW_PREFIX, type TwKind, withNamesBefore } from "./token-naming.ts";
-import { namesIn, type NameRow, type NameRows, type NamesFile, renameNote, type Renames, renamesOf } from "./token-renames.ts";
+import { namesIn, type NameRow, type NameRows, type NamesFile, renameCount, renameNote, type Renames, renamesOf } from "./token-renames.ts";
 import { errCode, errMsg } from "../bridge/src/errmsg.ts";
 import { sha256Hex } from "../bridge/src/hash.ts";
 import { renameOver } from "../bridge/src/atomic-write.ts";
@@ -2342,6 +2342,16 @@ export function writeTogether(files: ReadonlyArray<{ file: string; text: string 
   return null;
 }
 
+/** How many names of a generated file a new run would spell another way. Its place and name are the project's: which file it is shows in its text and its ending. */
+function oldNamesIn(generated: string, text: string, ds: TokensDoc, styles: SiblingStyles): number {
+  if (!hasRespelled(ds, styles)) return 0;
+  const platform = Object.keys(PLATFORMS).find((p) => path.extname(PLATFORMS[p]?.file ?? "") === path.extname(generated).toLowerCase());
+  const theme = /^\s*@theme\b/m.test(text), opts: EmitOpts = { tailwind: theme };
+  const now = platform !== undefined ? nativeWritten(ds, platform, styles, toNative(ds, platform, { textStyles: styles.text, effectStyles: styles.effect }))
+    : theme ? cssWritten(ds, opts, "theme.css", toTailwind(ds, opts).text) : cssWritten(ds, opts, "tokens.css", toCSS(ds, opts));
+  return renameCount(renamesOver(now, text, text, { catalog: catalogProvenance(ds).sha, styles: stylesProvenance(styles).sha }));
+}
+
 // `--check`: 0 current, 1 stale, 2 no source line (or unreadable). Writes nothing.
 function checkGenerated(ds: TokensDoc, input: string, generated: string, cmd: string): number {
   let text: string;
@@ -2360,9 +2370,13 @@ function checkGenerated(ds: TokensDoc, input: string, generated: string, cmd: st
     else if (there.text.length + there.effect.length) console.error(`note  ${generated} holds none of the styles beside ${input} (${stylesCount(there)}), so only its variables are checked — re-run ${cmd} <outDir> [the same flags] to add them`);
   }
   const now = catalogProvenance(ds);
-  const stylesNow = m[5] === undefined ? null : stylesProvenance(stylesBeside(input));
+  const styles = m[5] === undefined ? { text: [], effect: [] } : stylesBeside(input), stylesNow = m[5] === undefined ? null : stylesProvenance(styles);
   const stylesSame = stylesNow === null || stylesNow.sha === m[5];
-  if (m[3] === now.sha && stylesSame) { console.log(`current  ${generated} was generated from ${m[1]} (${m[2]} variables, sha ${m[3]}${stylesNow ? `; ${m[4]} styles, sha ${m[5]}` : ""}) — same content as ${input}${stylesNow ? " and the style files beside it" : ""}`); return 0; }
+  const sayOldNames = (): void => {
+    const n = oldNamesIn(generated, text, ds, styles);
+    if (n) console.error(`note  ${n} name(s) in ${generated} are spelled as in 0.4.0 and earlier, without the letters that are not in English: a new run renames them. Write it over this file (its folder as <outDir>): only then does it list each old name with its new one, for you to change in the code`);
+  };
+  if (m[3] === now.sha && stylesSame) { sayOldNames(); console.log(`current  ${generated} was generated from ${m[1]} (${m[2]} variables, sha ${m[3]}${stylesNow ? `; ${m[4]} styles, sha ${m[5]}` : ""}) — same content as ${input}${stylesNow ? " and the style files beside it" : ""}`); return 0; }
   // A different source is not "stale": regenerating from THIS input would narrow (or swap) the theme's catalog —
   // e.g. a theme made from the library tokens.json checked against the per-screen variables.json.
   // The recorded name is `<parent dir>/<basename>`; a basename-only line (an earlier run) is compared by basename. The
@@ -2372,6 +2386,7 @@ function checkGenerated(ds: TokensDoc, input: string, generated: string, cmd: st
     console.error(`other source  ${generated} was generated from ${m[1]}, not ${here} — pass that file: ${scriptCmd("tokens")} <path to ${m[1]}> --check ${shellArg(generated)}`);
     return 2;
   }
+  sayOldNames();
   if (m[3] === now.sha && stylesNow !== null) {
     console.error(`stale  ${generated} was generated from ${m[4]} styles (sha ${m[5]}); the style files beside ${input} now hold ${stylesNow.count} (sha ${stylesNow.sha}) — re-run ${cmd} <outDir> [the same flags]`);
     return 1;

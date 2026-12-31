@@ -151,11 +151,12 @@ function inOrder(renames: readonly Rename[]): Renames {
   return out;
 }
 
+/** How many names it gives. */
+export const renameCount = (renames: Renames): number => renames.flat().reduce((n, r) => n + (r.now.length > 1 ? r.now.reduce((k, x) => k + x.figma.length, 0) : 1), 0);
 /** The lines that say it, or none. `file` as the user knows it. */
 export function renameNote(file: string, kind: NamesFile, renames: Renames): string[] {
   if (!renames.length) return [];
-  const count = renames.flat().reduce((n, r) => n + (r.now.length > 1 ? r.now.reduce((k, x) => k + x.figma.length, 0) : 1), 0);
-  const out = [`note  ${count} name(s) in '${file}' changed: names that are not in English now keep their meaning. ` + (kind === "resolver"
+  const out = [`note  ${renameCount(renames)} name(s) in '${file}' changed: names that are not in English now keep their meaning. ` + (kind === "resolver"
     ? "The JSON files have their new names; those under the old ones are still there, delete them:"
     : `Change them in your code, in the plans' codeToken (design/plan/) and in code-map.json. Replace whole names only, in this order${kind === "native" ? " (a token is given with its type; the code can read it through another object)" : file.endsWith("theme.css") ? " (a class has the part after the first word: bg-figma-…)" : ""}:`)];
   const named = (figma: readonly string[]): string => figma.map((f) => `'${commentText(f)}'`).join(", ");

@@ -148,6 +148,25 @@ console.log("a file that holds no old name:");
   check("a catalog where only the styles are not in English", same(noteOn(p.now.err, "DesignTokens.swift"), ["TypographyTokens.token -> TypographyTokens.u68079898  ('标题')"]) && !/ changed:/.test(p.again.err));
 }
 
+console.log("--check:");
+{
+  const vars = [colour("Brand", "#111111", "aaaa0001x"), colour("颜色/主要", "#ff3b30", "aaaa0002x"), colour("Größe", "#34c759", "aaaa0003x")];
+  const styles: Styles = { text: [{ name: "标题", key: "t", font: "Inter", size: 20 }] };
+  const NOTE = /^note {2}(\d+) name\(s\) in \S+ are spelled as in 0\.4\.0 and earlier, .*: a new run renames them\. Write it over this file .* list each old name with its new one/m;
+  for (const [file, flags, n] of [["tokens.css", [], "2"], ["theme.css", ["--web", "tailwind"], "2"], ["DesignTokens.swift", ["--native", "swiftui"], "3"], ["DesignTokens.kt", ["--native", "compose"], "3"], ["design_tokens.dart", ["--native", "flutter"], "3"], ["designTokens.ts", ["--native", "react-native"], "3"]] as const) {
+    const p = project(vars, [...flags], { styles }), at = path.join(p.out, "moved" + path.extname(file));
+    const go = (text: string) => { fs.writeFileSync(at, text); return runMainSync(tokensMain, [p.input, "--check", at], {}); };
+    const old = go(p.files[file] ?? ""), now = go(p.read(file));
+    check(`${file}: a current file with the earlier names is current, and a note says a new run renames them (${old.status}, ${old.err})`, old.status === 0 && /^current /.test(old.out) && NOTE.exec(old.err)?.[1] === n);
+    check(`${file}: …and one with the new names has no such note`, now.status === 0 && !NOTE.test(now.err));
+    p.put([...vars.slice(1), colour("Brand", "#222222", "aaaa0001x")]);
+    const stale = go(p.files[file] ?? "");
+    check(`${file}: a stale one says both`, stale.status === 1 && /^stale /m.test(stale.err) && NOTE.test(stale.err));
+  }
+  const en = project(vars.slice(0, 1), []);
+  check("a catalog in English: no note", !NOTE.test(runMainSync(tokensMain, [en.input, "--check", path.join(en.out, "tokens.css")], {}).err));
+}
+
 console.log("native:");
 {
   const collections = [{ name: "颜色", modes: ["M", "深色"], default: "M" }];
