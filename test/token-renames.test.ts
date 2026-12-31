@@ -213,6 +213,33 @@ console.log("a catalog that changed since the earlier file was written:");
     const twins = [colour("é/a", "#222222", "aaaa0001x"), colour("a", "#222222", "aaaa0002x"), en];
     const both = noteOn(project(twins, flags, { then: [en, ...twins] }).now.err, file);
     check(`${platform}: two equal tokens that were written once are still given together (${both.join(" | ")})`, same(both, [`${t}.a was one name for 2 tokens, so it cannot be found and replaced. Look at each place that uses it, and take the one Figma has there:`, `'é/a' is ${t}.eA`, `'a' is ${t}.a`]));
+    // a comment counts for the token of the type it is written in: another type, or a style, can have a member of that name
+    const TWO: Collection[] = [...ONE, { name: "Pack", modes: ["M"], default: "M" }], p = t.replace(/kit/i, (k) => (k === "Kit" ? "Pack" : "pack"));
+    const inPack = (name: string, hex: string, key: string): Var => ({ ...colour(name, hex, key), collection: "Pack" });
+    const pStar = inPack("★", "#777777", "bbbb0003x"), zh = colour("主要", "#333333", "aaaa0003x"), pZh = inPack("主要", "#888888", "bbbb0004x");
+    const twoTypes = noteOn(project([e, star, pStar], flags, { collections: TWO, then: [star, pStar] }).now.err, file);
+    check(`${platform}: the same Figma name in two types, and the token before one of them is gone: each type's own comment decides (${twoTypes.join(" | ")})`,
+      same([...twoTypes].sort(), [`${t}.token_aaaa0002 -> ${t}.u2605  ('★')`, `${p}.token -> ${p}.u2605  ('★')`].sort()));
+    // (a type with modes is laid out another way: React Native's comments are in `interface KitTokens`, read through `kitTokens`)
+    const modes = (v: Var): Var => ({ ...v, values: { L: String(v.values.M), D: "#000000" } }), LD = TWO.map((c) => ({ ...c, modes: ["L", "D"], default: "L" }));
+    const twoModes = noteOn(project([e, star, pStar].map(modes), flags, { collections: LD, then: [star, pStar].map(modes) }).now.err, file);
+    check(`${platform}: …and in two types that have modes (${twoModes.join(" | ")})`, same([...twoModes].sort(), [`${t}.token_aaaa0002 -> ${t}.u2605  ('★')`, `${p}.token -> ${p}.u2605  ('★')`].sort()));
+    const body = colour("正文", "#333333", "aaaa0003x"), typo = t.replace(/kit/i, (k) => (k === "Kit" ? "Typography" : "typography")), fx = t.replace(/kit/i, (k) => (k === "Kit" ? "Effect" : "effect"));
+    const text = noteOn(project([e, body, en], flags, { styles: { text: [{ name: "正文", key: "t1", font: "Inter", size: 14 }] }, then: [body, en] }).now.err, file);
+    check(`${platform}: a variable beside a text style of the same name, the token before it gone: the style's comment is not the variable's (${text.join(" | ")})`,
+      same([...text].sort(), [`${t}.token_aaaa0003 -> ${t}.u6b636587  ('正文')`, `${typo}.token -> ${typo}.u6b636587  ('正文')`].sort()));
+    const shadow = { name: "正文", key: "e1", effects: [{ type: "drop_shadow", radius: 4, color: "#000000", offset: { x: 0, y: 1 } }] };
+    const effect = noteOn(project([e, body, en], flags, { styles: { effect: [shadow] }, then: [body, en] }).now.err, file);
+    check(`${platform}: …and beside an effect style of the same name (${effect.join(" | ")})`,
+      same([...effect].sort(), [`${t}.token_aaaa0003 -> ${t}.u6b636587  ('正文')`, `${fx}.token -> ${fx}.u6b636587  ('正文')`].sort()));
+    const reorder = project([zh, star, pStar, pZh], flags, { collections: TWO, then: [star, zh, pStar, pZh] }), ro = noteOn(reorder.now.err, file);
+    check(`${platform}: the same catalog with one type's tokens in another order, beside a type with the same names: each old name is one token's (${ro.join(" | ")})`,
+      same([...ro].sort(), [`${t}.token -> ${t}.u4e3b8981  ('主要')`, `${t}.token_aaaa0002 -> ${t}.u2605  ('★')`, `${p}.token -> ${p}.u2605  ('★')`, `${p}.token_bbbb0004 -> ${p}.u4e3b8981  ('主要')`].sort()) && !/ changed:/.test(reorder.again.err));
+    // a comment is the name alone, or the name and what the writer adds to a style's: not any comment that starts with the name
+    for (const sep of ["—", "·"]) {
+      const longer = noteOn(project([colour(`é ${sep} ★`, "#222222", "aaaa0002x"), colour("é", "#555555", "aaaa0005x"), en], flags, { then: [colour("é", "#555555", "aaaa0005x"), en] }).now.err, file);
+      check(`${platform}: a token whose name starts with another's and ' ${sep} ' is gone: its comment is not the other's (${longer.join(" | ")})`, same(longer, [`${t}.token_aaaa0005 -> ${t}.e  ('é')`]));
+    }
   }
   const web = project([primary, de], ["--web", "tailwind"], { then: [primary, de, colour("primary", "#666666", "aaaa0006x")] });
   const lines = noteOn(web.now.err, "theme.css");

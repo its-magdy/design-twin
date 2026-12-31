@@ -18,7 +18,7 @@ export interface NameRow { figma: string; name: string; word?: string; also?: re
 export type NameRows = ReadonlyArray<NameRow | null>;
 export type NamesFile = "css" | "native" | "resolver";
 /** Every name in a file, with what the file says of it: the values a CSS property is given, in order; the comments on the
- *  line that declares a native name, or on the line above. */
+ *  line that declares a native name, or on the line above (also under `Type.name`, for the type it is declared in). */
 export type FileNames = ReadonlyMap<string, readonly string[]>;
 
 const CSS_WORDS = new RegExp(String.raw`${CUSTOM_PROPERTY}|(?<=\[)data-theme[\w-]*`, "g"), CSS_VALUE = /\s*:([^;}]*)/y;
@@ -38,13 +38,19 @@ export function namesIn(text: string, kind: NamesFile): FileNames {
     }
   } else {
     let code = false, declared: string | null = null, above: string | null = null; // of the line
+    // A member's comment is also under the type it is in (`KitTokens.token`): two types can each have a member of one name.
+    // The type is a word of the last line that is not indented, whichever of them it is.
+    let top = false, around: string[] = [];
+    const say = (name: string, c: string): void => { for (const key of [name, ...around.map((a) => `${a}.${name}`)]) of(key).push(c); };
     for (const { 0: t, index } of text.matchAll(NATIVE_WORDS)) {
-      if (t.startsWith("/")) { const c = t.replace(/^\/[/*]+|\*\/$/g, "").trim(); if (!code) above = c; else if (declared !== null) of(declared).push(c); }
-      else if (t === "\n") { if (code) above = null; code = false; declared = null; }
+      if (t.startsWith("/")) { const c = t.replace(/^\/[/*]+|\*\/$/g, "").trim(); if (!code) above = c; else if (declared !== null) say(declared, c); }
+      else if (t === "\n") { if (code) above = null; code = top = false; declared = null; }
       else if (!t.startsWith('"')) {
         of(t);
+        if (!code && (index === 0 || text[index - 1] === "\n")) { top = true; around = []; }
+        if (top) around.push(t);
         code = true;
-        if (declared === null && /^ ?[:=;]/.test(text.slice(index + t.length, index + t.length + 2))) { declared = t; if (above !== null) of(t).push(above); }
+        if (declared === null && /^ ?[:=;]/.test(text.slice(index + t.length, index + t.length + 2))) { declared = t; if (above !== null) say(t, above); }
       }
     }
   }
@@ -59,6 +65,14 @@ export interface Rename { from: string; now: Array<{ to: string; figma: string[]
 export type Renames = Rename[][];
 
 const wordOf = (r: NameRow): string => r.word ?? r.name;
+/** What a comment has after the Figma name: nothing, what an effect style is, or the notes on a text style (tokens-native.ts). */
+const NOTED = /^(?:$| — (?:drop shadows|inner shadows|layer blur|background blur)$| · (?:"|Figma case: |Figma decoration: |not part of a text style: ))/;
+/** The types a row's member can be under in a file, each with its dot: its type before and now, and the type of that name
+ *  when the code reads it through an object (React Native's `kitTokens` is declared in `interface KitTokens`). */
+const typesAround = (r: { b: NameRow; n: NameRow }): string[] => [...new Set([r.b, r.n].flatMap((x) => {
+  const type = x.name.slice(0, x.name.length - wordOf(x).length);
+  return [type, type.charAt(0).toUpperCase() + type.slice(1)];
+}))];
 /** What `before` calls the things of the file `old` that `now` calls otherwise in `text`. `sameCatalog`: `old` was made from the
  *  catalog the rows are of, so it has the names of one set or of the other. */
 export function renamesOf(before: NameRows, now: NameRows, old: FileNames, text: FileNames, sameCatalog = false): Renames {
@@ -67,9 +81,12 @@ export function renamesOf(before: NameRows, now: NameRows, old: FileNames, text:
   const changed = rows.filter((r) => r.changed);
   /** Does the old file say of `word` what is true of this row's thing? */
   const isOf = (r: Row, word: string): boolean => {
-    const said = old.get(word) ?? [], name = commentText(r.n.figma).trim();
-    return r.n.commented ? said.some((c) => c === name || c.startsWith(name + " — ") || c.startsWith(name + " · ")) : said[0] !== undefined && said[0] === text.get(wordOf(r.n))?.[0];
+    if (!r.n.commented) { const said = old.get(word)?.[0]; return said !== undefined && said === text.get(wordOf(r.n))?.[0]; }
+    const name = commentText(r.n.figma).trim();
+    // the comments on that member of its own type, under either name of the type; no other type's member of that name
+    return getOrInit(typesOf, r, () => typesAround(r)).some((type) => (old.get(type + word) ?? []).some((c) => c.startsWith(name) && NOTED.test(c.slice(name.length))));
   };
+  const typesOf = new Map<Row, string[]>();
   // (the catalog's hash is the same in any order, and a name with a comment can depend on the order: its comment has to be there)
   if (sameCatalog && changed.every((r) => old.has(wordOf(r.n)) && (!r.n.commented || isOf(r, wordOf(r.n))))) return [];
   // Another catalog: a name of the old file can be a thing's that was the only one there, and is now also what an added one
