@@ -73,7 +73,7 @@ import { variableResolver, defaultModeName, baseValue, extensionOverrides, exten
 import { modeBoundNotes, nativeNames, toNative, platformOf, PLATFORMS } from "./tokens-native.ts";
 import { webStyles, type BoundForm, type WebStyleEnv, type WebStyles } from "./tokens-web-styles.ts";
 import { asciiFold, cssVarName, disambiguated, hasLetter, isCoded, isRespelled, KEY_TAG_LEN, keyTag, respelledNote, tailwindVarName, TW_PREFIX, type TwKind, withNamesBefore } from "./token-naming.ts";
-import { namesIn, type NameRow, type NameRows, type NamesFile, renameNote, renamesOf } from "./token-renames.ts";
+import { namesIn, type NameRow, type NameRows, type NamesFile, renameNote, type Renames, renamesOf } from "./token-renames.ts";
 import { errCode, errMsg } from "../bridge/src/errmsg.ts";
 import { sha256Hex } from "../bridge/src/hash.ts";
 import { renameOver } from "../bridge/src/atomic-write.ts";
@@ -1992,20 +1992,36 @@ function webNames(ds: TokensDoc, opts: EmitOpts, file: "tokens.css" | "theme.css
   return [...(ds.variables || []).map((v): NameRow | null => {
     const name = plan.id(v), tag = shortKey(v);
     // without the variables it met, or with some it does not meet now
-    return name === undefined ? null : { figma: v.name, name, ...(isRespelled(v.name) ? { also: [...(tag ? [disambiguated(plain(v), tag, "css")] : []), plain(v)] } : {}) };
+    return name === undefined ? null : { figma: v.name, name, also: [...(tag ? [disambiguated(plain(v), tag, "css")] : []), plain(v)] };
   }), ...planModeScopes(ds).attributes.map((a) => ({ figma: a.collection, name: a.attribute }))];
 }
-const resolverNames = (ds: TokensDoc, opts: EmitOpts): NameRows => Object.keys(toResolver(ds, [], opts).files).map((name) => ({ figma: name, name }));
+function resolverNames(ds: TokensDoc, opts: EmitOpts): NameRows {
+  const { sets, modifiers } = toResolver(ds, [], opts).resolver;
+  const rows = (figma: string, refs: readonly unknown[]): NameRow[] => refs.flatMap((s) => (s && typeof s === "object" && "$ref" in s ? [{ figma, name: String(s.$ref) }] : []));
+  return [...Object.entries(sets ?? {}).flatMap(([name, s]) => rows(name, s.sources)), ...Object.entries(modifiers ?? {}).flatMap(([name, m]) => Object.entries(m.contexts).flatMap(([mode, refs]) => rows(`${name}, mode ${mode}`, refs)))];
+}
 /** Is any name of the catalog, or of the styles beside it, spelled another way than before? */
 const hasRespelled = (ds: TokensDoc, styles: SiblingStyles): boolean =>
   [...(ds.variables || []).map((v) => v.name), ...(ds.collections || []).flatMap((c) => [c.name, ...(c.modes || [])]), ...styles.text.flatMap((s) => [s.name, s.font]), ...styles.effect.map((s) => s.name)].some((n) => typeof n === "string" && isRespelled(n));
 interface Written { name: string; kind: NamesFile; text: string; names: () => NameRows }
+const cssWritten = (ds: TokensDoc, opts: EmitOpts, name: "tokens.css" | "theme.css", text: string): Written => ({ name, kind: "css", text, names: () => webNames(ds, opts, name) });
+const nativeWritten = (ds: TokensDoc, platform: string, styles: SiblingStyles, out: { file: string; text: string }): Written =>
+  ({ name: out.file, kind: "native", text: out.text, names: () => nativeNames(ds, platform, { textStyles: styles.text, effectStyles: styles.effect }) });
+/** What `f` renames of the names in `was`, the file it is written over. `source`: the text whose source line says which catalog `was` is from. */
+function renamesOver(f: Written, was: string, source: string | undefined, sha: { catalog: string; styles: string }): Renames {
+  const m = source === undefined ? null : sourceLineOf(source);
+  const same = m !== null && m[3] === sha.catalog && (f.kind !== "native" || m[5] === sha.styles);
+  return renamesOf(withNamesBefore(f.names), f.names(), namesIn(was, f.kind), namesIn(f.text, f.kind), same);
+}
 /** What the user has to change in the code, per file this run replaces: nothing when no old name is in one. */
-function renameNotes(files: readonly Written[], old: ReadonlyMap<string, string>, shown: (name: string) => string): string[] {
+function renameNotes(files: readonly Written[], old: ReadonlyMap<string, string>, shown: (name: string) => string, ds: TokensDoc, styles: SiblingStyles): string[] {
+  if (!old.size) return [];
+  const sha = { catalog: catalogProvenance(ds).sha, styles: stylesProvenance(styles).sha };
   return files.flatMap((f) => {
     const was = old.get(f.name);
     if (was === undefined) return [];
-    return renameNote(shown(f.name), f.kind, renamesOf(withNamesBefore(f.names), f.names(), namesIn(was, f.kind), namesIn(f.text, f.kind)));
+    // (the resolver's JSON has no source line: tokens.css is written with it)
+    return renameNote(shown(f.name), f.kind, renamesOver(f, was, f.kind === "resolver" ? old.get("tokens.css") : was, sha));
   });
 }
 
@@ -2515,9 +2531,9 @@ export function main(args: string[]): number {
   // What the files this run replaces called their tokens, read before they go. Only a name that is not in English can have changed.
   const written: Written[] = [];
   const emitOpts: EmitOpts = { tailwind: web !== undefined };
-  if (writeGeneric) written.push({ name: "tokens.css", kind: "css", text: css, names: () => webNames(ds, emitOpts, "tokens.css") }, { name: "tokens.resolver.json", kind: "resolver", text: JSON.stringify(resolver, null, 2), names: () => resolverNames(ds, emitOpts) });
-  if (tw !== undefined) written.push({ name: "theme.css", kind: "css", text: tw.text, names: () => webNames(ds, emitOpts, "theme.css") });
-  if (native !== undefined && nativeOut) written.push({ name: nativeOut.file, kind: "native", text: nativeOut.text, names: () => nativeNames(ds, native, { textStyles: styles.text, effectStyles: styles.effect }) });
+  if (writeGeneric) written.push(cssWritten(ds, emitOpts, "tokens.css", css), { name: "tokens.resolver.json", kind: "resolver", text: JSON.stringify(resolver, null, 2), names: () => resolverNames(ds, emitOpts) });
+  if (tw !== undefined) written.push(cssWritten(ds, emitOpts, "theme.css", tw.text));
+  if (native !== undefined && nativeOut) written.push(nativeWritten(ds, native, styles, nativeOut));
   const old = new Map<string, string>();
   if (hasRespelled(ds, styles)) for (const f of written) { try { old.set(f.name, fs.readFileSync(path.join(outDir, f.name), "utf8")); } catch { /* not there: nothing had an old name */ } }
   const failed = writeTogether(files);
@@ -2537,7 +2553,7 @@ export function main(args: string[]): number {
   warnings.forEach((w) => console.error("warn  " + w));
   // a suggestion only, printed — not written into theme.css, which the user moves into the app.
   if (writeGeneric && hasStyles) console.error(`note  tokens.dtcg.json, tokens.resolver.json and ${RESOLVER_DIR}/ hold variables only: the ${stylesCount(styles)} beside the catalog are in ${[...cssFiles, ...(nativeOut ? [nativeOut.file] : [])].join(", ")}`);
-  for (const line of renameNotes(written, old, (name) => path.join(outDir, name))) console.error(line);
+  for (const line of renameNotes(written, old, (name) => path.join(outDir, name), ds, styles)) console.error(line);
   if (webFile !== undefined) console.error("note  " + TAILWIND_SOURCE_NOT_NOTE);
   if (hasTarget) {
     const genericNote = writeGeneric

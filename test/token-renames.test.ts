@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { main as tokensMain } from "../design-to-code/tokens.ts";
 import { withNamesBefore } from "../design-to-code/token-naming.ts";
-import { namesIn, renamesOf } from "../design-to-code/token-renames.ts";
+import { namesIn, renameNote, renamesOf } from "../design-to-code/token-renames.ts";
 import { check, report } from "./assert.ts";
 import { runMainSync } from "./in-process.ts";
 
@@ -83,7 +83,7 @@ console.log("web:");
 {
   // the catalog changed as well: the file has the name the token had alone
   const p = project([colour("颜色/主要", "#ff3b30", "aaaa0001x")], ["--web", "tailwind"], { then: [colour("颜色/主要", "#ff3b30", "aaaa0001x"), colour("颜色/次要", "#34c759", "aaaa0002x"), colour("Token", "#000000", "aaaa0003x")] });
-  check("an old name that a token added since has now: every token it can have been is listed", same(noteOn(p.now.err, "theme.css").slice(1), ["'颜色/主要' is --color-figma-u989c8272-u4e3b8981", "'颜色/次要' is --color-figma-u989c8272-u6b218981", "'Token' is --color-figma-token"]) && !/ changed:/.test(p.again.err));
+  check("an old name that a token added since has now: it was the token whose value the file gives it", same(noteOn(p.now.err, "theme.css"), ["--color-figma-token -> --color-figma-u989c8272-u4e3b8981  ('颜色/主要')"]) && !/ changed:/.test(p.again.err));
   // a file that has the new names already, and a token added to it
   p.put([colour("颜色/主要", "#ff3b30", "aaaa0001x"), colour("Token", "#000000", "aaaa0003x"), colour("新", "#123456", "aaaa0009x")]);
   check("…a token added to a file that has the new names already is no renamed one", !/ changed:/.test(p.run().err));
@@ -100,6 +100,52 @@ console.log("web:");
 {
   const p = project([{ ...colour("a", "#111111", "k1"), collection: "字体" }, { ...colour("b", "#222222", "k2"), collection: "Tokens" }], [], { collections: [{ name: "字体", modes: ["M"], default: "M" }, { name: "Tokens", modes: ["M"], default: "M" }] });
   check("…but not one that is another collection's now", same(noteOn(p.now.err, "tokens.resolver.json"), ["tokens/tokens-2.json -> tokens/tokens.json", "tokens/tokens.json -> tokens/u5b574f53.json  (the old name is another collection's file now: keep that one)"].reverse()) && p.read("tokens.resolver.json").includes("tokens/tokens.json"));
+}
+
+console.log("a file that holds no old name:");
+{
+  // written by the version that keeps the letters, then a token that is not in English is added. `old`: is the first file the earlier version's?
+  const added = (first: Var[], then: Var[], flags: string[], more: { collections?: Collection[]; styles?: Styles; old?: boolean } = {}) => {
+    const p = project(first, flags, more);
+    fs.rmSync(p.out, { recursive: true });
+    p.put(first);
+    if (more.old) withNamesBefore(p.run); else p.run();
+    p.put(then);
+    return p.run().err;
+  };
+  const brand = colour("Brand", "#111111", "aaaa0001x"), zh = colour("颜色/Brand", "#222222", "aaaa0002x"), TW = ["--web", "tailwind", "--also-generic"];
+  const NATIVE = ["swiftui", "compose", "flutter", "react-native"].map((p) => ["--native", p]);
+  for (const flags of [TW, ...NATIVE]) {
+    check(`${flags[1]}: a token added beside an English one of the same last word is no renamed one`, !/ changed:/.test(added([brand], [brand, zh], flags)));
+    check(`${flags[1]}: …nor with the same value`, !/ changed:/.test(added([brand], [brand, { ...zh, values: { M: "#111111" } }], flags)));
+    check(`${flags[1]}: …nor one that was \`token\`, beside a token of that name`, !/ changed:/.test(added([colour("Token", "#111111", "aaaa0001x")], [colour("Token", "#111111", "aaaa0001x"), colour("颜色", "#222222", "aaaa0002x")], flags)));
+    check(`${flags[1]}: …nor an English one that has a key from now on`, !/ changed:/.test(added([colour("Grosse!", "#111111", "aaaa0001x")], [colour("Grosse!", "#111111", "aaaa0001x"), colour("Größe", "#222222", "aaaa0002x"), colour("颜色/Grosse", "#333333", "aaaa0003x")], flags)));
+    check(`${flags[1]}: …nor beside others that have their new names`, !/ changed:/.test(added([brand, colour("é", "#333333", "aaaa0003x")], [brand, colour("é", "#333333", "aaaa0003x"), zh, colour("颜色/e", "#444444", "aaaa0004x")], flags)));
+  }
+  for (const flags of NATIVE) check(`${flags[1]}: …nor one that was a word of the language`, !/ changed:/.test(added([brand], [brand, colour("颜色/color", "#222222", "aaaa0002x"), colour("颜色/size", "#222222", "aaaa0003x")], flags, { styles: { effect: [{ name: "Card", key: "e", effects: [{ type: "drop_shadow", radius: 4, color: "#000000", offset: { x: 0, y: 1 } }] }] } })));
+  const collections = [{ name: "Größen", modes: ["M", "D"], default: "M" }, { name: "Gr en", modes: ["M", "D"], default: "M" }];
+  const en = { name: "b", collection: "Gr en", key: "k2", values: { M: 1, D: 2 } }, de = { name: "a", collection: "Größen", key: "k1", values: { M: 1, D: 3 } };
+  const p = project([en, de], [], { collections });
+  fs.rmSync(p.out, { recursive: true });
+  fs.writeFileSync(p.input, JSON.stringify({ collections: collections.slice(1), variables: [{ type: "FLOAT", ...en }] }));
+  p.run();
+  p.put([de, en]);
+  check("a collection added beside one its name met is no renamed one", !/ changed:/.test(p.run().err));
+  // …and the earlier version's file, changed in the same way, still gives its real renames
+  const real = noteOn(added([brand, colour("Größe", "#333333", "aaaa0003x")], [brand, colour("Größe", "#333333", "aaaa0003x"), zh], TW, { old: true }), "theme.css");
+  check(`a real old file with an added token lists the renamed one alone (${real.join(" | ")})`, same(real, ["--color-figma-gr-e -> --color-figma-grosse  ('Größe')"]));
+  const both = noteOn(added([brand, zh, colour("Größe", "#333333", "aaaa0003x")], [brand, zh, colour("Größe", "#333333", "aaaa0003x"), colour("New", "#999999", "aaaa0009x")], ["--native", "swiftui"], { old: true }), "DesignTokens.swift");
+  check(`…natively, a renamed one that met an English name, by its comment (${both.join(" | ")})`, both.includes("KitTokens.grE -> KitTokens.grosse  ('Größe')") && both.includes("KitTokens.brand_aaaa0002 -> KitTokens.u989c8272Brand  ('颜色/Brand')"));
+}
+{
+  const p = project([colour("(a)", "#111111", "k1"), colour("a", "#111111", "k2"), colour("é/a", "#111111", "k3")], ["--web", "tailwind"]);
+  check("a name that stood for several gives every one of them, also two that have one new name", same(noteOn(p.now.err, "theme.css"), ["--color-figma-a was one name for 3 tokens, so it cannot be found and replaced. Look at each place that uses it, and take the one Figma has there:", "'(a)' is --color-figma-a", "'a' is --color-figma-a", "'é/a' is --color-figma-e-a"]) && /note {2}3 name\(s\)/.test(p.now.err));
+  const twins = project([colour("é/a", "#111111", "k1"), colour("é-a", "#111111", "k2")], ["--web", "tailwind"]);
+  check("…and so does a plain rename", same(noteOn(twins.now.err, "theme.css"), ["--color-figma-a -> --color-figma-e-a  ('é/a', 'é-a')"]));
+}
+{
+  const p = project([], ["--native", "swiftui"], { styles: { text: [{ name: "标题", key: "t", font: "Inter", size: 20 }] } });
+  check("a catalog where only the styles are not in English", same(noteOn(p.now.err, "DesignTokens.swift"), ["TypographyTokens.token -> TypographyTokens.u68079898  ('标题')"]) && !/ changed:/.test(p.again.err));
 }
 
 console.log("native:");
@@ -128,12 +174,28 @@ console.log("native:");
 console.log("the order of the replacements:");
 {
   const r = (figma: string, name: string) => ({ figma, name });
-  const got = renamesOf([r("a", "x"), r("b", "x_1")], [r("a", "y"), r("b", "x")], new Set(["x", "x_1"]), new Set(["y", "x"]));
-  check("a name that another token takes is replaced first, so nothing is renamed twice", same(got.one.map((x) => `${x.from}>${x.to}`), ["x>y", "x_1>x"]));
-  const done = renamesOf([r("a", "x"), r("b", "x_1")], [r("a", "y"), r("b", "x")], new Set(["y", "x"]), new Set(["y", "x"]));
-  check("…and once that is done, nothing is said", done.one.length === 0 && done.shared.length === 0);
+  const names = (list: string[]) => new Map(list.map((x): [string, string[]] => [x, []]));
+  /** Every old name with its new ones, one string per group: what replaces it in the code, in the order given. */
+  const order = (before: string[], now: string[], sameCatalog = true): string[] =>
+    renamesOf(before.map((x, i) => r(`é${i}`, x)), now.map((x, i) => r(`é${i}`, x)), names(before), names(now), sameCatalog).map((g) => g.map((x) => `${x.from}>${x.now.map((y) => y.to).join("|")}`).join(" & "));
+  for (const catalog of [true, false]) {
+    check(`a name that another token takes is replaced first, so nothing is renamed twice (${catalog ? "the same" : "another"} catalog)`, same(order(["x_1", "x"], ["x", "y"], catalog), ["x>y", "x_1>x"]));
+    check("…a chain, from its end", same(order(["x_3", "x_2", "x_1", "x"], ["x_2", "x_1", "x", "y"], catalog), ["x>y", "x_1>x", "x_2>x_1", "x_3>x_2"]));
+  }
+  check("…and once that is done, nothing is said", [true, false].every((c) => renamesOf([r("a", "x"), r("b", "x_1")], [r("a", "y"), r("b", "x")], names(["y", "x"]), names(["y", "x"]), c).length === 0));
+  check("a name that stood for several comes after the one its new name was", same(order(["s", "s", "a"], ["a", "b", "c"]), ["a>c", "s>a|b"]));
+  check("two that swap their names are one group", same(order(["x", "y", "z"], ["y", "x", "w"]), ["x>y & y>x", "z>w"]));
+  check("a token before its type, and before a type that takes the name of its own", same(order(["A", "B", "A.x", "B.y"], ["B", "C", "B.x", "C.z"]), ["B.y>C.z", "B>C", "A.x>B.x", "A>B"]));
+  const swap = renameNote("f.css", "css", renamesOf([r("a", "x"), r("b", "y"), r("c", "z")], [r("a", "y"), r("b", "x"), r("c", "w")], names(["x", "y", "z"]), names(["x", "y", "w"]), true));
+  check("…and the note says that no order is safe for them", swap.length === 6 && /^ {6}The next 2 old names are also new names of each other, so no order is safe\. Change all of them in one step, or give each a name of its own first \(x, y\):$/.test(swap[1] ?? "") && same(swap.slice(2), ["        x -> y  ('a')", "        y -> x  ('b')", "      Then:", "        z -> w  ('c')"]));
+  // a real run: 'a' is a name of three tokens' and the new name of one of them
+  const vars = [["é", "#111111"], ["e", "#222222"], ["(a)", "#333333"], ["é/a", "#222222"], ["a", "#222222"]].map(([name = "", hex = ""], i) => colour(name, hex, `k100000${i}`));
+  const lines = noteOn(project(vars, ["--native", "react-native"]).now.err, "designTokens.ts");
+  check(`a name in the list for several is replaced before it is given again (${lines.join(" | ")})`, same(lines, ["kitTokens.a -> kitTokens.a_k1000002  ('(a)')", "kitTokens.a_k1000003 was one name for 2 tokens, so it cannot be found and replaced. Look at each place that uses it, and take the one Figma has there:", "'é/a' is kitTokens.eA", "'a' is kitTokens.a", "Then:", "kitTokens.token -> kitTokens.e_k1000000  ('é')"]));
 }
-check("a generated file's names: no comment's words, no string's", same([...namesIn('/* --gone */ :root { --a: 1; }\n[data-theme-x="--no"] { --颜色: var(--a); }', "css")].sort(), ["--a", "--颜色", "data-theme-x"]) && !namesIn('val a = "token" // token', "native").has("token"));
+check("a generated file's names: no comment's words, no string's", same([...namesIn('/* --gone */ :root { --a: 1; }\n[data-theme-x="--no"] { --颜色: var(--a); }', "css").keys()].sort(), ["--a", "--颜色", "data-theme-x"]) && !namesIn('val a = "token" // token', "native").has("token"));
+check("…with what it says of each: a property's values, a native name's comment", namesIn(':root { --a: "x; y", 1px /* no */; }\n[data-m="D"] { --a: 2px; }', "css").get("--a")?.join("|") === '"x; y", 1px|2px'
+  && same([...namesIn("  // 标题\n  val a = f(\n  val b: Color, // 颜色/主要\n  /** Тень — drop shadows */\n  c: 1,\n  d\n", "native")].filter(([k]) => /^[abcd]$/.test(k)).map(([k, v]) => `${k}=${v.join("+")}`), ["a=标题", "b=颜色/主要", "c=Тень — drop shadows", "d="]));
 
 fs.rmSync(tmp, { recursive: true, force: true });
 report();

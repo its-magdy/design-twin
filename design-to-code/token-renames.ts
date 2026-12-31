@@ -7,79 +7,178 @@
 //
 // Pure: no file system.
 import { commentText } from "./tokens-core.ts";
-import { CUSTOM_PROPERTY } from "./token-naming.ts";
+import { getOrInit } from "./map-util.ts";
+import { CUSTOM_PROPERTY, isRespelled } from "./token-naming.ts";
 
 /** What one thing is called in a file. `word`: how the file spells it, where the code reads it through something else
  *  (`farbenTokens.primary` is `primary` in the file). `also`: other spellings an earlier run may have given it, best first
- *  (another set of names can have met there). */
-export interface NameRow { figma: string; name: string; word?: string; also?: readonly string[] }
+ *  (another set of names can have met there). `commented`: its line in the file says its Figma name. */
+export interface NameRow { figma: string; name: string; word?: string; also?: readonly string[]; commented?: boolean }
 /** The rows of one file, one per thing, in an order that no name decides; null: the file has none for it. */
 export type NameRows = ReadonlyArray<NameRow | null>;
 export type NamesFile = "css" | "native" | "resolver";
+/** Every name in a file, with what the file says of it: the values a CSS property is given, in order; the comments on the
+ *  line that declares a native name, or on the line above. */
+export type FileNames = ReadonlyMap<string, readonly string[]>;
 
-const CSS_WORDS = new RegExp(String.raw`${CUSTOM_PROPERTY}|(?<=\[)data-theme[\w-]*`, "g");
-/** Every name in a generated file's code: comments (they hold Figma's names) and strings left out. */
-export function namesIn(text: string, kind: NamesFile): Set<string> {
-  if (kind === "resolver") return new Set([...text.matchAll(/"(tokens\/[^"\n]+)"/g)].map((m) => m[1] ?? ""));
-  if (kind === "css") return new Set(text.replace(/\/\*[\s\S]*?\*\/|"(?:[^"\\\n]|\\.)*"/g, " ").match(CSS_WORDS) ?? []);
-  return new Set(text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:[^"\\\n]|\\.)*"/g, " ").match(/[A-Za-z_]\w*/g) ?? []);
+const CSS_WORDS = new RegExp(String.raw`${CUSTOM_PROPERTY}|(?<=\[)data-theme[\w-]*`, "g"), CSS_VALUE = /\s*:([^;}]*)/y;
+const NATIVE_WORDS = /\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:[^"\\\n]|\\.)*"|\n|[A-Za-z_]\w*/g;
+/** The names in a generated file's code: comments (they hold Figma's names) and strings left out. */
+export function namesIn(text: string, kind: NamesFile): FileNames {
+  const out = new Map<string, string[]>();
+  const of = (name: string): string[] => getOrInit(out, name, () => []);
+  if (kind === "resolver") {
+    for (const m of text.matchAll(/"(tokens\/[^"\n]+)"/g)) of(m[1] ?? "");
+  } else if (kind === "css") {
+    const code = text.replace(/\/\*[\s\S]*?\*\/|"(?:[^"\\\n]|\\.)*"/g, (m) => (m.startsWith("/*") ? " " : m));
+    const bare = code.replace(/"(?:[^"\\\n]|\\.)*"/g, (m) => " ".repeat(m.length)); // the same length: a value is read from `code`
+    for (const m of bare.matchAll(CSS_WORDS)) {
+      const said = of(m[0]), end = CSS_VALUE.lastIndex = m.index + m[0].length, value = CSS_VALUE.exec(bare);
+      if (value) said.push(code.slice(end, end + value[0].length).trim().slice(1).trim());
+    }
+  } else {
+    let code = false, declared: string | null = null, above: string | null = null; // of the line
+    for (const { 0: t, index } of text.matchAll(NATIVE_WORDS)) {
+      if (t.startsWith("/")) { const c = t.replace(/^\/[/*]+|\*\/$/g, "").trim(); if (!code) above = c; else if (declared !== null) of(declared).push(c); }
+      else if (t === "\n") { if (code) above = null; code = false; declared = null; }
+      else if (!t.startsWith('"')) {
+        of(t);
+        code = true;
+        if (declared === null && /^ ?[:=;]/.test(text.slice(index + t.length, index + t.length + 2))) { declared = t; if (above !== null) of(t).push(above); }
+      }
+    }
+  }
+  return out;
 }
 
-/** `reused`: the old name is another thing's now. */
-export interface Rename { figma: string; from: string; to: string; reused: boolean }
-export interface Renames {
-  /** in an order in which each can be replaced: no new name is an old one still to come */
-  one: Rename[];
-  /** an old name that stood for several things, with what each is called now */
-  shared: Array<{ from: string; now: Array<{ figma: string; to: string }> }>;
+/** What one old name is now. Several names: it stood for several things. `figma`: every thing with that new name.
+ *  `reused`: the old name is another thing's now. */
+export interface Rename { from: string; now: Array<{ to: string; figma: string[] }>; reused: boolean }
+/** Groups in an order in which they can be replaced: no new name is an old one still to come. Those in ONE group take each
+ *  other's names, so no order is safe for them. */
+export type Renames = Rename[][];
+
+const wordOf = (r: NameRow): string => r.word ?? r.name;
+/** What `before` calls the things of the file `old` that `now` calls otherwise in `text`. `sameCatalog`: `old` was made from the
+ *  catalog the rows are of, so it has the names of one set or of the other. */
+export function renamesOf(before: NameRows, now: NameRows, old: FileNames, text: FileNames, sameCatalog = false): Renames {
+  const rows = now.flatMap((n, i) => { const b = before[i]; return n && b && text.has(wordOf(n)) ? [{ b, n, changed: b.name !== n.name }] : []; });
+  type Row = (typeof rows)[number];
+  const changed = rows.filter((r) => r.changed);
+  if (sameCatalog && changed.every((r) => old.has(wordOf(r.n)))) return [];
+  // Another catalog: a name of the old file can be a thing's that was the only one there, and is now also what an added one
+  // was called before. Only what the file shows counts: whose value or comment it has, and whose old name is there too. An
+  // English name has the same letters in both sets, so it never shows by itself that the file is an old one.
+  const spellings = (r: Row): string[] => [wordOf(r.b), ...(sameCatalog ? [] : r.b.also ?? [])];
+  const owners = new Map<string, Row[]>(), called = new Map<string, Set<Row>>();
+  for (const r of rows) { getOrInit(owners, wordOf(r.n), () => []).push(r); for (const x of [wordOf(r.n), ...spellings(r)]) getOrInit(called, x, () => new Set<Row>()).add(r); }
+  /** Does the old file say of `word` what is true of this row's thing? */
+  const isOf = (r: Row, word: string): boolean => {
+    const said = old.get(word) ?? [], name = commentText(r.n.figma).trim();
+    return r.n.commented ? said.some((c) => c === name || c.startsWith(name + " — ") || c.startsWith(name + " · ")) : said[0] !== undefined && said[0] === text.get(wordOf(r.n))?.[0];
+  };
+  const matches = new Map<string, number>(); // how many of the things that have or had a name the old file can mean by it
+  type Answer = "yes" | "maybe" | "no";
+  const answers = new Map<Row, Map<string, Answer>>();
+  /** Was `word` this row's name in the old file? */
+  const claim = (r: Row, word: string): Answer => {
+    const known = getOrInit(answers, r, () => new Map<string, Answer>()), have = known.get(word);
+    if (have !== undefined) return have;
+    known.set(word, "no"); // (asked again on the way round a circle)
+    const answer = judged(r, word);
+    known.set(word, answer);
+    return answer;
+  };
+  const wasElsewhere = (o: Row, word: string): boolean => o.changed && spellings(o).some((x) => x !== word && old.has(x) && claim(o, x) === "yes");
+  const judged = (r: Row, word: string): Answer => {
+    if (sameCatalog) return "yes";
+    if (word === wordOf(r.n)) return "maybe"; // its name now
+    const others = owners.get(word) ?? [], mine = isOf(r, word);
+    if (others.length && others.every((o) => wasElsewhere(o, word))) return "yes";
+    if (old.has(wordOf(r.n)) && (others.length > 0 || (isOf(r, wordOf(r.n)) && !mine))) return "no"; // it had its new name already
+    if (r.n.commented && !old.get(word)?.length) return "no"; // a word of the language
+    const theirs = getOrInit(matches, word, () => [...(called.get(word) ?? [])].filter((o) => isOf(o, word)).length) > (mine ? 1 : 0);
+    if (theirs && !mine) return "no";
+    return isRespelled(r.n.figma) && (!others.length || mine !== theirs) ? "yes" : "maybe";
+  };
+  interface Claim { r: Row; word: string; sure: boolean }
+  const byWord = new Map<string, Claim[]>();
+  for (const r of rows) {
+    for (const word of new Set(spellings(r))) {
+      const is = old.has(word) ? claim(r, word) : "no";
+      if (is === "no") continue;
+      getOrInit(byWord, r.b.name.slice(0, r.b.name.length - wordOf(r.b).length) + word, () => []).push({ r, word, sure: is === "yes" });
+      break;
+    }
+  }
+  // what may be is said only of a file that surely has an old name, and never beside what surely is
+  const isOld = [...byWord.values()].some((claims) => claims.some((c) => c.sure && c.r.changed));
+  const renames: Rename[] = [];
+  for (const [from, claims] of byWord) {
+    const sure = claims.filter((c) => c.sure), those = sure.length ? sure : isOld ? claims : [];
+    const to = new Map<string, Set<string>>();
+    for (const { r } of those) getOrInit(to, r.n.name, () => new Set<string>()).add(r.n.figma);
+    // (a member whose own word stays: only the type around it is renamed, which has its own row)
+    if (to.size < 2 && those.every((c) => c.r.n.name === from || c.word === wordOf(c.r.n))) continue;
+    renames.push({ from, now: [...to].map(([name, figma]) => ({ to: name, figma: [...figma] })), reused: text.has(from) });
+  }
+  return inOrder(renames);
 }
-/** What `before` calls the things of the file `old` that `now` calls otherwise in `text`. */
-export function renamesOf(before: NameRows, now: NameRows, old: ReadonlySet<string>, text: ReadonlySet<string>): Renames {
-  const wordOf = (r: NameRow): string => r.word ?? r.name;
-  const byOld = new Map<string, Map<string, string>>(); // old name -> new name -> the Figma name
-  const kept = new Set<string>(); // the old names whose own word stays: only the type around it is renamed, which has its own row
-  const done = now.some((n, i) => !!n && n.name !== before[i]?.name && old.has(wordOf(n))); // some have their new name already
-  now.forEach((n, i) => {
-    const b = before[i];
-    if (!n || !b || !text.has(wordOf(n))) return;
-    // (once the file has new names, an old spelling that is another thing's name there is that thing's)
-    const had = old.has(wordOf(b)) ? wordOf(b) : (b.also ?? []).find((x) => old.has(x) && (!done || !text.has(x)));
-    if (had === undefined) return;
-    const from = b.name.slice(0, b.name.length - wordOf(b).length) + had;
-    // the file had this one's new name already, and the old one is something else's: renamed in an earlier run
-    if (from !== n.name && old.has(wordOf(n)) && text.has(had)) return;
-    const to = byOld.get(from) ?? new Map<string, string>();
-    byOld.set(from, to);
-    if (!to.has(n.name)) to.set(n.name, n.figma);
-    if (had === wordOf(n)) kept.add(from);
-  });
-  const shared: Renames["shared"] = [], left: Rename[] = [];
-  for (const [from, to] of byOld) {
-    const all = [...to].map(([name, figma]) => ({ figma, to: name })), only = all[0];
-    if (all.length > 1) shared.push({ from, now: all });
-    else if (only && !kept.has(from)) left.push({ from, ...only, reused: text.has(from) });
-  }
-  // a token before the type it is read through: `KitTokens.token` is not found once `KitTokens` has its new name
-  left.sort((a, b) => Number(b.from.includes(".")) - Number(a.from.includes(".")));
-  const one: Rename[] = [];
-  while (left.length) {
-    const waiting = new Set(left.map((r) => r.from));
-    const at = left.findIndex((r) => !waiting.has(r.to)); // (-1: they swap names, and no order helps)
-    one.push(...left.splice(Math.max(at, 0), 1));
-  }
-  return { one, shared };
+
+/** A rename goes after every one whose old name it would make or take away: the same name, or the type a token is read
+ *  through (`KitTokens.token` is not found once `KitTokens` has its new name). Tarjan's strongly connected components, which
+ *  come out in that order, each a group. */
+function inOrder(renames: readonly Rename[]): Renames {
+  const byFrom = new Map(renames.map((r) => [r.from, r])), members = new Map<string, Rename[]>();
+  const typeOf = (name: string): string | null => (name.includes(".") && !name.includes("/") ? name.slice(0, name.indexOf(".")) : null);
+  for (const r of renames) { const type = typeOf(r.from); if (type !== null) getOrInit(members, type, () => []).push(r); }
+  const first = (r: Rename): Rename[] => [r.from, ...r.now.map((n) => n.to)].flatMap((name) => {
+    const type = typeOf(name);
+    return [byFrom.get(name), ...(type !== null ? [name === r.from ? undefined : byFrom.get(type)] : typeOf(r.from) === null ? members.get(name) ?? [] : [])];
+  }).filter((q): q is Rename => q !== undefined && q !== r);
+  const out: Renames = [], open: Rename[] = [], at = new Map<Rename, number>(), done = new Set<Rename>();
+  const visit = (r: Rename): number => {
+    const mine = at.size;
+    let least = mine;
+    at.set(r, mine);
+    open.push(r);
+    for (const q of first(r)) if (!done.has(q)) least = Math.min(least, at.get(q) ?? visit(q));
+    if (least === mine) { const group = open.splice(open.indexOf(r)); group.forEach((g) => done.add(g)); out.push(group); }
+    return least;
+  };
+  const rank = (r: Rename): number => (r.now.length > 1 ? 0 : typeOf(r.from) !== null ? 1 : 2);
+  for (const r of [...renames].sort((a, b) => rank(a) - rank(b))) if (!at.has(r)) visit(r);
+  return out;
 }
 
 /** The lines that say it, or none. `file` as the user knows it. */
-export function renameNote(file: string, kind: NamesFile, { one, shared }: Renames): string[] {
-  if (!one.length && !shared.length) return [];
-  const count = one.length + shared.reduce((n, s) => n + s.now.length, 0);
+export function renameNote(file: string, kind: NamesFile, renames: Renames): string[] {
+  if (!renames.length) return [];
+  const count = renames.flat().reduce((n, r) => n + (r.now.length > 1 ? r.now.reduce((k, x) => k + x.figma.length, 0) : 1), 0);
   const out = [`note  ${count} name(s) in '${file}' changed: names that are not in English now keep their meaning. ` + (kind === "resolver"
     ? "The JSON files have their new names; those under the old ones are still there, delete them:"
     : `Change them in your code, in the plans' codeToken (design/plan/) and in code-map.json. Replace whole names only, in this order${kind === "native" ? " (a token is given with its type; the code can read it through another object)" : file.endsWith("theme.css") ? " (a class has the part after the first word: bg-figma-…)" : ""}:`)];
-  const named = (figma: string): string => `'${commentText(figma)}'`;
-  for (const s of shared) out.push(`      ${s.from} was one name for ${s.now.length} tokens, so it cannot be found and replaced. Look at each place that uses it, and take the one Figma has there:`, ...s.now.map((n) => `        ${named(n.figma)} is ${n.to}`));
-  if (shared.length && one.length) out.push("      Then the others:");
-  for (const r of one) out.push(`        ${r.from} -> ${r.to}` + (kind !== "resolver" ? `  (${named(r.figma)})` : r.reused ? "  (the old name is another collection's file now: keep that one)" : ""));
+  const named = (figma: readonly string[]): string => figma.map((f) => `'${commentText(f)}'`).join(", ");
+  let plain = true; // is a line of the plain list next to another, or the first of all?
+  const say = (r: Rename): void => {
+    const [only] = r.now;
+    if (r.now.length === 1 && only) {
+      if (!plain) out.push("      Then:");
+      plain = true;
+      out.push(`        ${r.from} -> ${only.to}` + (kind !== "resolver" ? `  (${named(only.figma)})` : r.reused ? "  (the old name is another collection's file now: keep that one)" : ""));
+      return;
+    }
+    plain = false;
+    const all = r.now.flatMap((n) => n.figma.map((f) => `        ${named([f])} is ${n.to}`));
+    out.push(`      ${r.from} was one name for ${all.length} tokens, so it cannot be found and replaced. Look at each place that uses it, and take the one Figma has there:`, ...all);
+  };
+  for (const group of renames) {
+    if (group.length > 1) {
+      out.push(`      The next ${group.length} old names are also new names of each other, so no order is safe. Change all of them in one step, or give each a name of its own first (${group.map((r) => r.from).join(", ")}):`);
+      plain = true;
+    }
+    group.forEach(say);
+    if (group.length > 1) plain = false;
+  }
   return out;
 }

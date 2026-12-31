@@ -1035,15 +1035,15 @@ export function nativeNames(designSystem: TokensDoc | null | undefined, platform
   const { cols, taken, members } = model(designSystem, quiet, opts);
   const of = (type: string): string => (p === "react-native" ? type.charAt(0).toLowerCase() + type.slice(1) : type);
   const rows: NameRow[] = [];
-  const member = (type: string, figma: string, id: string, key?: string | null): void => {
-    const plain = key === undefined || !isRespelled(figma) ? undefined : camel(segs(figma));
-    rows.push({ figma, name: `${of(type)}.${id}`, word: id, ...(plain === undefined ? {} : { also: [...(key ? [disambiguated(plain, key, "native")] : []), plain] }) });
+  const member = (type: string, figma: string, id: string, key?: string | null, commented = true): void => {
+    const plain = key === undefined ? undefined : camel(segs(figma));
+    rows.push({ figma, name: `${of(type)}.${id}`, word: id, commented, ...(plain === undefined ? {} : { also: [...(key ? [disambiguated(plain, key, "native")] : []), plain] }) });
   };
   cols.forEach((c, i) => {
     rows.push({ figma: c.name, name: of(c.type) });
     if (p === "react-native") rows.push({ figma: c.name, name: c.type });
     if (p === "compose") rows.push({ figma: c.name, name: `Local${c.type}` });
-    for (const m of c.modes) { if (p === "compose") rows.push({ figma: `${c.name}, mode ${m.name}`, name: c.type + upperFirst(m.id) }); else member(c.type, `${c.name}, mode ${m.name}`, m.id); }
+    for (const m of c.modes) { if (p === "compose") rows.push({ figma: `${c.name}, mode ${m.name}`, name: c.type + upperFirst(m.id) }); else member(c.type, `${c.name}, mode ${m.name}`, m.id, undefined, false); }
     for (const x of members[i] ?? []) member(c.type, x.figma, x.id, x.key);
   });
   const textType = freeTypeName("Typography", taken), effectType = freeTypeName("Effect", taken);
