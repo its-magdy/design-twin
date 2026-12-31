@@ -348,7 +348,6 @@ function isJsonObject(x) {
 
 // design-to-code/map-util.ts
 var alnumKey = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
-var nameKey = (s) => String(s || "").normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, "").normalize("NFC");
 function getOrInit(m, k, init) {
   const have = m.get(k);
   if (have !== void 0) return have;
@@ -847,6 +846,14 @@ var LETTER = `(?![\\p{Extended_Pictographic}\\p{Default_Ignorable_Code_Point}])(
 var MARK = `(?!\\p{Default_Ignorable_Code_Point})(?=[${CSS_IDENT}])[\\p{Mn}\\p{Mc}]`;
 var UNITS = new RegExp(`((?:[A-Za-z0-9]|${LETTER})(?:${MARK})*(?:[\\u200c\\u200d](?=${LETTER}))?)|[\\s\\S]`, "gu");
 var HAS_LETTER = new RegExp(`[A-Za-z0-9]|${LETTER}`, "u");
+var isAscii = (s) => /^[\x00-\x7f]*$/.test(s);
+var composed = (s) => s.replace(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu, (w) => w.normalize("NFC"));
+var unitsCache = /* @__PURE__ */ new Map();
+function unitsOf(name) {
+  let v = unitsCache.get(name);
+  if (v === void 0) unitsCache.set(name, v = [...composed(name).matchAll(UNITS)].map((m) => ({ text: m[0], letter: m[1] !== void 0 })));
+  return v;
+}
 var LATIN = new Map(Object.entries({
   \u00DF: "ss",
   \u00E6: "ae",
@@ -918,6 +925,11 @@ var LATIN = new Map(Object.entries({
   \u04AF: "u",
   \u04BB: "h"
 }));
+function comparableName(name) {
+  if (isAscii(name)) return name.toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const units = unitsOf(name), letters = units.filter((u) => u.letter);
+  return (letters.length ? letters : units.filter((u) => !isAscii(u.text))).map((u) => u.text).join("").toLowerCase().normalize("NFC");
+}
 var TW_NAMESPACE = { color: "color", dimension: "spacing", radius: "radius", fontSize: "text", fontFamily: "font" };
 var RESERVED = new Set("default,class,object,in,is,as,do,if,else,for,while,return,var,val,let,func,fun,import,package,switch,case,break,continue,true,false,null,nil,self,super,this,new,static,final,const,enum,struct,extension,protocol,init,internal,public,private,open,operator,typealias,interface,when,try,catch,throw,void,with,get,set,dynamic,external,factory,mixin,part,required,show,hide,on,type,function,delete,export,yield,await,async,inout,repeat,guard,defer,where,any,some,lerp,copyWith,hashCode,toString,description,typeof,assert,extends,finally,rethrow,runtimeType,noSuchMethod,double,bool,lerpDouble,associatedtype,deinit,fallthrough,fileprivate,precedencegroup,rethrows,subscript,throws".split(","));
 var CATEGORY_PREFIXES = [.../* @__PURE__ */ new Set([
@@ -964,7 +976,8 @@ var CATEGORY_PREFIXES = [.../* @__PURE__ */ new Set([
 ])].sort((a, b) => b.length - a.length);
 var CATEGORY = new RegExp(`^(${CATEGORY_PREFIXES.join("|")})-`);
 var KEY_TAG = new RegExp(`[${Object.values(SUFFIX_SEP).join("")}][0-9a-f]{${KEY_TAG_LEN}}$`);
-var CUSTOM_PROPERTY = String.raw`--(?:[\w-]|[^\x00-\x7f])+`;
+var NAME_CHAR = String.raw`[\w\u0080-\uffff-]`;
+var CUSTOM_PROPERTY = `--${NAME_CHAR}+`;
 var VAR_WITH_FALLBACK = new RegExp(String.raw`var\(\s*(${CUSTOM_PROPERTY})\s*,[^)]*\)`, "g");
 var VAR_CALL = new RegExp(String.raw`^var\((${CUSTOM_PROPERTY})\)$`);
 var V4_PROPERTY = new RegExp(String.raw`^[a-z-]+-\((${CUSTOM_PROPERTY})\)$`);
@@ -1069,13 +1082,13 @@ function variableResolver(input) {
       return { ...r, mode, via: [raw.aliasOf, ...r.via] };
     }
     if (isComposed(raw)) {
-      const c = composed(v, raw.composed, req, next);
+      const c = composed2(v, raw.composed, req, next);
       return c ? { value: formatHex(c), variable: v, mode, via: [], fold: c } : none(mode);
     }
     if (raw === void 0 || !!raw && typeof raw === "object" && "composed" in raw) return none(mode);
     return { value: raw, variable: v, mode, via: [] };
   }
-  function composed(owner, half, req, seen) {
+  function composed2(owner, half, req, seen) {
     const c = isAlias(half.color) ? colourOf(walk2(target(half.color.aliasOf, owner), req, seen)) : readColour(half.color);
     const o = isAlias(half.opacity) ? readNumber(walk2(target(half.opacity.aliasOf, owner), req, seen).value) : readNumber(half.opacity);
     return c && o !== null ? { ...c, a: composeAlpha(c.a, o) } : null;
@@ -1145,7 +1158,7 @@ function namedLayers(list, max = 5) {
 // design-to-code/cross-check-core.ts
 var SEVERITY_ORDER = { blocker: 0, warning: 1, info: 2 };
 var ABSURD_NUMBER = 1e4;
-var looseKey = (name) => nameKey(name) || String(name);
+var looseKey = (name) => comparableName(String(name || ""));
 var WRONG_CATALOG_PCT = 5;
 function crossCheck(input) {
   const screens = input.screens || [];
@@ -1453,14 +1466,12 @@ function nameCollisions(cc, vars) {
   const { dsVarsByName, varScope, screenVarsByName, screenVarByName, shortKey, fromWhere } = vars;
   if (tokens && screenVarByName.size) {
     const collisions = [], missing = [];
+    const dsByNorm = /* @__PURE__ */ new Map();
+    for (const [dname, twins] of dsVarsByName) getOrInit(dsByNorm, looseKey(dname), () => []).push({ name: dname, twins });
     for (const [name, list] of screenVarsByName) {
       const twins = dsVarsByName.get(name);
       if (!twins) {
-        let near = null;
-        for (const dname of dsVarsByName.keys()) if (looseKey(dname) === looseKey(name) && dname !== name) {
-          near = dname;
-          break;
-        }
+        const near = dsByNorm.get(looseKey(name))?.[0]?.name ?? null;
         if (usedTokenNames.has(name) || near) missing.push({ name, near });
         continue;
       }
@@ -1471,8 +1482,6 @@ function nameCollisions(cc, vars) {
         }
       }
     }
-    const dsByNorm = /* @__PURE__ */ new Map();
-    for (const [dname, twins] of dsVarsByName) getOrInit(dsByNorm, looseKey(dname), () => []).push({ name: dname, twins });
     for (const [name, list] of screenVarsByName) {
       if (dsVarsByName.has(name)) continue;
       const near = dsByNorm.get(looseKey(name)) || [];

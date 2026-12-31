@@ -2413,7 +2413,8 @@ var CATEGORY_PREFIXES = [.../* @__PURE__ */ new Set([
 ])].sort((a, b) => b.length - a.length);
 var CATEGORY = new RegExp(`^(${CATEGORY_PREFIXES.join("|")})-`);
 var KEY_TAG = new RegExp(`[${Object.values(SUFFIX_SEP).join("")}][0-9a-f]{${KEY_TAG_LEN}}$`);
-var CUSTOM_PROPERTY = String.raw`--(?:[\w-]|[^\x00-\x7f])+`;
+var NAME_CHAR = String.raw`[\w\u0080-\uffff-]`;
+var CUSTOM_PROPERTY = `--${NAME_CHAR}+`;
 var VAR_WITH_FALLBACK = new RegExp(String.raw`var\(\s*(${CUSTOM_PROPERTY})\s*,[^)]*\)`, "g");
 var VAR_CALL = new RegExp(String.raw`^var\((${CUSTOM_PROPERTY})\)$`);
 var V4_PROPERTY = new RegExp(String.raw`^[a-z-]+-\((${CUSTOM_PROPERTY})\)$`);
@@ -2490,13 +2491,22 @@ function tokenCandidates(codeToken) {
   }
   return [...new Set(out)];
 }
+var spellingsCache = /* @__PURE__ */ new Map();
+function tokenSpellings(codeToken) {
+  let v = spellingsCache.get(codeToken);
+  if (v === void 0) {
+    const all = tokenCandidates(codeToken);
+    spellingsCache.set(codeToken, v = { exact: new Set(all.map(nameKey)), core: new Set(all.map(tokenCore)) });
+  }
+  return v;
+}
 function namesToken(declared, codeToken, opts) {
   if (opts.stylesheet && !declared.startsWith("--")) return false;
   const exact = nameKey(declared), core = tokenCore(declared);
   if (!exact) return false;
-  const same = (c) => exact === nameKey(c) || !!core && core === tokenCore(c);
-  if (tokenCandidates(codeToken).some(same)) return true;
-  const refs = opts.enclosing ? memberRefs(codeToken).filter((m) => same(m.member)) : [];
+  const token = tokenSpellings(codeToken);
+  if (token.exact.has(exact) || core && token.core.has(core)) return true;
+  const refs = opts.enclosing ? memberRefs(codeToken).filter((m) => exact === nameKey(m.member) || !!core && core === tokenCore(m.member)) : [];
   if (!refs.length || !opts.enclosing) return false;
   const heads = opts.enclosing();
   return refs.some((m) => m.containers.some((c) => {
@@ -2710,7 +2720,7 @@ function arbitraryPx(source) {
 }
 var DECLARATION = new RegExp(String.raw`(^|[\s;{,(])(${CUSTOM_PROPERTY}|[\w$][\w$-]*)\s*[:=]\s*[^;,}\n]*$`);
 var QUOTED_KEY = /^\s*(["'])([\w$-]+)\1\s*:\s*["'`]?[^;,}\n"'`[\]]*$/;
-var SASS_VARIABLE = /^[$@]([\w-]+)\s*:[^;,}\n]*$/;
+var SASS_VARIABLE = new RegExp(String.raw`^[$@](${NAME_CHAR}+)\s*:[^;,}\n]*$`);
 var INLINE_PROPERTY = new RegExp(String.raw`(?:^|[\s;{,("'\x60[])(${CUSTOM_PROPERTY})(?:["'\x60]\s*:\s*["'\x60]?|\s*:\s*)(?:[^;,}\n"'\x60\]]*|light-dark\((?:[^();}\n"'\x60]|\([^()\n]*\))*)$`);
 var CLOSER = { "(": ")", "[": "]", "{": "}" };
 var blockCache = /* @__PURE__ */ new Map();
@@ -3030,7 +3040,8 @@ var isPreprocessed2 = (rel) => ["scss", "sass", "less"].includes(extOf(rel));
 var HOLE = /(#\{[^{}]*\}|@\{[^{}]*\})/;
 var PROPERTY = /^\s*(--(?:[\w-]|[^\x00-\x7f]|[#@]\{[^{}]*\})+)\s*:/;
 var varName = (v) => (v.startsWith("$") ? v.replace(/_/g, "-") : v.replace(/[{}]/g, "")).toLowerCase();
-var VARIABLE = /(?<!\w)(?:\$[\w-]+|@\{[\w-]+\}|@[\w-]+)/g;
+var VARIABLE = new RegExp(String.raw`(?<!\w)(?:\$${NAME_CHAR}+|@\{${NAME_CHAR}+\}|@${NAME_CHAR}+)`, "g");
+var TIMES = new RegExp(String.raw`^#\{\s*\$${NAME_CHAR}+\s*\*\s*(\d+)\s*\}$`);
 var variablesIn = (text) => (text.match(VARIABLE) ?? []).map(varName);
 function braced(text) {
   const lines = text.split("\n").filter((l) => l.trim());
@@ -3079,7 +3090,10 @@ function argumentsAt(text, open) {
   const inside2 = text.slice(open + 1, end), byLess = splitTop(inside2, ";");
   return byLess.length > 1 ? byLess : splitTop(inside2, ",");
 }
-var ASSIGNED = /^\s*([$@][\w-]+)\s*:([^]*)$/;
+var ASSIGNED = new RegExp(String.raw`^\s*([$@]${NAME_CHAR}+)\s*:([^]*)$`);
+var LESS_MAP = new RegExp(String.raw`^\s*@${NAME_CHAR}+\s*:\s*$`);
+var FOR = new RegExp(String.raw`^\s*@for\s+(\$${NAME_CHAR}+)\s+from\s+(\d+)\s+(through|to)\s+(\d+)\s*$`);
+var PARTS = new RegExp(String.raw`""|''|(?<![\w$@.#!\u0080-\uffff-])${NAME_CHAR}{1,200}(?![\w(.\u0080-\uffff-])|${VARIABLE.source}|[#@]\{|[(){}[\],]`, "g");
 var DEEPEST = 8;
 function unwrapped(text) {
   const t = text.trim(), inside2 = t.slice(1, -1);
@@ -3090,7 +3104,7 @@ function readValue(whole2, level) {
   const all = [], keys = [], variables = [];
   const stack = [];
   let depth = 0, keyed = false;
-  for (const m of text.matchAll(/""|''|(?<![\w$@.#!-]|[^\x00-\x7f])(?:[\w-]|[^\x00-\x7f]){1,200}(?![\w(.-]|[^\x00-\x7f])|(?<!\w)(?:\$[\w-]+|@\{[\w-]+\}|@[\w-]+)|[#@]\{|[(){}[\],]/g)) {
+  for (const m of text.matchAll(PARTS)) {
     const t = m[0], end = m.index + t.length;
     if (t === ",") {
       const top = stack.at(-1);
@@ -3139,7 +3153,7 @@ function statementsOf(text, visit) {
     if (c === "(") top.parens++;
     else if (c === ")") top.parens = Math.max(0, top.parens - 1);
     else if (c === "{") {
-      const head = text.slice(top.from, i), map = /^\s*@[\w-]+\s*:\s*$/.test(head);
+      const head = text.slice(top.from, i), map = LESS_MAP.test(head);
       if (!map) visit(head, top.heads, true);
       stack.push({ from: i + 1, parens: 0, heads: map ? top.heads : [...top.heads, head], map });
     } else if (c === ";" || c === "}" || c === "") {
@@ -3183,7 +3197,7 @@ function builtCustomProps(files) {
       const list = { text: loop[2] ?? "", heads: outer };
       return [(loop[1] ?? "").includes(",") ? { ...list, of: at2 === 0 ? "key" : "value" } : list];
     }
-    const count = /^\s*@for\s+(\$[\w-]+)\s+from\s+(\d+)\s+(through|to)\s+(\d+)\s*$/.exec(head);
+    const count = FOR.exec(head);
     if (count) {
       if (varName(count[1] ?? "") !== variable) return null;
       const a = Number(count[2]), b = Number(count[4]), step = a <= b ? 1 : -1, n = Math.min(1e3, Math.abs(b - a) + (count[3] === "through" ? 1 : 0));
@@ -3226,7 +3240,7 @@ function builtCustomProps(files) {
         for (const s of from) queue.push({ text: s.text, heads: s.heads, level: s.of === "key" ? 1 : s.of === "value" && v.level ? v.level + 1 : v.level });
       }
     }
-    const times = /^#\{\s*\$[\w-]+\s*\*\s*(\d+)\s*\}$/.exec(hole)?.[1];
+    const times = TIMES.exec(hole)?.[1];
     return times === void 0 ? words : new Set([...words].filter((w) => /^\d+$/.test(w)).map((w) => String(Number(w) * Number(times))));
   };
   const matches = (b, prop, fits) => {

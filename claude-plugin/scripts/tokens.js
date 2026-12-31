@@ -914,7 +914,12 @@ var UNITS = new RegExp(`((?:[A-Za-z0-9]|${LETTER})(?:${MARK})*(?:[\\u200c\\u200d
 var HAS_LETTER = new RegExp(`[A-Za-z0-9]|${LETTER}`, "u");
 var isAscii = (s) => /^[\x00-\x7f]*$/.test(s);
 var composed = (s) => s.replace(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu, (w) => w.normalize("NFC"));
-var unitsOf = (name) => [...composed(name).matchAll(UNITS)].map((m) => ({ text: m[0], letter: m[1] !== void 0 }));
+var unitsCache = /* @__PURE__ */ new Map();
+function unitsOf(name) {
+  let v = unitsCache.get(name);
+  if (v === void 0) unitsCache.set(name, v = [...composed(name).matchAll(UNITS)].map((m) => ({ text: m[0], letter: m[1] !== void 0 })));
+  return v;
+}
 var codePoints = (s) => [...s].map((c) => (c.codePointAt(0) ?? 0).toString(16).padStart(4, "0")).join("");
 var LATIN = new Map(Object.entries({
   \u00DF: "ss",
@@ -1139,7 +1144,8 @@ var CATEGORY_PREFIXES = [.../* @__PURE__ */ new Set([
 ])].sort((a, b) => b.length - a.length);
 var CATEGORY = new RegExp(`^(${CATEGORY_PREFIXES.join("|")})-`);
 var KEY_TAG = new RegExp(`[${Object.values(SUFFIX_SEP).join("")}][0-9a-f]{${KEY_TAG_LEN}}$`);
-var CUSTOM_PROPERTY = String.raw`--(?:[\w-]|[^\x00-\x7f])+`;
+var NAME_CHAR = String.raw`[\w\u0080-\uffff-]`;
+var CUSTOM_PROPERTY = `--${NAME_CHAR}+`;
 var VAR_WITH_FALLBACK = new RegExp(String.raw`var\(\s*(${CUSTOM_PROPERTY})\s*,[^)]*\)`, "g");
 var VAR_CALL = new RegExp(String.raw`^var\((${CUSTOM_PROPERTY})\)$`);
 var V4_PROPERTY = new RegExp(String.raw`^[a-z-]+-\((${CUSTOM_PROPERTY})\)$`);
@@ -2648,9 +2654,9 @@ function nativeNames(designSystem, platform, opts) {
   const { cols, taken, members } = model(designSystem, quiet, opts);
   const of = (type) => p === "react-native" ? type.charAt(0).toLowerCase() + type.slice(1) : type;
   const rows = [];
-  const member = (type, figma, id, key) => {
-    const plain = key === void 0 || !isRespelled(figma) ? void 0 : camel(segs(figma));
-    rows.push({ figma, name: `${of(type)}.${id}`, word: id, ...plain === void 0 ? {} : { also: [...key ? [disambiguated(plain, key, "native")] : [], plain] } });
+  const member = (type, figma, id, key, commented = true) => {
+    const plain = key === void 0 ? void 0 : camel(segs(figma));
+    rows.push({ figma, name: `${of(type)}.${id}`, word: id, commented, ...plain === void 0 ? {} : { also: [...key ? [disambiguated(plain, key, "native")] : [], plain] } });
   };
   cols.forEach((c, i) => {
     rows.push({ figma: c.name, name: of(c.type) });
@@ -2658,7 +2664,7 @@ function nativeNames(designSystem, platform, opts) {
     if (p === "compose") rows.push({ figma: c.name, name: `Local${c.type}` });
     for (const m of c.modes) {
       if (p === "compose") rows.push({ figma: `${c.name}, mode ${m.name}`, name: c.type + upperFirst(m.id) });
-      else member(c.type, `${c.name}, mode ${m.name}`, m.id);
+      else member(c.type, `${c.name}, mode ${m.name}`, m.id, void 0, false);
     }
     for (const x of members[i] ?? []) member(c.type, x.figma, x.id, x.key);
   });
@@ -3053,51 +3059,158 @@ function webStyles(text, effects, env) {
 
 // design-to-code/token-renames.ts
 var CSS_WORDS = new RegExp(String.raw`${CUSTOM_PROPERTY}|(?<=\[)data-theme[\w-]*`, "g");
+var CSS_VALUE = /\s*:([^;}]*)/y;
+var NATIVE_WORDS = /\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:[^"\\\n]|\\.)*"|\n|[A-Za-z_]\w*/g;
 function namesIn(text, kind) {
-  if (kind === "resolver") return new Set([...text.matchAll(/"(tokens\/[^"\n]+)"/g)].map((m) => m[1] ?? ""));
-  if (kind === "css") return new Set(text.replace(/\/\*[\s\S]*?\*\/|"(?:[^"\\\n]|\\.)*"/g, " ").match(CSS_WORDS) ?? []);
-  return new Set(text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:[^"\\\n]|\\.)*"/g, " ").match(/[A-Za-z_]\w*/g) ?? []);
+  const out = /* @__PURE__ */ new Map();
+  const of = (name) => getOrInit(out, name, () => []);
+  if (kind === "resolver") {
+    for (const m of text.matchAll(/"(tokens\/[^"\n]+)"/g)) of(m[1] ?? "");
+  } else if (kind === "css") {
+    const code = text.replace(/\/\*[\s\S]*?\*\/|"(?:[^"\\\n]|\\.)*"/g, (m) => m.startsWith("/*") ? " " : m);
+    const bare = code.replace(/"(?:[^"\\\n]|\\.)*"/g, (m) => " ".repeat(m.length));
+    for (const m of bare.matchAll(CSS_WORDS)) {
+      const said = of(m[0]), end = CSS_VALUE.lastIndex = m.index + m[0].length, value = CSS_VALUE.exec(bare);
+      if (value) said.push(code.slice(end, end + value[0].length).trim().slice(1).trim());
+    }
+  } else {
+    let code = false, declared = null, above = null;
+    for (const { 0: t, index } of text.matchAll(NATIVE_WORDS)) {
+      if (t.startsWith("/")) {
+        const c = t.replace(/^\/[/*]+|\*\/$/g, "").trim();
+        if (!code) above = c;
+        else if (declared !== null) of(declared).push(c);
+      } else if (t === "\n") {
+        if (code) above = null;
+        code = false;
+        declared = null;
+      } else if (!t.startsWith('"')) {
+        of(t);
+        code = true;
+        if (declared === null && /^ ?[:=;]/.test(text.slice(index + t.length, index + t.length + 2))) {
+          declared = t;
+          if (above !== null) of(t).push(above);
+        }
+      }
+    }
+  }
+  return out;
 }
-function renamesOf(before, now, old, text) {
-  const wordOf = (r) => r.word ?? r.name;
-  const byOld = /* @__PURE__ */ new Map();
-  const kept = /* @__PURE__ */ new Set();
-  const done = now.some((n, i) => !!n && n.name !== before[i]?.name && old.has(wordOf(n)));
-  now.forEach((n, i) => {
+var wordOf = (r) => r.word ?? r.name;
+function renamesOf(before, now, old, text, sameCatalog = false) {
+  const rows = now.flatMap((n, i) => {
     const b = before[i];
-    if (!n || !b || !text.has(wordOf(n))) return;
-    const had = old.has(wordOf(b)) ? wordOf(b) : (b.also ?? []).find((x) => old.has(x) && (!done || !text.has(x)));
-    if (had === void 0) return;
-    const from = b.name.slice(0, b.name.length - wordOf(b).length) + had;
-    if (from !== n.name && old.has(wordOf(n)) && text.has(had)) return;
-    const to = byOld.get(from) ?? /* @__PURE__ */ new Map();
-    byOld.set(from, to);
-    if (!to.has(n.name)) to.set(n.name, n.figma);
-    if (had === wordOf(n)) kept.add(from);
+    return n && b && text.has(wordOf(n)) ? [{ b, n, changed: b.name !== n.name }] : [];
   });
-  const shared = [], left = [];
-  for (const [from, to] of byOld) {
-    const all = [...to].map(([name, figma]) => ({ figma, to: name })), only = all[0];
-    if (all.length > 1) shared.push({ from, now: all });
-    else if (only && !kept.has(from)) left.push({ from, ...only, reused: text.has(from) });
+  const changed = rows.filter((r) => r.changed);
+  if (sameCatalog && changed.every((r) => old.has(wordOf(r.n)))) return [];
+  const spellings = (r) => [wordOf(r.b), ...sameCatalog ? [] : r.b.also ?? []];
+  const owners = /* @__PURE__ */ new Map(), called = /* @__PURE__ */ new Map();
+  for (const r of rows) {
+    getOrInit(owners, wordOf(r.n), () => []).push(r);
+    for (const x of [wordOf(r.n), ...spellings(r)]) getOrInit(called, x, () => /* @__PURE__ */ new Set()).add(r);
   }
-  left.sort((a, b) => Number(b.from.includes(".")) - Number(a.from.includes(".")));
-  const one = [];
-  while (left.length) {
-    const waiting = new Set(left.map((r) => r.from));
-    const at = left.findIndex((r) => !waiting.has(r.to));
-    one.push(...left.splice(Math.max(at, 0), 1));
+  const isOf = (r, word) => {
+    const said = old.get(word) ?? [], name = commentText(r.n.figma).trim();
+    return r.n.commented ? said.some((c) => c === name || c.startsWith(name + " \u2014 ") || c.startsWith(name + " \xB7 ")) : said[0] !== void 0 && said[0] === text.get(wordOf(r.n))?.[0];
+  };
+  const matches = /* @__PURE__ */ new Map();
+  const answers = /* @__PURE__ */ new Map();
+  const claim = (r, word) => {
+    const known = getOrInit(answers, r, () => /* @__PURE__ */ new Map()), have = known.get(word);
+    if (have !== void 0) return have;
+    known.set(word, "no");
+    const answer = judged(r, word);
+    known.set(word, answer);
+    return answer;
+  };
+  const wasElsewhere = (o, word) => o.changed && spellings(o).some((x) => x !== word && old.has(x) && claim(o, x) === "yes");
+  const judged = (r, word) => {
+    if (sameCatalog) return "yes";
+    if (word === wordOf(r.n)) return "maybe";
+    const others = owners.get(word) ?? [], mine = isOf(r, word);
+    if (others.length && others.every((o) => wasElsewhere(o, word))) return "yes";
+    if (old.has(wordOf(r.n)) && (others.length > 0 || isOf(r, wordOf(r.n)) && !mine)) return "no";
+    if (r.n.commented && !old.get(word)?.length) return "no";
+    const theirs = getOrInit(matches, word, () => [...called.get(word) ?? []].filter((o) => isOf(o, word)).length) > (mine ? 1 : 0);
+    if (theirs && !mine) return "no";
+    return isRespelled(r.n.figma) && (!others.length || mine !== theirs) ? "yes" : "maybe";
+  };
+  const byWord = /* @__PURE__ */ new Map();
+  for (const r of rows) {
+    for (const word of new Set(spellings(r))) {
+      const is = old.has(word) ? claim(r, word) : "no";
+      if (is === "no") continue;
+      getOrInit(byWord, r.b.name.slice(0, r.b.name.length - wordOf(r.b).length) + word, () => []).push({ r, word, sure: is === "yes" });
+      break;
+    }
   }
-  return { one, shared };
+  const isOld = [...byWord.values()].some((claims) => claims.some((c) => c.sure && c.r.changed));
+  const renames = [];
+  for (const [from, claims] of byWord) {
+    const sure = claims.filter((c) => c.sure), those = sure.length ? sure : isOld ? claims : [];
+    const to = /* @__PURE__ */ new Map();
+    for (const { r } of those) getOrInit(to, r.n.name, () => /* @__PURE__ */ new Set()).add(r.n.figma);
+    if (to.size < 2 && those.every((c) => c.r.n.name === from || c.word === wordOf(c.r.n))) continue;
+    renames.push({ from, now: [...to].map(([name, figma]) => ({ to: name, figma: [...figma] })), reused: text.has(from) });
+  }
+  return inOrder(renames);
 }
-function renameNote(file, kind, { one, shared }) {
-  if (!one.length && !shared.length) return [];
-  const count = one.length + shared.reduce((n, s) => n + s.now.length, 0);
-  const out = [`note  ${count} name(s) in '${file}' changed: names that are not in English now keep their meaning. ` + (kind === "resolver" ? "The JSON files have their new names; those under the old ones are still there, delete them:" : `Change them in your code, in the plans' codeToken (design/plan/) and in code-map.json. Replace whole names only, in this order${kind === "native" ? " (a token is given with its type; the code can read it through another object)" : file.endsWith("theme.css") ? " (a class has the part after the first word: bg-figma-\u2026)" : ""}:`)];
-  const named = (figma) => `'${commentText(figma)}'`;
-  for (const s of shared) out.push(`      ${s.from} was one name for ${s.now.length} tokens, so it cannot be found and replaced. Look at each place that uses it, and take the one Figma has there:`, ...s.now.map((n) => `        ${named(n.figma)} is ${n.to}`));
-  if (shared.length && one.length) out.push("      Then the others:");
-  for (const r of one) out.push(`        ${r.from} -> ${r.to}` + (kind !== "resolver" ? `  (${named(r.figma)})` : r.reused ? "  (the old name is another collection's file now: keep that one)" : ""));
+function inOrder(renames) {
+  const byFrom = new Map(renames.map((r) => [r.from, r])), members = /* @__PURE__ */ new Map();
+  const typeOf = (name) => name.includes(".") && !name.includes("/") ? name.slice(0, name.indexOf(".")) : null;
+  for (const r of renames) {
+    const type = typeOf(r.from);
+    if (type !== null) getOrInit(members, type, () => []).push(r);
+  }
+  const first = (r) => [r.from, ...r.now.map((n) => n.to)].flatMap((name) => {
+    const type = typeOf(name);
+    return [byFrom.get(name), ...type !== null ? [name === r.from ? void 0 : byFrom.get(type)] : typeOf(r.from) === null ? members.get(name) ?? [] : []];
+  }).filter((q) => q !== void 0 && q !== r);
+  const out = [], open = [], at = /* @__PURE__ */ new Map(), done = /* @__PURE__ */ new Set();
+  const visit = (r) => {
+    const mine = at.size;
+    let least = mine;
+    at.set(r, mine);
+    open.push(r);
+    for (const q of first(r)) if (!done.has(q)) least = Math.min(least, at.get(q) ?? visit(q));
+    if (least === mine) {
+      const group = open.splice(open.indexOf(r));
+      group.forEach((g) => done.add(g));
+      out.push(group);
+    }
+    return least;
+  };
+  const rank = (r) => r.now.length > 1 ? 0 : typeOf(r.from) !== null ? 1 : 2;
+  for (const r of [...renames].sort((a, b) => rank(a) - rank(b))) if (!at.has(r)) visit(r);
+  return out;
+}
+var renameCount = (renames) => renames.flat().reduce((n, r) => n + (r.now.length > 1 ? r.now.reduce((k, x) => k + x.figma.length, 0) : 1), 0);
+function renameNote(file, kind, renames) {
+  if (!renames.length) return [];
+  const out = [`note  ${renameCount(renames)} name(s) in '${file}' changed: names that are not in English now keep their meaning. ` + (kind === "resolver" ? "The JSON files have their new names; those under the old ones are still there, delete them:" : `Change them in your code, in the plans' codeToken (design/plan/) and in code-map.json. Replace whole names only, in this order${kind === "native" ? " (a token is given with its type; the code can read it through another object)" : file.endsWith("theme.css") ? " (a class has the part after the first word: bg-figma-\u2026)" : ""}:`)];
+  const named = (figma) => figma.map((f) => `'${commentText(f)}'`).join(", ");
+  let plain = true;
+  const say = (r) => {
+    const [only] = r.now;
+    if (r.now.length === 1 && only) {
+      if (!plain) out.push("      Then:");
+      plain = true;
+      out.push(`        ${r.from} -> ${only.to}` + (kind !== "resolver" ? `  (${named(only.figma)})` : r.reused ? "  (the old name is another collection's file now: keep that one)" : ""));
+      return;
+    }
+    plain = false;
+    const all = r.now.flatMap((n) => n.figma.map((f) => `        ${named([f])} is ${n.to}`));
+    out.push(`      ${r.from} was one name for ${all.length} tokens, so it cannot be found and replaced. Look at each place that uses it, and take the one Figma has there:`, ...all);
+  };
+  for (const group of renames) {
+    if (group.length > 1) {
+      out.push(`      The next ${group.length} old names are also new names of each other, so no order is safe. Change all of them in one step, or give each a name of its own first (${group.map((r) => r.from).join(", ")}):`);
+      plain = true;
+    }
+    group.forEach(say);
+    if (group.length > 1) plain = false;
+  }
   return out;
 }
 
@@ -3327,25 +3440,25 @@ function aliasNames(v) {
 var CSS_UNSAFE = /[\0\\\n\r\f;{}]/g;
 var hexEsc = (c) => "\\" + (c.codePointAt(0) ?? 0).toString(16) + " ";
 var NAME_START = String.raw`(?:(?<=<!--)|(?<![-\w#@\u0080-\uffff]|\\[0-9a-f]+ ))`;
-var NAME_CHAR = String.raw`(?:[-\w\u0080-\uffff]|\\[0-9a-f]+ )`;
-var IDENT = String.raw`(?:--|-?(?:[a-z_\u0080-\uffff]|\\[0-9a-f]+ ))${NAME_CHAR}*(?!${NAME_CHAR})`;
+var NAME_CHAR2 = String.raw`(?:[-\w\u0080-\uffff]|\\[0-9a-f]+ )`;
+var IDENT = String.raw`(?:--|-?(?:[a-z_\u0080-\uffff]|\\[0-9a-f]+ ))${NAME_CHAR2}*(?!${NAME_CHAR2})`;
 var CSS_URL_OPEN = new RegExp(String.raw`${NAME_START}url\((?!\s*["'])`, "iy");
 var CSS_URL = /url\([ \t]*(?:\\[0-9a-f]+ |[^"'()\\\x00-\x20\x7f])*[ \t]*\)/iy;
-var CSS_CALL_OPEN = new RegExp(String.raw`${NAME_START}(var|env|attr|if|--${NAME_CHAR}+)\(`, "iy");
+var CSS_CALL_OPEN = new RegExp(String.raw`${NAME_START}(var|env|attr|if|--${NAME_CHAR2}+)\(`, "iy");
 var ATTR_TYPE = String.raw`(?:<(?:length|number|percentage|length-percentage|color|image|integer|angle|time|resolution|transform-function|custom-ident|string)>[+#]?|<transform-list>|(?!(?:initial|inherit|unset|revert|revert-layer|revert-rule|default)[ \t|)+#])${IDENT}[+#]?)`;
 var CSS_CALL_HEAD = {
-  var: new RegExp(String.raw`[ \t]*--${NAME_CHAR}+[ \t]*(?=[,)])`, "iy"),
+  var: new RegExp(String.raw`[ \t]*--${NAME_CHAR2}+[ \t]*(?=[,)])`, "iy"),
   env: new RegExp(String.raw`[ \t]*${IDENT}(?:[ \t]*(?:\+?\d+|-0+)(?!\d))*[ \t]*(?=[,)])`, "iy"),
   attr: new RegExp(String.raw`[ \t]*${IDENT}(?:[ \t]*%(?=[,)])|[ \t]+${IDENT}|[ \t]+type\([ \t]*(?:\*|${ATTR_TYPE}(?:[ \t]*\|[ \t]*${ATTR_TYPE})*)[ \t]*\))?[ \t]*(?=[,)])`, "iy")
 };
-var CSS_BAD_ARG = new RegExp(String.raw`,[ \t]*[,)]|[(,][ \t]*--${NAME_CHAR}+[ \t]*:`, "iy");
+var CSS_BAD_ARG = new RegExp(String.raw`,[ \t]*[,)]|[(,][ \t]*--${NAME_CHAR2}+[ \t]*:`, "iy");
 var IF_TEST = String.raw`(?:${IDENT})?\(\)`;
 var CSS_IF_TEST = new RegExp(String.raw`^[ \t]*(?:else|not[ \t]+${IF_TEST}|${IF_TEST}(?:(?:[ \t]*and[ \t]+${IF_TEST})*|(?:[ \t]*or[ \t]+${IF_TEST})*))[ \t]*$`, "i");
 var CSS_QUERY_OPEN = /(?<=(?:^|[ \t])(?<!\\[0-9a-f]+ ))(?:style|supports|media)$/i;
 var CSS_QUERY_TESTS = new RegExp(String.raw`^[ \t]*(?:not[ \t]+)?${IF_TEST}`, "i");
-var queryRest = (op) => String.raw`(?:[ \t]*${op}[ \t]+${IF_TEST})*(?:[ \t]*${op}(?!${NAME_CHAR}|\(|[ \t]+${IF_TEST}).*)?`;
+var queryRest = (op) => String.raw`(?:[ \t]*${op}[ \t]+${IF_TEST})*(?:[ \t]*${op}(?!${NAME_CHAR2}|\(|[ \t]+${IF_TEST}).*)?`;
 var CSS_QUERY_OK = new RegExp(String.raw`^[ \t]*(?:not[ \t]+${IF_TEST}|${IF_TEST}(?:${queryRest("and")}|${queryRest("or")}))[ \t]*$`, "i");
-var CSS_COMPARES = new RegExp(String.raw`(?:[<=]|(?<!(?<!${NAME_CHAR})--)>)=?[ \t]*[^ \t=]`);
+var CSS_COMPARES = new RegExp(String.raw`(?:[<=]|(?<!(?<!${NAME_CHAR2})--)>)=?[ \t]*[^ \t=]`);
 var queryDropped = (query, text, held) => CSS_QUERY_TESTS.test(text) && !CSS_QUERY_OK.test(text) && !(query === "style" && CSS_COMPARES.test(text) && cssBareBangs(held) !== null);
 function cssBareBangs(s) {
   const open = [], bangs = [];
@@ -4509,16 +4622,29 @@ function webNames(ds, opts, file) {
   const plain = (v) => file === "tokens.css" ? cssVarName(v.name) : twName(v, opts);
   return [...(ds.variables || []).map((v) => {
     const name = plan.id(v), tag = shortKey(v);
-    return name === void 0 ? null : { figma: v.name, name, ...isRespelled(v.name) ? { also: [...tag ? [disambiguated(plain(v), tag, "css")] : [], plain(v)] } : {} };
+    return name === void 0 ? null : { figma: v.name, name, also: [...tag ? [disambiguated(plain(v), tag, "css")] : [], plain(v)] };
   }), ...planModeScopes(ds).attributes.map((a) => ({ figma: a.collection, name: a.attribute }))];
 }
-var resolverNames = (ds, opts) => Object.keys(toResolver(ds, [], opts).files).map((name) => ({ figma: name, name }));
+function resolverNames(ds, opts) {
+  const { sets, modifiers } = toResolver(ds, [], opts).resolver;
+  const rows = (figma, refs) => refs.flatMap((s) => s && typeof s === "object" && "$ref" in s ? [{ figma, name: String(s.$ref) }] : []);
+  return [...Object.entries(sets ?? {}).flatMap(([name, s]) => rows(name, s.sources)), ...Object.entries(modifiers ?? {}).flatMap(([name, m]) => Object.entries(m.contexts).flatMap(([mode, refs]) => rows(`${name}, mode ${mode}`, refs)))];
+}
 var hasRespelled = (ds, styles) => [...(ds.variables || []).map((v) => v.name), ...(ds.collections || []).flatMap((c) => [c.name, ...c.modes || []]), ...styles.text.flatMap((s) => [s.name, s.font]), ...styles.effect.map((s) => s.name)].some((n) => typeof n === "string" && isRespelled(n));
-function renameNotes(files, old, shown) {
+var cssWritten = (ds, opts, name, text) => ({ name, kind: "css", text, names: () => webNames(ds, opts, name) });
+var nativeWritten = (ds, platform, styles, out) => ({ name: out.file, kind: "native", text: out.text, names: () => nativeNames(ds, platform, { textStyles: styles.text, effectStyles: styles.effect }) });
+function renamesOver(f, was, source, sha) {
+  const m = source === void 0 ? null : sourceLineOf(source);
+  const same = m !== null && m[3] === sha.catalog && (f.kind !== "native" || m[5] === sha.styles);
+  return renamesOf(withNamesBefore(f.names), f.names(), namesIn(was, f.kind), namesIn(f.text, f.kind), same);
+}
+function renameNotes(files, old, shown, ds, styles) {
+  if (!old.size) return [];
+  const sha = { catalog: catalogProvenance(ds).sha, styles: stylesProvenance(styles).sha };
   return files.flatMap((f) => {
     const was = old.get(f.name);
     if (was === void 0) return [];
-    return renameNote(shown(f.name), f.kind, renamesOf(withNamesBefore(f.names), f.names(), namesIn(was, f.kind), namesIn(f.text, f.kind)));
+    return renameNote(shown(f.name), f.kind, renamesOver(f, was, f.kind === "resolver" ? old.get("tokens.css") : was, sha));
   });
 }
 var canonJson = (x) => {
@@ -4559,8 +4685,8 @@ function stylesNotIn(input) {
 }
 var stylesCount = (s) => `${s.text.length} text styles, ${s.effect.length} effect styles`;
 function stylesProvenance(s) {
-  const inOrder = (list) => list.map(canonJson).join(",");
-  return { count: s.text.length + s.effect.length, sha: sha256Hex(`{"text":[${inOrder(s.text)}],"effect":[${inOrder(s.effect)}]}`).slice(0, 12) };
+  const inOrder2 = (list) => list.map(canonJson).join(",");
+  return { count: s.text.length + s.effect.length, sha: sha256Hex(`{"text":[${inOrder2(s.text)}],"effect":[${inOrder2(s.effect)}]}`).slice(0, 12) };
 }
 function sourceName(input) {
   const abs = path4.resolve(input);
@@ -4868,6 +4994,13 @@ ${done.length ? `Already replaced: ${done.join(", ")}; the other files are as th
   }
   return null;
 }
+function oldNamesIn(generated, text, ds, styles) {
+  if (!hasRespelled(ds, styles)) return 0;
+  const platform = Object.keys(PLATFORMS).find((p) => path4.extname(PLATFORMS[p]?.file ?? "") === path4.extname(generated).toLowerCase());
+  const theme = /^\s*@theme\b/m.test(text), opts = { tailwind: theme };
+  const now = platform !== void 0 ? nativeWritten(ds, platform, styles, toNative(ds, platform, { textStyles: styles.text, effectStyles: styles.effect })) : theme ? cssWritten(ds, opts, "theme.css", toTailwind(ds, opts).text) : cssWritten(ds, opts, "tokens.css", toCSS(ds, opts));
+  return renameCount(renamesOver(now, text, text, { catalog: catalogProvenance(ds).sha, styles: stylesProvenance(styles).sha }));
+}
 function checkGenerated(ds, input, generated, cmd) {
   let text;
   try {
@@ -4887,9 +5020,14 @@ function checkGenerated(ds, input, generated, cmd) {
     else if (there.text.length + there.effect.length) console.error(`note  ${generated} holds none of the styles beside ${input} (${stylesCount(there)}), so only its variables are checked \u2014 re-run ${cmd} <outDir> [the same flags] to add them`);
   }
   const now = catalogProvenance(ds);
-  const stylesNow = m[5] === void 0 ? null : stylesProvenance(stylesBeside(input));
+  const styles = m[5] === void 0 ? { text: [], effect: [] } : stylesBeside(input), stylesNow = m[5] === void 0 ? null : stylesProvenance(styles);
   const stylesSame = stylesNow === null || stylesNow.sha === m[5];
+  const sayOldNames = () => {
+    const n = oldNamesIn(generated, text, ds, styles);
+    if (n) console.error(`note  ${n} name(s) in ${generated} are spelled as in 0.4.0 and earlier, without the letters that are not in English: a new run renames them. Write it over this file (its folder as <outDir>): only then does it list each old name with its new one, for you to change in the code`);
+  };
   if (m[3] === now.sha && stylesSame) {
+    sayOldNames();
     console.log(`current  ${generated} was generated from ${m[1]} (${m[2]} variables, sha ${m[3]}${stylesNow ? `; ${m[4]} styles, sha ${m[5]}` : ""}) \u2014 same content as ${input}${stylesNow ? " and the style files beside it" : ""}`);
     return 0;
   }
@@ -4898,6 +5036,7 @@ function checkGenerated(ds, input, generated, cmd) {
     console.error(`other source  ${generated} was generated from ${m[1]}, not ${here} \u2014 pass that file: ${scriptCmd("tokens")} <path to ${m[1]}> --check ${shellArg(generated)}`);
     return 2;
   }
+  sayOldNames();
   if (m[3] === now.sha && stylesNow !== null) {
     console.error(`stale  ${generated} was generated from ${m[4]} styles (sha ${m[5]}); the style files beside ${input} now hold ${stylesNow.count} (sha ${stylesNow.sha}) \u2014 re-run ${cmd} <outDir> [the same flags]`);
     return 1;
@@ -5069,9 +5208,9 @@ Nothing was written. Pass another folder, or move '${found.at}' away and run thi
   }
   const written = [];
   const emitOpts = { tailwind: web !== void 0 };
-  if (writeGeneric) written.push({ name: "tokens.css", kind: "css", text: css, names: () => webNames(ds, emitOpts, "tokens.css") }, { name: "tokens.resolver.json", kind: "resolver", text: JSON.stringify(resolver, null, 2), names: () => resolverNames(ds, emitOpts) });
-  if (tw !== void 0) written.push({ name: "theme.css", kind: "css", text: tw.text, names: () => webNames(ds, emitOpts, "theme.css") });
-  if (native !== void 0 && nativeOut) written.push({ name: nativeOut.file, kind: "native", text: nativeOut.text, names: () => nativeNames(ds, native, { textStyles: styles.text, effectStyles: styles.effect }) });
+  if (writeGeneric) written.push(cssWritten(ds, emitOpts, "tokens.css", css), { name: "tokens.resolver.json", kind: "resolver", text: JSON.stringify(resolver, null, 2), names: () => resolverNames(ds, emitOpts) });
+  if (tw !== void 0) written.push(cssWritten(ds, emitOpts, "theme.css", tw.text));
+  if (native !== void 0 && nativeOut) written.push(nativeWritten(ds, native, styles, nativeOut));
   const old = /* @__PURE__ */ new Map();
   if (hasRespelled(ds, styles)) for (const f of written) {
     try {
@@ -5094,7 +5233,7 @@ Nothing was written. Pass another folder, or move '${found.at}' away and run thi
   if (mixedRoot) warnings.push(mixedRoot);
   warnings.forEach((w) => console.error("warn  " + w));
   if (writeGeneric && hasStyles) console.error(`note  tokens.dtcg.json, tokens.resolver.json and ${RESOLVER_DIR}/ hold variables only: the ${stylesCount(styles)} beside the catalog are in ${[...cssFiles, ...nativeOut ? [nativeOut.file] : []].join(", ")}`);
-  for (const line of renameNotes(written, old, (name) => path4.join(outDir, name))) console.error(line);
+  for (const line of renameNotes(written, old, (name) => path4.join(outDir, name), ds, styles)) console.error(line);
   if (webFile !== void 0) console.error("note  " + TAILWIND_SOURCE_NOT_NOTE);
   if (hasTarget) {
     const genericNote = writeGeneric ? ` (+ the generic set: tokens.dtcg.json, tokens.css, tokens.resolver.json, ${genericCount} file(s) under ${RESOLVER_DIR}/ \u2014 also written here because --also-generic was passed)` : ` \u2014 the generic handoff set (tokens.dtcg.json, tokens.css, tokens.resolver.json, tokens/) was NOT written here; it belongs under design/, not the app's source tree (pass --also-generic to also write it to ${outDir})`;

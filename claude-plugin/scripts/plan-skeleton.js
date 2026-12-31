@@ -2330,7 +2330,8 @@ var CATEGORY_PREFIXES = [.../* @__PURE__ */ new Set([
 ])].sort((a, b) => b.length - a.length);
 var CATEGORY = new RegExp(`^(${CATEGORY_PREFIXES.join("|")})-`);
 var KEY_TAG = new RegExp(`[${Object.values(SUFFIX_SEP).join("")}][0-9a-f]{${KEY_TAG_LEN}}$`);
-var CUSTOM_PROPERTY = String.raw`--(?:[\w-]|[^\x00-\x7f])+`;
+var NAME_CHAR = String.raw`[\w\u0080-\uffff-]`;
+var CUSTOM_PROPERTY = `--${NAME_CHAR}+`;
 var VAR_WITH_FALLBACK = new RegExp(String.raw`var\(\s*(${CUSTOM_PROPERTY})\s*,[^)]*\)`, "g");
 var VAR_CALL = new RegExp(String.raw`^var\((${CUSTOM_PROPERTY})\)$`);
 var V4_PROPERTY = new RegExp(String.raw`^[a-z-]+-\((${CUSTOM_PROPERTY})\)$`);
@@ -2788,7 +2789,7 @@ function isCodeMap(x) {
 isCodeMap.expected = 'a code map: {"version": 1, "tokens"?, "icons"?, "tokenFiles"?, "tailwind"?}';
 var ROOTISH = /^(?::root|html|:host|@theme(?:\s+[\w-]+)*|@layer(?:\s[\s\S]*)?)$/i;
 var rootish = (prelude) => prelude.split(",").every((p) => ROOTISH.test(p.trim()));
-var DECLARED = new RegExp(String.raw`^(${CUSTOM_PROPERTY}|\$[\w-]+)\s*:\s*([\s\S]*?)\s*(?:!important|!default)?\s*$`);
+var DECLARED = new RegExp(String.raw`^(${CUSTOM_PROPERTY}|\$${NAME_CHAR}+)\s*:\s*([\s\S]*?)\s*(?:!important|!default)?\s*$`);
 function stylesheetTokens(text, out) {
   const src = text.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " ")).replace(/(^|[^:])\/\/[^\n]*/g, "$1");
   const stack = [];
