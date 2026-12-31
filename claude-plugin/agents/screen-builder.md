@@ -19,8 +19,8 @@ missing is a path to fix, not a check to redo by hand.
 **The Stop hook** (the plugin's `hooks/hooks.json`) checks your build against the plan when you finish — only the plans
 you wrote (Write/Edit, plan-skeleton's `--out`) and the plan that alone lists a file you wrote with Write/Edit, so edit
 with Write/Edit, not `sed`/`cp`/a redirect (claim none and it sends you back once to run `verify-build.js` on your plan by
-hand and name the plan in your report). It blocks on an unexplained colour literal, a visible node with no anchor, or
-(web) no `data-dt-node` tag; fix its warnings too. If the hook blocks, fix what it listed and re-run `bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/verify-build.js" <plan.json>` yourself until it passes, then hand back — the hook does not check the stop that follows its own block.
+hand and name the plan in your report). It blocks on an unexplained colour literal, a visible node with no anchor,
+(web) no `data-dt-node` tag, or a hand edit of `verification.recorded`; fix its warnings too. If the hook blocks, fix what it listed and re-run `bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/verify-build.js" <plan.json>` yourself until it passes, then hand back — the hook does not check the stop that follows its own block.
 
 **Boundaries.**
 - Shared files someone else scaffolded (navigation, theme, tokens, a shared shell) are reused, not rewritten — if one
