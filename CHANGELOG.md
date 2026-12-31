@@ -25,7 +25,11 @@ list of merged PRs.
     every renamed token, old name and new. Change those in your code, in `codeToken` in the plans and in
     `code-map.json`, in the order given. Do not lose the list: the next run does not print it. An old name that stood
     for several tokens cannot be found and replaced; the list gives each one's Figma name. Migrate before you change the
-    design's tokens: with the same catalog the list is exact, with another one it has only what the earlier file shows.
+    design's tokens: with the same catalog the list is exact, also when its variables are in another order (a native
+    token's old name is the one that has its Figma name beside it in the earlier file); with another catalog it has only
+    what the earlier file shows. Not covered: native types that had one earlier name with a counter (`TokenTokens`,
+    `TokenTokens2`), when their collections are in another order now or one was added before them, are listed under
+    each other's earlier name.
   - A script other than Latin and Cyrillic is spelled as `u` and its code points where only ASCII goes. The comment at
     the top of `theme.css`, and the one on each native token, gives the Figma name. A name with no letter or digit
     (`★/◆`) is its code points in every file.

@@ -157,7 +157,10 @@ only and in the order given (names that take each other's place are said to be: 
 English name whose key at its end goes, because only a name that lost its letters met it, or comes, because a name meets it
 now (`Grosse (M)` beside `Größe/M`). An old name that stood for several tokens (`token`) cannot be replaced by a search: the
 note gives each one's Figma name, so look at each place. The note is printed once: after that run the file has the new names.
-Run it before the catalog changes: with another catalog it lists only what the earlier file shows. `--check` on such a file
+Run it before the catalog changes: with another catalog it lists only what the earlier file shows (a native token's old name
+is the one that has its Figma name beside it in that file, so the order of the variables does not count). Not covered: native
+types that had one earlier name with a counter (`TokenTokens`, `TokenTokens2`), when their collections are in another order
+now or one was added before them, are listed under each other's earlier name. `--check` on such a file
 says `current`, with a note that a new run changes N names; for the list, that run has to write over the file.
 
 ## Read the warnings
