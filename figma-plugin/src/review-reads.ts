@@ -22,6 +22,7 @@ import type { DeleteTarget, MoveTarget } from "./structure";
 import { createdThisSession } from "./session";
 import { componentHolding, layersDeletedWith, movedComponents } from "./structure";
 import { shownFills } from "./text-paint";
+import { gradientSpecOf, isGradient } from "./gradient-of";
 import { errMsg } from "./util";
 import { updatedSources, type CreateResolution } from "./creates";
 import { defsSaid } from "./component-build";
@@ -93,8 +94,8 @@ function variableNames(): VariableNames {
     return p;
   };
 }
-/** Paints in the spec's vocabulary: a solid as its colour and the variable it is bound to, an image by its hash, any
- *  other kind by its type; each with its opacity. */
+/** Paints in the spec's vocabulary: a solid as its colour and the variable it is bound to, an image by its hash, a
+ *  gradient by its kind, stops and transform, any other kind by its type; each with its opacity. */
 async function paintsOf(p: unknown, nameOf: VariableNames): Promise<unknown> {
   if (!Array.isArray(p)) return "mixed";
   const out: unknown[] = [];
@@ -105,6 +106,15 @@ async function paintsOf(p: unknown, nameOf: VariableNames): Promise<unknown> {
       const bound = x.boundVariables && x.boundVariables.color;
       out.push({ type: "solid", color: hexOf(x.color), ...opacity, ...(bound ? { tokens: { color: await nameOf(bound.id) } } : {}) });
     } else if (x.type === "IMAGE") out.push({ type: "image", ...(x.imageHash ? { hash: x.imageHash } : {}), ...opacity });
+    else if (isGradient(x)) {
+      // A stop bound to a variable is said: the write replaces the binding with the colour.
+      const stops: unknown[] = [], spec = gradientSpecOf(x);
+      for (const [i, s] of spec.stops.entries()) {
+        const held = x.gradientStops[i], bound = held && held.boundVariables && held.boundVariables.color;
+        stops.push(bound ? { ...s, tokens: { color: await nameOf(bound.id) } } : s);
+      }
+      out.push({ ...spec, stops });
+    }
     else out.push({ type: x.type.toLowerCase(), ...opacity });
   }
   return out;
@@ -143,6 +153,7 @@ const isNum = (v: unknown): v is number => typeof v === "number";
 async function oldOf(node: SceneNode, field: string, to: unknown, nameOf: VariableNames): Promise<unknown> {
   const r = node as SceneNode & Partial<Record<string, unknown>>;
   if (field === "fills" || field === "strokes") return field in node ? paintsOf(field === "fills" ? shownFills(node) : r[field], nameOf) : undefined;
+  if (field === "effects") return effectsOf(r.effects, nameOf);
   if (field === "tokens" && typeof to === "object" && to !== null) {
     const out: Record<string, unknown> = {};
     for (const k of Object.keys(to)) {
@@ -162,6 +173,26 @@ async function oldOf(node: SceneNode, field: string, to: unknown, nameOf: Variab
     return out;
   }
   return withBound(node, field, value, nameOf);
+}
+/** Effects in the spec's vocabulary (the ones that show): a shadow as its colour, offset, radius and spread, a plain
+ *  blur as its radius, any other kind by its type, each with the variables it is bound to. Undefined when the effects
+ *  cannot be read as a list. */
+async function effectsOf(list: unknown, nameOf: VariableNames): Promise<unknown> {
+  if (!Array.isArray(list)) return undefined;
+  const out: unknown[] = [];
+  for (const e of list as Effect[]) {
+    if (e.visible === false) continue;
+    const held: Partial<Record<string, VariableAlias>> = ("boundVariables" in e && e.boundVariables) || {};
+    const names: Record<string, string> = {};
+    for (const k of Object.keys(held)) { const a = held[k]; if (a) names[k] = await nameOf(a.id); }
+    const tokens = Object.keys(names).length ? { tokens: names } : {};
+    if (e.type === "DROP_SHADOW" || e.type === "INNER_SHADOW") {
+      const behind = e.type === "DROP_SHADOW" && e.showShadowBehindNode ? { behindNode: true } : {};
+      out.push({ type: e.type === "DROP_SHADOW" ? "drop_shadow" : "inner_shadow", color: hexOf(e.color), offset: { x: e.offset.x, y: e.offset.y }, radius: e.radius, ...(e.spread ? { spread: e.spread } : {}), ...behind, ...tokens });
+    } else if (e.type === "LAYER_BLUR" || e.type === "BACKGROUND_BLUR") out.push({ type: e.blurType === "PROGRESSIVE" ? "progressive " + e.type.toLowerCase() : e.type.toLowerCase(), radius: e.radius, ...tokens });
+    else out.push({ type: String(e.type).toLowerCase() });
+  }
+  return out;
 }
 /** The raw value `node` holds under a patch field that is no paint; undefined when the card cannot say. */
 function rawOf(node: SceneNode, field: string, to: unknown): unknown {
@@ -380,6 +411,7 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
           const old: Record<string, unknown> = {};
           for (const k of Object.keys(st.set)) {
             if (k === "paints" && st.style.type === "PAINT") old.paints = await paintsOf(st.style.paints, nameOf);
+            else if (k === "effects" && st.style.type === "EFFECT") old.effects = await effectsOf(st.style.effects, nameOf);
             else { const v: unknown = Reflect.get(st.style, k); if (typeof v === "string" || typeof v === "number") old[k] = v; }
           }
           read.old = old;

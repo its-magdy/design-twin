@@ -1371,7 +1371,7 @@ node: the same field names and values, defaults left out, no ids and no parent r
 | `x`, `y` | the root: page coordinates; a child: its place in a parent without auto-layout, or an `absolute` one |
 | `sizeLimits` | `{minWidth, maxWidth, minHeight, maxHeight}`, each above 0 (leave one out for no limit) |
 | `strokesInLayout` | `true`: the strokes count toward the auto-layout size; on a frame without auto-layout it has no effect (a warning) |
-| `fills` | `[{type: "solid", color: "#hex", opacity?}]`, or an image: `{type: "image", file}` (a path on disk) or `{type: "image", hash}` (below); a frame without `fills` has none (not Figma's white) |
+| `fills` | `[{type: "solid", color: "#hex", opacity?}]`, or an image: `{type: "image", file}` (a path on disk) or `{type: "image", hash}` (below), or a gradient: `{type: "gradient", kind, stops, transform, opacity?}` (below); the last paint is on top; a frame without `fills` has none (not Figma's white) |
 | `strokes` | `{colors: ["#hex"], weight, weights: {top, right, bottom, left}, align: "inside" \| "outside" \| "center"}`; the read's default `variableWidth: {profile: "uniform"}` is accepted |
 | `radius` | a number, or `{tl, tr, br, bl}` |
 | `effects` | a FRAME's or TEXT's shadows and blurs, as an effect style takes them: `{type: "drop_shadow" \| "inner_shadow", color, offset: {x, y}, radius, spread?, behindNode?: true, tokens?}` or `{type: "layer_blur" \| "background_blur", radius, tokens?}`; `tokens` binds a shadow's `color`, `radius`, `spread`, `offsetX`, `offsetY` (a blur's `radius`) to a variable. A `spread` (raw, or bound through `tokens.spread`) on a text, or on a frame without both `clip: true` and a visible fill (a paint with opacity 0 or alpha 0 is none, even one bound to a variable), is accepted with a warning (checked live: Figma never refuses it, but draws a spread only on a frame that clips and has a visible fill, and drops it on a text; a spread from a linked effect style is not checked); effects are set after the fills, fill style and clip |
@@ -1511,7 +1511,10 @@ the MCP server. One such script ships with the Claude Code plugin: `<scripts>/ca
 1280,390] [--map <codeconnect.local.json>] [--no-instances] [--no-bind]` renders a page in the project's Playwright and
 writes a spec per width (and its images) under `design/capture/`, printing the `treeFile` ops that land it, each with
 `bind: true` (`--no-bind`: without). It scrolls through the page once first, and its summary line counts what was skipped,
-dropped and approximated at each width. Text is written in the font the browser drew it with, and a font the file
+dropped and approximated at each width. Shadows become effects and gradients gradient fills; one Figma cannot draw (a
+repeating or tiled gradient, the shadow of a box that paints nothing) is counted, with why in the report's `notes`; one it draws a
+little otherwise (another colour space, an inset shadow over what is in its box, the shadow of a picture with see-through parts) is counted as approximated; a shadow whose spread is fitted to its border or ring, and so
+is bound to no effect style, is in `notes` by how many layers. Text is written in the font the browser drew it with, and a font the file
 lacks refuses the write; the one exception is text that asks for the generic `monospace` family alone, which a Mac draws
 in Courier, a font Figma does not offer: it is written in Courier New (the same letter widths) and counted as
 approximated (`generic-font`), while a page that names Courier itself is not changed, and the report's `notes` say that
@@ -1527,7 +1530,7 @@ Each width also gets a page map, `<name>@<width>.paths.json` (which element each
 the screen is written, `capture-page.js --verify <export>` checks it against the page — the export being the root read
 with `figma_export_url {url: "<root id>", writeToDisk: true}` — with the verify step's own `verify-screen --expect`,
 `verify-probe` (each layer matched by its element, or the part of its words, through the page map; the page scrolled
-through first, as the capture does) and `verify-screen --compare`, and prints its verdict, what it did not compare (what the
+through first, as the capture does) and `verify-screen --compare`, and prints its verdict (shadows and gradients are compared by value too), what it did not compare (what the
 capture could not write, pictures) and the compare's headline; the verify set and its report are under `<out>/verify/` (by default
 `design/capture/verify/<Layer>__<id>.report.json`), never in `design/verify/`.
 The design-in-figma skill, Capture a page.
@@ -1791,6 +1794,21 @@ a `createTree` node's `fills` (a fragment, a row, a copy's edits), a patch's `se
   800×600, 41 kB"); a `hash` is looked up only when the write runs.
 - The bridge's frame cap (`FIGMA_BRIDGE_MAX_PAYLOAD_MB`, 128 MB by default) must hold the batch's images as base64
   (about 43 MB at the 32 MB cap); a lower cap refuses a batch that does not fit when it is sent.
+
+**Gradients** are fills too, in the read's own fields: `{type: "gradient", kind, stops: [{pos, color}], transform, opacity?}`.
+`kind` is `GRADIENT_LINEAR`, `GRADIENT_RADIAL`, `GRADIENT_ANGULAR` or `GRADIENT_DIAMOND`; `stops` are at least two, in order, `pos` from 0 to
+1; `transform` is Figma's gradient transform (two rows of three numbers, with an inverse), which takes the layer's unit
+square into the gradient: `[[1,0,0],[0,1,0]]` runs left to right, `[[0,1,0],[-1,0,1]]` top to bottom. They go wherever paints go: a
+`createTree` node's `fills`, a patch's `set.fills`, a paint style's `paints`.
+
+- Refused by path, not yet written: a stop bound to a variable (`stops[i].tokens`), a `blend` mode, a gradient on a stroke or
+  on a run. `bind: true` leaves a gradient as it is, and it does not count as `unbound`.
+- Positions, colours and the transform are compared with a small tolerance when a re-send asks whether the designer
+  changed them (Figma keeps them as 32-bit floats), so a gradient nobody touched is never said to be edited.
+- Releases up to 0.4.0 do not take one: a plugin that old answers "'gradient' cannot be written yet", and `figma_write`
+  then adds that the plugin is older than this dtwin and to run `dtwin plugin update` (it says so whenever a plugin refuses a
+  batch's shape that the server's own copy of the check takes; for a plugin newer than dtwin it says to update dtwin). An
+  older dtwin's dry run refuses it in the same words: update dtwin.
 
 **Seeding the tables from the project's code tokens** is one op: `seedTokens {file, collection?}`. The MCP server reads
 the file and puts the tables it makes in the batch in its place, before anything else checks the batch. So the token

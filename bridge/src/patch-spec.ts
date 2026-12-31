@@ -17,7 +17,7 @@ import type { RadiusCorners } from "./doc-types.ts";
 import { nearestNames, quoteList } from "./name-match.ts";
 import {
   FADED_RUN, LAYOUT_RULES, NODE_RULES, NUMBER_TOKEN_FIELDS, SIDES, STYLE_RULES, effectVariables, effectsCheck, fillsCheck, hex, isObj, isRefuse, nonNeg, objOf, objectProblems, oneOf,
-  propsCheck, rawEffects, ref, refuse, runFieldProblems, runProblems, runSummary, size, str, unit, type Check, type EffectSpec, type Rule, type TreeFill, type TreeRun,
+  propsCheck, rawEffects, rawPaint, ref, refuse, runFieldProblems, runProblems, runSummary, size, str, unit, type Check, type EffectSpec, type Rule, type TreeFill, type TreeRun,
 } from "./tree-spec.ts";
 
 /** The writable slice of `layout` a patch takes: the tree spec's, plus the values that turn a flag back off. */
@@ -246,7 +246,7 @@ function unboundOf(set: Record<string, unknown>, t: Record<string, unknown>): nu
   // A paint style the patch sets replaces the paints (`styles.fill`) or stroke colours (`styles.stroke`) it gives.
   const paintStyled = (k: string): boolean => isObj(set.styles) && set.styles[k] !== undefined;
   let c = 0;
-  if (Array.isArray(set.fills) && !paintStyled("fill")) for (const p of set.fills) if (isObj(p) && p.type !== "image" && p.tokens === undefined) c++;
+  if (Array.isArray(set.fills) && !paintStyled("fill")) for (const p of set.fills) if (isObj(p) && rawPaint(p)) c++;
   const st = isObj(set.strokes) ? set.strokes : null;
   if (st) {
     if (Array.isArray(st.colors) && !has("strokes") && !paintStyled("stroke")) c += st.colors.length;

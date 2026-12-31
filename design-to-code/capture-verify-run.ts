@@ -86,7 +86,7 @@ export async function verifyCapture(o: VerifyCaptureOptions): Promise<number> {
   const now = captured.length ? await o.stillDrawn({ url, map }, captured.map((r) => pathOf.get(r.nodeId) ?? "")) : null;
   const drawn = captured.filter((r) => { const key = now?.get(pathOf.get(r.nodeId) ?? ""); return key !== undefined && (r.key === undefined || r.key === key); });
   if (captured.length && !now) console.error(`note  could not read which controls the browser draws itself: ${captured.length} compared with their computed border`);
-  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, document: map.root === null, root: map.root, tags: tagging.tags, texts: tagging.texts, ...(map.walk?.components ? { components: map.walk.components } : {}), ...(drawn.length ? { drawn } : {}), ...(tagging.placed.length ? { placed: tagging.placed } : {}), ...(tagging.rounded.length ? { rounded: tagging.rounded } : {}) }, null, 1) + "\n");
+  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, document: map.root === null, root: map.root, ...(map.paints ? { paints: true } : {}), tags: tagging.tags, texts: tagging.texts, ...(map.walk?.components ? { components: map.walk.components } : {}), ...(drawn.length ? { drawn } : {}), ...(tagging.placed.length ? { placed: tagging.placed } : {}), ...(tagging.rounded.length ? { rounded: tagging.rounded } : {}) }, null, 1) + "\n");
 
   const bun = (script: string, args: string[], timeoutMs: number): ProcResult =>
     runSync(process.execPath, ["--no-install", "--no-env-file", siblingScript(script), ...args], { cwd: o.project, timeoutMs });

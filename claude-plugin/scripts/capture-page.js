@@ -495,7 +495,7 @@ function installPageRuntime() {
       const r = e.getBoundingClientRect();
       return mx >= r.x && mx <= r.right && my >= r.y && my <= r.bottom;
     };
-    const clear = (v) => v === "" || /^(transparent|rgba\(.*,\s*0\)|.*\/\s*0\))$/.test(v);
+    const clear2 = (v) => v === "" || /^(transparent|rgba\(.*,\s*0\)|.*\/\s*0\))$/.test(v);
     for (const e of els) {
       if (inCtl(e) || !shown(e)) continue;
       if (/^(IMG|SVG|CANVAS|VIDEO|AUDIO|PICTURE|OBJECT|EMBED|IFRAME|INPUT|PROGRESS|METER)$/.test(e.tagName.toUpperCase()) && area(e, e.getBoundingClientRect()) > 1) return `<${e.tagName.toLowerCase()}>`;
@@ -505,7 +505,7 @@ function installPageRuntime() {
         if (!c || c === "none" || c === "normal" || css(e, "display", ps) === "none" || /^(hidden|collapse)$/.test(css(e, "visibility", ps)) || css(e, "opacity", ps) === "0" && outOfFlow2(e, ps)) continue;
         const str3 = /^"([\s\S]*)"$/.exec(c) ?? /^'([\s\S]*)'$/.exec(c);
         const s = str3 ? str3[1] ?? "" : null;
-        const fill = !clear(css(e, "background-color", ps));
+        const fill = !clear2(css(e, "background-color", ps));
         const paints = s === null || /\S/.test(s) || set(e, "background-image", ps) || set(e, "mask-image", ps) || fill && (s !== "" || !chrome(host));
         if (paints && area(host, host.getBoundingClientRect()) > 1) return `${ps} content`;
       }
@@ -516,9 +516,9 @@ function installPageRuntime() {
         if (/\b(url|image|image-set|cross-fade|element|paint|[a-z-]*gradient)\(/i.test(css(e, "background-image"))) return "its own background image";
         if (set(e, "border-image-source")) return "its own border image";
         const sides2 = ["top", "right", "bottom", "left"].map((k) => ({ w: /^(none|hidden)$/.test(css(e, `border-${k}-style`)) ? 0 : parseFloat(css(e, `border-${k}-width`)) || 0, c: css(e, `border-${k}-color`) }));
-        const painted = sides2.filter((d) => d.w > 0 && !clear(d.c));
+        const painted = sides2.filter((d) => d.w > 0 && !clear2(d.c));
         if (new Set(painted.map((d) => d.c)).size > 1) return "its own border in more than one colour";
-        const ws = sides2.map((d) => d.w > 0 && !clear(d.c) ? d.w : 0);
+        const ws = sides2.map((d) => d.w > 0 && !clear2(d.c) ? d.w : 0);
         if (painted.length > 0 && Math.max(...ws) - Math.min(...ws) >= 2) return "its own border stripe";
         const layers = [];
         let depth = 0, cur = "";
@@ -531,14 +531,14 @@ function installPageRuntime() {
           }
           const n = Array.from(cur.matchAll(/(-?[\d.]+)px/g), (m) => parseFloat(m[1] ?? "0") || 0);
           const c = cur.replace(/-?[\d.]+px/g, "").replace(/\binset\b/, "").trim();
-          if (n.length >= 2 && c !== "" && c !== "none" && !clear(c)) layers.push({ c, n, inset: /\binset\b/.test(cur) });
+          if (n.length >= 2 && c !== "" && c !== "none" && !clear2(c)) layers.push({ c, n, inset: /\binset\b/.test(cur) });
           cur = "";
         }
         if (layers.some((l) => l.inset && (Math.max(Math.abs(l.n[0] ?? 0), Math.abs(l.n[1] ?? 0)) >= 2 || (l.n[2] ?? 0) > 0))) return "its own inset box-shadow (a stripe, a fill or a glow)";
         const ownBg = css(e, "background-color");
         const rings = layers.filter((l) => !((l.n[2] ?? 0) > 0) && (l.n[0] !== 0 || l.n[1] !== 0 || (l.n[3] ?? 0) !== 0) && !(l.c === ownBg && (!l.inset || /^rgb\(/.test(ownBg) && /^(border|padding)-box$/.test(css(e, "background-clip")))));
         if (new Set(rings.map((l) => l.c)).size > 1) return "its own box-shadow ring in more than one colour";
-        const paints = !clear(css(e, "background-color")) || painted.length > 0 || layers.length > 0;
+        const paints = !clear2(css(e, "background-color")) || painted.length > 0 || layers.length > 0;
         if (paints && set(e, "mask-image")) return "its own paint under a mask";
         const cp = css(e, "clip-path");
         if (paints && cp !== "" && cp !== "none" && !/^inset\(0(px)?( 0(px)?){0,3}( round .*)?\)$/.test(cp)) return "its own paint under a clip-path";
@@ -547,7 +547,7 @@ function installPageRuntime() {
       if (css(e, "display") === "contents") continue;
       if (set(e, "background-image") && area(e, e.getBoundingClientRect()) > 1) return "a background image";
       if (set(e, "mask-image") && !e.contains(ctl) && area(e, e.getBoundingClientRect()) > 1) return "a mask image";
-      if (!clear(css(e, "background-color")) && !chrome(e) && area(e, e.getBoundingClientRect()) > 1) return "a filled box";
+      if (!clear2(css(e, "background-color")) && !chrome(e) && area(e, e.getBoundingClientRect()) > 1) return "a filled box";
     }
     for (const { t, e } of texts) {
       const text = (t.nodeValue || "").trim();
@@ -880,13 +880,13 @@ function walkCapture(input) {
   const masks = dt.maskedText();
   const sizes = dt.sizes(), getComputedStyle2 = sizes.style;
   const pathOf = dt.paths();
-  const r23 = (n) => Math.round(n * 100) / 100;
-  const pageRect = (r) => ({ x: r23(r.x + scrollX), y: r23(r.y + scrollY), w: r23(r.width), h: r23(r.height) });
+  const r24 = (n) => Math.round(n * 100) / 100;
+  const pageRect = (r) => ({ x: r24(r.x + scrollX), y: r24(r.y + scrollY), w: r24(r.width), h: r24(r.height) });
   const pxOrNull = (v) => {
     const t = v.trim();
     if (t === "normal" || t === "") return 0;
     if (!/^-?[\d.]+px$/.test(t)) return null;
-    return r23(parseFloat(t));
+    return r24(parseFloat(t));
   };
   const skipped = {};
   const skip = (why) => {
@@ -1073,8 +1073,8 @@ function walkCapture(input) {
     let end = null;
     const read = (n, shown) => {
       if (n.nodeType === 3) {
-        const v = n.nodeValue || "", length = (at2 && n === at2.node ? v.slice(0, at2.offset) : v).trimEnd().length;
-        if (shown && length) end = { node: n, offset: length };
+        const v = n.nodeValue || "", length2 = (at2 && n === at2.node ? v.slice(0, at2.offset) : v).trimEnd().length;
+        if (shown && length2) end = { node: n, offset: length2 };
         return at2 !== null && n === at2.node;
       }
       if (n.nodeType !== 1) return false;
@@ -1214,7 +1214,7 @@ function walkCapture(input) {
     parts.push(cur.trim());
     return parts;
   };
-  const backgroundsOf = (image, size2, repeat) => {
+  const backgroundsOf2 = (image, size2, repeat) => {
     const sizes2 = listOf(size2), repeats2 = listOf(repeat);
     return listOf(image).flatMap((layer, i) => {
       const m = /^url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)$/.exec(layer);
@@ -1225,7 +1225,7 @@ function walkCapture(input) {
   const tracks = (v) => {
     const t = v.replace(/\[[^\]]*\]/g, " ").trim();
     if (!t || t === "none") return [];
-    return t.split(/\s+/).map((x) => /^-?[\d.]+px$/.test(x) ? r23(parseFloat(x)) : NaN).filter((n) => Number.isFinite(n));
+    return t.split(/\s+/).map((x) => /^-?[\d.]+px$/.test(x) ? r24(parseFloat(x)) : NaN).filter((n) => Number.isFinite(n));
   };
   const stylesOf = (owner, nodes, written, start, to, text, given = {}) => {
     const host = written.getPropertyValue("display").trim() === "contents" ? boxAround(owner) : null, style = host ? getComputedStyle2(host) : written;
@@ -1256,7 +1256,7 @@ function walkCapture(input) {
         color: get(s, "color"),
         transform: get(s, "text-transform"),
         decoration: deco.join(" "),
-        ...seen2 < 1 ? { opacity: r23(seen2) } : {}
+        ...seen2 < 1 ? { opacity: r24(seen2) } : {}
       };
     };
     const ruledFonts = /* @__PURE__ */ new Set(), shownIn2 = /* @__PURE__ */ new Set();
@@ -1385,7 +1385,7 @@ function walkCapture(input) {
       const own2 = fonts[f];
       return own2 ? { letters: own2.letterSpacing, words: own2.wordSpacing ?? 0, lined: own2.decoration !== "" } : { letters: px(written, "letter-spacing"), words, lined: none.length > 0 };
     });
-    const between = words || highs.length || Object.keys(room).length ? { space: { ...words ? { words } : {}, ...room, ...highs.length ? { highs } : {} } } : {};
+    const between2 = words || highs.length || Object.keys(room).length ? { space: { ...words ? { words } : {}, ...room, ...highs.length ? { highs } : {} } } : {};
     const drawn = (f) => {
       const own2 = fonts[f];
       return own2 !== void 0 && shownIn2.has(own2);
@@ -1393,7 +1393,7 @@ function walkCapture(input) {
     lost = lost || parts.some((p) => p.font >= 0 && !drawn(p.font) && (fonts[p.font] || { decoration: "" }).decoration !== none.join(" "));
     const used = fonts.filter((f) => shownIn2.has(f));
     const mixed = lost ? { mixed: true } : {};
-    if (!used.length) return { ...mixed, ...between };
+    if (!used.length) return { ...mixed, ...between2 };
     const out = { parts: [], fonts: used, own: ownPaths };
     for (const p of parts) {
       const f = fonts[p.font], own2 = f && drawn(p.font) ? { font: used.indexOf(f) } : {}, last = out.parts[out.parts.length - 1];
@@ -1422,9 +1422,9 @@ function walkCapture(input) {
         top = Math.min(top, start2 - more);
         bottom = Math.max(bottom, start2 + r.height + more);
       }
-      if (bottom > top) out.box = { y: r23(top + scrollY), h: r23(bottom - top) };
+      if (bottom > top) out.box = { y: r24(top + scrollY), h: r24(bottom - top) };
     }
-    return { styles: out, ...mixed, ...between };
+    return { styles: out, ...mixed, ...between2 };
   };
   const highsOf = (stretches, fonts, spots, all, text, strut, size2) => {
     if (strut === null || !fonts.some((f) => f.lineHeight !== null)) return [];
@@ -1470,7 +1470,7 @@ function walkCapture(input) {
       most = Math.max(most, Math.abs(at2 - from - plain));
       const by = at2 - from - down;
       if (by >= 0.75) {
-        l.needs = r23(l.high + by);
+        l.needs = r24(l.high + by);
         down += by;
       }
     }
@@ -1500,10 +1500,10 @@ function walkCapture(input) {
     const gaps = /* @__PURE__ */ new Map(), joins = /* @__PURE__ */ new Map(), range = document.createRange(), indents = [];
     let lost = false, k = 0, lines, min = Infinity, max = -Infinity, wide = false, ends;
     const put2 = (i, by) => {
-      gaps.set(i, r23((gaps.get(i) ?? 0) + by));
+      gaps.set(i, r24((gaps.get(i) ?? 0) + by));
     };
     const join = (i, by) => {
-      joins.set(i, r23((joins.get(i) ?? 0) + by));
+      joins.set(i, r24((joins.get(i) ?? 0) + by));
     };
     const stretchAt = (j) => {
       while (k > 0 && (stretches[k - 1]?.end ?? 0) > j) k--;
@@ -1523,10 +1523,10 @@ function walkCapture(input) {
       return null;
     };
     const oneLine = (a, b) => Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > Math.min(a.height, b.height) / 3;
-    const between = (e, other, side) => {
+    const between2 = (e, other, side) => {
       let sum = 0;
       for (let at2 = e; at2 && at2 !== owner && !dt.within(other, at2); at2 = dt.parent(at2)) sum += sidesOf(getComputedStyle2(at2), side);
-      return r23(sum);
+      return r24(sum);
     };
     const { align } = sideOf(style), rtl = style.getPropertyValue("direction").trim() === "rtl", RTL2 = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/, before = rtl ? "right" : "left", after = rtl ? "left" : "right";
     const cloned = (s) => /clone/.test(s.getPropertyValue("box-decoration-break") + s.getPropertyValue("-webkit-box-decoration-break"));
@@ -1559,7 +1559,7 @@ function walkCapture(input) {
       const flush = () => {
         row.sort((a, b) => a.r.left - b.r.left || a.r.right - b.r.right);
         for (const [n, z] of row.entries()) {
-          const a = row[n - 1], gap = a ? r23(z.r.left - a.r.right) : 0;
+          const a = row[n - 1], gap = a ? r24(z.r.left - a.r.right) : 0;
           if (!a || Math.abs(gap) <= 0.1) continue;
           if (!blank(a.i) && !blank(z.i) && Math.abs(a.i - z.i) === 1 && spacing(stretches[stretchAt(spots[a.i] ?? 0)]?.font ?? -1).lined) join(Math.max(a.i, z.i), gap);
           else put2(blank(a.i) || !blank(z.i) ? a.i : z.i, gap);
@@ -1580,14 +1580,14 @@ function walkCapture(input) {
       if (a < 0 || z < 0 || text[i - 1] === "\n") continue;
       const one = stretchAt(a), two = stretchAt(z), from = stretches[one], on = stretches[two];
       if (!from || !on || from === on || !from.node || !on.node) continue;
-      const left = boxAt(a, z), right = boxAt(z, z + 1), tail = between(from.e, on.e, after);
+      const left = boxAt(a, z), right = boxAt(z, z + 1), tail = between2(from.e, on.e, after);
       if (!right) {
         closes(inkBefore(i), tail);
         continue;
       }
       const last = left ?? (i > 1 && (spots[i - 2] ?? -1) >= 0 ? boxAt(spots[i - 2] ?? 0, z) : null);
       if (last !== null && oneLine(last, right) && (mixed || right.left > last.left)) {
-        const gap = left && !mixed ? r23(right.left - left.right) : 0;
+        const gap = left && !mixed ? r24(right.left - left.right) : 0;
         if (Math.abs(gap) > 0.1) {
           if (!spacing(from.font).lined) put2(i - 1, gap);
           else if (blank(i) && !spacing(on.font).lined) put2(i, gap);
@@ -1600,7 +1600,7 @@ function walkCapture(input) {
       const w = inkBefore(i), full = room && last ? room.right - scrollX - last.right - 1 : 0;
       if (full > 0.5) put2(w, full);
       else if (left) closes(w, tail);
-      opens(i, on.e !== owner && !dt.within(from.e, on.e) ? between(on.e, from.e, before) : block ? r23(right.left + scrollX - block.left) : 0);
+      opens(i, on.e !== owner && !dt.within(from.e, on.e) ? between2(on.e, from.e, before) : block ? r24(right.left + scrollX - block.left) : 0);
     }
     const sidesAt = (at2, r, start) => {
       let sum = 0;
@@ -1608,7 +1608,7 @@ function walkCapture(input) {
         const s = getComputedStyle2(e), all = Array.from(e.getClientRects()).filter((q2) => q2.width > 0), q = cloned(s) ? all.find((o) => oneLine(o, r)) : all[start ? 0 : all.length - 1];
         if (q && oneLine(q, r)) sum += sidesOf(s, start ? before : after);
       }
-      return r23(sum);
+      return r24(sum);
     };
     const reach = (from, to, on) => {
       let left = on.left, right = on.right;
@@ -1634,9 +1634,9 @@ function walkCapture(input) {
       const a = f < end ? at2(f) : null, z = a && at2(l), on = stretchAt(spots[f] ?? 0), st = stretches[on];
       if (!a || !z || !st) continue;
       const block = st.after && begin > 0 ? blockOf(owner) : null, said = begin === 0 ? given.by ?? 0 : 0;
-      const lead = begin === 0 && given.lead !== void 0 ? given.lead : block?.known && align === "left" && !rtl ? r23(a.left + scrollX - block.left) : sidesAt(on, a, true);
+      const lead = begin === 0 && given.lead !== void 0 ? given.lead : block?.known && align === "left" && !rtl ? r24(a.left + scrollX - block.left) : sidesAt(on, a, true);
       const tail = sidesAt(stretchAt(spots[l] ?? 0), z, false), one = oneLine(a, z), row = one ? reach(f, l, a) : a;
-      if (begin === 0) lines = r23(a.left + scrollX - (said || lead));
+      if (begin === 0) lines = r24(a.left + scrollX - (said || lead));
       if (one) {
         const l2 = row.left - (rtl ? tail : lead), r = row.right + (rtl ? lead : tail);
         min = Math.min(min, l2, r, ...rtl ? [] : [row.left]);
@@ -1646,7 +1646,7 @@ function walkCapture(input) {
       if (block && (align !== "left" || rtl)) lost = true;
       if (whole && one && (align !== "left" || rtl)) {
         const [left2, right2] = rtl ? [tail, lead] : [lead, tail];
-        if (Math.abs(left2) + Math.abs(right2) > 0.1) ends = { l: r23(left2), r: r23(right2) };
+        if (Math.abs(left2) + Math.abs(right2) > 0.1) ends = { l: r24(left2), r: r24(right2) };
         continue;
       }
       const [left, right] = rtl ? [tail, lead] : [lead, tail], back = RTL2.test((/[A-Za-z\u00c0-\u024f\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/.exec(text.slice(begin, end)) ?? (rtl ? "\u05D0" : ""))[0] ?? "");
@@ -1706,7 +1706,7 @@ function walkCapture(input) {
         }
         const row = mixed ? box.filter((q) => q !== null && oneLine(q, l)) : [l, r], centre = (q) => (q.left + q.right) / 2;
         const west = row.filter((q) => centre(q) < mid).sort((a, b) => centre(b) - centre(a))[0], east = row.filter((q) => centre(q) > mid).sort((a, b) => centre(a) - centre(b))[0];
-        seen.push(west && east ? r23(from - west.right + east.left - to + sum) : null);
+        seen.push(west && east ? r24(from - west.right + east.left - to + sum) : null);
       }
     }
     return {
@@ -1717,9 +1717,9 @@ function walkCapture(input) {
       ...(indents.length || given.by) && lines !== void 0 && align === "left" && !rtl ? { from: lines } : {},
       ...ends ? { ends } : {},
       ...input.measure ? { seen } : {},
-      ...wide && !whole && min > -Infinity && align !== "left" ? { outer: { x: r23(min + scrollX), w: r23(max - min) } } : {},
+      ...wide && !whole && min > -Infinity && align !== "left" ? { outer: { x: r24(min + scrollX), w: r24(max - min) } } : {},
       // (a line that starts before where the others do: those are where the text is)
-      ...!whole && min > -Infinity && align === "left" && !rtl && lines !== void 0 && min + scrollX < lines - 0.1 ? { outer: { x: lines, w: r23(max + scrollX - lines) } } : {}
+      ...!whole && min > -Infinity && align === "left" && !rtl && lines !== void 0 && min + scrollX < lines - 0.1 ? { outer: { x: lines, w: r24(max + scrollX - lines) } } : {}
     };
   };
   const inlineBoxes = (nodes) => {
@@ -1728,9 +1728,9 @@ function walkCapture(input) {
       if (n.nodeType !== 1) return;
       const e = n, s = getComputedStyle2(e), get = (p) => s.getPropertyValue(p).trim();
       if (fades(s)) return;
-      const opacity = around * (parseFloat(get("opacity")) || 1), sides2 = ["top", "right", "bottom", "left"];
+      const opacity = around * (parseFloat(get("opacity")) || 1), sides3 = ["top", "right", "bottom", "left"];
       const back = get("background-color"), inWords = /text/.test(get("background-clip") + get("-webkit-background-clip")), shown = get("visibility") !== "hidden" && get("display") !== "contents";
-      const widths = sides2.map((k) => /^(none|hidden|)$/.test(get(`border-${k}-style`)) || transparent(get(`border-${k}-color`)) ? 0 : px(s, `border-${k}-width`)), ruled = sides2.filter((_, i) => (widths[i] ?? 0) > 0);
+      const widths = sides3.map((k) => /^(none|hidden|)$/.test(get(`border-${k}-style`)) || transparent(get(`border-${k}-color`)) ? 0 : px(s, `border-${k}-width`)), ruled = sides3.filter((_, i) => (widths[i] ?? 0) > 0);
       const lost = [], none = (p) => /^(none|)$/.test(get(p));
       if (!inWords && !none("background-image") || !none("box-shadow") || ruled.length && !none("border-image-source")) lost.push("inline-paint");
       if (ruled.some((k) => get(`border-${k}-style`) !== "solid")) lost.push("border-style");
@@ -1740,7 +1740,7 @@ function walkCapture(input) {
         const rects = Array.from(e.getClientRects()).filter((r) => r.width > 0 && r.height > 0), whole = /clone/.test(get("box-decoration-break") + get("-webkit-box-decoration-break")), rtl = get("direction") === "rtl";
         const corner = (k, r) => {
           const v = parseFloat(get(`border-${k}-radius`)) || 0;
-          return r23(/%/.test(get(`border-${k}-radius`)) ? v / 100 * Math.min(r.width, r.height) : v);
+          return r24(/%/.test(get(`border-${k}-radius`)) ? v / 100 * Math.min(r.width, r.height) : v);
         };
         rects.forEach((r, i) => {
           const starts = whole || i === 0, ends = whole || i === rects.length - 1, left = rtl ? ends : starts, right = rtl ? starts : ends;
@@ -1896,7 +1896,7 @@ function walkCapture(input) {
   const htmlPath = pathOf(document.documentElement);
   const bodyPath = document.body ? pathOf(document.body) : null;
   const de = document.documentElement;
-  const doc = { w: r23(Math.max(de.scrollWidth, de.clientWidth)), h: r23(Math.max(de.scrollHeight, document.body ? document.body.scrollHeight : 0, de.clientHeight)) };
+  const doc = { w: r24(Math.max(de.scrollWidth, de.clientWidth)), h: r24(Math.max(de.scrollHeight, document.body ? document.body.scrollHeight : 0, de.clientHeight)) };
   if (!rootEl) return { root: null, missing: input.root ? "no element matches " + input.root : "the document has no <body>", doc, elements: 0, skipped, htmlPath, bodyPath };
   if (input.root && !dt.visible(rootEl, { sized: true })) return { root: null, missing: input.root + " matches an element that is not visible (no box, display none, or visibility hidden)", doc, elements: 0, skipped, htmlPath, bodyPath };
   const rootBox = input.root ? pageRect(rootEl.getBoundingClientRect()) : { x: 0, y: 0, w: doc.w, h: doc.h };
@@ -1918,8 +1918,51 @@ function walkCapture(input) {
     const x = w >= right - left ? rtl ? right - w : left : /center/.test(align) ? (left + right - w) / 2 : /right/.test(align) || (align === "end" ? !rtl : !/left/.test(align) && rtl) ? right - w : left;
     count2++;
     if (count2 > input.maxElements) return;
-    into.push({ kind: "run", text, rect: { x: r23(x + scrollX), y: r23(top + scrollY), w: r23(w), h: r23(h) }, lines: 1, unwrapped: true });
+    const shade = cs.getPropertyValue("text-shadow").trim();
+    into.push({ kind: "run", text, rect: { x: r24(x + scrollX), y: r24(top + scrollY), w: r24(w), h: r24(h) }, lines: 1, unwrapped: true, .../^(none|)$/.test(shade) ? {} : { textShadow: shade } });
   };
+  const gradientsOf = (e, cs) => {
+    const get = (p) => cs.getPropertyValue(p).trim(), image = get("background-image"), k = sizes.of(e), sides3 = ["top", "right", "bottom", "left"];
+    if (!/gradient\(/.test(image)) return void 0;
+    const scaled = k === 1 ? image : listOf(image).map((l) => /^url\(/.test(l) ? l : l.replace(/-?[\d.]+(?:e-?\d+)?(?=px)/g, (n) => String(Math.round(Number(n) * k * 1e3) / 1e3))).join(", ");
+    const see = sides3.some((s) => parseFloat(get(`border-${s}-width`)) > 0 && (get(`border-${s}-style`) !== "solid" || /^rgba\(|\//.test(get(`border-${s}-color`))));
+    return {
+      image: scaled,
+      size: get("background-size"),
+      repeat: get("background-repeat"),
+      position: get("background-position"),
+      origin: get("background-origin"),
+      clip: get("background-clip") || get("-webkit-background-clip"),
+      attachment: get("background-attachment"),
+      blend: get("background-blend-mode"),
+      border: sides3.map((s) => px(cs, `border-${s}-width`)),
+      padding: sides3.map((s) => px(cs, "padding-" + s)),
+      ...see ? { seeThrough: true } : {}
+    };
+  };
+  const shadeOf3 = (e, own2, nodes) => {
+    const seen = /* @__PURE__ */ new Map(), get = (s) => s.getPropertyValue("text-shadow").trim() || "none";
+    const add = (v, by) => {
+      seen.set(v === "none" ? v : v + "|" + by, { v, by });
+    };
+    const read = (n, s, around) => {
+      if (n.nodeType === 3) {
+        if ((n.nodeValue || "").trim() && s.getPropertyValue("visibility").trim() !== "hidden") add(get(s), r24(around));
+        return;
+      }
+      if (n.nodeType !== 1) return;
+      const by = getComputedStyle2(n), part = by.getPropertyValue("display").trim() === "contents" ? 1 : parseFloat(by.getPropertyValue("opacity")) || 1;
+      if (!fades(by)) for (const c of inner(n)) read(c, by, around * part);
+    };
+    for (const n of nodes) read(n, own2, 1);
+    for (const rule of ["::first-letter", "::first-line"]) {
+      const v = getComputedStyle2(e, rule).getPropertyValue("text-shadow").trim();
+      if (v && v !== get(own2)) add(v, 1);
+    }
+    const [one] = seen.values();
+    return seen.size > 1 ? { textShadow: null } : one && one.v !== "none" ? { textShadow: one.v, ...one.by < 1 ? { textFade: one.by } : {} } : {};
+  };
+  const oddPicture = (image) => listOf(image).some((l) => !/^(none|)$|^url\(|gradient\(/.test(l));
   const element = (e, cs) => {
     const tag = e.tagName.toLowerCase();
     const get = (p) => cs.getPropertyValue(p).trim();
@@ -1942,22 +1985,22 @@ function walkCapture(input) {
       if (shows.trim()) {
         if (!transparent(get("color"))) control = { text: /^(button|submit|reset)$/.test(type) && !dt.whiteSpace(cs).spaces ? collapse(shows) : shows, placeholder: false, multiline: lines, ...unwrapped };
       } else if (own2 === "" && !ownLabel && (e.getAttribute("placeholder") || "").trim() && !transparent(of("color")) && parseFloat(of("opacity")) !== 0 && of("visibility") !== "hidden") {
-        const faded = parseFloat(of("opacity"));
+        const faded = parseFloat(of("opacity")), shade = of("text-shadow");
         control = {
           text: dt.asDrawn(e, lines ? e.getAttribute("placeholder") || "" : (e.getAttribute("placeholder") || "").replace(/[\r\n]+/g, ""), hint),
           placeholder: true,
           multiline: lines,
           ...unwrapped,
-          hint: { size: parseFloat(of("font-size")), letterSpacing: parseFloat(of("letter-spacing")) || 0, transform: of("text-transform"), opacity: Number.isFinite(faded) ? faded : 1, family: of("font-family") }
+          hint: { size: parseFloat(of("font-size")), letterSpacing: parseFloat(of("letter-spacing")) || 0, transform: of("text-transform"), opacity: Number.isFinite(faded) ? faded : 1, family: of("font-family"), .../^(none|)$/.test(shade) ? {} : { textShadow: shade } }
         };
       }
       if (tag === "select" && !listBox(e) && get("appearance") !== "none") {
-        const r = e.getBoundingClientRect(), sides2 = ["top", "right", "bottom", "left"];
-        arrow = [r23(r.width), r23(r.height), e.currentCSSZoom || 1, ...["appearance", "direction", "writing-mode", "font-size", "background-color", "background-image", "transform"].map(get), ...sides2.flatMap((s) => [`border-${s}-width`, `border-${s}-style`, `border-${s}-color`, `padding-${s}`].map(get))].join("|");
+        const r = e.getBoundingClientRect(), sides3 = ["top", "right", "bottom", "left"];
+        arrow = [r24(r.width), r24(r.height), e.currentCSSZoom || 1, ...["appearance", "direction", "writing-mode", "font-size", "background-color", "background-image", "transform"].map(get), ...sides3.flatMap((s) => [`border-${s}-width`, `border-${s}-style`, `border-${s}-color`, `padding-${s}`].map(get))].join("|");
       }
       if (tag === "textarea" && get("resize") !== "none") {
         const r = e.getBoundingClientRect();
-        arrow = ["resize", r23(r.width % 1), r23(r.height % 1), Math.min(60, Math.floor(r.width)), Math.min(60, Math.floor(r.height)), e.currentCSSZoom || 1, ...["resize", "direction", "color-scheme", "transform"].map(get), ...["top", "right", "bottom", "left"].map((s) => get(`border-${s}-width`))].join("|");
+        arrow = ["resize", r24(r.width % 1), r24(r.height % 1), Math.min(60, Math.floor(r.width)), Math.min(60, Math.floor(r.height)), e.currentCSSZoom || 1, ...["resize", "direction", "color-scheme", "transform"].map(get), ...["top", "right", "bottom", "left"].map((s) => get(`border-${s}-width`))].join("|");
       }
     } else if (tag === "option" && listBoxOf(e)) {
       const label = dt.asDrawn(e, e.label ?? e.text ?? "", cs);
@@ -1978,14 +2021,15 @@ function walkCapture(input) {
     if (!/^(normal|)$/.test(get("mix-blend-mode"))) dropped.push("blend-mode");
     if (!/^(none|)$/.test(get("border-image-source"))) dropped.push("border-image");
     if (/overline/.test(get("text-decoration-line"))) dropped.push("overline");
-    const edges = ["top", "right", "bottom", "left"].filter((s) => parseFloat(get(`border-${s}-width`)) > 0 && !/^(none|hidden)$/.test(get(`border-${s}-style`)) && !transparent(get(`border-${s}-color`)));
+    const edges2 = ["top", "right", "bottom", "left"].filter((s) => parseFloat(get(`border-${s}-width`)) > 0 && !/^(none|hidden)$/.test(get(`border-${s}-style`)) && !transparent(get(`border-${s}-color`)));
     const approximated = [
       .../^(input|textarea|select)$/.test(tag) && !media && /^(vertical|sideways)/.test(get("writing-mode")) ? ["writing-mode"] : [],
-      ...edges.some((s) => get(`border-${s}-style`) !== "solid") ? ["border-style"] : [],
-      ...new Set(edges.map((s) => get(`border-${s}-color`))).size > 1 ? ["border-colors"] : [],
+      ...edges2.some((s) => get(`border-${s}-style`) !== "solid") ? ["border-style"] : [],
+      ...new Set(edges2.map((s) => get(`border-${s}-color`))).size > 1 ? ["border-colors"] : [],
       ...tag === "textarea" && parseFloat(get("text-indent")) !== 0 ? ["text-indent"] : [],
-      ...tag === "fieldset" && edges.length && Array.from(e.children).some((c) => c.tagName.toLowerCase() === "legend" && c.getClientRects().length > 0) ? ["fieldset-legend"] : []
+      ...tag === "fieldset" && edges2.length && Array.from(e.children).some((c) => c.tagName.toLowerCase() === "legend" && c.getClientRects().length > 0) ? ["fieldset-legend"] : []
     ];
+    const boxShadow = get("box-shadow"), textShadow = get("text-shadow"), backgrounds = gradientsOf(e, cs);
     const z = parseInt(get("z-index"), 10);
     const lifted = parseFloat(get("opacity")) < 1 || get("isolation") === "isolate" || ["transform", "translate", "scale", "rotate", "filter", "backdrop-filter", "perspective", "clip-path", "mask-image"].some((p) => !/^(none|)$/.test(get(p))) || !/^(normal|)$/.test(get("mix-blend-mode")) || /transform|opacity|filter|perspective/.test(get("will-change")) || /paint|layout|strict|content/.test(get("contain"));
     const alt = tag === "img" ? (e.getAttribute("alt") || "").trim() : "";
@@ -2014,7 +2058,12 @@ function walkCapture(input) {
       columnGap: pxOrNull(get("column-gap")),
       clip: /hidden|clip|auto|scroll/.test(ov) && tag !== "html" && tag !== "body",
       objectFit: get("object-fit"),
-      backgroundImages: backgroundsOf(bgImage, get("background-size"), get("background-repeat")),
+      backgroundImages: backgroundsOf2(bgImage, get("background-size"), get("background-repeat")),
+      ...drawsShadow(boxShadow) ? { boxShadow } : {},
+      .../^(none|)$/.test(textShadow) ? {} : { textShadow },
+      ...backgrounds ? { backgrounds } : {},
+      ...listOf(boxShadow).some((v) => /\binset\b/.test(v) && drawsShadow(v)) && ["top", "right", "bottom", "left"].some((s) => parseFloat(get(`border-${s}-width`)) > 0) ? { insetBorder: ["top", "right", "bottom", "left"].map((s) => px(cs, `border-${s}-width`)) } : {},
+      ...oddPicture(bgImage) ? { oddPicture: true } : {},
       fontStyle: get("font-style"),
       textAlign: get("text-align"),
       textDecoration: get("text-decoration-line"),
@@ -2198,7 +2247,8 @@ function walkCapture(input) {
     const y = line ? line.top : r.top + px(cs, "border-top-width") + px(cs, "padding-top");
     count2++;
     if (count2 > input.maxElements) return;
-    into.push({ kind: "run", text: m.text.trim(), rect: { x: r23(x + scrollX), y: r23(y + scrollY), w: r23(Math.max(1, glyphs)), h: r23(h) }, lines: 1, marker: { of: el.path, color: ms.getPropertyValue("color").trim(), ...styled ? { styled: true } : {} } });
+    const shade = ms.getPropertyValue("text-shadow").trim();
+    into.push({ kind: "run", text: m.text.trim(), rect: { x: r24(x + scrollX), y: r24(y + scrollY), w: r24(Math.max(1, glyphs)), h: r24(h) }, lines: 1, marker: { of: el.path, color: ms.getPropertyValue("color").trim(), ...styled ? { styled: true } : {} }, .../^(none|)$/.test(shade) ? {} : { textShadow: shade } });
   };
   const visit = (e, into) => {
     const tag = e.tagName.toLowerCase();
@@ -2273,7 +2323,7 @@ function walkCapture(input) {
               bottom = Math.min(bottom, at2.bottom + scrollY);
             }
           }
-          return { x: r23(left), y: r23(top), w: r23(right - left), h: r23(bottom - top) };
+          return { x: r24(left), y: r24(top), w: r24(right - left), h: r24(bottom - top) };
         }).filter((q) => q.w > 0 && q.h > 0).filter((q) => q.y + q.h > r.y + r.h + 0.5 || q.x < r.x - 0.5 || q.x + q.w > r.x + r.w + 0.5);
         if (out.length) el.sticking = out;
       } else if (id.codeName) el.codeName = id.codeName;
@@ -2296,8 +2346,8 @@ function walkCapture(input) {
           const said = indent2 && leadOf(indent2);
           const tabbed = beside && start && (e.textContent || "").includes("	") ? drawnText(nodes, cs, start, null, true) : null;
           const wrapped = softWraps(nodes, cs, start), { rect, room, fit } = wrapped && box.lines > 1 && cutAt === null ? roomed(e, nodes, cs, start, null, box.rect, null, only?.room, indent2?.inText ? indent2.by + indent2.lead : 0) : { rect: box.rect, room: box.lines === 1 && cutAt === null ? besideFloat(cs, box.rect, only?.room) : null, fit: void 0 };
-          const paints = inlineBoxes(nodes).filter((q) => cutAt === null || q.rect.x < r.x + r.w && q.rect.y + q.rect.h / 2 < r.y + r.h).map((q) => cutAt === null ? q : { ...q, rect: { ...q.rect, w: r23(Math.min(q.rect.w, r.x + r.w - q.rect.x)) } });
-          el.text = { rect, lines: box.lines, ...wrapped ? {} : { unwrapped: true }, ...room ? { room } : {}, ...fit ? { fit } : {}, ...paints.length ? { paints } : {}, ...spacedBy(stylesOf(e, nodes, cs, drawn === null ? null : start, null, tabbed ?? shown, said && { lead: said.lead, by: said.indent }), said?.indent ?? 0), ...drawn !== null || tabbed !== null && tabbed !== shown ? { drawn: tabbed ?? shown } : {}, ...cutAt !== null ? { cut: cutAt } : {}, ...beside?.unsure ? { unsure: true } : {}, ...beside?.over || only?.over ? { over: true } : {} };
+          const paints = inlineBoxes(nodes).filter((q) => cutAt === null || q.rect.x < r.x + r.w && q.rect.y + q.rect.h / 2 < r.y + r.h).map((q) => cutAt === null ? q : { ...q, rect: { ...q.rect, w: r24(Math.min(q.rect.w, r.x + r.w - q.rect.x)) } });
+          el.text = { rect, lines: box.lines, ...shadeOf3(e, cs, nodes), ...wrapped ? {} : { unwrapped: true }, ...room ? { room } : {}, ...fit ? { fit } : {}, ...paints.length ? { paints } : {}, ...spacedBy(stylesOf(e, nodes, cs, drawn === null ? null : start, null, tabbed ?? shown, said && { lead: said.lead, by: said.indent }), said?.indent ?? 0), ...drawn !== null || tabbed !== null && tabbed !== shown ? { drawn: tabbed ?? shown } : {}, ...cutAt !== null ? { cut: cutAt } : {}, ...beside?.unsure ? { unsure: true } : {}, ...beside?.over || only?.over ? { over: true } : {} };
         }
       } else if (!el.control) kids(e, el.children);
     }
@@ -2347,7 +2397,7 @@ function walkCapture(input) {
       const below = (r) => !line || r.top >= line.top + line.height / 2;
       const tall = c.r.height + 0.5;
       const level = boxes.every((r, i) => r.height <= tall && r.top >= (boxes[i - 1] || r).top);
-      let start = c.k, length = 1;
+      let start = c.k, length2 = 1;
       while (c) {
         if (below(c.r)) {
           line = c.r;
@@ -2355,7 +2405,7 @@ function walkCapture(input) {
             back = { node: n, offset: c.offset };
             return true;
           }
-          length = Math.max(1, c.k - start);
+          length2 = Math.max(1, c.k - start);
           start = c.k;
         }
         if (!level) {
@@ -2366,7 +2416,7 @@ function walkCapture(input) {
           const d = drawn(k);
           return !d || below(d.r);
         };
-        let on = c.k, past = Math.min(ink.length, Math.max(c.k + 1, start + length));
+        let on = c.k, past = Math.min(ink.length, Math.max(c.k + 1, start + length2));
         if (isPast(past)) for (let step = 1; past - step > on; step *= 2) {
           if (!isPast(past - step)) {
             on = past - step;
@@ -2419,11 +2469,11 @@ function walkCapture(input) {
     let chars = 0;
     const list = [];
     let row = null, above = null;
-    const takes = (q, w, sides2 = 0) => {
-      least = Math.min(least, w + sides2);
+    const takes = (q, w, sides3 = 0) => {
+      least = Math.min(least, w + sides3);
       if (q && (!q[2] || w < q[2])) {
         q[2] = w;
-        if (sides2 > 0.1) q[4] = r23(sides2);
+        if (sides3 > 0.1) q[4] = r24(sides3);
         else if (q.length > 4) q.length = 4;
       }
     };
@@ -2478,9 +2528,9 @@ function walkCapture(input) {
           for (const k of rects) right = Math.max(right, k.right);
           const next = line !== null && r.top >= (line.top + line.bottom) / 2 && (rtl ? r.right > line.l + 0.5 : r.left < line.r - 0.5);
           if (line && !next) {
-            const between = r.left >= line.r ? r.left - line.r : line.l - r.right;
-            if (spaced && between - tail - opens > 0) space = (between - tail - opens) / gap;
-            if (spaced && spread) loose += Math.max(0, between - tail - opens - plain(blankIn) * gap);
+            const between2 = r.left >= line.r ? r.left - line.r : line.l - r.right;
+            if (spaced && between2 - tail - opens > 0) space = (between2 - tail - opens) / gap;
+            if (spaced && spread) loose += Math.max(0, between2 - tail - opens - plain(blankIn) * gap);
             if (spaced) pad = 0;
             line = { ...line, l: Math.min(line.l, r.left), r: Math.max(line.r, r.right) };
           } else {
@@ -2490,10 +2540,10 @@ function walkCapture(input) {
               ends(wide - tail);
               range.setEnd(n, at2 + ((m[0].codePointAt(0) ?? 0) > 65535 ? 2 : 1));
               begins(first, spaced ? wide + (spread ? plain(blankIn) : space) * gap + (range.getClientRects()[0]?.width ?? 0) : 0);
-              const cut = (m[0].search(dash) + 1) % m[0].length;
+              const cut2 = (m[0].search(dash) + 1) % m[0].length;
               upTo = spaced ? wide + (spread ? plain(blankIn) : space) * gap : null;
-              if (upTo !== null && cut > 0) {
-                range.setEnd(n, at2 + cut);
+              if (upTo !== null && cut2 > 0) {
+                range.setEnd(n, at2 + cut2);
                 const w = upTo + (range.getClientRects()[0]?.width ?? 0);
                 takes(above, w + opens);
                 upTo = null;
@@ -2568,11 +2618,11 @@ function walkCapture(input) {
     };
     const done = nodes.some((n) => read(n, style, true));
     if (!done || words <= MAX_WORDS) lineEnds();
-    return { less, right, all: words <= MAX_WORDS, ...flat && words <= MAX_WORDS && most > 0 ? { fit: { w: r23(most), ...sure && least < Infinity ? { next: r23(least) } : {}, ...parts0 > 0 && parts0 < most - 0.5 ? { parted: true } : {}, lines: list.map(([at2, w, next, over, sides2]) => [at2, r23(w), r23(next), r23(over), ...sides2 ? [sides2] : []]), chars } } : {} };
+    return { less, right, all: words <= MAX_WORDS, ...flat && words <= MAX_WORDS && most > 0 ? { fit: { w: r24(most), ...sure && least < Infinity ? { next: r24(least) } : {}, ...parts0 > 0 && parts0 < most - 0.5 ? { parted: true } : {}, lines: list.map(([at2, w, next, over, sides3]) => [at2, r24(w), r24(next), r24(over), ...sides3 ? [sides3] : []]), chars } } : {} };
   };
   const roomed = (e, nodes, style, start, to, rect, before, given, indent2 = 0) => {
     const lines = filled(nodes, style, start, to, before !== null, indent2);
-    const w = r23(lines.right + scrollX - rect.x);
+    const w = r24(lines.right + scrollX - rect.x);
     const drawn = dt.whiteSpace(style).spaces && lines.all && w > 0 && w < rect.w ? { ...rect, w } : rect;
     const fit = lines.fit ? { fit: lines.fit } : {};
     if (given) return { rect: drawn, room: given, ...fit };
@@ -2767,8 +2817,8 @@ function walkCapture(input) {
         from,
         to: { node: from.node, offset: end },
         rule: e,
-        size: r23(size2),
-        rect: { x: r23(r.left + scrollX), y: r23(base - (m2.fontBoundingBoxAscent ?? size2) + scrollY), w: r23(m2.width), h: r23((m2.fontBoundingBoxAscent ?? size2) + (m2.fontBoundingBoxDescent ?? 0)) },
+        size: r24(size2),
+        rect: { x: r24(r.left + scrollX), y: r24(base - (m2.fontBoundingBoxAscent ?? size2) + scrollY), w: r24(m2.width), h: r24((m2.fontBoundingBoxAscent ?? size2) + (m2.fontBoundingBoxDescent ?? 0)) },
         taking: { left: drawn.left - sidesOf(s, "left"), right: drawn.right + sidesOf(s, "right"), top: lineTop + scrollY, bottom: lineTop + Math.max(1, Math.floor(sinks)) * lh + scrollY, side: block.rtl ? "right" : "left", shape: false, known: true, holder: holderOf(block.b), of: block.b, drawn }
       };
     }
@@ -2858,7 +2908,7 @@ function walkCapture(input) {
     lead = Math.abs(lead) > 0.1 ? lead : 0;
     return { by, lead, inText: by + lead > 0 && align === "left" && !rtl };
   };
-  const leadOf = (i) => i.inText ? { indent: r23(i.by + i.lead), lead: i.lead } : { lead: i.lead };
+  const leadOf = (i) => i.inText ? { indent: r24(i.by + i.lead), lead: i.lead } : { lead: i.lead };
   const leadsWithBox = (b, first) => {
     let found = null;
     const read = (n) => {
@@ -3061,7 +3111,7 @@ function walkCapture(input) {
       while (k < chars.length && (chars[k]?.shown === false || !(chars[k]?.c ?? "").trim())) k++;
       const r = rectAt(k), room = rooms[i];
       if (r && mid(r) && room) {
-        room.lo = r23(r.left + scrollX);
+        room.lo = r24(r.left + scrollX);
         touched = true;
       }
     }
@@ -3144,7 +3194,7 @@ function walkCapture(input) {
     }
     const places = out.map((g) => chars[startAt(g.from)].place);
     for (const [i, g] of out.entries()) {
-      const room = { x: r23(g.lo), w: r23(wide(g)), ...g.lo > block.left + 0.5 || g.hi < block.right - 0.5 ? { float: true } : {} };
+      const room = { x: r24(g.lo), w: r24(wide(g)), ...g.lo > block.left + 0.5 || g.hi < block.right - 0.5 ? { float: true } : {} };
       parts.push({ from: places[i], to: places[i + 1] ?? to, ...g.shape ? {} : { room }, ...justify && i < out.length - 1 && less(g.end - 1) !== Infinity ? { spread: true } : {}, ...i < out.length - 1 && parted(g.end) ? { hyphen: true } : {}, ...i > 0 && parted(g.from) ? { hyphened: true } : {}, ...crossed(g.from, g.end) });
     }
     const lead = parts.find((q) => !q.letter);
@@ -3222,7 +3272,7 @@ function walkCapture(input) {
       else left = Math.max(left, rect.x - Math.max(0, Math.min(rect.x, ...line.map((o) => o.x)) - left));
     }
     if (!known2 || rect.x < left - 1 || end > right + 1) return null;
-    return { x: r23(left), w: r23(right - left) };
+    return { x: r24(left), w: r24(right - left) };
   };
   const spacedBy = (said, indent2) => indent2 ? { ...said, space: { ...said.space, indent: indent2 } } : said;
   const ownOf = (e, nodes, start, to) => {
@@ -3271,6 +3321,7 @@ function walkCapture(input) {
       text,
       rect,
       lines: box.lines,
+      ...shadeOf3(e, own2, nodes),
       ...styles.styles ? {} : ownOf(e, nodes, start, to),
       ...wrapped ? {} : { unwrapped: true },
       ...room ? { room } : {},
@@ -3284,9 +3335,9 @@ function walkCapture(input) {
     };
     if (cutAfter(e) === 1 && box.lines === 1) {
       const r = e.getBoundingClientRect();
-      const edge = r23(r.left + (e.clientLeft + e.clientWidth) * sizes.of(e) - px(own2, "padding-right") + scrollX);
+      const edge = r24(r.left + (e.clientLeft + e.clientWidth) * sizes.of(e) - px(own2, "padding-right") + scrollX);
       if (box.rect.x + box.rect.w > edge + 1 && edge - box.rect.x > 1) {
-        out.rect = { ...box.rect, w: r23(edge - box.rect.x) };
+        out.rect = { ...box.rect, w: r24(edge - box.rect.x) };
         out.cut = 1;
       }
     }
@@ -3299,7 +3350,7 @@ function walkCapture(input) {
     const s = getComputedStyle2(cap.rule, "::first-letter"), own2 = getComputedStyle2(e), get = (p) => s.getPropertyValue(p).trim();
     const high = cap.rect ? cap.rect.h : parseFloat(get("line-height")) || null, lines = get("text-decoration-line").split(" ").filter((l2) => l2 === "underline" || l2 === "line-through").join(" ");
     const face = ["font-family", "font-weight", "font-style"].some((p) => get(p) !== own2.getPropertyValue(p).trim());
-    const box = cap.taking.drawn ?? { left: rect.x, right: rect.x + rect.w, top: rect.y, bottom: rect.y + rect.h }, back = get("background-color");
+    const shade = get("text-shadow"), box = cap.taking.drawn ?? { left: rect.x, right: rect.x + rect.w, top: rect.y, bottom: rect.y + rect.h }, back = get("background-color");
     const [t = 0, r = 0, b = 0, l = 0] = ["top", "right", "bottom", "left"].map((k) => get(`border-${k}-style`) === "none" ? 0 : px(s, `border-${k}-width`));
     return {
       kind: "run",
@@ -3307,8 +3358,9 @@ function walkCapture(input) {
       rect,
       lines: 1,
       unwrapped: true,
+      .../^(none|)$/.test(shade) ? {} : { textShadow: shade },
       letter: {
-        rect: { x: r23(box.left), y: r23(box.top), w: r23(box.right - box.left), h: r23(box.bottom - box.top) },
+        rect: { x: r24(box.left), y: r24(box.top), w: r24(box.right - box.left), h: r24(box.bottom - box.top) },
         background: transparent(back) || back === "" ? null : back,
         border: t + r + b + l > 0 ? { widths: [t, r, b, l], color: get(`border-${t ? "top" : r ? "right" : b ? "bottom" : "left"}-color`) } : null,
         radius: px(s, "border-top-left-radius")
@@ -3316,7 +3368,7 @@ function walkCapture(input) {
       styles: {
         parts: [{ text, font: 0 }],
         own: [],
-        box: { y: r23(rect.y - (high === null ? 0 : Math.floor((high - rect.h) / 2))), h: high ?? rect.h },
+        box: { y: r24(rect.y - (high === null ? 0 : Math.floor((high - rect.h) / 2))), h: high ?? rect.h },
         fonts: [{ paths: [], face, family: get("font-family"), size: cap.size ?? parseFloat(get("font-size")), weight: parseFloat(get("font-weight")), style: get("font-style"), lineHeight: high, letterSpacing: parseFloat(get("letter-spacing")) || 0, color: get("color"), transform: get("text-transform"), decoration: lines }]
       }
     };
@@ -3404,7 +3456,18 @@ function walkCapture(input) {
     else if (id.codeName) root.codeName = id.codeName;
   }
   if (!root.component) kids(rootEl, root.children);
-  return { root, doc, elements: count2, skipped, htmlPath, bodyPath };
+  const hs = getComputedStyle2(de), page = input.root ? void 0 : gradientsOf(de, hs);
+  const sides2 = ["top", "right", "bottom", "left"], edges = { border: sides2.map((s) => px(hs, `border-${s}-width`)), padding: sides2.map((s) => px(hs, "padding-" + s)) };
+  const tints = [hs, ...document.body ? [getComputedStyle2(document.body)] : []].map((s) => s.getPropertyValue("background-color").trim()).filter((c) => c !== "" && !transparent(c));
+  const canvas = !input.root && (page || root.backgrounds) ? {
+    from: !transparent(hs.getPropertyValue("background-color").trim()) || !/^(none|)$/.test(hs.getPropertyValue("background-image").trim()) ? "html" : "body",
+    html: pageRect(de.getBoundingClientRect()),
+    body: pageRect(rootEl.getBoundingClientRect()),
+    ...page ? { backgrounds: page } : {},
+    ...edges.border.some((v) => v > 0) || edges.padding.some((v) => v > 0) ? { edges } : {},
+    ...oddPicture(hs.getPropertyValue("background-image").trim()) ? { oddPicture: true } : {}
+  } : void 0;
+  return { root, doc, elements: count2, skipped, htmlPath, bodyPath, ...canvas ? { canvas } : {}, ...page || root.backgrounds ? { ground: (page && transparent(hs.getPropertyValue("background-color").trim()) ? void 0 : tints[0]) ?? "rgb(255, 255, 255)" } : {} };
 }
 function eagerImages() {
   let loading = 0;
@@ -3556,12 +3619,12 @@ function paintArrow(arg) {
   if (arg.handle) for (const [k, v] of [["background", arg.color], ["border-color", arg.color], ["box-shadow", "none"], ["border-radius", "0"]]) el.style.setProperty(k, v, "important");
   el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
   const r = el.getBoundingClientRect(), s = getComputedStyle(el), zoom = el.currentCSSZoom || 1;
-  let cut = s.getPropertyValue("clip-path").trim() !== "none";
-  for (let p = window.__dt.parent(el); p && !cut && p !== document.documentElement && p !== document.body; p = window.__dt.parent(p)) {
+  let cut2 = s.getPropertyValue("clip-path").trim() !== "none";
+  for (let p = window.__dt.parent(el); p && !cut2 && p !== document.documentElement && p !== document.body; p = window.__dt.parent(p)) {
     const ps = getComputedStyle(p), b = p.getBoundingClientRect(), clips = (axis) => ps.getPropertyValue("overflow-" + axis).trim() !== "visible";
-    cut = ps.getPropertyValue("clip-path").trim() !== "none" || clips("x") && (b.left > r.left + 0.5 || b.right < r.right - 0.5) || clips("y") && (b.top > r.top + 0.5 || b.bottom < r.bottom - 0.5);
+    cut2 = ps.getPropertyValue("clip-path").trim() !== "none" || clips("x") && (b.left > r.left + 0.5 || b.right < r.right - 0.5) || clips("y") && (b.top > r.top + 0.5 || b.bottom < r.bottom - 0.5);
   }
-  return { cut, rtl: s.getPropertyValue("direction").trim() === "rtl", x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height, borders: ["top", "right", "bottom", "left"].map((p) => (parseFloat(s.getPropertyValue(`border-${p}-width`)) || 0) * zoom), zoom };
+  return { cut: cut2, rtl: s.getPropertyValue("direction").trim() === "rtl", x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height, borders: ["top", "right", "bottom", "left"].map((p) => (parseFloat(s.getPropertyValue(`border-${p}-width`)) || 0) * zoom), zoom };
 }
 function drawnControls(paths) {
   const kindOf = (e) => {
@@ -3858,7 +3921,447 @@ function spacedParts(parts, space, own2, plain = false, tuned) {
   return out;
 }
 
+// bridge/src/gradient-spec.ts
+var GRADIENT_KINDS = ["GRADIENT_LINEAR", "GRADIENT_RADIAL", "GRADIENT_ANGULAR", "GRADIENT_DIAMOND"];
+var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isNum = (v) => typeof v === "number" && Number.isFinite(v);
+var isGradientKind = (v) => typeof v === "string" && GRADIENT_KINDS.indexOf(v) >= 0;
+function gradientStopsProblem(v) {
+  if (!Array.isArray(v)) return "must be a list of stops ({pos, color}), at least 2";
+  if (v.length < 2) return "has " + v.length + " stop" + (v.length === 1 ? "" : "s") + "; a gradient needs at least 2 (for one colour, write a solid paint)";
+  let before = -Infinity;
+  for (let i = 0; i < v.length; i++) {
+    const s = v[i];
+    const at2 = "[" + i + "]";
+    if (!isObj(s)) return at2 + " must be a stop object {pos, color}";
+    for (const k of Object.keys(s)) {
+      if (s[k] === void 0 || k === "pos" || k === "color") continue;
+      if (k === "tokens") return at2 + ".tokens: a gradient stop cannot be bound to a variable yet; give its `color`";
+      return at2 + "." + k + ": not a field of a gradient stop (`pos` and `color` are)";
+    }
+    if (s.pos === void 0) return at2 + " is missing pos (where the stop is, from 0 to 1)";
+    if (s.color === void 0) return at2 + " is missing color (a hex colour)";
+    if (!isNum(s.pos) || s.pos < 0 || s.pos > 1) return at2 + ".pos must be a number from 0 to 1";
+    if (s.pos < before) return at2 + ".pos (" + s.pos + ") is before the stop ahead of it (" + before + "); stops go in order";
+    if (!parseHexColor(s.color)) return at2 + ".color is not " + HEX_COLOR_HINT;
+    before = s.pos;
+  }
+  return null;
+}
+function isGradientTransform(v) {
+  return Array.isArray(v) && v.length === 2 && v.every((row) => Array.isArray(row) && row.length === 3 && row.every(isNum));
+}
+function gradientTransformProblem(v) {
+  if (!isGradientTransform(v)) return "must be two rows of three numbers, [[a, b, c], [d, e, f]] (Figma's gradient transform; [[1, 0, 0], [0, 1, 0]] runs left to right)";
+  const [[a, b], [d, e]] = v;
+  if (Math.abs(a * e - b * d) < 1e-9) return "has no inverse (its two rows point the same way), so it places no gradient";
+  return null;
+}
+var anchors = (kind) => kind === "GRADIENT_LINEAR" ? [{ x: 0, y: 0.5 }, { x: 1, y: 0.5 }, { x: 0, y: 1 }] : [{ x: 0.5, y: 0.5 }, { x: 1, y: 0.5 }, { x: 0.5, y: 1 }];
+var r6 = (n) => {
+  const r = Math.round(n * 1e6) / 1e6;
+  return r === 0 ? 0 : r;
+};
+function widthHandle(kind, start, end) {
+  const k = kind === "GRADIENT_LINEAR" ? 0.5 : 1;
+  return { x: start.x - (end.y - start.y) * k, y: start.y + (end.x - start.x) * k };
+}
+function transformOf(kind, h, box) {
+  if (!(box.w > 0) || !(box.h > 0)) return null;
+  const w = h.width !== void 0 ? h.width : widthHandle(kind, h.start, h.end);
+  const unit2 = (p) => ({ x: p.x / box.w, y: p.y / box.h });
+  const s = unit2(h.start), e = unit2(h.end), q = unit2(w);
+  const [g0, g1, g2] = anchors(kind);
+  const kx = 1 / (g1.x - g0.x), ky = 1 / (g2.y - g0.y);
+  const cx = { x: (e.x - s.x) * kx, y: (e.y - s.y) * kx }, cy = { x: (q.x - s.x) * ky, y: (q.y - s.y) * ky };
+  const t = { x: s.x - cx.x * g0.x - cy.x * g0.y, y: s.y - cx.y * g0.x - cy.y * g0.y };
+  const det = cx.x * cy.y - cy.x * cx.y;
+  if (![cx.x, cx.y, cy.x, cy.y, t.x, t.y].every(isNum) || Math.abs(det) < 1e-12) return null;
+  const a = cy.y / det, b = -cy.x / det, d = -cx.y / det, e2 = cx.x / det;
+  const out = [[r6(a), r6(b), r6(-(a * t.x + b * t.y))], [r6(d), r6(e2), r6(-(d * t.x + e2 * t.y))]];
+  return gradientTransformProblem(out) === null ? out : null;
+}
+
+// design-to-code/css-paint.ts
+var UNWRITTEN_WORDS = {
+  color: "in a colour space this does not read",
+  repeating: "a repeating gradient",
+  tiled: "one that is tiled, or does not fill its box once (background-size, -position, -repeat)",
+  fixed: "one that stays with the window (background-attachment: fixed)",
+  letters: "one in the letters of a text (background-clip: text)",
+  blend: "one that is blended with what is under it (background-blend-mode)",
+  syntax: "one written in a way this does not read",
+  "no-fill": "on a box that paints nothing itself, whose contents Figma would shadow",
+  "under-picture": "an inset one, which the page paints under a picture and Figma over it",
+  instance: "on a component's instance, whose look is the component's"
+};
+var r22 = (n) => {
+  const r = Math.round(n * 100) / 100;
+  return r === 0 ? 0 : r;
+};
+var r4 = (n) => {
+  const r = Math.round(n * 1e4) / 1e4;
+  return r === 0 ? 0 : r;
+};
+function split(v, sep) {
+  const out = [];
+  let depth = 0, quote = "", cur = "";
+  for (const ch of v) {
+    if (quote) {
+      if (ch === quote) quote = "";
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "(") depth++;
+    else if (ch === ")") depth = Math.max(0, depth - 1);
+    if (depth === 0 && !quote && (sep === "," ? ch === "," : /\s/.test(ch))) {
+      if (cur.trim()) out.push(cur.trim());
+      cur = "";
+    } else cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+var NUMBER = "-?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[+-]?\\d+)?";
+var PX = new RegExp(`^${NUMBER}(?:px)?$`, "i");
+var ONE = new RegExp(`^(${NUMBER})(px|%|deg|grad|rad|turn)?$`, "i");
+function length(v, base) {
+  const m = ONE.exec(v);
+  if (m) {
+    const n = Number(m[1]), unit2 = (m[2] ?? "").toLowerCase();
+    if (!unit2) return n === 0 ? 0 : null;
+    return unit2 === "px" ? n : n / { "%": 100, deg: 360, grad: 400, rad: 2 * Math.PI, turn: 1 }[unit2] * base;
+  }
+  const calc = /^calc\((.*)\)$/is.exec(v);
+  if (!calc) return null;
+  let sum = 0, sign = 1, next = true;
+  for (const t of split(calc[1] ?? "", " ")) {
+    if (!next) {
+      if (t !== "+" && t !== "-") return null;
+      sign = t === "-" ? -1 : 1;
+      next = true;
+      continue;
+    }
+    const n = length(t, base);
+    if (n === null) return null;
+    sum += sign * n;
+    next = false;
+  }
+  return next ? null : sum;
+}
+var ringOf = (b) => b && b.from === "box-shadow" ? { widths: b.widths, color: b.color, inset: b.align === "inside" } : null;
+function entriesOf(v) {
+  return /^(none|)$/.test(v.trim()) ? [] : split(v, ",").map((e) => {
+    const lens = [], colour = [];
+    let inset = false;
+    for (const t of split(e, " ")) if (t === "inset") inset = true;
+    else if (PX.test(t)) lens.push(parseFloat(t));
+    else colour.push(t);
+    const [x = 0, y = 0, blur = 0, spread = 0] = lens;
+    return { inset, color: parseCssColor(colour.join(" ")), x, y, blur, spread };
+  });
+}
+function isRing(e, ring) {
+  const c = parseCssColor(ring.color), at2 = (n, i) => Math.abs(n - (ring.widths[i] ?? 0)) < 0.011;
+  if (!c || e.color && formatHex(c) !== formatHex(e.color) || e.blur !== 0 || e.inset !== ring.inset) return false;
+  if (e.x === 0 && e.y === 0) return e.spread > 0 && [0, 1, 2, 3].every((i) => at2(e.spread, i));
+  return e.inset && e.spread === 0 && e.x === 0 !== (e.y === 0) && at2(Math.max(0, e.y), 0) && at2(Math.max(0, -e.x), 1) && at2(Math.max(0, -e.y), 2) && at2(Math.max(0, e.x), 3);
+}
+function shadowsOf(value, ring = null) {
+  const effects = [];
+  let unread = false, ringed = false, over = false;
+  const entries = entriesOf(value ?? ""), named = ring !== null && entries.some((e) => e.color && isRing(e, ring));
+  for (const e of entries) {
+    if (!e.color) {
+      if (!ring || named || !isRing(e, ring)) unread = true;
+      continue;
+    }
+    if (ring && isRing(e, ring)) {
+      ringed = true;
+      continue;
+    }
+    if (e.color.a <= 0) continue;
+    if (e.x === 0 && e.y === 0 && e.blur === 0 && e.spread <= 0) continue;
+    if (ring && !ringed && e.inset === ring.inset) over = true;
+    const spread = r22(e.spread);
+    effects.unshift({ type: e.inset ? "inner_shadow" : "drop_shadow", color: formatHex(e.color), offset: { x: r22(e.x), y: r22(e.y) }, radius: r22(e.blur), ...spread ? { spread } : {} });
+  }
+  return { effects, lost: unread ? ["color"] : [], ...over ? { overRing: true } : {} };
+}
+var strokeRoom = (b, inset) => ({ inside: inset?.length ? Math.min(...inset) : 0, outside: b && b.from !== "border" && b.align !== "inside" ? Math.max(0, ...b.widths) / (b.align === "center" ? 2 : 1) : 0 });
+var spreadBy = (effects, room) => effects.map(({ spread = 0, ...e }) => {
+  const s = r22(spread + (e.type === "inner_shadow" ? room.inside : -room.outside));
+  return { ...e, ...s ? { spread: s } : {} };
+});
+var textShadowsOf = (value, fade = 1) => {
+  const kept = entriesOf(value ?? "").filter((e) => !e.color || e.color.a > 0);
+  return { effects: kept.flatMap((e) => e.color ? [{ type: "drop_shadow", color: formatHex({ ...e.color, a: e.color.a * fade }), offset: { x: r22(e.x), y: r22(e.y) }, radius: r22(e.blur) }] : []).reverse(), lost: kept.some((e) => !e.color) ? ["color"] : [] };
+};
+var sameRgb = (a, b) => formatHex({ ...a, a: 1 }) === formatHex({ ...b, a: 1 });
+function between(a, b, at2) {
+  const t = b.at > a.at ? (at2 - a.at) / (b.at - a.at) : 1, alpha = a.color.a * (1 - t) + b.color.a * t;
+  const mix = (x, y) => alpha > 0 ? (x * a.color.a * (1 - t) + y * b.color.a * t) / alpha : x;
+  return { r: mix(a.color.r, b.color.r), g: mix(a.color.g, b.color.g), b: mix(a.color.b, b.color.b), a: alpha };
+}
+function colourAt(stops, at2) {
+  const i = stops.findIndex((s) => s.at > at2), a = stops[i - 1], b = stops[i];
+  const edge = i === 0 ? stops[0] : stops[stops.length - 1];
+  return a && b ? between(a, b, at2) : edge?.color ?? { r: 0, g: 0, b: 0, a: 0 };
+}
+function cut(stops, from, to) {
+  const inside = stops.filter((s) => s.at >= from && s.at <= to), first = stops[0], last = stops[stops.length - 1];
+  return [...first && first.at < from ? [{ at: from, color: colourAt(stops, from) }] : [], ...inside, ...last && last.at > to ? [{ at: to, color: colourAt(stops, to) }] : []];
+}
+function stopsOf(parts, size2) {
+  const all = [];
+  let modern = false;
+  for (const p of parts) {
+    const tokens = split(p, " "), places = [], colour = [];
+    for (const t of tokens) {
+      const at2 = size2 > 0 ? length(t, size2) : null;
+      if (at2 !== null) places.push(at2 / size2);
+      else colour.push(t);
+    }
+    if (!colour.length) {
+      if (places.length !== 1) return "syntax";
+      all.push({ at: places[0] ?? 0, color: null });
+      continue;
+    }
+    const text = colour.join(" "), color = parseCssColor(text);
+    if (!color) return /^(?!calc)[a-z-]+\(.*\)$/i.test(text) ? "color" : "syntax";
+    if (/^(oklab|oklch|lab|lch|color|color-mix)\(/i.test(text)) modern = true;
+    if (places.length > 2) return "syntax";
+    if (places.length) for (const at2 of places) all.push({ at: at2, color });
+    else all.push({ at: null, color });
+  }
+  if (!all.some((s) => s.color)) return "syntax";
+  const first = all[0], last = all[all.length - 1];
+  if (first && first.at === null) first.at = 0;
+  if (last && last.at === null) last.at = 1;
+  let far = -Infinity;
+  for (const s of all) if (s.at !== null) far = s.at = Math.max(far, s.at);
+  for (let i = 0; i < all.length; i++) if (all[i]?.at === null) {
+    let j = i;
+    while (all[j]?.at === null) j++;
+    const from = all[i - 1]?.at ?? 0, to = all[j]?.at ?? 1;
+    for (let k = i; k < j; k++) {
+      const s = all[k];
+      if (s) s.at = from + (to - from) * (k - i + 1) / (j - i + 1);
+    }
+  }
+  const hint = all.some((s, i) => {
+    const a = all[i - 1], b = all[i + 1];
+    return s.color === null && a?.color && b?.color && formatHex(a.color) !== formatHex(b.color) && Math.abs((s.at ?? 0) - ((a.at ?? 0) + (b.at ?? 0)) / 2) > 5e-4;
+  });
+  const stops = all.flatMap((s) => s.color ? [{ at: s.at ?? 0, color: s.color }] : []), one = stops[0];
+  if (stops.length === 1 && one) stops.push({ ...one, at: Math.max(1, one.at) });
+  return { stops, hint, modern };
+}
+function clear(stops) {
+  return stops.flatMap((s, i) => {
+    if (s.color.a > 0) return [s];
+    const a = stops[i - 1], b = stops[i + 1], left = a && a.color.a > 0 ? a.color : null, right = b && b.color.a > 0 ? b.color : null;
+    const as = (c) => ({ at: s.at, color: { ...c, a: 0 } });
+    if (left && right) return sameRgb(left, right) ? [as(left)] : [as(left), as(right)];
+    return [as(left ?? right ?? s.color)];
+  });
+}
+function place(v, w, h) {
+  const t = split(v, " ").map((x2) => x2.toLowerCase()), side = (s) => s !== void 0 && /^(left|right|top|bottom|center)$/.test(s);
+  const of = (s, base) => s === void 0 || s === "center" ? base / 2 : s === "left" || s === "top" ? 0 : s === "right" || s === "bottom" ? base : length(s, base);
+  let x = null, y = null;
+  if (t.length <= 2) {
+    const [a = "center", b] = t, turned = /^(top|bottom)$/.test(a) || b !== void 0 && /^(left|right)$/.test(b);
+    x = of(turned ? b : a, w);
+    y = of(turned ? a : b, h);
+  } else {
+    const seen = {};
+    for (let i = 0; i < t.length; i++) {
+      const s = t[i] ?? "", off = t[i + 1];
+      if (!side(s)) return null;
+      const axis = /^(top|bottom)$/.test(s) || s === "center" && seen.x !== void 0 ? "y" : "x", base = axis === "x" ? w : h, by = off !== void 0 && !side(off) ? length(off, base) : 0;
+      if (off !== void 0 && !side(off)) i++;
+      const at2 = of(s, base);
+      seen[axis] = by === null || at2 === null ? null : /^(right|bottom)$/.test(s) ? at2 - by : at2 + by;
+    }
+    x = seen.x ?? null;
+    y = seen.y ?? null;
+  }
+  return x === null || y === null ? null : { x, y };
+}
+function gradientOn(layer, w, h) {
+  const m = /^(repeating-)?(linear|radial|conic)-gradient\((.*)\)$/is.exec(layer);
+  if (!m) return "syntax";
+  if (m[1]) return "repeating";
+  const shape = (m[2] ?? "").toLowerCase(), parts = split(m[3] ?? "", ",");
+  const head = parts[0] ?? "", said = /(^|\s)in\s+([a-z0-9-]+)(\s+(?:shorter|longer|increasing|decreasing)\s+hue)?/i.exec(head);
+  const about = head.replace(said ? said[0] : /$^/, " ").trim(), headed = said !== null || (shape === "linear" ? /^to\s/i.test(head) || ONE.test(head) || /^calc\(/i.test(head) : shape === "conic" ? /^(from|at)\s/i.test(head) : /^(circle|ellipse|closest|farthest|at\s|calc\()/i.test(head) || ONE.test(split(head, " ")[0] ?? "") && split(head, " ").every((t) => length(t, 1) !== null || /^(at|left|right|top|bottom|center|circle|ellipse)$/i.test(t)));
+  const colours = headed ? parts.slice(1) : parts, how = headed ? about : "";
+  let kind, start, end, width, size2;
+  if (shape === "linear") {
+    let d;
+    const to = /^to\s+(.+)$/i.exec(how);
+    if (to) {
+      const s = (to[1] ?? "").toLowerCase(), x = /right/.test(s) ? 1 : /left/.test(s) ? -1 : 0, y = /bottom/.test(s) ? 1 : /top/.test(s) ? -1 : 0, far = Math.hypot(w, h);
+      d = x && y ? { x: x * h / far, y: y * w / far } : { x, y };
+    } else {
+      const turn = how ? length(how, 1) : 0.5;
+      if (turn === null) return "syntax";
+      const a = turn * 2 * Math.PI;
+      d = { x: Math.sin(a), y: -Math.cos(a) };
+    }
+    size2 = Math.abs(w * d.x) + Math.abs(h * d.y);
+    kind = "GRADIENT_LINEAR";
+    start = { x: w / 2 - d.x * size2 / 2, y: h / 2 - d.y * size2 / 2 };
+    end = { x: w / 2 + d.x * size2 / 2, y: h / 2 + d.y * size2 / 2 };
+  } else {
+    const [before = "", at2] = how.split(/(?:^|\s)at\s/i), c = place(at2 ?? "center", w, h);
+    if (!c) return "syntax";
+    start = c;
+    if (shape === "conic") {
+      const from = /^\s*from\s+(\S+)\s*$/i.exec(before), turn = from ? length(from[1] ?? "", 1) : before.trim() ? null : 0;
+      if (turn === null) return "syntax";
+      const a = turn * 2 * Math.PI, r = Math.min(w, h) / 2;
+      kind = "GRADIENT_ANGULAR";
+      end = { x: c.x + r * Math.sin(a), y: c.y - r * Math.cos(a) };
+      size2 = 1;
+    } else {
+      const words = split(before.toLowerCase(), " "), sizes = words.filter((t2) => !/^(circle|ellipse|(closest|farthest)-(side|corner))$/.test(t2)), circle = words.includes("circle") || sizes.length === 1 && !words.includes("ellipse");
+      const l = Math.abs(c.x), r = Math.abs(w - c.x), t = Math.abs(c.y), b = Math.abs(h - c.y), close = words.some((x) => x.startsWith("closest")), corner = !words.some((x) => x.endsWith("-side")), pick = close ? Math.min : Math.max;
+      let rx, ry;
+      if (sizes.length) {
+        rx = length(sizes[0] ?? "", w);
+        ry = sizes.length > 1 ? length(sizes[1] ?? "", h) : rx;
+      } else if (circle) rx = ry = corner ? pick(...[l, r].flatMap((x) => [t, b].map((y) => Math.hypot(x, y)))) : pick(l, r, t, b);
+      else {
+        rx = pick(l, r);
+        ry = pick(t, b);
+        if (corner && ry > 0) {
+          const ratio = rx / ry, [x, y] = [rx, ry];
+          rx = Math.hypot(x, y * ratio);
+          ry = ratio > 0 ? rx / ratio : 0;
+        }
+      }
+      if (rx === null || ry === null) return "syntax";
+      kind = "GRADIENT_RADIAL";
+      size2 = rx;
+      if (!(rx > 0) || !(ry > 0)) return "syntax";
+      end = { x: c.x + rx, y: c.y };
+      width = { x: c.x, y: c.y + ry };
+    }
+  }
+  if (!(size2 > 0)) return null;
+  const read = stopsOf(colours, size2);
+  if (typeof read === "string") return read;
+  if (read.stops.every((s) => s.color.a <= 0)) return null;
+  let stops = clear(read.stops);
+  const approx = [];
+  const pairs = stops.slice(1).map((b, i) => [stops[i] ?? b, b]).filter(([a, b]) => b.at > a.at && !sameRgb(a.color, b.color));
+  if (read.hint) approx.push("gradient-hint");
+  const hued = (s) => Math.max(s.color.r, s.color.g, s.color.b) - Math.min(s.color.r, s.color.g, s.color.b) > 1.5, polar = /^(hsl|hwb|lch|oklch)$/i.test(said?.[2] ?? "");
+  const turns = polar && read.stops.some((b, i) => {
+    const a = read.stops[i - 1];
+    if (!a || b.at <= a.at || a.color.a <= 0 && b.color.a <= 0) return false;
+    return /longer/i.test(said?.[3] ?? "") ? hued(a) || hued(b) : (a.color.a <= 0 || b.color.a <= 0) && hued(a) && hued(b) && !sameRgb(a.color, b.color);
+  });
+  if (turns || pairs.length && (said ? !/^srgb$/i.test(said[2] ?? "") : read.modern)) approx.push("gradient-space");
+  if (pairs.some(([a, b]) => Math.abs(a.color.a - b.color.a) > 2e-3)) approx.push("gradient-alpha");
+  const first = stops[0]?.at ?? 0, last = stops[stops.length - 1]?.at ?? 1;
+  if (kind === "GRADIENT_ANGULAR") {
+    stops = cut(stops, 0, 1);
+    const a = stops[0], z = stops[stops.length - 1];
+    if (a && a.at > 0) stops.unshift({ ...a, at: 0 });
+    if (z && z.at < 1) stops.push({ ...z, at: 1 });
+  } else {
+    if (kind === "GRADIENT_RADIAL" && first < 0) {
+      stops = cut(stops, 0, Math.max(1, last));
+      const a = stops[0];
+      if (stops.length === 1 && a) stops.push({ ...a, at: 1 });
+    }
+    const lo = Math.min(0, stops[0]?.at ?? 0), hi = Math.max(1, last), along = (p, q, t) => ({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
+    if (lo < 0 || hi > 1) {
+      stops = stops.map((s) => ({ ...s, at: (s.at - lo) / (hi - lo) }));
+      if (width) width = along(start, width, hi);
+      [start, end] = [along(start, end, lo), along(start, end, hi)];
+    }
+  }
+  return { kind, start, end, ...width ? { width } : {}, stops, approx };
+}
+var onCanvas = (p, edges) => ({ ...p, border: edges?.border ?? [0, 0, 0, 0], padding: edges?.padding ?? [0, 0, 0, 0] });
+function backgroundsOf(p, box, canvas) {
+  const layers = [], lost = /* @__PURE__ */ new Set(), approx = /* @__PURE__ */ new Set();
+  const lists = { size: split(p.size, ","), repeat: split(p.repeat, ","), position: split(p.position, ","), origin: split(p.origin, ","), clip: split(p.clip, ","), attachment: split(p.attachment, ","), blend: split(p.blend, ",") };
+  const images = split(p.image, ",");
+  const inset = (r, by) => {
+    const [t = 0, rt = 0, b = 0, l = 0] = by;
+    return { x: r.x + l, y: r.y + t, w: r.w - l - rt, h: r.h - t - b };
+  };
+  const border = canvas ?? box, inner = inset(border, p.border), content = inset(inner, p.padding);
+  const areaOf = (v, other) => v === "border-box" ? border : v === "padding-box" ? inner : v === "content-box" ? content : other;
+  const holds = (a, b) => a.x <= b.x + 0.5 && a.y <= b.y + 0.5 && a.x + a.w >= b.x + b.w - 0.5 && a.y + a.h >= b.y + b.h - 0.5;
+  images.forEach((layer, i) => {
+    if (/^url\(\s*(?!""|''|\))/i.test(layer)) {
+      layers.push({ url: true });
+      return;
+    }
+    if (!/gradient\(/i.test(layer)) return;
+    const of = (k) => {
+      const l = lists[k];
+      return l.length ? l[i % l.length] ?? "" : "";
+    };
+    const area = areaOf(of("origin"), inner), shown = canvas ? box : areaOf(of("clip"), border), size2 = of("size") || "auto", whole = /^(cover|contain|auto|auto auto)$/.test(size2);
+    const [sw = "auto", sh = "auto"] = split(size2, " "), tw = whole || sw === "auto" ? area.w : length(sw, area.w), th = whole || sh === "auto" ? area.h : length(sh, area.h);
+    if (tw === null || th === null) {
+      lost.add("syntax");
+      return;
+    }
+    if (!(tw > 0) || !(th > 0) || !(box.w > 0) || !(box.h > 0)) return;
+    const drawn = gradientOn(layer, tw, th);
+    if (drawn === null) return;
+    if (typeof drawn === "string") {
+      lost.add(drawn);
+      return;
+    }
+    if (/text/.test(of("clip"))) {
+      lost.add("letters");
+      return;
+    }
+    if (/fixed/.test(of("attachment"))) {
+      lost.add("fixed");
+      return;
+    }
+    if (!/^(normal|)$/.test(of("blend"))) {
+      lost.add("blend");
+      return;
+    }
+    const off = place(of("position") || "0% 0%", area.w - tw, area.h - th);
+    if (!off) {
+      lost.add("syntax");
+      return;
+    }
+    const tile = { x: area.x + off.x, y: area.y + off.y, w: tw, h: th }, needs = canvas ? box : inner;
+    if (!holds(shown, needs) || !holds(tile, needs) || /round/.test(of("repeat")) && !holds(area, tile)) {
+      lost.add("tiled");
+      return;
+    }
+    if (!canvas && p.seeThrough && p.border.some((w) => w > 0) && !(holds(tile, box) && holds(shown, box))) approx.add("gradient-edge");
+    const move = (q) => ({ x: q.x + tile.x - box.x, y: q.y + tile.y - box.y });
+    const transform = transformOf(drawn.kind, { start: move(drawn.start), end: move(drawn.end), ...drawn.width ? { width: move(drawn.width) } : {} }, box);
+    if (!transform) {
+      lost.add("syntax");
+      return;
+    }
+    for (const a of drawn.approx) approx.add(a);
+    layers.push({ type: "gradient", kind: drawn.kind, stops: drawn.stops.map((s) => ({ pos: r4(s.at), color: formatHex(s.color) })), transform });
+  });
+  return { layers, lost: [...lost], approx: [...approx] };
+}
+var isGradientLayer = (l) => "type" in l;
+
 // design-to-code/probe-runs.ts
+var shadeOf = (t) => ({ value: t.textShadow, fade: t.textFade ?? 1 });
+var controlShade = (e) => {
+  const hint = e?.control?.hint;
+  return hint ? { value: hint.textShadow, fade: hint.opacity } : { value: e?.textShadow, fade: 1 };
+};
 function walkCount(w) {
   const draws = {}, add = (k) => {
     draws[k] = (draws[k] ?? 0) + 1;
@@ -3898,7 +4401,7 @@ function measureElements(input) {
     const n = parseFloat(v);
     return Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
   };
-  const r23 = (n) => Math.round(n * 100) / 100;
+  const r24 = (n) => Math.round(n * 100) / 100;
   const pageRect = (r) => ({ x: r.x + scrollX, y: r.y + scrollY, w: r.width, h: r.height });
   const controlText2 = dt.controlText;
   const specText = (el) => {
@@ -4092,7 +4595,7 @@ function measureElements(input) {
         text,
         path: dt.path(by),
         letterSpacing: px(s.getPropertyValue("letter-spacing")) ?? 0,
-        ...Number.isFinite(line) ? { lineHeight: r23(line) } : {},
+        ...Number.isFinite(line) ? { lineHeight: r24(line) } : {},
         case: { uppercase: "upper", lowercase: "lower", capitalize: "title" }[s.getPropertyValue("text-transform").trim()] ?? "",
         color: rgba(s.getPropertyValue("color")),
         size: px(s.getPropertyValue("font-size")),
@@ -4153,7 +4656,7 @@ function measureElements(input) {
             }
           }
           const { drawn, own: own3 } = lines.reduce((x, l) => l.drawn > x.drawn ? l : x), more = drawn > 0 ? (own3 - drawn) * Math.min(1, w / drawn) : 0;
-          return Math.abs(more) > 0.2 ? r23(w + more) : null;
+          return Math.abs(more) > 0.2 ? r24(w + more) : null;
         };
         let left = Infinity, right = -Infinity, words = "";
         let first = null, last = null;
@@ -4260,12 +4763,12 @@ function measureElements(input) {
           const r = Array.from(range.getClientRects()).find((q) => q.width > 0), high = (e) => parseFloat(getComputedStyle2(e).getPropertyValue("line-height")), line = Math.max(high(lead.by), high(el));
           if (r) top = r.top + scrollY - (Number.isFinite(line) ? (line - r.height) / 2 : 0);
         }
-        let cut = false;
+        let cut2 = false;
         if (item.whole && cs.getPropertyValue("text-overflow").trim().endsWith("ellipsis") && cs.getPropertyValue("overflow-x").trim() !== "visible" && el.scrollWidth > el.clientWidth && cs.getPropertyValue("direction").trim() !== "rtl") {
           const edge = rect.x + (el.clientLeft + el.clientWidth) * sizes.of(el) - (px(cs.getPropertyValue("padding-right")) ?? 0);
           if (right > edge + 1 && left < edge) {
             right = edge;
-            cut = true;
+            cut2 = true;
           }
         }
         let room = 0;
@@ -4305,20 +4808,20 @@ function measureElements(input) {
             const stop = to.stop(to.chars[to.chars.length - 1] ?? "");
             const edge = starts.filter((l) => l.x - left < 0.5).map((l) => l.ch);
             const start = edge.length ? Math.min(...[...new Set(edge)].map(from.start)) : from.start(from.chars[0] ?? "");
-            const spaced = judged ? after : item.whole && !cut ? px(getComputedStyle2(whole && last ? last.by : typo).getPropertyValue("letter-spacing")) ?? 0 : 0;
-            if (Number.isFinite(start) && Number.isFinite(stop)) ink = { x: r23(left + start - fr.x), w: r23(right - left - start - stop - spaced) };
+            const spaced = judged ? after : item.whole && !cut2 ? px(getComputedStyle2(whole && last ? last.by : typo).getPropertyValue("letter-spacing")) ?? 0 : 0;
+            if (Number.isFinite(start) && Number.isFinite(stop)) ink = { x: r24(left + start - fr.x), w: r24(right - left - start - stop - spaced) };
           }
           textBox = {
-            x: r23(left - fr.x),
-            w: r23(right - left - after),
+            x: r24(left - fr.x),
+            w: r24(right - left - after),
             ...after ? { after } : {},
             ...several ? { several: true } : {},
             ...exact !== null ? { exact } : {},
             ...ink ? { ink } : {},
             ...unwrapped ? { unwrapped } : {},
-            ...room > 0 ? { room: r23(room) } : {},
-            ...top !== null ? { y: r23(top - fr.y) } : {},
-            ...cut ? { slack: { w: 2 * (px(typoCs.getPropertyValue("font-size")) ?? 16), why: "the page cuts it off with an ellipsis: where its last letter ends is not read" } } : {}
+            ...room > 0 ? { room: r24(room) } : {},
+            ...top !== null ? { y: r24(top - fr.y) } : {},
+            ...cut2 ? { slack: { w: 2 * (px(typoCs.getPropertyValue("font-size")) ?? 16), why: "the page cuts it off with an ellipsis: where its last letter ends is not read" } } : {}
           };
         } else if (controlText2(typo) === null) textBoxWhy = "the text's own characters have no rendered box";
       } else textBoxWhy = "the element holds no text";
@@ -4375,26 +4878,31 @@ function measureElements(input) {
           const color = colour ? rgba(colour) : rgba(cs.getPropertyValue("color"));
           if (transparentColour(color) || blur !== 0 || lens.length < 2) continue;
           if (inset && spread === 0 && x === 0 !== (y === 0)) {
-            const w = r23(Math.abs(x || y)), sides3 = [y > 0 ? w : 0, x < 0 ? w : 0, y < 0 ? w : 0, x > 0 ? w : 0];
+            const w = r24(Math.abs(x || y)), sides3 = [y > 0 ? w : 0, x < 0 ? w : 0, y < 0 ? w : 0, x > 0 ? w : 0];
             rings.push({ key: `${color} ${sides3.join(",")} side`, spread: w, color, inset, sides: sides3 });
             continue;
           }
           if (!(spread > 0) || x !== 0 || y !== 0) continue;
-          rings.push({ key: `${color} ${spread} ${inset}`, spread: r23(spread), color, inset });
+          rings.push({ key: `${color} ${spread} ${inset}`, spread: r24(spread), color, inset });
         }
       }
       const distinct = rings.filter((r, i) => rings.findIndex((o) => o.key === r.key) === i);
       const insetOnes = distinct.filter((r) => r.inset);
       const ring = distinct.length === 1 ? distinct[0] : insetOnes.length === 1 ? insetOnes[0] : void 0;
+      const outline = () => {
+        const os2 = cs.getPropertyValue("outline-style").trim(), ow = px(cs.getPropertyValue("outline-width")), oo = px(cs.getPropertyValue("outline-offset"));
+        const oc = rgba(cs.getPropertyValue("outline-color"));
+        if (!os2 || os2 === "none" || os2 === "auto" || ow === null || !(ow > 0) || oo === null || transparentColour(oc)) return null;
+        if (oo === -ow) return { width: ow, color: oc, from: "outline", align: "inside" };
+        if (oo === 0) return { width: ow, color: oc, from: "outline", align: "outside" };
+        if (Math.abs(oo + ow / 2) < 0.01) return { width: ow, color: oc, from: "outline", align: "center" };
+        return null;
+      };
+      const over = input.capture && (ring ? ring.sides !== void 0 : distinct.length > 1) ? outline() : null;
+      if (over) return strokeMemo = over;
       if (ring) return strokeMemo = { width: ring.spread, color: ring.color, from: "box-shadow", align: ring.inset ? "inside" : "outside", ...ring.sides ? { sides: ring.sides } : {} };
       if (distinct.length > 1) return strokeMemo;
-      const os2 = cs.getPropertyValue("outline-style").trim(), ow = px(cs.getPropertyValue("outline-width")), oo = px(cs.getPropertyValue("outline-offset"));
-      const oc = rgba(cs.getPropertyValue("outline-color"));
-      if (!os2 || os2 === "none" || os2 === "auto" || ow === null || !(ow > 0) || oo === null || transparentColour(oc)) return strokeMemo;
-      if (oo === -ow) return strokeMemo = { width: ow, color: oc, from: "outline", align: "inside" };
-      if (oo === 0) return strokeMemo = { width: ow, color: oc, from: "outline", align: "outside" };
-      if (Math.abs(oo + ow / 2) < 0.01) return strokeMemo = { width: ow, color: oc, from: "outline", align: "center" };
-      return strokeMemo;
+      return strokeMemo = outline();
     };
     const frameRoot = input.framePath ? dt.find(input.framePath) : null;
     const paintOf = (e) => {
@@ -4762,7 +5270,7 @@ function measureElements(input) {
         case "borderRadius": {
           const corners = ["top-left", "top-right", "bottom-right", "bottom-left"].map((c2) => {
             const v = cs.getPropertyValue(`border-${c2}-radius`).trim().split(/\s+/)[0] || "0";
-            return v.endsWith("%") ? r23(parseFloat(v) / 100 * Math.min(rect.w, rect.h)) : px(v);
+            return v.endsWith("%") ? r24(parseFloat(v) / 100 * Math.min(rect.w, rect.h)) : px(v);
           });
           const [a, b, c, d] = corners;
           if (corners.some((v) => v === null)) put2(k, null, "unreadable border radius");
@@ -4794,7 +5302,7 @@ function measureElements(input) {
           const gaps = [];
           for (let i = 1; i < rows.length; i++) {
             const a = rows[i - 1], b = rows[i];
-            if (a && b) gaps.push(r23(b.y - (a.y + a.height)));
+            if (a && b) gaps.push(r24(b.y - (a.y + a.height)));
           }
           const median = gaps.length ? gaps.sort((x, y) => x - y)[Math.floor(gaps.length / 2)] ?? null : null;
           put2(k, median !== null && median < 0 ? null : median, median === null ? "fewer than two rendered rows" : `the rows are not stacked top to bottom (median distance ${median}px) \u2014 not a row gap`);
@@ -4811,7 +5319,7 @@ function measureElements(input) {
           const de = document.documentElement, canvas = input.canvas === true && el === de;
           const w = canvas ? Math.max(rect.w, de.scrollWidth, de.clientWidth) : rect.w;
           const h = canvas ? Math.max(rect.h, de.scrollHeight, document.body ? document.body.scrollHeight : 0, de.clientHeight) : rect.h;
-          put2(k, r23(k === "width" ? w : k === "height" ? h : canvas ? 0 : k === "x" ? rect.x - fr.x : rect.y - fr.y), "");
+          put2(k, r24(k === "width" ? w : k === "height" ? h : canvas ? 0 : k === "x" ? rect.x - fr.x : rect.y - fr.y), "");
           break;
         }
         case "opacity":
@@ -5465,6 +5973,55 @@ function encodePng(img, alpha = false) {
   return Buffer.concat([SIGNATURE, chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw, { level: 1 })), chunk("IEND", Buffer.alloc(0))]);
 }
 
+// design-to-code/picture-alpha.ts
+var OPAQUE = 250;
+function pngAlpha(b) {
+  if (b.length < 26 || b[25] === 4 || b[25] === 6) return true;
+  for (let o = 8; o + 12 <= b.length; o += 12 + b.readUInt32BE(o)) {
+    const type = b.toString("latin1", o + 4, o + 8);
+    if (type === "tRNS") return true;
+    if (type === "IDAT") return false;
+  }
+  return true;
+}
+function gifAlpha(b) {
+  if (b.length < 13) return true;
+  const table = (flags) => flags & 128 ? 3 * 2 ** ((flags & 7) + 1) : 0;
+  let o = 13 + table(b[10] ?? 0);
+  while (o + 9 < b.length) {
+    if (b[o] === 44) return b.readUInt16LE(o + 1) !== 0 || b.readUInt16LE(o + 3) !== 0 || b.readUInt16LE(o + 5) < b.readUInt16LE(6) || b.readUInt16LE(o + 7) < b.readUInt16LE(8);
+    if (b[o] !== 33) return true;
+    if (b[o + 1] === 249 && ((b[o + 3] ?? 0) & 1) === 1) return true;
+    for (o += 2; (b[o] ?? 0) > 0; o += (b[o] ?? 0) + 1) ;
+    o++;
+  }
+  return true;
+}
+function seeThrough(k, mode, box, corners) {
+  const sx = box.w / k.w, sy = box.h / k.h, scale = mode === "fill" ? Math.max(sx, sy) : Math.min(sx, sy);
+  if (mode === "fit" && (box.w - k.w * scale > 1 || box.h - k.h * scale > 1)) return "yes";
+  if (k.ext === "jpg" || !(k.ext === "png" ? pngAlpha(k.bytes) : gifAlpha(k.bytes))) return null;
+  if (k.ext === "gif") return "unread";
+  let img;
+  try {
+    img = decodePng(k.bytes);
+  } catch {
+    return "unread";
+  }
+  if (k.bytes[25] !== 6) return "unread";
+  const [left, top] = [(box.w - k.w * scale) / 2, (box.h - k.h * scale) / 2], most = Math.min(box.w, box.h) / 2;
+  const shows = (x, y) => {
+    if (x < 1 || y < 1 || x > box.w - 1 || y > box.h - 1) return false;
+    const r = Math.min(most, corners[y < box.h / 2 ? x < box.w / 2 ? 0 : 1 : x < box.w / 2 ? 3 : 2] ?? 0), cx = Math.min(x, box.w - x), cy = Math.min(y, box.h - y);
+    return !(cx < r && cy < r && Math.hypot(r - cx, r - cy) > r - 1);
+  };
+  for (let i = 0; i < k.w * k.h; i++) {
+    if ((img.data[i * 4 + 3] ?? 255) >= OPAQUE) continue;
+    if (mode === "tile" || shows(left + (i % k.w + 0.5) * scale, top + (Math.floor(i / k.w) + 0.5) * scale)) return "yes";
+  }
+  return null;
+}
+
 // design-to-code/capture-button.ts
 var W = 40;
 var H = 24;
@@ -5507,13 +6064,13 @@ async function drawnLooks(browser, keys, timeout) {
     page.setDefaultTimeout(timeout);
     const looks = /* @__PURE__ */ new Map();
     const shoot = async () => decodePng(await page.screenshot({ clip: { x: 8, y: 8, width: W, height: H }, omitBackground: true, animations: "disabled" }));
-    const place = `position:absolute;left:8px;top:8px;box-sizing:border-box;margin:0;width:${W}px;height:${H}px`;
+    const place2 = `position:absolute;left:8px;top:8px;box-sizing:border-box;margin:0;width:${W}px;height:${H}px`;
     for (const [kind, c] of Object.entries(CONTROLS)) {
       if (!keys.some((k) => k.startsWith(kind + "|"))) continue;
       for (const scheme of ["light", "dark"]) {
         let twin;
         for (const state of ["", "disabled"]) {
-          await page.setContent(`<!doctype html>${c.open} ${state} style="color-scheme:${scheme};resize:none;${place}">${c.close}`);
+          await page.setContent(`<!doctype html>${c.open} ${state} style="color-scheme:${scheme};resize:none;${place2}">${c.close}`);
           const colors = await page.evaluate(lookKey, c.tag), key = `${kind}|${colors}`;
           const img = await shoot();
           twin ??= img;
@@ -5525,8 +6082,8 @@ async function drawnLooks(browser, keys, timeout) {
     for (const key of [...new Set(keys)].filter((k) => k.startsWith("shade|")).slice(0, 40)) {
       const [, style = "", color = "", on = "1111"] = key.split("|");
       if (!/^[a-z]+$/.test(style) || !/^[a-z0-9(),.%/ -]+$/i.test(color)) continue;
-      await page.setContent(`<!doctype html><div style="${place};border:8px ${style} ${color}"></div>`);
-      const mean = shadeOf(await shoot(), on);
+      await page.setContent(`<!doctype html><div style="${place2};border:8px ${style} ${color}"></div>`);
+      const mean = shadeOf2(await shoot(), on);
       if (mean) looks.set(key, { color: mean });
     }
     return looks;
@@ -5534,7 +6091,7 @@ async function drawnLooks(browser, keys, timeout) {
     await context.close();
   }
 }
-function shadeOf(img, on = "1111") {
+function shadeOf2(img, on = "1111") {
   const midX = Math.floor(img.w / 2), midY = Math.floor(img.h / 2), sum = [0, 0, 0, 0];
   for (const d of [2 * SCALE, 6 * SCALE]) for (const [x, y] of [[midX, d], [img.w - 1 - d, midY], [midX, img.h - 1 - d], [d, midY]].filter((_, i) => on[i] === "1")) for (let c = 0; c < 4; c++) sum[c] = (sum[c] ?? 0) + (img.data[(y * img.w + x) * 4 + c] ?? 0) / (2 * on.replace(/0/g, "").length);
   const [r = 0, g = 0, b = 0, a = 0] = sum;
@@ -5660,19 +6217,19 @@ var PROP_REF_TYPES = {
 };
 var PROP_REF_FIELDS = ["characters", "visible", "mainComponent"];
 var RESERVED_KEY_PREFIX = "dtwin/";
-var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isObj2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var at = (path8, name) => path8 + "[" + JSON.stringify(name) + "]";
 function componentRootOf(spec) {
-  if (!isObj(spec) || spec.type !== "COMPONENT" && spec.type !== "COMPONENT_SET") return null;
+  if (!isObj2(spec) || spec.type !== "COMPONENT" && spec.type !== "COMPONENT_SET") return null;
   return { type: spec.type, name: typeof spec.name === "string" ? spec.name : "" };
 }
 function propDefsOf(spec) {
   const p = spec.props;
-  if (!isObj(p)) return [];
+  if (!isObj2(p)) return [];
   const out = [];
   for (const k of Object.keys(p)) {
     const d = p[k];
-    if (!isObj(d) || d.type !== "TEXT" && d.type !== "BOOLEAN" && d.type !== "INSTANCE_SWAP") continue;
+    if (!isObj2(d) || d.type !== "TEXT" && d.type !== "BOOLEAN" && d.type !== "INSTANCE_SWAP") continue;
     const def = { type: d.type, default: typeof d.default === "boolean" ? d.default : String(d.default) };
     if (Array.isArray(d.preferredValues)) def.preferredValues = d.preferredValues.filter((x) => typeof x === "string");
     out.push([k, def]);
@@ -5695,7 +6252,7 @@ var DEF_FIELDS = ["type", "default", "preferredValues"];
 var PROTO_NAME = "'__proto__' cannot be a property name (Figma's message passing drops that key); pick another name";
 function propDefsProblems(v, path8, columns) {
   const out = [];
-  if (!isObj(v)) return [path8 + ": on a component, `props` declares its properties \u2014 an object of property name \u2192 {type, default}"];
+  if (!isObj2(v)) return [path8 + ": on a component, `props` declares its properties \u2014 an object of property name \u2192 {type, default}"];
   for (const name of Object.keys(v)) {
     const d = v[name];
     if (d === void 0) continue;
@@ -5720,7 +6277,7 @@ function propDefsProblems(v, path8, columns) {
       out.push(p + ": '" + name + "' is a column of the variant table (a VARIANT property) already; give this property another name");
       continue;
     }
-    if (!isObj(d)) {
+    if (!isObj2(d)) {
       out.push(p + ": must be a definition {type, default} (TEXT, BOOLEAN or INSTANCE_SWAP)");
       continue;
     }
@@ -5756,7 +6313,7 @@ function propDefsProblems(v, path8, columns) {
   return out;
 }
 function propRefsShape(v) {
-  if (!isObj(v)) return "must be an object {characters?, visible?, mainComponent?} of the property each field follows";
+  if (!isObj2(v)) return "must be an object {characters?, visible?, mainComponent?} of the property each field follows";
   const fields = PROP_REF_FIELDS;
   for (const k of Object.keys(v)) {
     const x = v[k];
@@ -5777,7 +6334,7 @@ function variantColumns(name) {
 }
 
 // bridge/src/tree-expand.ts
-var isObj2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isObj3 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 var REPEAT_FIELDS = ["use", "fragments", "rows", "columns", "variant"];
 var NOT_EDITED = ["use", "fragments", "edits", "key"];
@@ -5799,7 +6356,7 @@ function put(o, k, v) {
 }
 function copy(v) {
   if (Array.isArray(v)) return v.map(copy);
-  if (!isObj2(v)) return v;
+  if (!isObj3(v)) return v;
   const out = {};
   for (const k of Object.keys(v)) put(out, k, copy(v[k]));
   return out;
@@ -5815,12 +6372,12 @@ function jsonBytes(v) {
 function repeats(v, depth) {
   if (depth > 200) return true;
   if (Array.isArray(v)) return v.some((x) => repeats(x, depth + 1));
-  if (!isObj2(v)) return false;
+  if (!isObj3(v)) return false;
   for (const k of REPEAT_FIELDS) if (v[k] !== void 0) return true;
   return Array.isArray(v.children) && v.children.some((c) => repeats(c, depth + 1));
 }
 function layersOf(n, out) {
-  if (!isObj2(n)) return out;
+  if (!isObj3(n)) return out;
   out.push(n);
   if (Array.isArray(n.children)) for (const c of n.children) layersOf(c, out);
   return out;
@@ -5830,19 +6387,19 @@ function expandTree(spec, maxNodes) {
   const labels = /* @__PURE__ */ new Map();
   const problems = [];
   const warnings = [];
-  if (!isObj2(spec) || !repeats(spec, 0)) return { tree: spec, problems, warnings, labels };
+  if (!isObj3(spec) || !repeats(spec, 0)) return { tree: spec, problems, warnings, labels };
   const say = (m) => {
     problems.push(m);
   };
   const fragments = {};
   const defs = spec.fragments;
   if (defs !== void 0) {
-    if (!isObj2(defs)) say("tree.fragments: must be an object of fragment name \u2192 node spec");
+    if (!isObj3(defs)) say("tree.fragments: must be an object of fragment name \u2192 node spec");
     else for (const name of Object.keys(defs)) {
       const f = defs[name];
       const at2 = "tree.fragments[" + JSON.stringify(name) + "]";
       if (!name.trim()) say("tree.fragments: a fragment name must be a non-empty string");
-      else if (!isObj2(f)) say(at2 + ": must be a node spec");
+      else if (!isObj3(f)) say(at2 + ": must be a node spec");
       else if (f.key !== void 0) say(at2 + ".key: a key names a whole result, so only the spec's root carries it");
       else put(fragments, name, f);
     }
@@ -5875,14 +6432,14 @@ function expandTree(spec, maxNodes) {
     return true;
   };
   const applyEdits = (layers, edits, path8, of, inWhat) => {
-    if (!isObj2(edits)) {
+    if (!isObj3(edits)) {
       say(path8 + ": must be an object of a layer name " + inWhat + " \u2192 the fields it changes");
       return;
     }
     for (const layer of Object.keys(edits)) {
       const fields = edits[layer];
       const at2 = path8 + "[" + JSON.stringify(layer) + "]";
-      if (!isObj2(fields)) {
+      if (!isObj3(fields)) {
         say(at2 + ": must be an object of the fields to change");
         continue;
       }
@@ -5907,7 +6464,7 @@ function expandTree(spec, maxNodes) {
   };
   const expand = (n, path8, stack, isRoot) => {
     if (tooMany || tooBig) return [];
-    if (!isObj2(n)) return [n];
+    if (!isObj3(n)) return [n];
     if (!isRoot && n.fragments !== void 0) say(path8 + ".fragments: fragments are defined once, on the spec's root");
     if (isRoot && n.type === "COMPONENT_SET") return variants(n, path8, stack);
     if (isRoot && n.type === "COMPONENT" && (n.variant !== void 0 || n.rows !== void 0 || n.columns !== void 0)) {
@@ -5915,7 +6472,7 @@ function expandTree(spec, maxNodes) {
       return [];
     }
     if (n.variant !== void 0) say(path8 + ".variant: the base of a variant table, which only a COMPONENT_SET root has");
-    if (n.use !== void 0) return place(n, path8, stack, isRoot);
+    if (n.use !== void 0) return place2(n, path8, stack, isRoot);
     if (n.rows !== void 0) return spread(n, path8);
     if (n.columns !== void 0) say(path8 + ".columns: names the values of each row in `rows`, which this node does not have");
     if (++count2 > maxNodes) {
@@ -5934,7 +6491,7 @@ function expandTree(spec, maxNodes) {
     labels.set(out, path8);
     return [out];
   };
-  const place = (n, path8, stack, isRoot) => {
+  const place2 = (n, path8, stack, isRoot) => {
     const name = n.use;
     if (typeof name !== "string" || !name.trim()) {
       say(path8 + ".use: must be a fragment's name");
@@ -5954,7 +6511,7 @@ function expandTree(spec, maxNodes) {
     if (n.rows !== void 0 || n.columns !== void 0) say(path8 + ": `rows` is on an instance (a node with `component`), not on a fragment");
     if (!affords(fragments[name])) return [];
     const body = copy(fragments[name]);
-    if (!isObj2(body)) return [];
+    if (!isObj3(body)) return [];
     if (n.edits !== void 0) applyEdits(layersOf(body, []), n.edits, path8 + ".edits", "fragment '" + name + "'", "in the fragment");
     for (const k of Object.keys(n)) {
       if (k === "use" || k === "edits" || k === "children" || k === "fragments" && isRoot) continue;
@@ -5973,7 +6530,7 @@ function expandTree(spec, maxNodes) {
     const rows = n.rows;
     if (n.children !== void 0) say(path8 + ".children: a component set's variants come from its table: `variant` (what every variant starts from), `columns` and one row of values per variant");
     if (n.use !== void 0) say(path8 + ".use: a component set is not a fragment");
-    if (!isObj2(base)) say(path8 + ".variant: must be the node spec every variant starts from (a component's own fields and its `children`)");
+    if (!isObj3(base)) say(path8 + ".variant: must be the node spec every variant starts from (a component's own fields and its `children`)");
     else {
       if (base.type !== void 0 && base.type !== "COMPONENT") say(path8 + ".variant.type: every variant is a COMPONENT, so the field is not needed");
       if (base.name !== void 0) say(path8 + ".variant.name: a variant's name is its row's values (\"Size=md, State=default\"); leave `name` out");
@@ -5994,7 +6551,7 @@ function expandTree(spec, maxNodes) {
       if (odd >= 0) say(path8 + ".columns[" + odd + `]: a variant property's name cannot hold '=' or ',' (Figma writes a variant's name as "Size=md, State=default")`);
     }
     if (!Array.isArray(rows) || !rows.length) say(path8 + ".rows: must be a non-empty list of rows, each its variant's values in column order (and, last, an optional object of the fields that variant changes)");
-    if (problems.length !== before || !isObj2(base) || !Array.isArray(cols) || !Array.isArray(rows)) return [];
+    if (problems.length !== before || !isObj3(base) || !Array.isArray(cols) || !Array.isArray(rows)) return [];
     const names = cols.map(String);
     const seen = /* @__PURE__ */ new Map();
     const kids = [];
@@ -6008,7 +6565,7 @@ function expandTree(spec, maxNodes) {
       }
       const cells = row;
       const last = cells[names.length];
-      const over = cells.length === names.length + 1 && isObj2(last) ? last : null;
+      const over = cells.length === names.length + 1 && isObj3(last) ? last : null;
       if (cells.length !== names.length && !over) {
         say(r + ": must be " + shape);
         return;
@@ -6029,7 +6586,7 @@ function expandTree(spec, maxNodes) {
       seen.set(name, i);
       if (!affords(base)) return;
       const v = copy(base);
-      if (!isObj2(v)) return;
+      if (!isObj3(v)) return;
       put(v, "type", "COMPONENT");
       put(v, "name", name);
       if (over) {
@@ -6080,11 +6637,11 @@ function expandTree(spec, maxNodes) {
       say(at2 + ": must be a non-empty list of rows" + (Array.isArray(cols) ? " (each a list of values, one per column)" : " (each an object of property name \u2192 value)"));
       return [];
     }
-    if (n.props !== void 0 && !isObj2(n.props)) {
+    if (n.props !== void 0 && !isObj3(n.props)) {
       say(path8 + ".props: must be an object of property name \u2192 value (the values every row shares)");
       return [];
     }
-    const base = isObj2(n.props) ? n.props : {};
+    const base = isObj3(n.props) ? n.props : {};
     const out = [];
     rows.forEach((row, i) => {
       const r = at2 + "[" + i + "]";
@@ -6102,7 +6659,7 @@ function expandTree(spec, maxNodes) {
         props = {};
         for (const [j, c] of cols.entries()) put(props, String(c), row[j]);
       } else {
-        if (!isObj2(row)) {
+        if (!isObj3(row)) {
           say(r + ": must be an object of property name \u2192 value (or give `columns` and a list of values)");
           return;
         }
@@ -6139,14 +6696,14 @@ var IMAGE_HASH = /^[0-9a-f]{40}$/;
 var IMAGE_ID = /^[0-9a-f]{64}$/;
 var IMAGE_BYTES_REASON = "an image is a path on disk (`file`, read by the server) or the hash of an image already in the file (`hash`); its bytes never go in a spec";
 var IMAGE_BYTES_KEYS = ["data", "bytes", "base64", "src", "url"];
-var isObj3 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isObj4 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var isInlineOrUrl = (v) => /^\s*data:/i.test(v) || /^\s*[a-z][a-z0-9+.-]*:\/\//i.test(v);
 var MAX_IMAGE_PATH = 1024;
 var isBareBase64 = (v) => {
   const s = v.trim();
   return /^(iVBORw0KGgo|\/9j\/|R0lGOD)/.test(s) || s.length >= 64 && s.indexOf(".") < 0 && /^[A-Za-z0-9+/\s]+={0,2}$/.test(s);
 };
-var isImagePaint = (v) => isObj3(v) && v.type === "image";
+var isImagePaint = (v) => isObj4(v) && v.type === "image";
 var PAINT_LISTS = ["fills", "paints"];
 function mapImagePaints(v, at2, fn) {
   const map = (x, p) => {
@@ -6161,7 +6718,7 @@ function mapImagePaints(v, at2, fn) {
       }
       return copy3 || x;
     }
-    if (!isObj3(x)) return x;
+    if (!isObj4(x)) return x;
     let copy2 = null;
     for (const k of Object.keys(x)) {
       const val = x[k];
@@ -6925,26 +7482,26 @@ var DEFAULT_FONT = { family: "Inter", weight: "Regular" };
 var NOT_YET = { refuse: "" };
 var refuse = (why) => ({ refuse: why });
 var isRefuse = (r) => typeof r !== "function";
-var isObj4 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-var isNum = (v) => typeof v === "number" && Number.isFinite(v);
+var isObj5 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var isNum2 = (v) => typeof v === "number" && Number.isFinite(v);
 var str = (v) => typeof v === "string" ? null : "must be a string";
-var num = (v) => isNum(v) ? null : "must be a number";
-var nonNeg = (v) => isNum(v) && v >= 0 ? null : "must be a number \u2265 0";
+var num = (v) => isNum2(v) ? null : "must be a number";
+var nonNeg = (v) => isNum2(v) && v >= 0 ? null : "must be a number \u2265 0";
 var MIN_SIZE = 0.01;
-var size = (v) => isNum(v) && v >= MIN_SIZE ? null : "must be a number \u2265 " + MIN_SIZE;
+var size = (v) => isNum2(v) && v >= MIN_SIZE ? null : "must be a number \u2265 " + MIN_SIZE;
 var nonEmpty = (v) => typeof v === "string" && v.trim().length > 0 ? null : "must be a non-empty string";
-var count = (v) => isNum(v) && Number.isInteger(v) && v >= 1 ? null : "must be a whole number \u2265 1";
-var positive = (v) => isNum(v) && v > 0 ? null : "must be a number > 0 (leave it out for no limit)";
-var unit = (v) => isNum(v) && v >= 0 && v <= 1 ? null : "must be a number from 0 to 1";
+var count = (v) => isNum2(v) && Number.isInteger(v) && v >= 1 ? null : "must be a whole number \u2265 1";
+var positive = (v) => isNum2(v) && v > 0 ? null : "must be a number > 0 (leave it out for no limit)";
+var unit = (v) => isNum2(v) && v >= 0 && v <= 1 ? null : "must be a number from 0 to 1";
 var trueOnly = (v) => v === true ? null : "must be true (omit it for false)";
 var oneOf = (...vals) => (v) => typeof v === "string" && vals.includes(v) ? null : "must be one of " + vals.join(" | ");
 var hex = (v) => parseHexColor(v) ? null : "is not " + HEX_COLOR_HINT;
-var fourNums = (v) => Array.isArray(v) && v.length === 4 && v.every((n) => isNum(n) && n >= 0) ? null : "must be four numbers \u2265 0 [top, right, bottom, left]";
+var fourNums = (v) => Array.isArray(v) && v.length === 4 && v.every((n) => isNum2(n) && n >= 0) ? null : "must be four numbers \u2265 0 [top, right, bottom, left]";
 var firstOr = (list) => {
   for (const e of list) if (e !== null) return e;
   return null;
 };
-var objOf = (rules) => (v) => isObj4(v) ? firstOr(objectProblems(v, rules, "")) : "must be an object";
+var objOf = (rules) => (v) => isObj5(v) ? firstOr(objectProblems(v, rules, "")) : "must be an object";
 var LAYOUT_RULES = {
   display: (v) => v === "flex" ? null : v === "grid" ? "'grid' cannot be written yet (flex can)" : 'must be "flex"',
   mode: oneOf("absolute"),
@@ -6969,20 +7526,20 @@ var LAYOUT_RULES = {
   autoTracks: refuse("grid layout cannot be written yet")
 };
 var LENGTH = (units, value = num) => (v) => {
-  if (!isObj4(v)) return "must be an object {unit, value}";
+  if (!isObj5(v)) return "must be an object {unit, value}";
   const bad = objOf({ unit: oneOf(...units), value })(v);
   if (bad !== null) return bad;
   return v.unit === void 0 ? "is missing unit" : v.value === void 0 ? "is missing value" : null;
 };
 var FONT_RULES = {
-  size: (v) => v === "mixed" ? "'mixed' cannot be written (one size per text node)" : isNum(v) && v >= 1 ? null : "must be a number \u2265 1",
+  size: (v) => v === "mixed" ? "'mixed' cannot be written (one size per text node)" : isNum2(v) && v >= 1 ? null : "must be a number \u2265 1",
   family: nonEmpty,
   weight: nonEmpty,
   color: hex,
   align: oneOf("left", "center", "right", "justified"),
   valign: oneOf("center", "bottom"),
   lineHeight: (v) => {
-    if (!isObj4(v) || v.unit !== "auto") return LENGTH(["px", "percent"], nonNeg)(v);
+    if (!isObj5(v) || v.unit !== "auto") return LENGTH(["px", "percent"], nonNeg)(v);
     const extra2 = Object.keys(v).filter((k) => k !== "unit" && v[k] !== void 0);
     return extra2.length ? "." + extra2[0] + ': not a field of an `auto` line height (it is `{unit:"auto"}` alone)' : null;
   },
@@ -6991,10 +7548,10 @@ var FONT_RULES = {
   decoration: oneOf("underline", "strikethrough"),
   // The read writes it on every text; it follows the style named in `weight`, so it is accepted and sets nothing.
   // No upper bound: Figma takes a `wght` axis past 1000 (seen live: 5000) and the read then writes that weight.
-  weightValue: (v) => isNum(v) && v > 0 ? null : "must be a number > 0 (it follows `weight`, and sets nothing)",
+  weightValue: (v) => isNum2(v) && v > 0 ? null : "must be a number > 0 (it follows `weight`, and sets nothing)",
   variationSettings: (v) => {
-    if (!isObj4(v)) return 'must be an object of axis tag \u2192 number, e.g. {"wght": 560}';
-    for (const [k, x] of Object.entries(v)) if (!isNum(x)) return "." + k + " must be a number";
+    if (!isObj5(v)) return 'must be an object of axis tag \u2192 number, e.g. {"wght": 560}';
+    for (const [k, x] of Object.entries(v)) if (!isNum2(x)) return "." + k + " must be a number";
     return null;
   },
   // The read writes it on an italic text; italic is part of the style name in `weight`, so it is accepted and sets nothing.
@@ -7031,7 +7588,7 @@ var RUN_FONT_RULES = {
 var MAX_HREF = 2048;
 var href = (v) => typeof v !== "string" || !v.trim() ? "must be a non-empty URL" : /\s/.test(v) ? "must be a URL without spaces" : v.length > MAX_HREF ? "must be at most " + MAX_HREF + " characters" : null;
 var listType = oneOf("ordered", "unordered");
-var indent = (v) => isNum(v) && Number.isInteger(v) && v >= 0 ? null : "must be a whole number \u2265 0 (the paragraph's nesting level)";
+var indent = (v) => isNum2(v) && Number.isInteger(v) && v >= 0 ? null : "must be a whole number \u2265 0 (the paragraph's nesting level)";
 var LINK_NODE = refuse("a link to a layer cannot be written yet; give `href` (a URL)");
 var runFills = (v) => typeof v === "string" ? ref(v) : Array.isArray(v) && v.length === 1 ? ref(v[0]) : "must be a colour variable's name, key or id (one: a run has one paint)";
 var RUN_RULES = {
@@ -7046,7 +7603,7 @@ var RUN_RULES = {
   fills: refuse("a run is painted with one solid here: give `font.color`, or bind `tokens.fills`; a gradient or image goes on the whole text's `fills`"),
   fillStyle: refuse("bind the run's colour to a variable instead: `tokens.fills`"),
   tokens: (v) => {
-    if (!isObj4(v)) return "must be an object {fills: colour variable}";
+    if (!isObj5(v)) return "must be an object {fills: colour variable}";
     for (const k of Object.keys(v)) {
       if (v[k] === void 0) continue;
       if (k !== "fills") return "." + k + ": a run's " + k + " cannot be bound to a variable yet; name a text style in `textStyle` (only `fills`, the run's colour, can be bound)";
@@ -7064,13 +7621,13 @@ var RUN_RULES = {
 var runsShape = (v) => {
   if (!Array.isArray(v) || !v.length) return "must be a non-empty list of runs ({text, font?, href?, list?, \u2026})";
   if (v.length > MAX_TEXT_RUNS) return "has more than " + MAX_TEXT_RUNS + " runs";
-  for (const [i, r] of v.entries()) if (!isObj4(r)) return "[" + i + "] must be a run object {text, \u2026}";
+  for (const [i, r] of v.entries()) if (!isObj5(r)) return "[" + i + "] must be a run object {text, \u2026}";
   return null;
 };
 function runFieldProblems(runs, path8) {
   const out = [];
   runs.forEach((r, i) => {
-    if (!isObj4(r)) return;
+    if (!isObj5(r)) return;
     const at2 = path8 + "[" + i + "]";
     out.push(...objectProblems(r, RUN_RULES, at2));
     if (r.text === void 0) out.push(at2 + " is missing text (the run's characters)");
@@ -7116,7 +7673,7 @@ var STROKE_RULES = {
   paints: refuse("only solid stroke `colors` can be written yet"),
   // The read writes `{profile:"uniform"}` on an ordinary stroke: that default is accepted (it sets nothing); a taper is not yet.
   order: refuse("it is read-only (how a mixed stroke stacks)"),
-  variableWidth: (v) => isObj4(v) && v.profile === "uniform" && Object.keys(v).every((k) => k === "profile") ? null : 'only the default {profile:"uniform"} can be written yet (a tapered or custom-width stroke cannot)',
+  variableWidth: (v) => isObj5(v) && v.profile === "uniform" && Object.keys(v).every((k) => k === "profile") ? null : 'only the default {profile:"uniform"} can be written yet (a tapered or custom-width stroke cannot)',
   dash: NOT_YET,
   cap: NOT_YET,
   join: NOT_YET,
@@ -7134,11 +7691,11 @@ var RADIUS_RULES = { tl: nonNeg, tr: nonNeg, br: nonNeg, bl: nonNeg };
 var LIMIT_RULES = { minWidth: positive, maxWidth: positive, minHeight: positive, maxHeight: positive };
 var RENDER_BOX_RULES = { x: num, y: num, w: nonNeg, h: nonNeg };
 var FILL_RULES = {
-  type: (v) => v === "solid" || v === "image" ? null : typeof v === "string" ? "'" + v + "' cannot be written yet (solid and image can)" : 'must be "solid" or "image"',
+  type: (v) => v === "solid" || v === "image" || v === "gradient" ? null : typeof v === "string" ? "'" + v + "' cannot be written yet (solid, image and gradient can)" : 'must be "solid", "image" or "gradient"',
   color: hex,
   opacity: unit,
   tokens: (v) => {
-    if (!isObj4(v)) return "must be an object {color: variable}";
+    if (!isObj5(v)) return "must be an object {color: variable}";
     const bad = firstOr(objectProblems(v, PAINT_TOKEN_RULES, ""));
     return bad !== null ? bad : v.color === void 0 ? "is missing color (the colour variable's name, key or id)" : null;
   },
@@ -7152,10 +7709,10 @@ var IMAGE_FILL_RULES = {
   // Put there by the MCP server once it has read `file` (image-file.ts): the id of the bytes it sends beside the ops.
   image: (v) => typeof v === "string" && IMAGE_ID.test(v) ? null : "is set by the server (the id of the bytes it read from `file`); leave it out",
   scaleMode: (v) => v === "crop" ? "'crop' cannot be written yet (fill, fit and tile can)" : oneOf("fill", "fit", "tile")(v),
-  scale: (v) => isNum(v) && v > 0 ? null : "must be a number > 0 (the tile's scale)",
+  scale: (v) => isNum2(v) && v > 0 ? null : "must be a number > 0 (the tile's scale)",
   opacity: unit,
   // The read writes it (the image's own size): accepted, and it sets nothing.
-  intrinsicSize: (v) => isObj4(v) ? objOf({ w: nonNeg, h: nonNeg })(v) : "must be an object {w, h} (it sets nothing)",
+  intrinsicSize: (v) => isObj5(v) ? objOf({ w: nonNeg, h: nonNeg })(v) : "must be an object {w, h} (it sets nothing)",
   transform: refuse("an image's crop cannot be written yet"),
   rotation: NOT_YET,
   filters: NOT_YET,
@@ -7181,14 +7738,48 @@ function imageFillProblem(p) {
   if (p.scale !== void 0 && p.scaleMode !== "tile") return `.scale: is the tile's scale; give scaleMode "tile" with it`;
   return null;
 }
+var NOT_A_GRADIENTS = "it is an image paint's; a gradient paint has `kind`, `stops`, `transform` and `opacity`";
+var GRADIENT_FILL_RULES = {
+  type: oneOf("gradient"),
+  kind: (v) => isGradientKind(v) ? null : "must be one of " + GRADIENT_KINDS.join(" | "),
+  stops: gradientStopsProblem,
+  transform: gradientTransformProblem,
+  opacity: unit,
+  blend: NOT_YET,
+  visible: refuse("an invisible paint is never written; leave it out"),
+  color: refuse("a gradient's colours are its `stops`; a solid paint has `color`"),
+  tokens: refuse("a gradient cannot be bound to a variable yet; a solid paint's colour can"),
+  file: refuse(NOT_A_GRADIENTS),
+  hash: refuse(NOT_A_GRADIENTS),
+  image: refuse(NOT_A_GRADIENTS),
+  scaleMode: refuse(NOT_A_GRADIENTS),
+  scale: refuse(NOT_A_GRADIENTS)
+};
+var GRADIENT_NEEDS = [
+  ["kind", GRADIENT_KINDS.join(" | ")],
+  ["stops", "its colours in order: [{pos, color}, \u2026]"],
+  ["transform", "Figma's gradient transform: [[1, 0, 0], [0, 1, 0]] runs left to right"]
+];
+function gradientFillProblem(p) {
+  const bad = objectProblems(p, GRADIENT_FILL_RULES, "")[0];
+  if (bad) return bad;
+  for (const [k, what] of GRADIENT_NEEDS) if (p[k] === void 0) return "is missing `" + k + "` (" + what + ")";
+  return null;
+}
 var fillsCheck = (v) => {
-  if (!Array.isArray(v)) return 'must be a list of paints ({type:"solid", color} or {type:"image", file | hash})';
+  if (!Array.isArray(v)) return 'must be a list of paints ({type:"solid", color}, {type:"image", file | hash} or {type:"gradient", kind, stops, transform})';
   for (const [i, p] of v.entries()) {
-    if (!isObj4(p)) return "[" + i + "] must be a paint object";
+    if (!isObj5(p)) return "[" + i + "] must be a paint object";
     if (p.type === void 0 && (p.file !== void 0 || p.hash !== void 0)) return "[" + i + '] is missing type: "image"';
+    if (p.type === void 0 && (p.stops !== void 0 || p.kind !== void 0)) return "[" + i + '] is missing type: "gradient"';
     if (p.type === "image") {
       const img = imageFillProblem(p);
       if (img !== null) return "[" + i + "]" + (img.startsWith(".") ? "" : " ") + img;
+      continue;
+    }
+    if (p.type === "gradient") {
+      const g = gradientFillProblem(p);
+      if (g !== null) return "[" + i + "]" + (g.startsWith(".") ? "" : " ") + g;
       continue;
     }
     const bad = objectProblems(p, FILL_RULES, "")[0];
@@ -7224,10 +7815,10 @@ var STYLE_RULES = {
   effect: ref,
   grid: refuse("layout grids cannot be written yet")
 };
-var xy = (v) => isObj4(v) && isNum(v.x) && isNum(v.y) && Object.keys(v).every((k) => k === "x" || k === "y") ? null : "must be {x, y}";
+var xy = (v) => isObj5(v) && isNum2(v.x) && isNum2(v.y) && Object.keys(v).every((k) => k === "x" || k === "y") ? null : "must be {x, y}";
 var SHADOW_TOKEN_FIELDS = ["color", "radius", "spread", "offsetX", "offsetY"];
 var effectTokens = (fields) => (v) => {
-  if (!isObj4(v)) return "must be an object of field \u2192 variable (" + fields.join(", ") + ")";
+  if (!isObj5(v)) return "must be an object of field \u2192 variable (" + fields.join(", ") + ")";
   const keys = Object.keys(v).filter((k) => v[k] !== void 0);
   if (!keys.length) return "is empty";
   for (const k of keys) {
@@ -7262,7 +7853,7 @@ var effectsCheck = (v) => {
   if (!Array.isArray(v)) return "must be a list of effects ([] removes them)";
   for (const [i, e] of v.entries()) {
     const at2 = "[" + i + "]";
-    if (!isObj4(e)) return at2 + " must be an effect object";
+    if (!isObj5(e)) return at2 + " must be an effect object";
     const shadow = e.type === "drop_shadow" || e.type === "inner_shadow";
     const blur = e.type === "layer_blur" || e.type === "background_blur";
     if (!shadow && !blur) return at2 + ".type: " + (typeof e.type === "string" ? "'" + e.type + "' cannot be written yet (drop_shadow, inner_shadow, layer_blur and background_blur can)" : "must be drop_shadow | inner_shadow | layer_blur | background_blur");
@@ -7275,7 +7866,7 @@ var effectsCheck = (v) => {
   return null;
 };
 var propsCheck = (v) => {
-  if (!isObj4(v)) return "must be an object of property name \u2192 value";
+  if (!isObj5(v)) return "must be an object of property name \u2192 value";
   for (const [k, x] of Object.entries(v)) {
     if (!k.trim()) return "has an empty property name";
     if (x !== void 0 && typeof x !== "string" && typeof x !== "boolean") return "." + k + " must be a string (a variant's value, a text, a swap's component) or a boolean";
@@ -7307,7 +7898,7 @@ var NODE_RULES = {
   clip: trueOnly,
   fills: fillsCheck,
   strokes: objOf(STROKE_RULES),
-  radius: (v) => isNum(v) ? nonNeg(v) : objOf(RADIUS_RULES)(v),
+  radius: (v) => isNum2(v) ? nonNeg(v) : objOf(RADIUS_RULES)(v),
   opacity: unit,
   text: str,
   font: objOf(FONT_RULES),
@@ -7483,30 +8074,31 @@ var SIDE_PAD = ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"];
 var CORNERS2 = [["tl", "topLeftRadius"], ["tr", "topRightRadius"], ["br", "bottomRightRadius"], ["bl", "bottomLeftRadius"]];
 var STROKE_SIDES = [["top", "strokeTopWeight"], ["right", "strokeRightWeight"], ["bottom", "strokeBottomWeight"], ["left", "strokeLeftWeight"]];
 var nameList = (v) => typeof v === "string" ? [v] : Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+var rawPaint = (p) => p.type !== "image" && p.type !== "gradient" && p.tokens === void 0;
 function unboundOf(n, kind) {
-  const t = isObj4(n.tokens) ? n.tokens : {};
+  const t = isObj5(n.tokens) ? n.tokens : {};
   const has = (k) => t[k] !== void 0;
-  const paintStyled = (k) => isObj4(n.styles) && n.styles[k] !== void 0;
+  const paintStyled = (k) => isObj5(n.styles) && n.styles[k] !== void 0;
   let c = 0;
   if (Array.isArray(n.fills) && !paintStyled("fill")) {
-    for (const p of n.fills) if (isObj4(p) && p.type !== "image" && p.tokens === void 0) c++;
+    for (const p of n.fills) if (isObj5(p) && rawPaint(p)) c++;
   }
   if (kind === "SVG") return has("color") ? 0 : 1;
   if (kind === "TEXT") {
-    const styled = isObj4(n.styles) && n.styles.text !== void 0;
+    const styled = isObj5(n.styles) && n.styles.text !== void 0;
     if (!styled) c++;
-    if (n.fills === void 0 && !has("fills") && !paintStyled("fill") && isObj4(n.font) && n.font.color !== void 0) c++;
+    if (n.fills === void 0 && !has("fills") && !paintStyled("fill") && isObj5(n.font) && n.font.color !== void 0) c++;
   }
-  const st = isObj4(n.strokes) ? n.strokes : null;
+  const st = isObj5(n.strokes) ? n.strokes : null;
   if (st) {
     if (Array.isArray(st.colors) && !has("strokes") && !paintStyled("stroke")) c += st.colors.length;
     if (st.weight !== void 0 && !has("strokeWeight")) c++;
-    if (isObj4(st.weights)) {
+    if (isObj5(st.weights)) {
       for (const [side, field2] of STROKE_SIDES) if (st.weights[side] !== void 0 && !has(field2)) c++;
     }
   }
   c += rawEffects(n);
-  const l = isObj4(n.layout) ? n.layout : null;
+  const l = isObj5(n.layout) ? n.layout : null;
   if (l && l.display === "flex") {
     if (l.gap !== void 0 && !has("itemSpacing")) c++;
     if (Array.isArray(l.padding)) SIDE_PAD.forEach((f) => {
@@ -7517,19 +8109,19 @@ function unboundOf(n, kind) {
   }
   if (typeof n.radius === "number") {
     if (!CORNERS2.every(([, f]) => has(f))) c++;
-  } else if (isObj4(n.radius)) {
+  } else if (isObj5(n.radius)) {
     for (const [k, f] of CORNERS2) if (n.radius[k] !== void 0 && !has(f)) c++;
   }
   return c;
 }
 function rawEffects(n) {
-  if (!Array.isArray(n.effects) || isObj4(n.styles) && n.styles.effect !== void 0) return 0;
-  return n.effects.filter((e) => isObj4(e) && e.tokens === void 0).length;
+  if (!Array.isArray(n.effects) || isObj5(n.styles) && n.styles.effect !== void 0) return 0;
+  return n.effects.filter((e) => isObj5(e) && e.tokens === void 0).length;
 }
 function effectVariables(effects) {
   const out = [];
   if (Array.isArray(effects)) {
-    for (const e of effects) if (isObj4(e) && isObj4(e.tokens)) {
+    for (const e of effects) if (isObj5(e) && isObj5(e.tokens)) {
       for (const v of Object.values(e.tokens)) if (typeof v === "string" && out.indexOf(v) < 0) out.push(v);
     }
   }
@@ -7537,29 +8129,33 @@ function effectVariables(effects) {
 }
 function spreadWarning(n, kind) {
   if (!Array.isArray(n.effects) || kind !== "FRAME" && kind !== "TEXT") return null;
-  const spreads = (e) => isObj4(e) && (isNum(e.spread) && e.spread !== 0 || isObj4(e.tokens) && e.tokens.spread !== void 0);
+  const spreads = (e) => isObj5(e) && (isNum2(e.spread) && e.spread !== 0 || isObj5(e.tokens) && e.tokens.spread !== void 0);
   const at2 = n.effects.map((e, i) => spreads(e) ? i : -1).filter((i) => i >= 0);
   if (!at2.length) return null;
   const which = at2.map((i) => "`effects[" + i + "].spread`").join(", ");
   if (kind === "TEXT") return which + " is dropped: Figma keeps a shadow's spread only on frames, components, instances and shapes, not on a text";
-  const t = isObj4(n.tokens) ? n.tokens : {};
+  const t = isObj5(n.tokens) ? n.tokens : {};
   const visible = (p) => {
-    if (!isObj4(p)) return false;
+    if (!isObj5(p)) return false;
     if (p.opacity === 0) return false;
+    if (p.type === "gradient") return !(Array.isArray(p.stops) && p.stops.every((s) => {
+      const sc = isObj5(s) ? parseHexColor(s.color) : null;
+      return !!sc && sc.a === 0;
+    }));
     const c = typeof p.color === "string" ? parseHexColor(p.color) : null;
     return !(c && c.a === 0);
   };
-  const filled = (Array.isArray(n.fills) ? n.fills.some(visible) : t.fills !== void 0) || isObj4(n.styles) && n.styles.fill !== void 0;
+  const filled = (Array.isArray(n.fills) ? n.fills.some(visible) : t.fills !== void 0) || isObj5(n.styles) && n.styles.fill !== void 0;
   if (n.clip === true && filled) return null;
   return which + " may not show: Figma draws a shadow's spread on a frame only when it clips its content (`clip: true`) and has a visible fill" + (n.clip === true ? " (it has no visible fill)" : filled ? " (it has no `clip: true`)" : " (it has neither)");
 }
-var isFlex = (n) => isObj4(n.layout) && n.layout.display === "flex";
+var isFlex = (n) => isObj5(n.layout) && n.layout.display === "flex";
 function fontOf(font) {
   return { family: font && font.family !== void 0 ? font.family : DEFAULT_FONT.family, weight: font && font.weight !== void 0 ? font.weight : DEFAULT_FONT.weight };
 }
 function tokenProblems(n, t, kind, flex, inFlex, say) {
   const fits = kind === "FRAME" ? FRAME_TOKENS : kind === "TEXT" ? TEXT_TOKENS : kind === "SVG" ? SVG_TOKENS : INSTANCE_TOKENS;
-  const l = isObj4(n.layout) ? n.layout : {};
+  const l = isObj5(n.layout) ? n.layout : {};
   for (const k of Object.keys(t)) {
     if (t[k] === void 0 || !settable(TOKEN_RULES, k)) continue;
     const at2 = "`tokens." + k + "`";
@@ -7575,18 +8171,18 @@ function tokenProblems(n, t, kind, flex, inFlex, say) {
   }
   const fills = nameList(t.fills);
   if (t.fills !== void 0 && Array.isArray(n.fills)) {
-    const onPaints = n.fills.map((p) => isObj4(p) && isObj4(p.tokens) ? p.tokens.color : void 0);
+    const onPaints = n.fills.map((p) => isObj5(p) && isObj5(p.tokens) ? p.tokens.color : void 0);
     for (const name of fills) if (onPaints.indexOf(name) < 0) say("`tokens.fills` names '" + name + "', which no paint in `fills` is bound to; bind the paint instead: `fills[i].tokens.color`");
   }
   const strokes = nameList(t.strokes);
-  const colors = isObj4(n.strokes) && Array.isArray(n.strokes.colors) ? n.strokes.colors : null;
+  const colors = isObj5(n.strokes) && Array.isArray(n.strokes.colors) ? n.strokes.colors : null;
   if (t.strokes !== void 0 && colors && colors.length !== strokes.length) say("`tokens.strokes` names " + strokes.length + " variable" + (strokes.length === 1 ? "" : "s") + " for " + colors.length + " stroke colour" + (colors.length === 1 ? "" : "s") + "; give one per colour, in order (or leave `strokes.colors` out)");
 }
 var NODE_ID = /^[^\s:;]+:[^\s:;]+$/;
 var INSTANCE_LAYER = /^I[^\s]*;/;
 var CLONE_RULES = {
   clone: (v) => typeof v !== "string" ? 'must be the id of the node to copy (e.g. "12:34")' : INSTANCE_LAYER.test(v) ? "'" + v + "' is a layer inside an instance, which is not copied on its own; copy the instance or a frame that holds it" : NODE_ID.test(v) ? null : 'must be a node id (e.g. "12:34", as the read gives it); a copy names its source by id, never by name',
-  edits: (v) => isObj4(v) ? null : "must be an object of a layer of the source (its exact name, or its id) \u2192 the fields it changes",
+  edits: (v) => isObj5(v) ? null : "must be an object of a layer of the source (its exact name, or its id) \u2192 the fields it changes",
   handle: NODE_RULES.handle,
   key: NODE_RULES.key,
   x: num,
@@ -7603,7 +8199,7 @@ function runProblems(n, runs, say) {
   const joined = runs.map((r) => r.text).join("");
   if (n.text !== void 0 && n.text !== joined) say("`text` is not the runs joined (" + JSON.stringify(joined.length > 60 ? joined.slice(0, 60) + "\u2026" : joined) + "); leave `text` out with `runs`, or make the two match");
   for (const k of ["href", "list", "indent"]) if (n[k] !== void 0) say("`" + k + "` beside `runs`: give it on each run it is on, as the read does");
-  if (isObj4(n.propRefs) && n.propRefs.characters !== void 0) say("a text that follows a property (`propRefs.characters`) shows the property's value in one style; leave `runs` out");
+  if (isObj5(n.propRefs) && n.propRefs.characters !== void 0) say("a text that follows a property (`propRefs.characters`) shows the property's value in one style; leave `runs` out");
   for (const p of runParagraphs(runs)) {
     const first = p.runs[0];
     if (!first) continue;
@@ -7669,11 +8265,11 @@ function checkTreeWith(spec, patch) {
   summary.warnings.push(...ex.warnings);
   const tree = ex.tree;
   const root = componentRootOf(tree);
-  const variantList = root && root.type === "COMPONENT_SET" && isObj4(tree) && Array.isArray(tree.children) ? tree.children : [];
+  const variantList = root && root.type === "COMPONENT_SET" && isObj5(tree) && Array.isArray(tree.children) ? tree.children : [];
   const firstVariant = variantList[0];
-  const columns = isObj4(firstVariant) && typeof firstVariant.name === "string" ? variantColumns(firstVariant.name) : [];
-  const declared = isObj4(tree) ? propDefsOf(tree) : [];
-  const comp2 = root && isObj4(tree) ? { ...root, defs: new Map(declared.map(([k, d]) => [k, d.type])), defaults: new Map(declared.map(([k, d]) => [k, d.default])), used: /* @__PURE__ */ new Set() } : null;
+  const columns = isObj5(firstVariant) && typeof firstVariant.name === "string" ? variantColumns(firstVariant.name) : [];
+  const declared = isObj5(tree) ? propDefsOf(tree) : [];
+  const comp2 = root && isObj5(tree) ? { ...root, defs: new Map(declared.map(([k, d]) => [k, d.type])), defaults: new Map(declared.map(([k, d]) => [k, d.default])), used: /* @__PURE__ */ new Set() } : null;
   const seenHandles = /* @__PURE__ */ new Set();
   const seenFonts = /* @__PURE__ */ new Set();
   const addRef = (list, name) => {
@@ -7707,8 +8303,8 @@ function checkTreeWith(spec, patch) {
     if (parentFlex === null && n.hidden !== void 0) say("`hidden` on the root copy: the copy shows what its source shows; hide it with a patch once it has landed");
     placeProblems(n, parentFlex, say, (m) => summary.warnings.push(path8 + ": " + m));
     const edits = [];
-    if (isObj4(n.edits)) {
-      const keys = Object.keys(n.edits).filter((k) => isObj4(n.edits) && n.edits[k] !== void 0);
+    if (isObj5(n.edits)) {
+      const keys = Object.keys(n.edits).filter((k) => isObj5(n.edits) && n.edits[k] !== void 0);
       if (!keys.length) say("`edits` is empty; leave it out for an exact copy");
       for (const k of keys) {
         if (!k.trim()) {
@@ -7743,9 +8339,9 @@ function checkTreeWith(spec, patch) {
       tooMany = true;
       return;
     }
-    const label = isObj4(n) ? ex.labels.get(n) : void 0;
+    const label = isObj5(n) ? ex.labels.get(n) : void 0;
     const path8 = label !== void 0 ? label : at2;
-    if (!isObj4(n)) {
+    if (!isObj5(n)) {
       problems.push(path8 + ": must be a node object");
       return;
     }
@@ -7783,7 +8379,7 @@ function checkTreeWith(spec, patch) {
     }
     if (isVariant && n.props !== void 0) say("a variant's properties are the set's: declare them in the root's `props`");
     if (isVariant && n.key !== void 0) say("a component's name is its key: leave `key` out");
-    if (n.propRefs !== void 0 && isObj4(n.propRefs) && propRefsShape(n.propRefs) === null) {
+    if (n.propRefs !== void 0 && isObj5(n.propRefs) && propRefsShape(n.propRefs) === null) {
       if (!comp2) say("`propRefs` wires a layer to a property of the component it is in, so it is only inside a COMPONENT or COMPONENT_SET root");
       else if (isCompRoot || isVariant) say("`propRefs` wires a layer inside the component to one of its properties; the component itself cannot be wired");
       else {
@@ -7826,7 +8422,7 @@ function checkTreeWith(spec, patch) {
       if (n.svg === void 0 && n.svgFile === void 0) say("an SVG node needs `svg` (its markup) or `svgFile` (a path to an .svg file, read by the server)");
       for (const k of Object.keys(n)) if (n[k] !== void 0 && !SVG_FIELDS.has(k) && settable(NODE_RULES, k)) say("`" + k + "` is not on an SVG node (its layers come from the markup; recolour it with `color`)");
       for (const axis of ["widthMode", "heightMode"]) if (n[axis] === "hug") say("`" + axis + ': "hug"` is not on an SVG node (it has no auto-layout; give `box`, or `fill` in an auto-layout parent)');
-      if (isObj4(n.propRefs) && (n.propRefs.characters !== void 0 || n.propRefs.mainComponent !== void 0)) say("an SVG node follows only a boolean property (`propRefs.visible`)");
+      if (isObj5(n.propRefs) && (n.propRefs.characters !== void 0 || n.propRefs.mainComponent !== void 0)) say("an SVG node follows only a boolean property (`propRefs.visible`)");
     } else if (kind === "INSTANCE") {
       if (n.component === void 0) say("an INSTANCE node needs `component` (a component's name, key or id)");
       for (const k of Object.keys(n)) if (n[k] !== void 0 && !INSTANCE_FIELDS.has(k) && settable(NODE_RULES, k)) say("`" + k + "` is not on an INSTANCE node (its content comes from its component; set its `props`)");
@@ -7834,11 +8430,11 @@ function checkTreeWith(spec, patch) {
     if (kind !== "INSTANCE") {
       for (const k of ["component", "props"]) if (n[k] !== void 0 && !isCompRoot && !(isVariant && k === "props")) say("`" + k + "` is only on an INSTANCE node");
     }
-    if (isObj4(n.styles) && n.styles.text !== void 0 && kind !== "TEXT") say("`styles.text` is only on a TEXT node");
+    if (isObj5(n.styles) && n.styles.text !== void 0 && kind !== "TEXT") say("`styles.text` is only on a TEXT node");
     for (const axis of ["widthMode", "heightMode"]) {
       if (n[axis] === "hug" && !flex && kind === "FRAME") say("`" + axis + ': "hug"` needs the node itself to have auto-layout (layout.display "flex") or be TEXT');
     }
-    if (isObj4(n.tokens) && kind !== null && kind !== "CLONE") tokenProblems(n, n.tokens, kind, flex, parentFlex === true, say);
+    if (isObj5(n.tokens) && kind !== null && kind !== "CLONE") tokenProblems(n, n.tokens, kind, flex, parentFlex === true, say);
     placeProblems(n, parentFlex, say, (m) => summary.warnings.push(path8 + ": " + m));
     if (n.sizeLimits !== void 0 && !flex && parentFlex !== true) say("`sizeLimits` needs auto-layout on the node or its parent");
     if (kind === "FRAME" && n.strokesInLayout === true && !flex) summary.warnings.push(path8 + ": `strokesInLayout` has no effect without auto-layout on the frame, so it is not set");
@@ -7846,7 +8442,7 @@ function checkTreeWith(spec, patch) {
       const spread = spreadWarning(n, kind);
       if (spread !== null) summary.warnings.push(path8 + ": " + spread);
     }
-    if (isObj4(n.layout) && n.layout.display === "flex") {
+    if (isObj5(n.layout) && n.layout.display === "flex") {
       const l = n.layout;
       const column = l.flexDirection === "column";
       if (l.alignItems === "baseline" && column) say('`layout.alignItems: "baseline"` works only in a row (Figma refuses it in a column)');
@@ -7857,28 +8453,28 @@ function checkTreeWith(spec, patch) {
         say("`layout." + (column ? "rowGap" : "columnGap") + "` is the main-axis gap in a wrapping " + (column ? "column" : "row") + "; use `gap`, and `" + (column ? "columnGap" : "rowGap") + "` between the wrapped tracks");
       }
     }
-    if (kind === "TEXT" && isObj4(n.strokes) && n.strokes.weights !== void 0) say("`strokes.weights` (per side) is not on a TEXT node; use `strokes.weight`");
-    if (isObj4(n.sizeLimits)) {
+    if (kind === "TEXT" && isObj5(n.strokes) && n.strokes.weights !== void 0) say("`strokes.weights` (per side) is not on a TEXT node; use `strokes.weight`");
+    if (isObj5(n.sizeLimits)) {
       const m = n.sizeLimits;
-      if (isNum(m.minWidth) && isNum(m.maxWidth) && m.minWidth > m.maxWidth) say("`sizeLimits.minWidth` is above `maxWidth`");
-      if (isNum(m.minHeight) && isNum(m.maxHeight) && m.minHeight > m.maxHeight) say("`sizeLimits.minHeight` is above `maxHeight`");
+      if (isNum2(m.minWidth) && isNum2(m.maxWidth) && m.minWidth > m.maxWidth) say("`sizeLimits.minWidth` is above `maxWidth`");
+      if (isNum2(m.minHeight) && isNum2(m.maxHeight) && m.minHeight > m.maxHeight) say("`sizeLimits.minHeight` is above `maxHeight`");
     }
-    if (isObj4(n.layout) && n.layout.mode === "absolute") {
+    if (isObj5(n.layout) && n.layout.mode === "absolute") {
       const l = n.layout;
       if (l.display !== void 0) say('`layout` is either `display: "flex"` or `mode: "absolute"`, not both');
       else for (const k of Object.keys(l)) if (l[k] !== void 0 && k !== "mode" && k !== "width" && k !== "height" && settable(LAYOUT_RULES, k)) say("`layout." + k + '` is an auto-layout field; `mode: "absolute"` has none (use `display: "flex"`)');
     }
-    if (isObj4(n.layout) && n.layout.display === void 0 && n.layout.mode === void 0) say('`layout` needs `display: "flex"` (or `mode: "absolute"` for none)');
+    if (isObj5(n.layout) && n.layout.display === void 0 && n.layout.mode === void 0) say('`layout` needs `display: "flex"` (or `mode: "absolute"` for none)');
     handleOf(n, say);
     if (problems.length === before && kind !== null && kind !== "CLONE") {
-      const styled = isObj4(n.styles) && typeof n.styles.text === "string";
+      const styled = isObj5(n.styles) && typeof n.styles.text === "string";
       if (kind === "TEXT") {
         summary.texts++;
         if (styled) {
-          const set = isObj4(n.font) ? STYLE_FONT_FIELDS.filter((k) => isObj4(n.font) && n.font[k] !== void 0) : [];
+          const set = isObj5(n.font) ? STYLE_FONT_FIELDS.filter((k) => isObj5(n.font) && n.font[k] !== void 0) : [];
           if (set.length) summary.warnings.push(path8 + ": " + set.map((k) => "`font." + k + "`").join(", ") + " " + (set.length === 1 ? "is" : "are") + " set by the text style, so " + (set.length === 1 ? "it is" : "they are") + " not set");
         } else {
-          const f = fontOf(isObj4(n.font) ? n.font : void 0);
+          const f = fontOf(isObj5(n.font) ? n.font : void 0);
           const key = f.family + "|" + f.weight;
           if (!seenFonts.has(key)) {
             seenFonts.add(key);
@@ -7886,7 +8482,7 @@ function checkTreeWith(spec, patch) {
           }
         }
         if (Array.isArray(n.runs)) {
-          const r = runSummary(n.runs, isObj4(n.font) ? n.font : void 0, styled);
+          const r = runSummary(n.runs, isObj5(n.font) ? n.font : void 0, styled);
           for (const f of r.fonts) {
             const key = f.family + "|" + f.weight;
             if (!seenFonts.has(key)) {
@@ -7906,24 +8502,24 @@ function checkTreeWith(spec, patch) {
       if (typeof n.handle === "string" && n.handle) summary.handles.push(n.handle);
       if (kind === "INSTANCE") addRef(summary.refs.components, n.component);
       if (isCompRoot) for (const c of propDefComponents(n)) addRef(summary.refs.components, c);
-      if (styled && isObj4(n.styles)) addRef(summary.refs.textStyles, n.styles.text);
-      if (isObj4(n.styles)) {
+      if (styled && isObj5(n.styles)) addRef(summary.refs.textStyles, n.styles.text);
+      if (isObj5(n.styles)) {
         for (const k of ["fill", "stroke"]) if (typeof n.styles[k] === "string") addRef(summary.refs.paintStyles, n.styles[k]);
       }
-      if (isObj4(n.styles)) addRef(summary.refs.effectStyles, n.styles.effect);
+      if (isObj5(n.styles)) addRef(summary.refs.effectStyles, n.styles.effect);
       for (const name of effectVariables(n.effects)) addRef(summary.refs.variables, name);
       if (Array.isArray(n.fills)) {
-        for (const p of n.fills) if (isObj4(p) && isObj4(p.tokens)) addRef(summary.refs.variables, p.tokens.color);
+        for (const p of n.fills) if (isObj5(p) && isObj5(p.tokens)) addRef(summary.refs.variables, p.tokens.color);
       }
-      if (isObj4(n.tokens)) for (const v of Object.values(n.tokens)) for (const name of nameList(v)) addRef(summary.refs.variables, name);
+      if (isObj5(n.tokens)) for (const v of Object.values(n.tokens)) for (const name of nameList(v)) addRef(summary.refs.variables, name);
       summary.unbound += unboundOf(n, kind);
     }
     if (Array.isArray(n.children)) n.children.forEach((c, i) => walk(c, path8 + ".children[" + i + "]", depth + 1, flex));
   };
-  if (!isObj4(tree)) problems.push("tree: must be a node object (the root frame)");
+  if (!isObj5(tree)) problems.push("tree: must be a node object (the root frame)");
   else {
     walk(tree, "tree", 0, null);
-    if (comp2 && isObj4(tree)) {
+    if (comp2 && isObj5(tree)) {
       for (const name of comp2.defs.keys()) if (!comp2.used.has(name)) summary.warnings.push("tree.props[" + JSON.stringify(name) + "]: no layer uses it (wire one with `propRefs`), so an instance can set it but nothing shows it");
       summary.component = { type: comp2.type, name: comp2.name, variants: comp2.type === "COMPONENT_SET" && Array.isArray(tree.children) ? tree.children.length : 0, props: [...comp2.defs.keys()] };
     }
@@ -7931,7 +8527,7 @@ function checkTreeWith(spec, patch) {
     if (k !== "FRAME" && k !== "CLONE") problems.push("tree: the root must be a FRAME (a screen)" + (k === "INSTANCE" || k === "TEXT" || k === "SVG" ? "; put the " + (k === "INSTANCE" ? "instance" : k === "SVG" ? "drawing (an icon: inside a COMPONENT root)" : "text") + " inside one" : ""));
     if (tooMany) problems.push("tree: more than " + MAX_TREE_NODES + " nodes \u2014 send a large screen as several trees");
   }
-  return { problems, summary, expanded: problems.length || !isObj4(tree) ? null : tree, labels: ex.labels };
+  return { problems, summary, expanded: problems.length || !isObj5(tree) ? null : tree, labels: ex.labels };
 }
 
 // bridge/src/patch-spec.ts
@@ -7986,7 +8582,7 @@ var PATCH_FIELDS = {
   opacity: unit,
   layout: objOf(PATCH_LAYOUT_RULES),
   box: (v) => {
-    if (!isObj4(v)) return "must be an object {w, h}";
+    if (!isObj5(v)) return "must be an object {w, h}";
     const bad = objOf(BOX_RULES3)(v);
     return bad !== null ? bad : v.w === void 0 && v.h === void 0 ? "needs `w`, `h` or both" : null;
   },
@@ -7995,7 +8591,7 @@ var PATCH_FIELDS = {
   radius: NODE_RULES.radius,
   fills: fillsCheck,
   strokes: (v) => {
-    if (!isObj4(v)) return "must be an object";
+    if (!isObj5(v)) return "must be an object";
     const bad = objOf(PATCH_STROKE_RULES)(v);
     return bad !== null ? bad : Object.keys(v).every((k) => v[k] === void 0) ? "is empty" : null;
   },
@@ -8031,7 +8627,7 @@ var settableIn = (rules) => Object.keys(rules).filter((k) => {
 });
 function checkPatch(set, path8 = "set") {
   const summary = { fields: [], refs: { variables: [], textStyles: [], paintStyles: [], effectStyles: [] }, unbound: 0, warnings: [] };
-  if (!isObj4(set)) return { problems: [path8 + ': must be an object of the fields to change, e.g. {text: "\u2026"}'], summary };
+  if (!isObj5(set)) return { problems: [path8 + ': must be an object of the fields to change, e.g. {text: "\u2026"}'], summary };
   const problems = [];
   const say = (m) => {
     problems.push(path8 + ": " + m);
@@ -8053,7 +8649,7 @@ function checkPatch(set, path8 = "set") {
   const fields = PATCH_FIELD_NAMES.filter((k) => set[k] !== void 0);
   if (!fields.length && !problems.length) say("sets nothing; give at least one of " + PATCH_FIELD_NAMES.join(", "));
   if (problems.length) return { problems, summary };
-  const l = isObj4(set.layout) ? set.layout : null;
+  const l = isObj5(set.layout) ? set.layout : null;
   if (l) {
     if (l.mode !== void 0 && l.display !== void 0) say('`layout` is either `display: "flex"` or `mode: "absolute"`, not both');
     else if (l.mode !== void 0) {
@@ -8064,14 +8660,14 @@ function checkPatch(set, path8 = "set") {
       for (const k of ["rowGap", "columnGap", "alignContent"]) if (l[k] !== void 0) say("`layout." + k + '` needs wrapping; `flexWrap: "nowrap"` turns it off');
     }
   }
-  const box = isObj4(set.box) ? set.box : null;
+  const box = isObj5(set.box) ? set.box : null;
   if (box && box.w !== void 0 && set.widthMode !== void 0 && set.widthMode !== "fixed") say('`box.w` gives a fixed width, which `widthMode: "' + String(set.widthMode) + '"` contradicts; leave one out');
   if (box && box.h !== void 0 && set.heightMode !== void 0 && set.heightMode !== "fixed") say('`box.h` gives a fixed height, which `heightMode: "' + String(set.heightMode) + '"` contradicts; leave one out');
-  const t = isObj4(set.tokens) ? set.tokens : {};
+  const t = isObj5(set.tokens) ? set.tokens : {};
   if (t.width !== void 0 && t.width !== null && set.widthMode !== void 0 && set.widthMode !== "fixed") say("`tokens.width` sizes the node, which `widthMode` already does; leave one out");
   if (t.height !== void 0 && t.height !== null && set.heightMode !== void 0 && set.heightMode !== "fixed") say("`tokens.height` sizes the node, which `heightMode` already does; leave one out");
   if (Array.isArray(set.fills) && t.fills !== void 0) {
-    const onPaints = set.fills.map((p) => isObj4(p) && isObj4(p.tokens) ? p.tokens.color : void 0);
+    const onPaints = set.fills.map((p) => isObj5(p) && isObj5(p.tokens) ? p.tokens.color : void 0);
     if (t.fills === null) say("`tokens.fills: null` unbinds the node's paints, and `fills` replaces them; give one");
     else for (const name of typeof t.fills === "string" ? [t.fills] : Array.isArray(t.fills) ? t.fills : []) if (onPaints.indexOf(name) < 0) say("`tokens.fills` names '" + String(name) + "', which no paint in `fills` is bound to; bind the paint instead: `fills[i].tokens.color`");
   }
@@ -8080,7 +8676,7 @@ function checkPatch(set, path8 = "set") {
     problems.push(...bad);
     if (!bad.length) runProblems(set, set.runs, say);
   }
-  const st = isObj4(set.strokes) ? set.strokes : null;
+  const st = isObj5(set.strokes) ? set.strokes : null;
   if (st && Array.isArray(st.colors) && t.strokes !== void 0 && t.strokes !== null) {
     const n = typeof t.strokes === "string" ? 1 : Array.isArray(t.strokes) ? t.strokes.length : 0;
     if (n !== st.colors.length) say("`tokens.strokes` names " + n + " variable" + (n === 1 ? "" : "s") + " for " + st.colors.length + " stroke colour" + (st.colors.length === 1 ? "" : "s") + "; give one per colour, in order");
@@ -8091,10 +8687,10 @@ function checkPatch(set, path8 = "set") {
     if (typeof name === "string" && list.indexOf(name) < 0) list.push(name);
   };
   if (Array.isArray(set.fills)) {
-    for (const p of set.fills) if (isObj4(p) && isObj4(p.tokens)) add(summary.refs.variables, p.tokens.color);
+    for (const p of set.fills) if (isObj5(p) && isObj5(p.tokens)) add(summary.refs.variables, p.tokens.color);
   }
   for (const v of Object.values(t)) for (const name of typeof v === "string" ? [v] : Array.isArray(v) ? v : []) add(summary.refs.variables, name);
-  if (isObj4(set.styles)) {
+  if (isObj5(set.styles)) {
     add(summary.refs.textStyles, set.styles.text);
     add(summary.refs.paintStyles, set.styles.fill);
     add(summary.refs.paintStyles, set.styles.stroke);
@@ -8103,7 +8699,7 @@ function checkPatch(set, path8 = "set") {
   for (const name of effectVariables(set.effects)) add(summary.refs.variables, name);
   summary.unbound = unboundOf2(set, t);
   if (Array.isArray(set.runs)) {
-    const r = runSummary(set.runs, void 0, isObj4(set.styles) && set.styles.text !== void 0);
+    const r = runSummary(set.runs, void 0, isObj5(set.styles) && set.styles.text !== void 0);
     for (const x of r.textStyles) add(summary.refs.textStyles, x);
     for (const x of r.variables) add(summary.refs.variables, x);
     summary.unbound += r.unbound;
@@ -8114,20 +8710,20 @@ function checkPatch(set, path8 = "set") {
 }
 function unboundOf2(set, t) {
   const has = (k) => t[k] !== void 0 && t[k] !== null;
-  const paintStyled = (k) => isObj4(set.styles) && set.styles[k] !== void 0;
+  const paintStyled = (k) => isObj5(set.styles) && set.styles[k] !== void 0;
   let c = 0;
   if (Array.isArray(set.fills) && !paintStyled("fill")) {
-    for (const p of set.fills) if (isObj4(p) && p.type !== "image" && p.tokens === void 0) c++;
+    for (const p of set.fills) if (isObj5(p) && rawPaint(p)) c++;
   }
-  const st = isObj4(set.strokes) ? set.strokes : null;
+  const st = isObj5(set.strokes) ? set.strokes : null;
   if (st) {
     if (Array.isArray(st.colors) && !has("strokes") && !paintStyled("stroke")) c += st.colors.length;
     if (st.weight !== void 0 && !has("strokeWeight")) c++;
-    if (isObj4(st.weights)) {
+    if (isObj5(st.weights)) {
       for (const [side, f] of [["top", "strokeTopWeight"], ["right", "strokeRightWeight"], ["bottom", "strokeBottomWeight"], ["left", "strokeLeftWeight"]]) if (st.weights[side] !== void 0 && !has(f)) c++;
     }
   }
-  const l = isObj4(set.layout) ? set.layout : null;
+  const l = isObj5(set.layout) ? set.layout : null;
   if (l) {
     if (l.gap !== void 0 && !has("itemSpacing")) c++;
     if (Array.isArray(l.padding)) {
@@ -8137,7 +8733,7 @@ function unboundOf2(set, t) {
   const corners = [["tl", "topLeftRadius"], ["tr", "topRightRadius"], ["br", "bottomRightRadius"], ["bl", "bottomLeftRadius"]];
   if (typeof set.radius === "number") {
     if (!corners.every(([, f]) => has(f))) c++;
-  } else if (isObj4(set.radius)) {
+  } else if (isObj5(set.radius)) {
     for (const [k, f] of corners) if (set.radius[k] !== void 0 && !has(f)) c++;
   }
   return c + rawEffects(set);
@@ -8150,7 +8746,7 @@ function checkTree(spec) {
 
 // design-to-code/capture-spec.ts
 var SAMPLES = 3;
-var r22 = (n) => Math.round(n * 100) / 100;
+var r23 = (n) => Math.round(n * 100) / 100;
 var extra = (w) => 0.4 + 15e-4 * w;
 var SHORT = 0.3;
 var LEEWAY = (w) => 1 + extra(w);
@@ -8206,6 +8802,14 @@ function specOf(doc, extras) {
   };
   const drop = (kind, at2) => tally(stats.dropped, kind, at2);
   const approx = (kind, at2) => tally(stats.approximated, kind, at2);
+  const why = {}, shots = [], fits = [];
+  const unwritten = (list, at2) => {
+    for (const kind of new Set(list.map((u) => u.kind))) {
+      drop(kind, at2);
+      const by = why[kind] ??= {};
+      for (const w of new Set(list.flatMap((u) => u.kind === kind ? [UNWRITTEN_WORDS[u.why]] : []))) by[w] = (by[w] ?? 0) + 1;
+    }
+  };
   const fontSeen = /* @__PURE__ */ new Set();
   const pagePaths = /* @__PURE__ */ new Map();
   const texts = /* @__PURE__ */ new Map();
@@ -8265,7 +8869,7 @@ function specOf(doc, extras) {
     }
     return { box, over };
   };
-  const hasLook = (el) => el.background !== null || el.border !== null || el.image !== null || el.backgroundImage !== null || el.clip || el.opacity < 1;
+  const hasLook = (el) => el.background !== null || el.border !== null || el.image !== null || el.backgroundImage !== null || el.layers !== void 0 || el.clip || el.opacity < 1;
   const padded = (el) => el.padding.some((p) => p > 0);
   const alignOf = (f) => {
     const rtl = f.direction === "rtl", a = f.textAlign;
@@ -8279,11 +8883,11 @@ function specOf(doc, extras) {
       fontSeen.add(key);
       stats.fonts.push({ family: f.family, style });
     }
-    const out = { family: f.family, weight: style, size: r22(Math.max(1, f.size)) };
+    const out = { family: f.family, weight: style, size: r23(Math.max(1, f.size)) };
     const color = hexOf(f.color);
     if (color) out.color = color;
-    if (f.lineHeight !== null && f.lineHeight > 0) out.lineHeight = { unit: "px", value: r22(f.lineHeight) };
-    if (f.letterSpacing) out.letterSpacing = { unit: "px", value: r22(f.letterSpacing) };
+    if (f.lineHeight !== null && f.lineHeight > 0) out.lineHeight = { unit: "px", value: r23(f.lineHeight) };
+    if (f.letterSpacing) out.letterSpacing = { unit: "px", value: r23(f.letterSpacing) };
     const align = alignOf(f);
     if (align && align !== "left") out.align = align;
     if (f.textTransform === "uppercase") out.case = "upper";
@@ -8326,10 +8930,10 @@ function specOf(doc, extras) {
     const by = new Map(indents);
     let here = 0, indent2 = by.get(0) ?? 0;
     const runs = (out.runs ?? [{ text }]).flatMap((r) => {
-      const cut = [];
+      const cut2 = [];
       let text2 = "";
       const close = () => {
-        if (text2) cut.push({ ...r, text: text2, ...indent2 > 0 ? { paragraphIndent: r22(indent2) } : {} });
+        if (text2) cut2.push({ ...r, text: text2, ...indent2 > 0 ? { paragraphIndent: r23(indent2) } : {} });
         text2 = "";
       };
       for (const line of r.text.split(/(?<=\n)/)) {
@@ -8343,7 +8947,7 @@ function specOf(doc, extras) {
         }
       }
       close();
-      return cut;
+      return cut2;
     });
     return { font: out.font, runs, text };
   };
@@ -8425,7 +9029,7 @@ function specOf(doc, extras) {
       if (right(had) && (room === null || had > room + 0.3 || had < room - extra(need))) return;
       if (room !== null) {
         const zero = tried(Math.min(had, room)), most = Math.min(had, room) - Math.max(0, zero.much), least = Math.min(had, room) + Math.max(0, zero.less), by = zero.less > 0.01 ? least : most;
-        for (const one of [r22(Math.min(by, room - extra(need))), r22(room + 0.3)]) if (right(one) && one >= floor - 0.01 && one >= -LEEWAY(need) - Math.max(0, after(begin - 1) - letters(begin)) && one <= LEEWAY(need)) {
+        for (const one of [r23(Math.min(by, room - extra(need))), r23(room + 0.3)]) if (right(one) && one >= floor - 0.01 && one >= -LEEWAY(need) - Math.max(0, after(begin - 1) - letters(begin)) && one <= LEEWAY(need)) {
           if (Math.abs(one) > 0.01) tuned.set(begin - 1, one);
           leaves(one);
           return;
@@ -8437,17 +9041,17 @@ function specOf(doc, extras) {
         const counts = z && sides2 > 0.1 && !FIGMA_PARTS.test(word) ? sides2 : 0, rest = less - counts;
         low -= counts;
         held = counts;
-        if (counts && !gaps.has(end)) tuned.set(end, r22(counts));
+        if (counts && !gaps.has(end)) tuned.set(end, r23(counts));
         if (counts && !joins.has(end + 1)) ends.push(end + 1);
         if (rest <= 0.01) {
-        } else if (rest <= LEEWAY(need) && after0 > last && CARRIES.test(t.text[after0] ?? "")) tuned.set(after0, r22(rest));
+        } else if (rest <= LEEWAY(need) && after0 > last && CARRIES.test(t.text[after0] ?? "")) tuned.set(after0, r23(rest));
         else said = true;
       }
       if (much <= 0.01) return;
       const chars = charsOf(t.text.slice(begin, last + 1)), space = t.text.slice(begin, last).search(/[ \u00a0]/);
       low += much;
       if (much > LEEWAY(need)) said = true;
-      else if (space >= 0 && much <= 1) tuned.set(begin + space, r22(-much));
+      else if (space >= 0 && much <= 1) tuned.set(begin + space, r23(-much));
       else if (chars.length > 1) {
         const each = -Math.ceil(much / (chars.length - 1) * 100) / 100;
         let i = begin;
@@ -8478,7 +9082,7 @@ function specOf(doc, extras) {
     const one = t.lines <= 1 && !t.text.includes("\n") && t.cut === void 0 && !t.control, align = alignOf(t.font), last = one ? hug ? row ? lastSpacing(t, true) : 0 : lastSpacing(t) : 0;
     const e = !one || !t.space?.ends && !last ? void 0 : { l: t.space?.ends?.l ?? 0, r: (t.space?.ends?.r ?? 0) + last };
     const [l, r] = !e ? [0, 0] : hug ? [e.l, e.r] : align === "center" ? [e.l - e.r, e.r - e.l] : align === "left" ? [e.l, 0] : [0, e.r];
-    return [r22(Math.max(0, l)), r22(Math.max(0, r))];
+    return [r23(Math.max(0, l)), r23(Math.max(0, r))];
   };
   const aside = (list) => {
     for (const n of list) n.absolute = true;
@@ -8488,14 +9092,14 @@ function specOf(doc, extras) {
     const hug = t.autoResize === "width_and_height", { x, y, ...text } = t, [l, r] = ends;
     if (!hug) {
       text.grow = 1;
-      if (text.box) text.box = { ...text.box, w: r22(Math.max(1, size2.w - l - r)) };
+      if (text.box) text.box = { ...text.box, w: r23(Math.max(1, size2.w - l - r)) };
     }
     stats.frames++;
     const out = {
       name,
       ...x !== void 0 ? { x } : {},
       ...y !== void 0 ? { y } : {},
-      box: { w: r22(size2.w), h: r22(size2.h) },
+      box: { w: r23(size2.w), h: r23(size2.h) },
       layout: { display: "flex", flexDirection: "row", ...l || r ? { padding: [0, r, 0, l] } : {} },
       ...hug ? { widthMode: "hug" } : {},
       heightMode: "hug",
@@ -8507,8 +9111,8 @@ function specOf(doc, extras) {
   const heldIn = (t0, name, item, x, y, behind) => {
     stats.frames++;
     const by = t0.text?.includes("\n") === false && t0.autoResize === "width_and_height" ? t0.runs?.[0]?.paragraphIndent ?? 0 : 0, runs = by ? t0.runs?.map(({ paragraphIndent: _by, ...r }) => r) : t0.runs, { runs: _runs, ...rest } = t0;
-    const t = by ? { ...rest, ...runs && (runs.length > 1 || runs[0]?.font) ? { runs } : {}, ...t0.box ? { box: { ...t0.box, w: r22(Math.max(1, t0.box.w - by)) } } : {} } : t0;
-    return { name, box: { w: r22(Math.max(1, item.w)), h: r22(Math.max(1, item.h, y + (t.box?.h ?? 0))) }, children: [...behind, { ...t, x: r22(x), y: r22(y) }] };
+    const t = by ? { ...rest, ...runs && (runs.length > 1 || runs[0]?.font) ? { runs } : {}, ...t0.box ? { box: { ...t0.box, w: r23(Math.max(1, t0.box.w - by)) } } : {} } : t0;
+    return { name, box: { w: r23(Math.max(1, item.w)), h: r23(Math.max(1, item.h, y + (t.box?.h ?? 0))) }, children: [...behind, { ...t, x: r23(x), y: r23(y) }] };
   };
   const given = (tight, key, layers) => {
     extras.asked.set(key, { tight, layers });
@@ -8535,16 +9139,16 @@ function specOf(doc, extras) {
       drop("inline-box", at2);
       return [];
     }
-    const [top, right, bottom, left] = p.widths, even = p.widths.every((v) => v === top), most = Math.min(p.rect.w, p.rect.h) / 2, [tl, tr, br, bl] = p.radius.map((v) => r22(Math.min(v, most)));
+    const [top, right, bottom, left] = p.widths, even = p.widths.every((v) => v === top), most = Math.min(p.rect.w, p.rect.h) / 2, [tl, tr, br, bl] = p.radius.map((v) => r23(Math.min(v, most)));
     const n = {
       name: p.tag,
-      box: { w: r22(Math.max(LEAST, p.rect.w)), h: r22(Math.max(LEAST, p.rect.h)) },
-      x: r22(p.rect.x - origin.x),
-      y: r22(p.rect.y - origin.y),
+      box: { w: r23(Math.max(LEAST, p.rect.w)), h: r23(Math.max(LEAST, p.rect.h)) },
+      x: r23(p.rect.x - origin.x),
+      y: r23(p.rect.y - origin.y),
       ...fill ? { fills: [{ type: "solid", color: fill }] } : {},
-      ...line ? { strokes: { colors: [line], align: "inside", ...even ? { weight: r22(top) } : { weights: { top: r22(top), right: r22(right), bottom: r22(bottom), left: r22(left) } } } } : {},
+      ...line ? { strokes: { colors: [line], align: "inside", ...even ? { weight: r23(top) } : { weights: { top: r23(top), right: r23(right), bottom: r23(bottom), left: r23(left) } } } } : {},
       ...tl + tr + br + bl > 0 ? { radius: tl === tr && tl === br && tl === bl ? tl : { tl, tr, br, bl } } : {},
-      ...p.opacity < 1 ? { opacity: r22(p.opacity) } : {}
+      ...p.opacity < 1 ? { opacity: r23(p.opacity) } : {}
     };
     stats.frames++;
     BEHIND.add(n);
@@ -8560,7 +9164,8 @@ function specOf(doc, extras) {
   const textNode = (as, box, origin, inFlex, fill, at2, own2 = false) => {
     const t = ended(hyphened(as.space?.outer ? { ...as, rect: { ...as.rect, ...as.space.outer } } : as));
     stats.texts++;
-    if (t.mixed || t.runs && (t.runs.length > MAX_TEXT_RUNS || t.runs.some((r) => r.font && r.font.color !== t.font.color && r.text.trim() !== "" && hexOf(r.font.color) === null))) approx("mixed-inline", at2);
+    if (t.mixed || t.runs && (t.runs.length > MAX_TEXT_RUNS || t.runs.some((r) => r.font && r.font.color !== t.font.color && r.text.trim() !== "" && hexOf(r.font.color) === null)) || t.shade === "mixed") approx("mixed-inline", at2);
+    if (t.shade === "color") unwritten([{ kind: "text-shadow", why: "color" }], at2);
     const highest = Math.max(t.font.lineHeight ?? 0, ...(t.runs ?? []).map((r) => r.font?.lineHeight ?? 0));
     if (t.box && t.box.h > 1.3 * highest && (t.runs ?? []).some((r) => r.font && r.font.size > t.font.size)) approx("mixed-size-lines", at2);
     if (t.spread) approx("justified-line", at2);
@@ -8587,10 +9192,10 @@ function specOf(doc, extras) {
     if (fit.said || long && !single && side !== "left" || free && t.fit?.parted) approx("tight-text", at2);
     const from0 = off > 0 && side === "left" && !rtl ? t.space?.joins?.flatMap(([i, by]) => by - off > 0.1 ? [[i, by - off]] : []) : void 0;
     const joins = fit.ends ? [...from0 ?? t.space?.joins ?? [], ...fit.ends.map((i) => [i, 0])] : from0;
-    const { text, ...styled } = fontsOf(joins ? { ...t, space: { ...t.space, joins } } : t, at2, indents, fit.tuned), n = { text, ...styled };
+    const { text, ...styled } = fontsOf(joins ? { ...t, space: { ...t.space, joins } } : t, at2, indents, fit.tuned), n = { text, ...styled, ...t.effects?.length ? { effects: t.effects } : {} };
     if (long) wide.add(n);
     if (t.control) {
-      n.box = { w: r22(Math.max(1, box.w)), h: r22(Math.max(1, box.h)) };
+      n.box = { w: r23(Math.max(1, box.w)), h: r23(Math.max(1, box.h)) };
       if (t.control !== "lines") {
         n.font = { ...n.font, valign: "center" };
         if ((t.words?.lines ?? 1) <= 1) n.truncate = true;
@@ -8598,38 +9203,38 @@ function specOf(doc, extras) {
       if (t.control !== "lines" && t.words && t.words.lines <= 1 && t.words.w > box.w + 0.5) {
         n.maxLines = 1;
         n.autoResize = "height";
-        n.box.h = r22(t.words.h);
+        n.box.h = r23(t.words.h);
         if (origin) {
-          n.x = r22(box.x - origin.x);
-          n.y = r22(t.words.y - origin.y);
+          n.x = r23(box.x - origin.x);
+          n.y = r23(t.words.y - origin.y);
         }
         return n;
       }
       const room = spareOf(t, box), side2 = alignOf(t.font);
-      if (room) n.box.w = r22(box.w + room);
+      if (room) n.box.w = r23(box.w + room);
       if (origin) {
-        n.x = r22(box.x - (side2 === "right" ? room : side2 === "center" ? room / 2 : 0) - origin.x);
-        n.y = r22(box.y - origin.y);
+        n.x = r23(box.x - (side2 === "right" ? room : side2 === "center" ? room / 2 : 0) - origin.x);
+        n.y = r23(box.y - origin.y);
       }
       return n;
     }
     if (t.cut !== void 0) {
       const line = t.font.lineHeight !== null && t.font.lineHeight > 0 ? t.font.lineHeight : t.rect.h / Math.max(1, t.lines);
-      n.box = { w: r22(Math.max(1, box.w)), h: r22(Math.max(1, line * t.cut)) };
+      n.box = { w: r23(Math.max(1, box.w)), h: r23(Math.max(1, line * t.cut)) };
       n.truncate = true;
       n.maxLines = t.cut;
       n.autoResize = "height";
       if (!inFlex && origin) {
-        n.x = r22(box.x - origin.x);
-        n.y = r22(box.y - origin.y);
+        n.x = r23(box.x - origin.x);
+        n.y = r23(box.y - origin.y);
       }
       return n;
     }
-    n.box = { w: r22(Math.max(1, w)), h: r22(Math.max(1, single ? Math.max(box.h, t.rect.h) : box.h)) };
+    n.box = { w: r23(Math.max(1, w)), h: r23(Math.max(1, single ? Math.max(box.h, t.rect.h) : box.h)) };
     n.autoResize = hug ? "width_and_height" : "height";
     if (!inFlex && origin) {
-      n.x = r22((hug ? t.rect.x : box.x - (side === "right" ? spare : side === "center" ? spare / 2 : 0)) - origin.x);
-      n.y = r22(box.y - origin.y);
+      n.x = r23((hug ? t.rect.x : box.x - (side === "right" ? spare : side === "center" ? spare / 2 : 0)) - origin.x);
+      n.y = r23(box.y - origin.y);
     }
     return n;
   };
@@ -8637,17 +9242,100 @@ function specOf(doc, extras) {
     stats.images++;
     if (img.note) approx("image-fit", at2);
     const p = { type: "image", file: img.file, scaleMode: img.scaleMode };
-    if (img.scaleMode === "tile" && img.scale !== void 0 && img.scale > 0) p.scale = r22(img.scale);
+    if (img.scaleMode === "tile" && img.scale !== void 0 && img.scale > 0) p.scale = r23(img.scale);
     return p;
   };
-  const look = (n, el, at2) => {
+  const cornersOf = (r) => Array.isArray(r) ? r : [r ?? 0, r ?? 0, r ?? 0, r ?? 0];
+  const beyond = (box, corners, r, own2) => {
+    const most = Math.max(0, Math.min(box.w, box.h) / 2), [l, t, rt, b] = [r.x - box.x, r.y - box.y, box.x + box.w - r.x - r.w, box.y + box.h - r.y - r.h];
+    const off = (x, y, c) => x < -0.5 || y < -0.5 || x < c && y < c && Math.hypot(c - x, c - y) > c + 0.5;
+    return [[l, t], [rt, t], [rt, b], [l, b]].some(([x, y], i) => {
+      const c = Math.min(own2[i] ?? 0, Math.min(r.w, r.h) / 2);
+      return [0, 15, 30, 45, 60, 75, 90].some((d) => {
+        const a = d * Math.PI / 180;
+        return off(x + c * (1 - Math.cos(a)), y + c * (1 - Math.sin(a)), Math.min(corners[i] ?? 0, most));
+      });
+    });
+  };
+  const cutTo = (p, by) => {
+    const x = Math.max(p.rect.x, by.rect.x), y = Math.max(p.rect.y, by.rect.y), rect = { x, y, w: Math.min(p.rect.x + p.rect.w, by.rect.x + by.rect.w) - x, h: Math.min(p.rect.y + p.rect.h, by.rect.y + by.rect.h) - y };
+    if (!(rect.w > 0) || !(rect.h > 0)) return null;
+    const ends = (r) => [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]], [was, now, box] = [ends(p.rect), ends(rect), ends(by.rect)];
+    const corner = (i) => {
+      const [a = 0, b = 0] = now[i] ?? [], [c = 0, d = 0] = was[i] ?? [], [e = 0, f = 0] = box[i] ?? [], round = by.corners[i] ?? 0;
+      return Math.max(a === c && b === d ? p.corners[i] ?? 0 : 0, Math.abs(a - e) < round && Math.abs(b - f) < round ? round : 0);
+    };
+    return { rect, corners: [corner(0), corner(1), corner(2), corner(3)] };
+  };
+  const partsIn = (el) => {
+    const shaded = (rect, corners, effects) => [{ rect, corners }, ...(effects ?? []).flatMap((e) => {
+      const by = e.radius + (e.spread ?? 0), grown = (c) => Math.max(0, c + by);
+      return e.type === "drop_shadow" ? [{ rect: { x: rect.x + e.offset.x - by, y: rect.y + e.offset.y - by, w: rect.w + 2 * by, h: rect.h + 2 * by }, corners: [grown(corners[0]), grown(corners[1]), grown(corners[2]), grown(corners[3])] }] : [];
+    })];
+    const text = (t) => [...shaded(t.space?.outer ? { ...t.rect, ...t.space.outer } : t.rect, [0, 0, 0, 0], t.effects), ...(t.paints ?? []).map((p) => ({ rect: p.rect, corners: cornersOf(p.radius) })), ...t.letter ? [{ rect: t.letter.rect, corners: cornersOf(t.letter.radius) }] : []];
+    const said = (c) => {
+      const t = c.text;
+      if (!t) return [];
+      if (!t.control && t.cut === void 0) return text(t);
+      return text(t.control ? { ...t, rect: t.words ? { x: t.words.x, y: t.words.y, w: t.words.w, h: t.words.h } : contentBox(c) } : t).flatMap((p) => cutTo(p, { rect: c.rect, corners: [0, 0, 0, 0] }) ?? []);
+    };
+    const inside = (c) => {
+      const own2 = cornersOf(c.drawn?.radius ?? c.radius), ring = c.border ? strokeRoom(c.border, void 0).outside : 0, out = [], round = (v) => v ? v + ring : 0;
+      const painted = c.background !== null || c.border !== null || c.image !== null || c.backgroundImage !== null || c.layers !== void 0 || c.media !== null || c.instance !== void 0;
+      if (painted) out.push(...shaded({ x: c.rect.x - ring, y: c.rect.y - ring, w: c.rect.w + 2 * ring, h: c.rect.h + 2 * ring }, [round(own2[0]), round(own2[1]), round(own2[2]), round(own2[3])], c.effects));
+      if (c.instance) return [...out, ...(c.sticking ?? []).map((rect) => ({ rect, corners: [0, 0, 0, 0] }))];
+      if (!c.clip) return [...out, ...partsIn(c)];
+      return painted ? out : partsIn(c).flatMap((p) => cutTo(p, { rect: c.rect, corners: own2 }) ?? []);
+    };
+    return [...said(el), ...el.arrow ? [{ rect: el.arrow.rect, corners: cornersOf(null) }] : [], ...el.children.flatMap((k) => isEl(k) ? inside(k) : text(k))];
+  };
+  const reaches = (parts, el, edge = []) => {
+    const [t = 0, r = 0, b = 0, l = 0] = edge, own2 = cornersOf(el.drawn?.radius ?? el.radius), in_ = (i, p, q) => Math.max(0, (own2[i] ?? 0) - Math.min(p, q));
+    const box = { x: el.rect.x + l, y: el.rect.y + t, w: el.rect.w - l - r, h: el.rect.h - t - b }, corners = [in_(0, t, l), in_(1, t, r), in_(2, b, r), in_(3, b, l)];
+    return parts.some((p) => beyond(box, corners, p.rect, p.corners));
+  };
+  const covers = (e, el, clips, parts) => {
+    const by = (clips ? e.spread ?? 0 : 0) + e.radius, box = el.rect, own2 = cornersOf(el.drawn?.radius ?? el.radius), in_ = (i) => Math.max(0, (own2[i] ?? 0) - by);
+    const free = { x: box.x + by + e.offset.x, y: box.y + by + e.offset.y, w: box.w - 2 * by, h: box.h - 2 * by };
+    return parts.some((p) => {
+      const q = cutTo(p, { rect: box, corners: own2 });
+      return q !== null && q.rect.w > 0.5 && q.rect.h > 0.5 && beyond(free, [in_(0), in_(1), in_(2), in_(3)], q.rect, q.corners);
+    });
+  };
+  const shadow = (n, el, at2, drawn, top) => {
+    const inner = drawn.some((e) => e.type === "inner_shadow"), outer = drawn.some((e) => e.type === "drop_shadow"), spread = drawn.some((e) => e.spread), b = n.strokes ? el.border : null;
+    const solid = b !== null && parseCssColor(b.color)?.a === 1, edge = inner ? el.insetBorder : void 0, room = strokeRoom(b, edge);
+    const hides = edge !== void 0 && b?.from === "border" && solid && !el.drawn && !el.approximated?.includes("border-colors") && b.widths.every((w, i) => near(w, edge[i] ?? 0, 0.02));
+    const line = inner && b !== null && b.from !== "border" && b.align === "inside", ring = outer && room.outside > 0;
+    const astride = inner && b !== null && b.from !== "border" && b.align === "center";
+    if (!hides) room.inside = 0;
+    if (!ring) room.outside = 0;
+    const parts = partsIn(el), sticking = reaches(parts, el), held = el.clip || top;
+    const wants = spread || hides || ring || line && !el.overRing, clips = held || wants && !reaches(parts, el, b?.align === "outside" || b?.align === "center" ? [] : b?.widths);
+    n.effects = clips ? spreadBy(drawn, room) : drawn;
+    if (wants && clips && !held) {
+      n.clip = true;
+      SPREAD_CLIP.add(n);
+    }
+    if (clips && room.inside + room.outside > 0) fits.push(at2);
+    if (spread && !clips) approx("shadow-spread", at2);
+    if (edge ? !(hides && clips && edge.every((w) => near(w, edge[0] ?? 0, 0.02))) : astride || line && clips === (el.overRing === true)) approx("shadow-inset", at2);
+    if (ring && !(clips && solid && !el.overRing)) approx("shadow-ring", at2);
+    if (outer && !clips && sticking) approx("shadow-children", at2);
+    if (outer && el.seeThrough) approx(el.seeThrough === "yes" ? "shadow-picture" : "shadow-picture-unread", at2);
+    if (n.effects.some((e) => e.type === "inner_shadow" && covers(e, el, clips, parts))) approx("shadow-over", at2);
+  };
+  const look = (n, el, at2, top) => {
     const shot = el.image && el.image.from === "screenshot" || el.backgroundImage && el.backgroundImage.from === "screenshot";
     const under2 = el.moreBackgroundImages || [];
     const fills2 = [];
     const bg = hexOf(el.background);
     if (bg && !shot) fills2.push({ type: "solid", color: bg });
-    for (const b of [...under2].reverse()) fills2.push(imagePaint(b, at2));
-    if (el.backgroundImage) fills2.push(imagePaint(el.backgroundImage, at2));
+    if (el.layers) for (const b of [...el.layers].reverse()) fills2.push("type" in b ? b : imagePaint(b, at2));
+    else {
+      for (const b of [...under2].reverse()) fills2.push(imagePaint(b, at2));
+      if (el.backgroundImage) fills2.push(imagePaint(el.backgroundImage, at2));
+    }
     if (el.image) fills2.push(imagePaint(el.image, at2));
     if (fills2.length) n.fills = fills2;
     if (el.border && !shot) {
@@ -8656,40 +9344,51 @@ function specOf(doc, extras) {
       const color = hexOf(el.drawn ? el.drawn.color : el.border.color);
       if (color && (t > 0 || r > 0 || b > 0 || l > 0)) {
         const s = { colors: [color], align: el.border.from === "border" ? "inside" : el.border.align };
-        if (t === r && t === b && t === l) s.weight = r22(t);
-        else s.weights = { top: r22(t), right: r22(r), bottom: r22(b), left: r22(l) };
+        if (t === r && t === b && t === l) s.weight = r23(t);
+        else s.weights = { top: r23(t), right: r23(r), bottom: r23(b), left: r23(l) };
         n.strokes = s;
       }
     }
     const rad = el.drawn?.radius ?? el.radius;
-    if (typeof rad === "number" && rad > 0) n.radius = r22(Math.min(rad, el.rect.w / 2, el.rect.h / 2));
+    if (typeof rad === "number" && rad > 0) n.radius = r23(Math.min(rad, el.rect.w / 2, el.rect.h / 2));
     else if (Array.isArray(rad) && rad.some((v) => v > 0)) {
-      const cap = (v) => r22(Math.min(v, el.rect.w / 2, el.rect.h / 2));
+      const cap = (v) => r23(Math.min(v, el.rect.w / 2, el.rect.h / 2));
       n.radius = { tl: cap(rad[0]), tr: cap(rad[1]), br: cap(rad[2]), bl: cap(rad[3]) };
     }
-    if (el.opacity < 1) n.opacity = r22(Math.max(0, el.opacity));
+    if (el.opacity < 1) n.opacity = r23(Math.max(0, el.opacity));
     if (el.clip) n.clip = true;
+    const lost = [...el.unwritten ?? []];
+    if (el.pictured) shots.push(at2);
+    if (el.effects?.length) {
+      const drawn = el.effects.filter((e) => e.type === "drop_shadow" || !(shot || el.media));
+      if (drawn.length < el.effects.length && !shot) lost.push({ kind: "shadow", why: "under-picture" });
+      if (drawn.length && (!fills2.length || top === "document")) lost.push({ kind: "shadow", why: "no-fill" });
+      else if (drawn.length) {
+        shadow(n, el, at2, drawn, top !== null);
+      }
+    }
+    unwritten(lost, at2);
     for (const d of el.dropped) drop(d, at2);
     for (const a of el.approximated ?? []) if (!shot || !/^border-/.test(a)) approx(a, at2);
   };
   const layoutOf = (el, at2, notes) => {
     const flex = /^(inline-)?flex$/.test(el.display);
     const grid = /^(inline-)?grid$/.test(el.display);
-    const pad = el.padding.some((p) => p > 0) ? el.padding.map(r22) : null;
+    const pad = el.padding.some((p) => p > 0) ? el.padding.map(r23) : null;
     const gapOf = (v) => v === null ? 0 : v;
     if (flex) {
       const column = /column/.test(el.flexDirection);
       const reverse = /reverse/.test(el.flexDirection);
       const l = { display: "flex", flexDirection: column ? "column" : "row" };
       const main2 = gapOf(column ? el.rowGap : el.columnGap);
-      if (main2 > 0) l.gap = r22(main2);
+      if (main2 > 0) l.gap = r23(main2);
       if (el.flexWrap === "wrap" || el.flexWrap === "wrap-reverse") {
         l.flexWrap = "wrap";
         if (el.flexWrap === "wrap-reverse") notes.push(["wrap-reverse", at2]);
         const cross = gapOf(column ? el.columnGap : el.rowGap);
         if (cross > 0) {
-          if (column) l.columnGap = r22(cross);
-          else l.rowGap = r22(cross);
+          if (column) l.columnGap = r23(cross);
+          else l.rowGap = r23(cross);
         }
       }
       if (pad) l.padding = pad;
@@ -8728,15 +9427,15 @@ function specOf(doc, extras) {
       }
       if (cols === 1) {
         const l2 = { display: "flex", flexDirection: "column" };
-        if (rowGap > 0) l2.gap = r22(rowGap);
+        if (rowGap > 0) l2.gap = r23(rowGap);
         if (pad) l2.padding = pad;
         return { layout: l2, dir: "column", reverse: false, grid: true };
       }
       const l = { display: "flex", flexDirection: "row" };
-      if (colGap > 0) l.gap = r22(colGap);
+      if (colGap > 0) l.gap = r23(colGap);
       if (rows > 1 || kids.length > cols) {
         l.flexWrap = "wrap";
-        if (rowGap > 0) l.rowGap = r22(rowGap);
+        if (rowGap > 0) l.rowGap = r23(rowGap);
       }
       if (pad) l.padding = pad;
       return { layout: l, dir: "row", reverse: false, grid: true };
@@ -8761,7 +9460,7 @@ function specOf(doc, extras) {
       return { x, y, w: Math.min(r.x + r.w, c.rect.x + c.rect.w) - x, h: Math.min(r.y + r.h, c.rect.y + c.rect.h) - y };
     }) : inside;
   };
-  const under = (c, r) => isEl(c) && !c.float && !overFloats(c) && (overlap(c.rect, r) && (c.background !== null || c.border !== null || c.image !== null || c.backgroundImage !== null || c.media !== null || c.instance !== void 0) || c.children.some((k) => under(k, r)));
+  const under = (c, r) => isEl(c) && !c.float && !overFloats(c) && (overlap(c.rect, r) && (c.background !== null || c.border !== null || c.image !== null || c.backgroundImage !== null || c.layers !== void 0 || c.media !== null || c.instance !== void 0) || c.children.some((k) => under(k, r)));
   const raised = /* @__PURE__ */ new Set();
   const overTexts = (c) => {
     if (!isEl(c)) return c.over ? [c] : [];
@@ -8848,12 +9547,12 @@ function specOf(doc, extras) {
     return want !== base && !(base === "stretch" && want === "min") ? want : void 0;
   };
   const across = /* @__PURE__ */ new Map();
-  const place = (n, src, parent, isText) => {
+  const place2 = (n, src, parent, isText) => {
     const abs = outOfFlow(src);
     if (!parent.flex || abs) {
       if (parent.flex && abs) n.absolute = true;
-      if (n.x === void 0) n.x = r22(src.rect.x - parent.el.rect.x);
-      if (n.y === void 0) n.y = r22(src.rect.y - parent.el.rect.y);
+      if (n.x === void 0) n.x = r23(src.rect.x - parent.el.rect.x);
+      if (n.y === void 0) n.y = r23(src.rect.y - parent.el.rect.y);
       return n;
     }
     delete n.x;
@@ -8872,20 +9571,20 @@ function specOf(doc, extras) {
     stats.frames++;
     const out = {
       name: ALIGNED,
-      box: row ? { w: box.w, h: r22(Math.max(LEAST, line.size)) } : { w: r22(Math.max(LEAST, line.size)), h: box.h },
+      box: row ? { w: box.w, h: r23(Math.max(LEAST, line.size)) } : { w: r23(Math.max(LEAST, line.size)), h: box.h },
       layout: { display: "flex", flexDirection: parent.flex.dir, ...a === "min" ? {} : { alignItems: a === "center" ? "center" : "flex-end" } },
       ...n.grow ? { grow: 1 } : row ? { widthMode: "hug" } : { heightMode: "hug" },
       alignSelf: "stretch",
       children: [n]
     };
-    ALIGNED_AT.set(out, row ? { y: r22(line.at - parent.el.rect.y) } : { x: r22(line.at - parent.el.rect.x) });
+    ALIGNED_AT.set(out, row ? { y: r23(line.at - parent.el.rect.y) } : { x: r23(line.at - parent.el.rect.x) });
     return out;
   };
   const collapsed = (outer) => {
     let el = outer;
     for (; ; ) {
       const only = el.children.length === 1 ? el.children[0] : void 0;
-      if (!only || !isEl(only) || hasLook(el) || padded(el) || el.text || el.media || !sameBox(only.rect, el.rect) || el.dropped.length) return el;
+      if (!only || !isEl(only) || hasLook(el) || padded(el) || el.text || el.media || !sameBox(only.rect, el.rect) || el.dropped.length || el.unwritten?.length || el.effects?.length) return el;
       el = only;
     }
   };
@@ -9063,16 +9762,17 @@ function specOf(doc, extras) {
     const stretched = inFlex && parent !== null && pf !== null && pf.dir === "column" && near(outer.rect.w, contentBox(parent.el).w) && (outer.alignSelf === "stretch" || (outer.alignSelf === "auto" || outer.alignSelf === "normal") && (pf.align === "normal" || pf.align === "stretch"));
     if (el.instance) {
       stats.instances++;
-      const n2 = { component: el.instance.component, name: el.instance.name, box: { w: r22(Math.max(0.01, el.rect.w)), h: r22(Math.max(0.01, el.rect.h)) } };
+      const n2 = { component: el.instance.component, name: el.instance.name, box: { w: r23(Math.max(0.01, el.rect.w)), h: r23(Math.max(0.01, el.rect.h)) } };
       if (Object.keys(el.instance.props).length) n2.props = { ...el.instance.props };
-      if (el.opacity < 1) n2.opacity = r22(Math.max(0, el.opacity));
+      if (el.opacity < 1) n2.opacity = r23(Math.max(0, el.opacity));
+      unwritten(el.unwritten ?? [], at2);
       pagePaths.set(n2, at2);
-      if (parent) return place(n2, outer, parent, false);
+      if (parent) return place2(n2, outer, parent, false);
       texts.set(n2, { path: at2 });
       n2.x = 0;
       n2.y = 0;
       stats.frames++;
-      return { name: el.name, box: { w: r22(Math.max(0.01, el.rect.w)), h: r22(Math.max(0.01, el.rect.h)) }, children: [n2] };
+      return { name: el.name, box: { w: r23(Math.max(0.01, el.rect.w)), h: r23(Math.max(0.01, el.rect.h)) }, children: [n2] };
     }
     const alone = parent ? textBox(el, inFlex) : null;
     if (parent && alone && el.text) {
@@ -9084,16 +9784,17 @@ function specOf(doc, extras) {
       const n2 = held || pf?.dir === "row" && wide.has(t) ? heldIn(t, el.name, el.rect, held ? el.text.rect.x - el.rect.x : 0, 0, behind) : !(ends[0] + ends[1]) && !behind.length ? t : full ? framed(t, el.name, inFlex ? el.rect : { w: t.box?.w ?? el.rect.w, h: el.rect.h }, ends, behind) : heldIn(t, el.name, el.rect, from.x - el.rect.x, from.y - el.rect.y, behind);
       if (n2 !== t && el.text.of) texts.set((n2.children ?? []).find((c) => c.text !== void 0) ?? n2, el.text.of);
       pagePaths.set(n2, at2);
-      if (el.opacity < 1) n2.opacity = r22(el.opacity);
+      if (el.opacity < 1) n2.opacity = r23(el.opacity);
+      unwritten([...el.unwritten ?? [], ...el.effects?.length ? [{ kind: "shadow", why: "no-fill" }] : []], at2);
       for (const d of el.dropped) drop(d, at2);
       const lh = Math.max(el.text.font.lineHeight ?? 0, ...(el.text.runs ?? []).map((q) => q.font?.lineHeight ?? 0)), tall = n2.heightMode === "hug" && el.rect.h > (lh > 0 ? lh * Math.max(1, el.text.lines) : lineBox(el.text).h) + 1;
       if (tall) delete n2.heightMode;
-      return place(n2, outer, parent, !held && !(tall && n2.widthMode === void 0));
+      return place2(n2, outer, parent, !held && !(tall && n2.widthMode === void 0));
     }
-    const n = { name: el.name, box: { w: r22(Math.max(0.01, el.rect.w)), h: r22(Math.max(0.01, el.rect.h)) } };
+    const n = { name: el.name, box: { w: r23(Math.max(0.01, el.rect.w)), h: r23(Math.max(0.01, el.rect.h)) } };
     stats.frames++;
     pagePaths.set(n, at2);
-    look(n, el, at2);
+    look(n, el, at2, parent ? null : doc.document ? "document" : "element");
     if (el.media && !el.image) drop("image", at2);
     const none = { layout: null, dir: null, reverse: false, grid: false };
     const notes = [];
@@ -9112,9 +9813,9 @@ function specOf(doc, extras) {
         if (one !== "min") lay.layout.alignItems = one === "center" ? "center" : "flex-end";
         self.flex = { ...flex, align: one === "min" ? "flex-start" : one === "center" ? "center" : "flex-end" };
       }
-      const why = lay.reverse && lay.layout.flexWrap === "wrap" && manyLines(flow, self.flex.dir === "row") ? "reverse-wrap" : !reproduces(el, lay.layout, flow, self.flex, strokesIn) ? lay.grid ? "grid" : "flex" : null;
-      if (why) {
-        approx(why, at2);
+      const why2 = lay.reverse && lay.layout.flexWrap === "wrap" && manyLines(flow, self.flex.dir === "row") ? "reverse-wrap" : !reproduces(el, lay.layout, flow, self.flex, strokesIn) ? lay.grid ? "grid" : "flex" : null;
+      if (why2) {
+        approx(why2, at2);
         lay = none;
         self = { el, flex: null };
         notes.length = 0;
@@ -9146,7 +9847,7 @@ function specOf(doc, extras) {
       if (strokesIn && el.drawn?.width !== void 0 && el.border) {
         const p = lay.layout.padding || [], w = el.drawn.width;
         const [t, r, b, l] = el.border.widths;
-        const rest = (i, side) => r22(Math.max(0, (p[i] || 0) + side - w));
+        const rest = (i, side) => r23(Math.max(0, (p[i] || 0) + side - w));
         n.layout = { ...lay.layout, padding: [rest(0, t), rest(1, r), rest(2, b), rest(3, l)] };
         if (w > 0) n.strokesInLayout = true;
       } else if (strokesIn) n.strokesInLayout = true;
@@ -9172,12 +9873,12 @@ function specOf(doc, extras) {
             stats.frames++;
             const boxed = {
               name: "first-letter",
-              box: { w: r22(on.rect.w), h: r22(on.rect.h) },
-              x: r22(on.rect.x - el.rect.x),
-              y: r22(on.rect.y - el.rect.y),
+              box: { w: r23(on.rect.w), h: r23(on.rect.h) },
+              x: r23(on.rect.x - el.rect.x),
+              y: r23(on.rect.y - el.rect.y),
               ...fill ? { fills: [{ type: "solid", color: fill }] } : {},
-              ...line ? { strokes: { colors: [line], align: "inside", weights: { top: r22(top), right: r22(right), bottom: r22(bottom), left: r22(left) } } } : {},
-              ...on.radius > 0 ? { radius: r22(Math.min(on.radius, on.rect.w / 2, on.rect.h / 2)) } : {},
+              ...line ? { strokes: { colors: [line], align: "inside", weights: { top: r23(top), right: r23(right), bottom: r23(bottom), left: r23(left) } } } : {},
+              ...on.radius > 0 ? { radius: r23(Math.min(on.radius, on.rect.w / 2, on.rect.h / 2)) } : {},
               children: [k]
             };
             if (c.of) texts.set(boxed, c.of);
@@ -9190,7 +9891,7 @@ function specOf(doc, extras) {
             texts.delete(k);
             texts.set((item.children ?? []).find((x) => x.text !== void 0) ?? item, c.of);
           }
-          place(item, { ...c, rect: box }, self, true);
+          place2(item, { ...c, rect: box }, self, true);
           kids.push(...self.flex ? aside(behind) : behind, item);
         }
       }
@@ -9199,19 +9900,19 @@ function specOf(doc, extras) {
     if (el.arrow) {
       const { rect, image } = el.arrow;
       stats.frames++;
-      kids.push({ name: el.tag === "textarea" ? HANDLE : ARROW, box: { w: r22(rect.w), h: r22(rect.h) }, x: r22(rect.x - el.rect.x), y: r22(rect.y - el.rect.y), ...self.flex ? { absolute: true } : {}, fills: [imagePaint(image, at2)] });
+      kids.push({ name: el.tag === "textarea" ? HANDLE : ARROW, box: { w: r23(rect.w), h: r23(rect.h) }, x: r23(rect.x - el.rect.x), y: r23(rect.y - el.rect.y), ...self.flex ? { absolute: true } : {}, fills: [imagePaint(image, at2)] });
     }
     if (kids.length) n.children = kids;
     if (parent && !kids.length && !n.fills && !n.strokes && !inFlex) {
       stats.frames--;
       return null;
     }
-    return parent ? place(n, outer, parent, false) : n;
+    return parent ? place2(n, outer, parent, false) : n;
   };
   const root = nodeOf(doc.root, null) || { box: { w: 1, h: 1 } };
   root.name = doc.name + " @" + doc.width;
   root.key = "capture:" + doc.name + "@" + doc.width;
-  root.box = { w: r22(Math.max(1, doc.root.rect.w)), h: r22(Math.max(1, doc.root.rect.h)) };
+  root.box = { w: r23(Math.max(1, doc.root.rect.w)), h: r23(Math.max(1, doc.root.rect.h)) };
   const first = root.fills && root.fills[0];
   if (!first || first.type !== "solid") root.fills = [{ type: "solid", color: hexOf(doc.background) || "#ffffff" }, ...root.fills || []];
   root.clip = true;
@@ -9228,10 +9929,11 @@ function specOf(doc, extras) {
     for (const c of n.children || []) pre(c, pagePaths.get(c));
   };
   pre(root, doc.root.path);
-  return { ok: true, spec: root, stats, candidates: candidatesOf(root, doc.name, (n) => pagePaths.get(n)), paths, textOf };
+  return { ok: true, spec: root, stats, candidates: candidatesOf(root, doc.name, (n) => pagePaths.get(n)), paths, textOf, why, shots, fits };
 }
 var MAX_CANDIDATES2 = 20;
 var ENDS = /* @__PURE__ */ new WeakMap();
+var SPREAD_CLIP = /* @__PURE__ */ new WeakSet();
 var ALIGNED_AT = /* @__PURE__ */ new WeakMap();
 var alignedAt = (n) => ALIGNED_AT.get(n);
 var endsWritten = (n) => ENDS.get(n);
@@ -9249,7 +9951,7 @@ function signatureOf(n, memo) {
     const l = n.layout;
     const lay = l && l.display === "flex" ? (l.flexDirection === "column" ? "col" : "row") + (l.flexWrap ? "+wrap" : "") : "none";
     const paints = (n.fills || []).map((p) => p.type).join(",");
-    const look = [lay, paints, n.strokes ? "s" : "", n.radius !== void 0 ? "r" : "", n.clip ? "c" : ""].join(";");
+    const look = [lay, paints, n.strokes ? "s" : "", n.radius !== void 0 ? "r" : "", n.clip && !SPREAD_CLIP.has(n) ? "c" : "", n.effects ? "e" : ""].join(";");
     sig = "F(" + look + ")[" + shownIn(n).map((c) => signatureOf(c, memo)).join(",") + "]";
   }
   memo.set(n, sig);
@@ -10217,7 +10919,7 @@ function drawnSince(then, now) {
 }
 var isWalkCount = (v) => isJsonObject(v) && typeof v.elements === "number" && isJsonObject(v.draws) && Object.values(v.draws).every((n) => typeof n === "number");
 var lostOf = (s) => ({ ...s.dropped, ...Object.fromEntries(Object.entries(s.approximated).filter(([k]) => KEPT_APPROX.has(k))) });
-var KEPT_APPROX = /* @__PURE__ */ new Set(["image-fit", "mixed-inline", "justified-line", "border-style", "border-colors", "fieldset-legend", "text-indent", "writing-mode", "control-overflow", "inline-gap", "word-spacing", "tight-text", "text-direction", "align-self", "generic-font"]);
+var KEPT_APPROX = /* @__PURE__ */ new Set(["image-fit", "mixed-inline", "justified-line", "border-style", "border-colors", "fieldset-legend", "text-indent", "writing-mode", "control-overflow", "inline-gap", "word-spacing", "tight-text", "text-direction", "align-self", "generic-font", "shadow-spread", "shadow-inset", "shadow-over", "shadow-ring", "shadow-children", "shadow-picture", "shadow-picture-unread", "gradient-hint", "gradient-space", "gradient-alpha", "gradient-edge"]);
 var LOST_WORDS = {
   shadow: "shadow",
   gradient: "gradient",
@@ -10253,6 +10955,17 @@ var LOST_WORDS = {
   "inline-gap": "room beside words that do not show",
   "word-spacing": "word spacing of a text with too many words",
   "control-overflow": "where a field cuts off its long words",
+  "shadow-spread": "shadow's spread on a layer that something sticks out of, or lies over the border of (Figma draws it only on one that clips)",
+  "shadow-inset": "place of an inset shadow beside a border or ring (the page starts it inside the border, Figma at the layer's edge)",
+  "shadow-over": "inset shadow over what is in its box (the page draws it under that, Figma over it)",
+  "shadow-ring": "shadow beside a ring (Figma shadows the ring too)",
+  "shadow-children": "shadow of a box that something sticks out of (Figma shadows that too)",
+  "shadow-picture": "shadow of a picture or gradient with see-through parts (the page shadows its box, Figma what shows of it)",
+  "shadow-picture-unread": "shadow of a picture that may have see-through parts, which could not be read (the page shadows its box, Figma what shows of it)",
+  "gradient-hint": "gradient's midpoint",
+  "gradient-space": "gradient's colour space",
+  "gradient-alpha": "gradient between see-through colours",
+  "gradient-edge": "gradient under a see-through border",
   "generic-font": "look of a generic font family's text (written in a stand-in for the font the browser drew, which Figma does not offer)"
 };
 function notCompared(lost, rows) {
@@ -10260,8 +10973,9 @@ function notCompared(lost, rows) {
   for (const r of rows) if (/by eye/.test(r.why ?? "")) seen.set(r.field, (seen.get(r.field) ?? /* @__PURE__ */ new Set()).add(r.nodeId));
   return [...Object.entries(lost ?? {}).map(([k, t]) => `${LOST_WORDS[k] ?? k} \xD7${t.count} (on the page, not in the capture)`), ...[...seen].map(([field2, ids]) => `${field2} \xD7${ids.size}`)];
 }
-function pageMapTree(spec, paths, drawn, textOf) {
+function pageMapTree(spec, paths, drawn, textOf, shots = [], fits = []) {
   let i = 0;
+  const shot = new Set(shots), fit = new Set(fits);
   const node = (n) => {
     const k = nodeKind(n);
     const out = { kind: k === "TEXT" ? "text" : k === "INSTANCE" ? "instance" : "frame", path: paths[i] ?? null };
@@ -10275,6 +10989,8 @@ function pageMapTree(spec, paths, drawn, textOf) {
     if (ends) out.ends = ends;
     const aligns = alignedAt(n);
     if (aligns) out.aligns = aligns;
+    if (out.path !== null && out.kind === "frame" && shot.has(out.path)) out.shot = true;
+    if (out.path !== null && out.kind === "frame" && fit.has(out.path)) out.fit = true;
     if (n.children && n.children.length) out.children = n.children.map(node);
     return out;
   };
@@ -10358,7 +11074,7 @@ function tagsFor(root, tree) {
     if (!isRoot && s.kind !== "text" && s.name !== void 0 && e.name !== s.name) return away(`the spec's '${s.name}' is '${e.name}' in the file`);
     if (s.path !== null && typeof e.id === "string" && !seen.has(s.path)) {
       seen.add(s.path);
-      out.tags.push({ nodeId: e.id, path: s.path, ...s.ends ? { ends: s.ends } : {} });
+      out.tags.push({ nodeId: e.id, path: s.path, ...s.ends ? { ends: s.ends } : {}, ...s.shot ? { shot: true } : {}, ...s.fit ? { fit: true } : {} });
       out.tagged++;
     } else if (s.text && typeof e.id === "string") out.texts.push({ nodeId: e.id, ...s.text });
     else if (s.kind !== "frame" || s.name !== ARROW && s.name !== HANDLE && s.name !== WORDS && s.name !== ALIGNED) out.noElement++;
@@ -10385,7 +11101,7 @@ function tagsFor(root, tree) {
 function isPageMap(v) {
   if (!isJsonObject(v) || v.schema !== PAGE_MAP_SCHEMA) return false;
   const vp = v.viewport;
-  return typeof v.name === "string" && typeof v.width === "number" && typeof v.spec === "string" && typeof v.url === "string" && (v.root === null || typeof v.root === "string") && (v.ready === null || typeof v.ready === "string") && (v.walk === void 0 || isWalkCount(v.walk) && isJsonObject(v.walk) && (v.walk.components === null || Array.isArray(v.walk.components))) && (v.lost === void 0 || isJsonObject(v.lost) && Object.values(v.lost).every((t) => isJsonObject(t) && typeof t.count === "number" && Array.isArray(t.samples))) && isJsonObject(vp) && typeof vp.w === "number" && typeof vp.h === "number" && isPageMapNode(v.tree);
+  return typeof v.name === "string" && typeof v.width === "number" && typeof v.spec === "string" && typeof v.url === "string" && (v.root === null || typeof v.root === "string") && (v.ready === null || typeof v.ready === "string") && (v.walk === void 0 || isWalkCount(v.walk) && isJsonObject(v.walk) && (v.walk.components === null || Array.isArray(v.walk.components))) && (v.paints === void 0 || v.paints === true) && (v.lost === void 0 || isJsonObject(v.lost) && Object.values(v.lost).every((t) => isJsonObject(t) && typeof t.count === "number" && Array.isArray(t.samples))) && isJsonObject(vp) && typeof vp.w === "number" && typeof vp.h === "number" && isPageMapNode(v.tree);
 }
 function isPageMapNode(v) {
   if (!isJsonObject(v) || v.kind !== "frame" && v.kind !== "text" && v.kind !== "instance") return false;
@@ -10394,6 +11110,7 @@ function isPageMapNode(v) {
   if (v.drawn !== void 0 && !isDrawnButton(v.drawn)) return false;
   if (v.ends !== void 0 && !(Array.isArray(v.ends) && v.ends.length === 2 && v.ends.every((n) => typeof n === "number"))) return false;
   if (v.aligns !== void 0 && !(isJsonObject(v.aligns) && Object.values(v.aligns).every((n) => typeof n === "number"))) return false;
+  if (v.shot !== void 0 && v.shot !== true || v.fit !== void 0 && v.fit !== true) return false;
   if (v.text !== void 0 && !(isJsonObject(v.text) && typeof v.text.path === "string" && (v.text.run === void 0 || typeof v.text.run === "number") && (v.text.box === void 0 || typeof v.text.box === "number"))) return false;
   return v.children === void 0 || Array.isArray(v.children) && v.children.every(isPageMapNode);
 }
@@ -10474,7 +11191,7 @@ async function verifyCapture(o) {
     return key !== void 0 && (r3.key === void 0 || r3.key === key);
   });
   if (captured.length && !now) console.error(`note  could not read which controls the browser draws itself: ${captured.length} compared with their computed border`);
-  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, document: map.root === null, root: map.root, tags: tagging.tags, texts: tagging.texts, ...map.walk?.components ? { components: map.walk.components } : {}, ...drawn.length ? { drawn } : {}, ...tagging.placed.length ? { placed: tagging.placed } : {}, ...tagging.rounded.length ? { rounded: tagging.rounded } : {} }, null, 1) + "\n");
+  writeFileAtomic(tagsAbs, JSON.stringify({ screen: root.id, document: map.root === null, root: map.root, ...map.paints ? { paints: true } : {}, tags: tagging.tags, texts: tagging.texts, ...map.walk?.components ? { components: map.walk.components } : {}, ...drawn.length ? { drawn } : {}, ...tagging.placed.length ? { placed: tagging.placed } : {}, ...tagging.rounded.length ? { rounded: tagging.rounded } : {} }, null, 1) + "\n");
   const bun = (script, args, timeoutMs) => runSync(process.execPath, ["--no-install", "--no-env-file", siblingScript(script), ...args], { cwd: o.project, timeoutMs });
   const stopped = (step, p) => {
     const out = (p.stdout + (p.stderr ? (p.stdout ? "\n" : "") + p.stderr : "")).trim();
@@ -10577,7 +11294,9 @@ var USAGE = `usage:
       in it; one left empty keeps its default, warned). --map: the map (default design/codeconnect.local.json, then
       ./codeconnect.local.json; none: no instances); --no-instances reads none. The ops carry bind:true, so the file's
       variables and text styles that equal a raw value are bound when the spec lands; --no-bind leaves it off.
-      Shadows, gradients, pseudo-element content, transforms and filters are not captured (CSS shadows are not mapped to effects yet).
+      Shadows (box-shadow, text-shadow) become effects, gradients that fill their box once gradient paints. Not captured, and
+      counted as dropped: a gradient that repeats, is tiled or is in the letters of a text, the shadow of a box that paints
+      nothing, pseudo-element content, transforms and filters (the report's notes say which and why).
       A capture over ${MAX_TREE_NODES} nodes is refused (exit 5): capture part of the page with --root <selector>.
       --browser-path: launch this Chromium executable instead of the one Playwright installed (a cached browser).
   ${scriptCmd(TOOL)} --verify <the written screen's export.json> [--name <slug> [--width <px>]] [--url <url>] [--out design/capture]
@@ -10923,11 +11642,11 @@ async function captureWidth(browser, width, o) {
     const controls = els.filter((e) => /^(button|input|textarea|select)$/.test(e.tag) && !e.media).map((e) => e.path);
     const drawn = /* @__PURE__ */ new Map();
     if (controls.length) {
-      const own2 = await within(page.evaluate(drawnControls, controls), deadline, `reading which controls the browser draws itself (${o.timeout} ms)`);
-      const looks = own2.length ? await within(drawnLooks(browser, own2.map((u) => u.key), o.timeout).catch(() => null), deadline, `reading how the browser draws a control (${o.timeout} ms)`) : null;
+      const own3 = await within(page.evaluate(drawnControls, controls), deadline, `reading which controls the browser draws itself (${o.timeout} ms)`);
+      const looks = own3.length ? await within(drawnLooks(browser, own3.map((u) => u.key), o.timeout).catch(() => null), deadline, `reading how the browser draws a control (${o.timeout} ms)`) : null;
       let unread = 0;
       const thick = (w, zoom) => zoom === 1 || w === 0 ? w : Math.max(1, Math.floor(w * zoom));
-      for (const { path: path8, key, zoom } of own2) {
+      for (const { path: path8, key, zoom } of own3) {
         const look = looks?.get(key);
         if (look) drawn.set(path8, { key, color: look.color, ...look.width !== void 0 ? { width: thick(look.width, zoom) } : {}, ...look.radius !== void 0 ? { radius: look.radius * zoom } : {} });
         else unread++;
@@ -10978,29 +11697,29 @@ async function captureWidth(browser, width, o) {
       const st = t.styles, space = t.space && !(st && st.parts.map((p) => p.text).join("") !== text) ? { space: t.space } : {};
       if (st && st.parts.map((p) => p.text).join("") !== text) return { mixed: true };
       if (!st) return { ...t.mixed ? { mixed: true } : {}, ...space };
-      const own2 = fontOf2(e), stack = str2(styleOf(e).fontFamily);
-      const asked = (w) => own2.standsFor !== void 0 ? standInWeight(w) : w;
-      if (st.fonts.some((f) => f.rule)) Object.assign(own2, { weight: asked(num2(styleOf(e).fontWeight, 400)), italic: /italic|oblique/.test(e.fontStyle) });
+      const own3 = fontOf2(e), stack = str2(styleOf(e).fontFamily);
+      const asked = (w) => own3.standsFor !== void 0 ? standInWeight(w) : w;
+      if (st.fonts.some((f) => f.rule)) Object.assign(own3, { weight: asked(num2(styleOf(e).fontWeight, 400)), italic: /italic|oblique/.test(e.fontStyle) });
       const worded2 = (i) => st.parts.some((p) => p.font === i && /[\p{L}\p{N}]/u.test(p.text));
       if (!worded2(void 0)) {
         const words = st.fonts.find((f, i) => f.face && !f.rule && f.family === stack && worded2(i)), drawn2 = words && ownDrawn.get(words);
-        Object.assign(own2, { weight: asked(num2(styleOf(e).fontWeight, 400)), italic: /italic|oblique/.test(e.fontStyle) });
+        Object.assign(own3, { weight: asked(num2(styleOf(e).fontWeight, 400)), italic: /italic|oblique/.test(e.fontStyle) });
         if (drawn2 && words) {
           const as = familyOf(drawn2, words.family);
-          delete own2.standsFor;
-          Object.assign(own2, as, as.standsFor !== void 0 ? { weight: standInWeight(own2.weight) } : {});
+          delete own3.standsFor;
+          Object.assign(own3, as, as.standsFor !== void 0 ? { weight: standInWeight(own3.weight) } : {});
         }
       }
       let flat = false;
       const signs = (f, i) => {
         const drawn2 = ownDrawn.get(f), face = drawn2 && faceStyle(drawn2.face), slanted = /italic|oblique/.test(f.style);
-        if (!drawn2 || !face || f.family !== stack || worded2(i) || familyOf(drawn2, f.family).family === own2.family) return false;
+        if (!drawn2 || !face || f.family !== stack || worded2(i) || familyOf(drawn2, f.family).family === own3.family) return false;
         if ((face.weight ?? 0) >= Math.min(f.weight, 700) && (face.italic || !slanted)) return false;
         if (!/emoji/i.test(drawn2.family)) flat = true;
         return true;
       };
       const fonts = st.fonts.map((f, i) => ({
-        ...inFace(own2, f.rule && f.face && f.family === stack ? { weight: own2.standsFor !== void 0 ? standInWeight(f.weight) : f.weight, italic: /italic|oblique/.test(f.style) } : f.face && !signs(f, i) ? faceOf(ownDrawn.get(f), f.family, f.weight, /italic|oblique/.test(f.style)) : {}),
+        ...inFace(own3, f.rule && f.face && f.family === stack ? { weight: own3.standsFor !== void 0 ? standInWeight(f.weight) : f.weight, italic: /italic|oblique/.test(f.style) } : f.face && !signs(f, i) ? faceOf(ownDrawn.get(f), f.family, f.weight, /italic|oblique/.test(f.style)) : {}),
         size: f.size,
         lineHeight: f.lineHeight,
         letterSpacing: f.letterSpacing,
@@ -11013,7 +11732,7 @@ async function captureWidth(browser, width, o) {
         const font = p.font === void 0 ? void 0 : fonts[p.font];
         return { text: p.text, ...font ? { font } : {} };
       });
-      return { font: own2, runs, ...space, ...st.box ? { box: st.box } : {}, ...t.mixed || flat ? { mixed: true } : {} };
+      return { font: own3, runs, ...space, ...st.box ? { box: st.box } : {}, ...t.mixed || flat ? { mixed: true } : {} };
     };
     const arrows = /* @__PURE__ */ new Map(), missed = /* @__PURE__ */ new Map();
     const arrowsEnd = Date.now() + Math.max(0, deadline - Date.now()) / 2;
@@ -11065,8 +11784,13 @@ async function captureWidth(browser, width, o) {
       if (drawn2(t.font) === t.font && !(t.runs ?? []).some((r3) => r3.font && drawn2(r3.font) !== r3.font)) return t;
       return { ...t, font: drawn2(t.font), ...t.runs ? { runs: t.runs.map((r3) => r3.font ? { ...r3, font: drawn2(r3.font) } : r3) } : {} };
     };
+    const shaded = ({ value, fade }) => {
+      if (value === null) return { shade: "mixed" };
+      const { effects, lost } = textShadowsOf(value, fade);
+      return { ...effects.length ? { effects } : {}, ...lost.length ? { shade: "color" } : {} };
+    };
     const runText = (r3, parent) => {
-      const t = { kind: "text", text: r3.text, rect: r3.rect, lines: r3.lines, ...r3.unwrapped ? { unwrapped: true } : {}, ...r3.room ? { room: r3.room } : {}, ...r3.fit ? { fit: r3.fit } : {}, ...r3.paints ? { paints: r3.paints } : {}, font: fontOf2(parent), ...styled(r3, parent, r3.text), ...r3.spread ? { spread: true } : {}, ...r3.unsure ? { unsure: true } : {}, ...r3.over ? { over: true } : {}, ...r3.hyphen ? { hyphen: true } : {}, ...r3.letter ? { letter: r3.letter } : {}, ...r3.cut !== void 0 ? { cut: r3.cut } : {} };
+      const t = { kind: "text", text: r3.text, rect: r3.rect, lines: r3.lines, ...r3.unwrapped ? { unwrapped: true } : {}, ...r3.room ? { room: r3.room } : {}, ...r3.fit ? { fit: r3.fit } : {}, ...r3.paints ? { paints: r3.paints } : {}, font: fontOf2(parent), ...styled(r3, parent, r3.text), ...r3.spread ? { spread: true } : {}, ...r3.unsure ? { unsure: true } : {}, ...r3.over ? { over: true } : {}, ...r3.hyphen ? { hyphen: true } : {}, ...r3.letter ? { letter: r3.letter } : {}, ...r3.cut !== void 0 ? { cut: r3.cut } : {}, ...shaded(shadeOf(r3)) };
       const m = r3.marker;
       const item = m ? parent.children.find((c) => c.kind === "el" && c.path === m.of) : void 0;
       if (!m || !item) return handed(t);
@@ -11078,12 +11802,22 @@ async function captureWidth(browser, width, o) {
       if (instances.warnings.length < MAX_INSTANCE_WARNINGS) instances.warnings.push(msg);
       else instances.moreWarnings++;
     };
+    const holesOf = (el) => {
+      if (el.background !== null && el.image?.from !== "screenshot" && el.backgroundImage?.from !== "screenshot") return null;
+      const layers2 = [...el.image ? [el.image] : [], ...el.layers ?? [...el.backgroundImage ? [el.backgroundImage] : [], ...el.moreBackgroundImages ?? []]];
+      const said = layers2.map((l) => {
+        if ("type" in l) return l.stops.some((s) => /^#[0-9a-f]{6}00$/i.test(s.color)) ? "yes" : null;
+        const k = images.kept.get(l.sha256), r3 = el.radius;
+        return k ? seeThrough(k, l.scaleMode, el.rect, Array.isArray(r3) ? r3 : [r3 ?? 0, r3 ?? 0, r3 ?? 0, r3 ?? 0]) : "unread";
+      });
+      return said.includes(null) || !said.length ? null : said.includes("yes") ? "yes" : "unread";
+    };
     const convert = async (e, isRoot) => {
       const s = styleOf(e);
       const radius = s.borderRadius;
       const border = borderOf(s);
       const look = border ? drawn.get(e.path) : void 0;
-      const dropped = e.dropped.filter((d) => !(d === "shadow" && border !== null && border.from === "box-shadow"));
+      const dropped = e.dropped.filter((d) => d !== "shadow" && d !== "gradient" && d !== "text-shadow");
       const approximated = (e.approximated ?? []).filter((a) => /^border-/.test(a) ? border !== null && border.from === "border" && look?.width === void 0 : a !== "fieldset-legend" || border !== null);
       const el = {
         kind: "el",
@@ -11133,6 +11867,9 @@ async function captureWidth(browser, width, o) {
           for (const [k, v] of e.component.slots ?? []) Object.defineProperty(given, k, { value: v, enumerable: true, writable: true, configurable: true });
           const u = figmaUsageOf(hit.entry, codeProps, e.component.text, e.component.name, { given, index: o.map });
           el.instance = { component: u.component, props: u.props, name: hit.entry.figma.name };
+          const has = (s2) => s2.effects.length + s2.lost.length > 0;
+          const of = [...has(shadowsOf(e.boxShadow, ringOf(border))) ? ["shadow"] : [], ...e.dropped.includes("gradient") ? ["gradient"] : [], ...e.component.text.trim() && has(textShadowsOf(e.textShadow)) ? ["text-shadow"] : []];
+          if (of.length) el.unwritten = of.map((kind) => ({ kind, why: "instance" }));
           instances.count++;
           instances.byComponent[hit.entry.figma.name] = (instances.byComponent[hit.entry.figma.name] ?? 0) + 1;
           for (const w of u.warnings) noteInstance(`${e.path}: ${w.message}`);
@@ -11146,11 +11883,11 @@ async function captureWidth(browser, width, o) {
       }
       if (e.text) {
         const text = e.text.drawn ?? str2(s.text);
-        el.text = { kind: "text", text, rect: e.text.rect, lines: e.text.lines, ...e.text.unwrapped ? { unwrapped: true } : {}, ...e.text.room ? { room: e.text.room } : {}, ...e.text.fit ? { fit: e.text.fit } : {}, ...e.text.paints ? { paints: e.text.paints } : {}, font: fontOf2(e), ...styled(e.text, e, text), ...e.text.unsure ? { unsure: true } : {}, ...e.text.over ? { over: true } : {}, ...e.text.cut !== void 0 ? { cut: e.text.cut } : {}, of: { path: e.path } };
+        el.text = { kind: "text", text, rect: e.text.rect, lines: e.text.lines, ...e.text.unwrapped ? { unwrapped: true } : {}, ...e.text.room ? { room: e.text.room } : {}, ...e.text.fit ? { fit: e.text.fit } : {}, ...e.text.paints ? { paints: e.text.paints } : {}, font: fontOf2(e), ...styled(e.text, e, text), ...e.text.unsure ? { unsure: true } : {}, ...e.text.over ? { over: true } : {}, ...e.text.cut !== void 0 ? { cut: e.text.cut } : {}, ...shaded(shadeOf(e.text)), of: { path: e.path } };
         el.text = el.text.text ? handed(el.text) : null;
       }
       const words = wordsOf.get(e.path);
-      if (e.control && e.control.text) el.text = handed({ kind: "text", text: controlText(e.control, e.tag, words), rect: e.rect, lines: 1, font: fontOf2(e, e.control.placeholder), control: e.control.multiline ? "lines" : true, ...e.control.unwrapped ? { unwrapped: true } : {}, ...words ? { words } : {} });
+      if (e.control && e.control.text) el.text = handed({ kind: "text", text: controlText(e.control, e.tag, words), rect: e.rect, lines: 1, font: fontOf2(e, e.control.placeholder), control: e.control.multiline ? "lines" : true, ...e.control.unwrapped ? { unwrapped: true } : {}, ...words ? { words } : {}, ...shaded(controlShade(e)) });
       if (e.arrow !== void 0) {
         const arrow = await arrowOf(e, str2(s.color));
         if (arrow) el.arrow = arrow;
@@ -11169,25 +11906,50 @@ async function captureWidth(browser, width, o) {
         }
         if (k) el.image = { file: images.fileOf(k), sha256: k.sha, w: k.w, h: k.h, from, ...from === "source" ? fitOf(e.objectFit, k, e.rect) : { scaleMode: "fill" } };
       }
+      const page2 = isRoot ? walked.canvas : void 0;
+      const back = e.backgrounds && (page2 ? page2.from === "html" ? backgroundsOf(e.backgrounds, page2.body) : backgroundsOf(onCanvas(e.backgrounds, page2.edges), e.rect, page2.html) : backgroundsOf(e.backgrounds, e.rect));
+      const shot = el.image?.from === "screenshot";
+      if (back && !shot) el.unwritten = back.lost.map((why) => ({ kind: "gradient", why }));
       if (e.backgroundImages.length && !e.media) {
-        const layers = [];
+        const layers2 = [];
         for (const b of e.backgroundImages) {
           const k = await images.source(b.url);
           if (!k) break;
-          layers.push({ file: images.fileOf(k), sha256: k.sha, w: k.w, h: k.h, from: "source", ...bgFitOf(b.size, b.repeat, k, e.rect) });
+          layers2.push({ file: images.fileOf(k), sha256: k.sha, w: k.w, h: k.h, from: "source", ...bgFitOf(b.size, b.repeat, k, e.rect) });
         }
-        const [top, ...under] = layers;
-        if (top && layers.length === e.backgroundImages.length) {
+        const [top, ...under] = layers2;
+        if (top && layers2.length === e.backgroundImages.length) {
           el.backgroundImage = top;
           if (under.length) el.moreBackgroundImages = under;
         } else {
-          const shot = await images.screenshot(e.path, e.children.length > 0 || e.text !== null);
-          if (shot) {
-            el.backgroundImage = { file: images.fileOf(shot), sha256: shot.sha, w: shot.w, h: shot.h, from: "screenshot", scaleMode: "fill" };
-            el.dropped = el.dropped.filter((d) => d !== "gradient");
+          const shot2 = await images.screenshot(e.path, e.children.length > 0 || e.text !== null);
+          if (shot2) {
+            el.backgroundImage = { file: images.fileOf(shot2), sha256: shot2.sha, w: shot2.w, h: shot2.h, from: "screenshot", scaleMode: "fill" };
+            delete el.unwritten;
           } else el.dropped.push("image");
         }
       }
+      if (back && !shot && el.backgroundImage?.from !== "screenshot" && back.layers.some(isGradientLayer)) {
+        const pictures = [...el.backgroundImage ? [el.backgroundImage] : [], ...el.moreBackgroundImages ?? []];
+        el.layers = back.layers.flatMap((l) => {
+          const p = isGradientLayer(l) ? l : pictures.shift();
+          return p ? [p] : [];
+        });
+        el.layers.push(...pictures);
+        if (back.approx.length) el.approximated = [...el.approximated ?? [], ...back.approx];
+      }
+      if ((shot || el.backgroundImage?.from === "screenshot") && (e.backgrounds || e.boxShadow !== void 0)) el.pictured = true;
+      if (e.boxShadow !== void 0) {
+        const { effects, lost, overRing } = shadowsOf(e.boxShadow, el.image?.from === "screenshot" || el.backgroundImage?.from === "screenshot" ? null : ringOf(border));
+        if (effects.length) el.effects = effects;
+        if (overRing) el.overRing = true;
+        if (e.insetBorder) el.insetBorder = e.insetBorder;
+        const holes = effects.some((s2) => s2.type === "drop_shadow") ? holesOf(el) : null;
+        if (holes) el.seeThrough = holes;
+        if (lost.length) el.unwritten = [...el.unwritten ?? [], ...lost.map((why) => ({ kind: "shadow", why }))];
+      }
+      if (e.oddPicture && !e.media && el.backgroundImage?.from !== "screenshot" && !el.dropped.includes("image")) el.dropped.push("image");
+      if (!el.unwritten?.length) delete el.unwritten;
       let run = 0;
       for (const c of e.children) el.children.push(c.kind === "el" ? await convert(c, false) : { ...runText(c, e), of: { path: e.path, run: run++ } });
       return el;
@@ -11203,8 +11965,12 @@ async function captureWidth(browser, width, o) {
     const behind = byPathM.get(o.root === null ? "page:" + walked.htmlPath : walked.root.path)?.styles.paintedBy;
     const shownBg = behind !== null && typeof behind === "object" && !Array.isArray(behind) ? paint(behind.backgroundColor) : null;
     const box = byPathM.get("page:" + (walked.bodyPath ?? ""))?.styles, at2 = box ? { x: num2(box.x) + rootRect.x, y: num2(box.y) + rootRect.y, w: num2(box.width), h: num2(box.height) } : null;
-    const onHtml = o.root === null && (htmlBg !== null && bodyBg !== null && htmlBg !== bodyBg || root.border !== null) && at2 && at2.w > 0 && at2.h > 0 && !root.instance ? {
-      ...root,
+    const canvas = walked.canvas, ownHtml = canvas?.from === "html", htmlBack = canvas?.backgrounds && backgroundsOf(canvas.backgrounds, root.rect, canvas.html);
+    const onPage = { ...htmlBack?.layers.some(isGradientLayer) ? { layers: htmlBack.layers.filter(isGradientLayer) } : {}, ...htmlBack?.lost.length ? { unwritten: htmlBack.lost.map((why) => ({ kind: "gradient", why })) } : {} };
+    const { layers, unwritten: _unwritten, effects: _effects, ...bare } = root, { layers: _layers, ...own2 } = root, bodyPaints = ownHtml && (bodyBg !== null || layers !== void 0 || root.backgroundImage !== null);
+    const htmlDropped = htmlBack && (canvas?.oddPicture || htmlBack.layers.some((l) => !isGradientLayer(l))) ? ["image"] : [], htmlApprox = htmlBack?.approx.length ? { approximated: htmlBack.approx } : {};
+    const onHtml = o.root === null && (htmlBg !== null && bodyBg !== null && htmlBg !== bodyBg || root.border !== null || bodyPaints) && at2 && at2.w > 0 && at2.h > 0 && !root.instance ? {
+      ...bare,
       path: walked.htmlPath,
       tag: "html",
       name: "html",
@@ -11217,12 +11983,19 @@ async function captureWidth(browser, width, o) {
       image: null,
       backgroundImage: null,
       text: null,
-      dropped: [],
-      children: [{ ...root, rect: at2, background: bodyBg, clip: false }]
+      dropped: htmlDropped,
+      ...canvas ? ownHtml ? { ...onPage, ...htmlApprox } : layers ? { layers } : {} : {},
+      children: [{ ...canvas && !ownHtml && layers ? { ...own2, backgroundImage: null, moreBackgroundImages: [] } : root, rect: at2, background: bodyBg, clip: false }]
     } : null;
-    const doc = { name: o.name, width, url: o.url, document: o.root === null, background: shownBg ?? htmlBg ?? bodyBg, root: onHtml ?? root };
+    if (!onHtml && ownHtml) Object.assign(root, onPage, htmlApprox, { dropped: [...root.dropped, ...htmlDropped] });
+    const doc = { name: o.name, width, url: o.url, document: o.root === null, background: ownHtml ? htmlBg : shownBg ?? htmlBg ?? bodyBg, root: onHtml ?? root };
     const r = captureSpec(doc);
     if (!r.ok) throw new CaptureError(`${r.error} \u2014 capture part of the page with --root <selector> (a section, the main column)`, 5);
+    for (const [kind, by] of Object.entries(r.why)) {
+      const n = r.stats.dropped[kind]?.count ?? 0;
+      notes.push(`${kind.replace("-", " ")} not written on ${n} element(s): ${Object.entries(by).map(([w, c]) => `${w} (${c})`).join("; ")}`);
+    }
+    if (r.fits.length) notes.push(`${r.fits.length} layer(s) have a shadow beside a border or ring written with another spread than the page's CSS, so that Figma draws the page's: such a shadow no longer has the numbers of an effect style of the file made from that CSS, so figma_write binds it to none and counts it under unbound`);
     const ids = new Map([...images.kept.values()].map((k) => [images.fileOf(k), k.sha]));
     const problems = checkCaptured(r.spec, (f) => ids.get(f) ?? null);
     if (problems.length) throw new Error(`the spec for ${width} px fails the tree spec's own check \u2014 a bug in the capture, nothing written:
@@ -11233,7 +12006,7 @@ ${problems.slice(0, 10).join("\n")}`);
 ${bad.slice(0, 10).join("\n")}`);
     }
     const paths = o.root === null ? [walked.htmlPath, ...r.paths.slice(1)] : r.paths;
-    return { doc, spec: r.spec, paths, textOf: r.textOf, walk, stats: r.stats, images: [...images.kept.values()], skipped: walked.skipped, notes, outRel: o.outRel, instances, namedUnmapped, candidates: r.candidates };
+    return { doc, spec: r.spec, paths, textOf: r.textOf, shots: r.shots, fits: r.fits, walk, stats: r.stats, images: [...images.kept.values()], skipped: walked.skipped, notes, outRel: o.outRel, instances, namedUnmapped, candidates: r.candidates };
   } finally {
     await within(context.close(), Date.now() + CLOSE_MS, "closing the page").catch(() => void 0);
   }
@@ -11423,9 +12196,10 @@ ${USAGE}`);
       root: f.root ?? null,
       ready: readySel,
       viewport: { w: r.doc.width, h: height },
+      paints: true,
       ...Object.keys(lostOf(r.stats)).length ? { lost: lostOf(r.stats) } : {},
       walk: r.walk,
-      tree: pageMapTree(r.spec, r.paths, drawnButtons(r.doc.root), r.textOf)
+      tree: pageMapTree(r.spec, r.paths, drawnButtons(r.doc.root), r.textOf, r.shots, r.fits)
     };
     writeFileAtomic(fileOf(pageMapRel(r.doc.width)), JSON.stringify(pm) + "\n");
   });
@@ -11465,7 +12239,7 @@ ${USAGE}`);
     })),
     candidatesNote: 'a candidate is a part repeated with no component: send its specFile as figma_write {op:"createTree", treeFile} to make it a component. That does not replace its occurrences in the screen: map the new component to its code component (design/codeconnect.local.json), then capture again',
     images: [...imageFiles],
-    notWritten: "shadows, gradients, pseudo-element content (::before/::after), transforms and filters, and a button label, a select's arrow or a textarea's resize handle that could not be read: not captured (CSS shadows are not mapped to effects yet)",
+    notWritten: "a gradient that Figma cannot draw (one that repeats, is tiled, stays with the window or is in the letters of a text) and the shadow of a box that paints nothing (each width's notes say how many of which), pseudo-element content (::before/::after), transforms and filters, and a button label, a select's arrow or a textarea's resize handle that could not be read: not captured",
     ops
   };
   writeFileAtomic(fileOf(reportRel), JSON.stringify(report, null, 2) + "\n");

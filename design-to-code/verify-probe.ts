@@ -65,7 +65,7 @@ import type { LinesItem } from "./probe-lines.ts";
 import { byPath } from "./page-runtime.ts";
 import { scrollThrough, walkCapture } from "./probe-capture.ts";
 import type { InlineBox, WalkRun } from "./probe-capture.ts";
-import { asInlineBox, asLetterBox, asRun, boxesByPath, edgeLetters, mixedTops, partsOf, asDrawnText, pathsFound, runOwner, runsByPath, spacingOf, textsByPath, sideBearings, walkCount } from "./probe-runs.ts";
+import { asInlineBox, asLetterBox, asRun, boxesByPath, edgeLetters, elsByPath, mixedTops, partsOf, asDrawnText, pathsFound, putPaints, putShade, runOwner, runsByPath, spacingOf, textsByPath, sideBearings, walkCount } from "./probe-runs.ts";
 import type { TextTag } from "./probe-runs.ts";
 import { revealPage } from "./reveal-page.ts";
 import type { Candidate, CollectOutput, FadeItem, FadesRead, MeasureInput, MeasureItem, Rect } from "./probe-page.ts";
@@ -392,9 +392,9 @@ export interface ProbeOptions {
   /** replayed after every load, before --ready is waited for */
   steps?: ProbeStep[];
   /** --tags: the element each path names carries that id in the collect pass (capture-verify.ts) — nothing is set on the
-   *  page; `document`: the capture was the whole page, whose root is the canvas (MeasureInput.canvas); `result` what the
+   *  page; `paints`: the capture has the page's shadows and gradients (a page map from before says none); `document`: the capture was the whole page, whose root is the canvas (MeasureInput.canvas); `result` what the
    *  measured pass found */
-  tags?: { list: Array<{ nodeId: string; path: string; ends?: [number, number] }>; document: boolean; texts?: TextTag[]; root?: string | null; components?: string[] | null; result?: { found: number; missing: Array<{ nodeId: string; path: string }> } };
+  tags?: { list: Array<{ nodeId: string; path: string; ends?: [number, number]; shot?: true; fit?: true }>; document: boolean; paints?: boolean; texts?: TextTag[]; root?: string | null; components?: string[] | null; result?: { found: number; missing: Array<{ nodeId: string; path: string }> } };
 }
 
 // ---------------------------------------------------------------- reaching the screen (goto, --steps, --ready)
@@ -931,6 +931,16 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
       const node = nodes.get(spec.nodeId), whole = node && isMatch(m) && spec.type === "TEXT" && !runOf.has(spec.nodeId) && !controlOf.has(spec.nodeId) ? drawnTexts.get(m.path) : undefined;
       if (node && whole && isMatch(m)) asDrawnText(node, whole, m.path, frameRectOf(spec), ownParts.get(spec.nodeId));
     }
+    // (--tags: the shadows and gradients of each layer's element, by the same reading as the capture's)
+    if (walked && o.tags?.paints) {
+      const elements = elsByPath(walked.root), tagged = new Map((o.tags?.list ?? []).map((t) => [t.nodeId, t])), own = new Set((o.tags?.list ?? []).map((t) => t.nodeId));
+      for (const { spec, m } of matches) {
+        const node = nodes.get(spec.nodeId);
+        if (!node?.styles || !isMatch(m)) continue;
+        if (spec.type === "TEXT") putShade(node.styles, runOf.get(spec.nodeId), elements.get(m.path));
+        else if (own.has(spec.nodeId) && !boxOf.has(spec.nodeId) && !runOf.has(spec.nodeId)) putPaints(node, walked, m.path, elements.get(m.path), { shot: tagged.get(spec.nodeId)?.shot === true, fit: tagged.get(spec.nodeId)?.fit === true });
+      }
+    }
     // the runs of text, as the page draws each (the letters at its edges in the fonts the page asks for)
     const edges = runParts.map((r) => edgeLetters(r.run, r.parts)), bearings = edges.length ? await page.evaluate(sideBearings, edges.flatMap((e) => e ?? [])) : [];
     let letter = 0;
@@ -1419,7 +1429,7 @@ const USAGE =
   "      reference's scale and diffed against the Figma reference after the browser closes: measured.visual + <out>.diff.png\n" +
   "      (informational — never the verdict, never an exit 4; not skipped by --behaviour off). Its design/export/… PNG is read\n" +
   "      from the project that owns the expectation (the folder above design/verify/), else from --project.\n" +
-  "      --tags: {\"tags\": [{\"nodeId\", \"path\"}, …], \"document\"?: true} — the element each page path names is matched\n" +
+  "      --tags: {\"tags\": [{\"nodeId\", \"path\"}, …], \"document\"?: true, \"paints\"?: true} — the element each page path names is matched\n" +
   "      as if tagged data-dt-node=\"<nodeId>\" (nothing is set on the page; an attribute of the page naming one of those ids\n" +
   "      is not read), so a screen written from this page is matched by its layers' ids (capture-page --verify writes the file\n" +
   "      from the capture's page map). document: the capture was the whole page — a frame root on <html> is measured as the\n" +
@@ -1551,7 +1561,7 @@ async function probeMain(argv: string[], own: OwnRunGuard, seam?: ProbeTestSeam)
     }
   }
   // --tags: the elements a captured screen was made from, by its layers' ids (capture-page --verify writes it)
-  let tags: { list: Array<{ nodeId: string; path: string; ends?: [number, number] }>; document: boolean; texts: TextTag[]; root: string | null; components: string[] | null } | null = null;
+  let tags: { list: Array<{ nodeId: string; path: string; ends?: [number, number]; shot?: true; fit?: true }>; document: boolean; paints: boolean; texts: TextTag[]; root: string | null; components: string[] | null } | null = null;
   if (f.tags !== undefined) {
     if (f.check) { console.error(`verify-probe: --tags does not apply to --check\n${USAGE}`); return 2; }
     const r = readJson(f.tags, anyJson);
@@ -1559,8 +1569,8 @@ async function probeMain(argv: string[], own: OwnRunGuard, seam?: ProbeTestSeam)
     const list = isJsonObject(r.doc) && Array.isArray(r.doc.tags) ? r.doc.tags : null;
     const ok = list !== null && list.every((t: unknown) => isJsonObject(t) && typeof t.nodeId === "string" && t.nodeId !== "" && typeof t.path === "string" && t.path !== "");
     if (!ok || list === null) { console.error(`verify-probe: --tags '${f.tags}' is not {"tags": [{"nodeId", "path"}, …]}\n${USAGE}`); return 2; }
-    tags = { list: list.map((t: unknown) => (isJsonObject(t) ? { nodeId: String(t.nodeId), path: String(t.path), ...(Array.isArray(t.ends) && typeof t.ends[0] === "number" && typeof t.ends[1] === "number" ? { ends: [t.ends[0], t.ends[1]] as [number, number] } : {}) } : { nodeId: "", path: "" })),
-      document: isJsonObject(r.doc) && r.doc.document === true, root: isJsonObject(r.doc) && typeof r.doc.root === "string" ? r.doc.root : null,
+    tags = { list: list.map((t: unknown) => (isJsonObject(t) ? { nodeId: String(t.nodeId), path: String(t.path), ...(Array.isArray(t.ends) && typeof t.ends[0] === "number" && typeof t.ends[1] === "number" ? { ends: [t.ends[0], t.ends[1]] as [number, number] } : {}), ...(t.shot === true ? { shot: true as const } : {}), ...(t.fit === true ? { fit: true as const } : {}) } : { nodeId: "", path: "" })),
+      document: isJsonObject(r.doc) && r.doc.document === true, paints: isJsonObject(r.doc) && r.doc.paints === true, root: isJsonObject(r.doc) && typeof r.doc.root === "string" ? r.doc.root : null,
       components: isJsonObject(r.doc) && Array.isArray(r.doc.components) ? r.doc.components.filter((c): c is string => typeof c === "string") : null,
       texts: isJsonObject(r.doc) && Array.isArray(r.doc.texts) ? r.doc.texts.flatMap((t: unknown) => (isTextTag(t) ? [t] : [])) : [] };
   }

@@ -39,6 +39,7 @@
 import type {
   JsonValue, JsonObject, IrNodeType, TokenMap, ComponentPropValues, IndexRow, IrNode, LayerFile, ScreenExport,
 } from "../bridge/src/doc-types.ts";
+import type { CssShadow, PlacedGradient } from "./css-paint.ts";
 export type * from "../bridge/src/doc-types.ts";
 
 // ================================================================ the screen documents a reader accepts
@@ -716,6 +717,10 @@ export interface VerifySpec {
   /** …and where this text's first line starts, frame-relative (its layer's box, placed at its top) */
   textTop?: number;
   bare?: { background?: true; border?: true; radius?: true; picture?: true };
+  /** a capture check: a frame's or text's drop and inner shadows, and a frame's gradient fills, bottom to top ([]: none), each
+   *  held against what the page would be captured with now (css-paint.ts) */
+  shadows?: CssShadow[];
+  gradients?: PlacedGradient[];
   backgroundColor?: string | null;
   /** an SVG's paint */
   fill?: string | null;
@@ -1038,6 +1043,12 @@ export interface MeasuredStyles {
   /** how much more than its white space a captured text has between each word and the next, px: letter and word spacing, and the padding,
    *  margin and border the page has there (null: on two lines, or not compared) */
   spaces?: Array<number | null>;
+  /** a capture check: the shadows and gradients of the element (a text's own shadows) as the capture would write them; absent
+   *  where it writes none for a reason of its own (words with several, a picture of the element) */
+  shadows?: CssShadow[];
+  gradients?: PlacedGradient[];
+  /** …its words have several shadows: none is written */
+  shadowsMixed?: true;
   /** px its first line starts in from where its lines do; `oneLine`: it has no other, so where it starts says it */
   indent?: { px: number; oneLine?: true;
     /** later paragraphs': [which, px] */

@@ -2299,6 +2299,46 @@
     return svg.length + ":" + (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
   }
 
+  // ../bridge/src/gradient-spec.ts
+  var GRADIENT_KINDS = ["GRADIENT_LINEAR", "GRADIENT_RADIAL", "GRADIENT_ANGULAR", "GRADIENT_DIAMOND"];
+  var isObj4 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+  var isNum = (v) => typeof v === "number" && Number.isFinite(v);
+  var isGradientKind = (v) => typeof v === "string" && GRADIENT_KINDS.indexOf(v) >= 0;
+  function gradientKindWord(kind) {
+    return kind === "GRADIENT_LINEAR" ? "linear" : kind === "GRADIENT_RADIAL" ? "radial" : kind === "GRADIENT_ANGULAR" ? "angular" : kind === "GRADIENT_DIAMOND" ? "diamond" : "";
+  }
+  function gradientStopsProblem(v) {
+    if (!Array.isArray(v)) return "must be a list of stops ({pos, color}), at least 2";
+    if (v.length < 2) return "has " + v.length + " stop" + (v.length === 1 ? "" : "s") + "; a gradient needs at least 2 (for one colour, write a solid paint)";
+    let before = -Infinity;
+    for (let i = 0; i < v.length; i++) {
+      const s = v[i];
+      const at3 = "[" + i + "]";
+      if (!isObj4(s)) return at3 + " must be a stop object {pos, color}";
+      for (const k of Object.keys(s)) {
+        if (s[k] === void 0 || k === "pos" || k === "color") continue;
+        if (k === "tokens") return at3 + ".tokens: a gradient stop cannot be bound to a variable yet; give its `color`";
+        return at3 + "." + k + ": not a field of a gradient stop (`pos` and `color` are)";
+      }
+      if (s.pos === void 0) return at3 + " is missing pos (where the stop is, from 0 to 1)";
+      if (s.color === void 0) return at3 + " is missing color (a hex colour)";
+      if (!isNum(s.pos) || s.pos < 0 || s.pos > 1) return at3 + ".pos must be a number from 0 to 1";
+      if (s.pos < before) return at3 + ".pos (" + s.pos + ") is before the stop ahead of it (" + before + "); stops go in order";
+      if (!parseHexColor(s.color)) return at3 + ".color is not " + HEX_COLOR_HINT;
+      before = s.pos;
+    }
+    return null;
+  }
+  function isGradientTransform(v) {
+    return Array.isArray(v) && v.length === 2 && v.every((row) => Array.isArray(row) && row.length === 3 && row.every(isNum));
+  }
+  function gradientTransformProblem(v) {
+    if (!isGradientTransform(v)) return "must be two rows of three numbers, [[a, b, c], [d, e, f]] (Figma's gradient transform; [[1, 0, 0], [0, 1, 0]] runs left to right)";
+    const [[a, b], [d, e]] = v;
+    if (Math.abs(a * e - b * d) < 1e-9) return "has no inverse (its two rows point the same way), so it places no gradient";
+    return null;
+  }
+
   // ../bridge/src/tree-spec.ts
   var NUMBER_TOKEN_FIELDS = [
     "itemSpacing",
@@ -2332,26 +2372,26 @@
   var NOT_YET = { refuse: "" };
   var refuse = (why) => ({ refuse: why });
   var isRefuse = (r) => typeof r !== "function";
-  var isObj4 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-  var isNum = (v) => typeof v === "number" && Number.isFinite(v);
+  var isObj5 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+  var isNum2 = (v) => typeof v === "number" && Number.isFinite(v);
   var str = (v) => typeof v === "string" ? null : "must be a string";
-  var num = (v) => isNum(v) ? null : "must be a number";
-  var nonNeg = (v) => isNum(v) && v >= 0 ? null : "must be a number \u2265 0";
+  var num = (v) => isNum2(v) ? null : "must be a number";
+  var nonNeg = (v) => isNum2(v) && v >= 0 ? null : "must be a number \u2265 0";
   var MIN_SIZE = 0.01;
-  var size = (v) => isNum(v) && v >= MIN_SIZE ? null : "must be a number \u2265 " + MIN_SIZE;
+  var size = (v) => isNum2(v) && v >= MIN_SIZE ? null : "must be a number \u2265 " + MIN_SIZE;
   var nonEmpty2 = (v) => typeof v === "string" && v.trim().length > 0 ? null : "must be a non-empty string";
-  var count = (v) => isNum(v) && Number.isInteger(v) && v >= 1 ? null : "must be a whole number \u2265 1";
-  var positive = (v) => isNum(v) && v > 0 ? null : "must be a number > 0 (leave it out for no limit)";
-  var unit = (v) => isNum(v) && v >= 0 && v <= 1 ? null : "must be a number from 0 to 1";
+  var count = (v) => isNum2(v) && Number.isInteger(v) && v >= 1 ? null : "must be a whole number \u2265 1";
+  var positive = (v) => isNum2(v) && v > 0 ? null : "must be a number > 0 (leave it out for no limit)";
+  var unit = (v) => isNum2(v) && v >= 0 && v <= 1 ? null : "must be a number from 0 to 1";
   var trueOnly = (v) => v === true ? null : "must be true (omit it for false)";
   var oneOf = (...vals) => (v) => typeof v === "string" && vals.includes(v) ? null : "must be one of " + vals.join(" | ");
   var hex = (v) => parseHexColor(v) ? null : "is not " + HEX_COLOR_HINT;
-  var fourNums = (v) => Array.isArray(v) && v.length === 4 && v.every((n) => isNum(n) && n >= 0) ? null : "must be four numbers \u2265 0 [top, right, bottom, left]";
+  var fourNums = (v) => Array.isArray(v) && v.length === 4 && v.every((n) => isNum2(n) && n >= 0) ? null : "must be four numbers \u2265 0 [top, right, bottom, left]";
   var firstOr = (list) => {
     for (const e of list) if (e !== null) return e;
     return null;
   };
-  var objOf = (rules) => (v) => isObj4(v) ? firstOr(objectProblems(v, rules, "")) : "must be an object";
+  var objOf = (rules) => (v) => isObj5(v) ? firstOr(objectProblems(v, rules, "")) : "must be an object";
   var LAYOUT_RULES = {
     display: (v) => v === "flex" ? null : v === "grid" ? "'grid' cannot be written yet (flex can)" : 'must be "flex"',
     mode: oneOf("absolute"),
@@ -2376,20 +2416,20 @@
     autoTracks: refuse("grid layout cannot be written yet")
   };
   var LENGTH = (units, value = num) => (v) => {
-    if (!isObj4(v)) return "must be an object {unit, value}";
+    if (!isObj5(v)) return "must be an object {unit, value}";
     const bad = objOf({ unit: oneOf(...units), value })(v);
     if (bad !== null) return bad;
     return v.unit === void 0 ? "is missing unit" : v.value === void 0 ? "is missing value" : null;
   };
   var FONT_RULES = {
-    size: (v) => v === "mixed" ? "'mixed' cannot be written (one size per text node)" : isNum(v) && v >= 1 ? null : "must be a number \u2265 1",
+    size: (v) => v === "mixed" ? "'mixed' cannot be written (one size per text node)" : isNum2(v) && v >= 1 ? null : "must be a number \u2265 1",
     family: nonEmpty2,
     weight: nonEmpty2,
     color: hex,
     align: oneOf("left", "center", "right", "justified"),
     valign: oneOf("center", "bottom"),
     lineHeight: (v) => {
-      if (!isObj4(v) || v.unit !== "auto") return LENGTH(["px", "percent"], nonNeg)(v);
+      if (!isObj5(v) || v.unit !== "auto") return LENGTH(["px", "percent"], nonNeg)(v);
       const extra = Object.keys(v).filter((k) => k !== "unit" && v[k] !== void 0);
       return extra.length ? "." + extra[0] + ': not a field of an `auto` line height (it is `{unit:"auto"}` alone)' : null;
     },
@@ -2398,10 +2438,10 @@
     decoration: oneOf("underline", "strikethrough"),
     // The read writes it on every text; it follows the style named in `weight`, so it is accepted and sets nothing.
     // No upper bound: Figma takes a `wght` axis past 1000 (seen live: 5000) and the read then writes that weight.
-    weightValue: (v) => isNum(v) && v > 0 ? null : "must be a number > 0 (it follows `weight`, and sets nothing)",
+    weightValue: (v) => isNum2(v) && v > 0 ? null : "must be a number > 0 (it follows `weight`, and sets nothing)",
     variationSettings: (v) => {
-      if (!isObj4(v)) return 'must be an object of axis tag \u2192 number, e.g. {"wght": 560}';
-      for (const [k, x] of Object.entries(v)) if (!isNum(x)) return "." + k + " must be a number";
+      if (!isObj5(v)) return 'must be an object of axis tag \u2192 number, e.g. {"wght": 560}';
+      for (const [k, x] of Object.entries(v)) if (!isNum2(x)) return "." + k + " must be a number";
       return null;
     },
     // The read writes it on an italic text; italic is part of the style name in `weight`, so it is accepted and sets nothing.
@@ -2438,7 +2478,7 @@
   var MAX_HREF = 2048;
   var href = (v) => typeof v !== "string" || !v.trim() ? "must be a non-empty URL" : /\s/.test(v) ? "must be a URL without spaces" : v.length > MAX_HREF ? "must be at most " + MAX_HREF + " characters" : null;
   var listType = oneOf("ordered", "unordered");
-  var indent = (v) => isNum(v) && Number.isInteger(v) && v >= 0 ? null : "must be a whole number \u2265 0 (the paragraph's nesting level)";
+  var indent = (v) => isNum2(v) && Number.isInteger(v) && v >= 0 ? null : "must be a whole number \u2265 0 (the paragraph's nesting level)";
   var LINK_NODE = refuse("a link to a layer cannot be written yet; give `href` (a URL)");
   var runFills = (v) => typeof v === "string" ? ref(v) : Array.isArray(v) && v.length === 1 ? ref(v[0]) : "must be a colour variable's name, key or id (one: a run has one paint)";
   var RUN_RULES = {
@@ -2453,7 +2493,7 @@
     fills: refuse("a run is painted with one solid here: give `font.color`, or bind `tokens.fills`; a gradient or image goes on the whole text's `fills`"),
     fillStyle: refuse("bind the run's colour to a variable instead: `tokens.fills`"),
     tokens: (v) => {
-      if (!isObj4(v)) return "must be an object {fills: colour variable}";
+      if (!isObj5(v)) return "must be an object {fills: colour variable}";
       for (const k of Object.keys(v)) {
         if (v[k] === void 0) continue;
         if (k !== "fills") return "." + k + ": a run's " + k + " cannot be bound to a variable yet; name a text style in `textStyle` (only `fills`, the run's colour, can be bound)";
@@ -2471,13 +2511,13 @@
   var runsShape = (v) => {
     if (!Array.isArray(v) || !v.length) return "must be a non-empty list of runs ({text, font?, href?, list?, \u2026})";
     if (v.length > MAX_TEXT_RUNS) return "has more than " + MAX_TEXT_RUNS + " runs";
-    for (const [i, r] of v.entries()) if (!isObj4(r)) return "[" + i + "] must be a run object {text, \u2026}";
+    for (const [i, r] of v.entries()) if (!isObj5(r)) return "[" + i + "] must be a run object {text, \u2026}";
     return null;
   };
   function runFieldProblems(runs, path) {
     const out = [];
     runs.forEach((r, i) => {
-      if (!isObj4(r)) return;
+      if (!isObj5(r)) return;
       const at3 = path + "[" + i + "]";
       out.push(...objectProblems(r, RUN_RULES, at3));
       if (r.text === void 0) out.push(at3 + " is missing text (the run's characters)");
@@ -2538,7 +2578,7 @@
     paints: refuse("only solid stroke `colors` can be written yet"),
     // The read writes `{profile:"uniform"}` on an ordinary stroke: that default is accepted (it sets nothing); a taper is not yet.
     order: refuse("it is read-only (how a mixed stroke stacks)"),
-    variableWidth: (v) => isObj4(v) && v.profile === "uniform" && Object.keys(v).every((k) => k === "profile") ? null : 'only the default {profile:"uniform"} can be written yet (a tapered or custom-width stroke cannot)',
+    variableWidth: (v) => isObj5(v) && v.profile === "uniform" && Object.keys(v).every((k) => k === "profile") ? null : 'only the default {profile:"uniform"} can be written yet (a tapered or custom-width stroke cannot)',
     dash: NOT_YET,
     cap: NOT_YET,
     join: NOT_YET,
@@ -2556,11 +2596,11 @@
   var LIMIT_RULES = { minWidth: positive, maxWidth: positive, minHeight: positive, maxHeight: positive };
   var RENDER_BOX_RULES = { x: num, y: num, w: nonNeg, h: nonNeg };
   var FILL_RULES = {
-    type: (v) => v === "solid" || v === "image" ? null : typeof v === "string" ? "'" + v + "' cannot be written yet (solid and image can)" : 'must be "solid" or "image"',
+    type: (v) => v === "solid" || v === "image" || v === "gradient" ? null : typeof v === "string" ? "'" + v + "' cannot be written yet (solid, image and gradient can)" : 'must be "solid", "image" or "gradient"',
     color: hex,
     opacity: unit,
     tokens: (v) => {
-      if (!isObj4(v)) return "must be an object {color: variable}";
+      if (!isObj5(v)) return "must be an object {color: variable}";
       const bad = firstOr(objectProblems(v, PAINT_TOKEN_RULES, ""));
       return bad !== null ? bad : v.color === void 0 ? "is missing color (the colour variable's name, key or id)" : null;
     },
@@ -2574,10 +2614,10 @@
     // Put there by the MCP server once it has read `file` (image-file.ts): the id of the bytes it sends beside the ops.
     image: (v) => typeof v === "string" && IMAGE_ID.test(v) ? null : "is set by the server (the id of the bytes it read from `file`); leave it out",
     scaleMode: (v) => v === "crop" ? "'crop' cannot be written yet (fill, fit and tile can)" : oneOf("fill", "fit", "tile")(v),
-    scale: (v) => isNum(v) && v > 0 ? null : "must be a number > 0 (the tile's scale)",
+    scale: (v) => isNum2(v) && v > 0 ? null : "must be a number > 0 (the tile's scale)",
     opacity: unit,
     // The read writes it (the image's own size): accepted, and it sets nothing.
-    intrinsicSize: (v) => isObj4(v) ? objOf({ w: nonNeg, h: nonNeg })(v) : "must be an object {w, h} (it sets nothing)",
+    intrinsicSize: (v) => isObj5(v) ? objOf({ w: nonNeg, h: nonNeg })(v) : "must be an object {w, h} (it sets nothing)",
     transform: refuse("an image's crop cannot be written yet"),
     rotation: NOT_YET,
     filters: NOT_YET,
@@ -2603,14 +2643,48 @@
     if (p.scale !== void 0 && p.scaleMode !== "tile") return `.scale: is the tile's scale; give scaleMode "tile" with it`;
     return null;
   }
+  var NOT_A_GRADIENTS = "it is an image paint's; a gradient paint has `kind`, `stops`, `transform` and `opacity`";
+  var GRADIENT_FILL_RULES = {
+    type: oneOf("gradient"),
+    kind: (v) => isGradientKind(v) ? null : "must be one of " + GRADIENT_KINDS.join(" | "),
+    stops: gradientStopsProblem,
+    transform: gradientTransformProblem,
+    opacity: unit,
+    blend: NOT_YET,
+    visible: refuse("an invisible paint is never written; leave it out"),
+    color: refuse("a gradient's colours are its `stops`; a solid paint has `color`"),
+    tokens: refuse("a gradient cannot be bound to a variable yet; a solid paint's colour can"),
+    file: refuse(NOT_A_GRADIENTS),
+    hash: refuse(NOT_A_GRADIENTS),
+    image: refuse(NOT_A_GRADIENTS),
+    scaleMode: refuse(NOT_A_GRADIENTS),
+    scale: refuse(NOT_A_GRADIENTS)
+  };
+  var GRADIENT_NEEDS = [
+    ["kind", GRADIENT_KINDS.join(" | ")],
+    ["stops", "its colours in order: [{pos, color}, \u2026]"],
+    ["transform", "Figma's gradient transform: [[1, 0, 0], [0, 1, 0]] runs left to right"]
+  ];
+  function gradientFillProblem(p) {
+    const bad = objectProblems(p, GRADIENT_FILL_RULES, "")[0];
+    if (bad) return bad;
+    for (const [k, what] of GRADIENT_NEEDS) if (p[k] === void 0) return "is missing `" + k + "` (" + what + ")";
+    return null;
+  }
   var fillsCheck = (v) => {
-    if (!Array.isArray(v)) return 'must be a list of paints ({type:"solid", color} or {type:"image", file | hash})';
+    if (!Array.isArray(v)) return 'must be a list of paints ({type:"solid", color}, {type:"image", file | hash} or {type:"gradient", kind, stops, transform})';
     for (const [i, p] of v.entries()) {
-      if (!isObj4(p)) return "[" + i + "] must be a paint object";
+      if (!isObj5(p)) return "[" + i + "] must be a paint object";
       if (p.type === void 0 && (p.file !== void 0 || p.hash !== void 0)) return "[" + i + '] is missing type: "image"';
+      if (p.type === void 0 && (p.stops !== void 0 || p.kind !== void 0)) return "[" + i + '] is missing type: "gradient"';
       if (p.type === "image") {
         const img = imageFillProblem(p);
         if (img !== null) return "[" + i + "]" + (img.startsWith(".") ? "" : " ") + img;
+        continue;
+      }
+      if (p.type === "gradient") {
+        const g = gradientFillProblem(p);
+        if (g !== null) return "[" + i + "]" + (g.startsWith(".") ? "" : " ") + g;
         continue;
       }
       const bad = objectProblems(p, FILL_RULES, "")[0];
@@ -2646,10 +2720,10 @@
     effect: ref,
     grid: refuse("layout grids cannot be written yet")
   };
-  var xy2 = (v) => isObj4(v) && isNum(v.x) && isNum(v.y) && Object.keys(v).every((k) => k === "x" || k === "y") ? null : "must be {x, y}";
+  var xy2 = (v) => isObj5(v) && isNum2(v.x) && isNum2(v.y) && Object.keys(v).every((k) => k === "x" || k === "y") ? null : "must be {x, y}";
   var SHADOW_TOKEN_FIELDS = ["color", "radius", "spread", "offsetX", "offsetY"];
   var effectTokens = (fields2) => (v) => {
-    if (!isObj4(v)) return "must be an object of field \u2192 variable (" + fields2.join(", ") + ")";
+    if (!isObj5(v)) return "must be an object of field \u2192 variable (" + fields2.join(", ") + ")";
     const keys2 = Object.keys(v).filter((k) => v[k] !== void 0);
     if (!keys2.length) return "is empty";
     for (const k of keys2) {
@@ -2684,7 +2758,7 @@
     if (!Array.isArray(v)) return "must be a list of effects ([] removes them)";
     for (const [i, e] of v.entries()) {
       const at3 = "[" + i + "]";
-      if (!isObj4(e)) return at3 + " must be an effect object";
+      if (!isObj5(e)) return at3 + " must be an effect object";
       const shadow = e.type === "drop_shadow" || e.type === "inner_shadow";
       const blur = e.type === "layer_blur" || e.type === "background_blur";
       if (!shadow && !blur) return at3 + ".type: " + (typeof e.type === "string" ? "'" + e.type + "' cannot be written yet (drop_shadow, inner_shadow, layer_blur and background_blur can)" : "must be drop_shadow | inner_shadow | layer_blur | background_blur");
@@ -2697,7 +2771,7 @@
     return null;
   };
   var propsCheck = (v) => {
-    if (!isObj4(v)) return "must be an object of property name \u2192 value";
+    if (!isObj5(v)) return "must be an object of property name \u2192 value";
     for (const [k, x] of Object.entries(v)) {
       if (!k.trim()) return "has an empty property name";
       if (x !== void 0 && typeof x !== "string" && typeof x !== "boolean") return "." + k + " must be a string (a variant's value, a text, a swap's component) or a boolean";
@@ -2729,7 +2803,7 @@
     clip: trueOnly,
     fills: fillsCheck,
     strokes: objOf(STROKE_RULES),
-    radius: (v) => isNum(v) ? nonNeg(v) : objOf(RADIUS_RULES)(v),
+    radius: (v) => isNum2(v) ? nonNeg(v) : objOf(RADIUS_RULES)(v),
     opacity: unit,
     text: str,
     font: objOf(FONT_RULES),
@@ -2905,30 +2979,31 @@
   var CORNERS = [["tl", "topLeftRadius"], ["tr", "topRightRadius"], ["br", "bottomRightRadius"], ["bl", "bottomLeftRadius"]];
   var STROKE_SIDES = [["top", "strokeTopWeight"], ["right", "strokeRightWeight"], ["bottom", "strokeBottomWeight"], ["left", "strokeLeftWeight"]];
   var nameList = (v) => typeof v === "string" ? [v] : Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+  var rawPaint = (p) => p.type !== "image" && p.type !== "gradient" && p.tokens === void 0;
   function unboundOf(n, kind) {
-    const t = isObj4(n.tokens) ? n.tokens : {};
+    const t = isObj5(n.tokens) ? n.tokens : {};
     const has3 = (k) => t[k] !== void 0;
-    const paintStyled = (k) => isObj4(n.styles) && n.styles[k] !== void 0;
+    const paintStyled = (k) => isObj5(n.styles) && n.styles[k] !== void 0;
     let c = 0;
     if (Array.isArray(n.fills) && !paintStyled("fill")) {
-      for (const p of n.fills) if (isObj4(p) && p.type !== "image" && p.tokens === void 0) c++;
+      for (const p of n.fills) if (isObj5(p) && rawPaint(p)) c++;
     }
     if (kind === "SVG") return has3("color") ? 0 : 1;
     if (kind === "TEXT") {
-      const styled2 = isObj4(n.styles) && n.styles.text !== void 0;
+      const styled2 = isObj5(n.styles) && n.styles.text !== void 0;
       if (!styled2) c++;
-      if (n.fills === void 0 && !has3("fills") && !paintStyled("fill") && isObj4(n.font) && n.font.color !== void 0) c++;
+      if (n.fills === void 0 && !has3("fills") && !paintStyled("fill") && isObj5(n.font) && n.font.color !== void 0) c++;
     }
-    const st = isObj4(n.strokes) ? n.strokes : null;
+    const st = isObj5(n.strokes) ? n.strokes : null;
     if (st) {
       if (Array.isArray(st.colors) && !has3("strokes") && !paintStyled("stroke")) c += st.colors.length;
       if (st.weight !== void 0 && !has3("strokeWeight")) c++;
-      if (isObj4(st.weights)) {
+      if (isObj5(st.weights)) {
         for (const [side2, field2] of STROKE_SIDES) if (st.weights[side2] !== void 0 && !has3(field2)) c++;
       }
     }
     c += rawEffects(n);
-    const l = isObj4(n.layout) ? n.layout : null;
+    const l = isObj5(n.layout) ? n.layout : null;
     if (l && l.display === "flex") {
       if (l.gap !== void 0 && !has3("itemSpacing")) c++;
       if (Array.isArray(l.padding)) SIDE_PAD.forEach((f) => {
@@ -2939,19 +3014,19 @@
     }
     if (typeof n.radius === "number") {
       if (!CORNERS.every(([, f]) => has3(f))) c++;
-    } else if (isObj4(n.radius)) {
+    } else if (isObj5(n.radius)) {
       for (const [k, f] of CORNERS) if (n.radius[k] !== void 0 && !has3(f)) c++;
     }
     return c;
   }
   function rawEffects(n) {
-    if (!Array.isArray(n.effects) || isObj4(n.styles) && n.styles.effect !== void 0) return 0;
-    return n.effects.filter((e) => isObj4(e) && e.tokens === void 0).length;
+    if (!Array.isArray(n.effects) || isObj5(n.styles) && n.styles.effect !== void 0) return 0;
+    return n.effects.filter((e) => isObj5(e) && e.tokens === void 0).length;
   }
   function effectVariables(effects) {
     const out = [];
     if (Array.isArray(effects)) {
-      for (const e of effects) if (isObj4(e) && isObj4(e.tokens)) {
+      for (const e of effects) if (isObj5(e) && isObj5(e.tokens)) {
         for (const v of Object.values(e.tokens)) if (typeof v === "string" && out.indexOf(v) < 0) out.push(v);
       }
     }
@@ -2959,29 +3034,33 @@
   }
   function spreadWarning(n, kind) {
     if (!Array.isArray(n.effects) || kind !== "FRAME" && kind !== "TEXT") return null;
-    const spreads = (e) => isObj4(e) && (isNum(e.spread) && e.spread !== 0 || isObj4(e.tokens) && e.tokens.spread !== void 0);
+    const spreads = (e) => isObj5(e) && (isNum2(e.spread) && e.spread !== 0 || isObj5(e.tokens) && e.tokens.spread !== void 0);
     const at3 = n.effects.map((e, i) => spreads(e) ? i : -1).filter((i) => i >= 0);
     if (!at3.length) return null;
     const which = at3.map((i) => "`effects[" + i + "].spread`").join(", ");
     if (kind === "TEXT") return which + " is dropped: Figma keeps a shadow's spread only on frames, components, instances and shapes, not on a text";
-    const t = isObj4(n.tokens) ? n.tokens : {};
+    const t = isObj5(n.tokens) ? n.tokens : {};
     const visible2 = (p) => {
-      if (!isObj4(p)) return false;
+      if (!isObj5(p)) return false;
       if (p.opacity === 0) return false;
+      if (p.type === "gradient") return !(Array.isArray(p.stops) && p.stops.every((s) => {
+        const sc = isObj5(s) ? parseHexColor(s.color) : null;
+        return !!sc && sc.a === 0;
+      }));
       const c = typeof p.color === "string" ? parseHexColor(p.color) : null;
       return !(c && c.a === 0);
     };
-    const filled = (Array.isArray(n.fills) ? n.fills.some(visible2) : t.fills !== void 0) || isObj4(n.styles) && n.styles.fill !== void 0;
+    const filled = (Array.isArray(n.fills) ? n.fills.some(visible2) : t.fills !== void 0) || isObj5(n.styles) && n.styles.fill !== void 0;
     if (n.clip === true && filled) return null;
     return which + " may not show: Figma draws a shadow's spread on a frame only when it clips its content (`clip: true`) and has a visible fill" + (n.clip === true ? " (it has no visible fill)" : filled ? " (it has no `clip: true`)" : " (it has neither)");
   }
-  var isFlex = (n) => isObj4(n.layout) && n.layout.display === "flex";
+  var isFlex = (n) => isObj5(n.layout) && n.layout.display === "flex";
   function fontOf(font) {
     return { family: font && font.family !== void 0 ? font.family : DEFAULT_FONT.family, weight: font && font.weight !== void 0 ? font.weight : DEFAULT_FONT.weight };
   }
   function tokenProblems(n, t, kind, flex, inFlex, say2) {
     const fits = kind === "FRAME" ? FRAME_TOKENS : kind === "TEXT" ? TEXT_TOKENS : kind === "SVG" ? SVG_TOKENS : INSTANCE_TOKENS;
-    const l = isObj4(n.layout) ? n.layout : {};
+    const l = isObj5(n.layout) ? n.layout : {};
     for (const k of Object.keys(t)) {
       if (t[k] === void 0 || !settable(TOKEN_RULES, k)) continue;
       const at3 = "`tokens." + k + "`";
@@ -2997,18 +3076,18 @@
     }
     const fills = nameList(t.fills);
     if (t.fills !== void 0 && Array.isArray(n.fills)) {
-      const onPaints = n.fills.map((p) => isObj4(p) && isObj4(p.tokens) ? p.tokens.color : void 0);
+      const onPaints = n.fills.map((p) => isObj5(p) && isObj5(p.tokens) ? p.tokens.color : void 0);
       for (const name of fills) if (onPaints.indexOf(name) < 0) say2("`tokens.fills` names '" + name + "', which no paint in `fills` is bound to; bind the paint instead: `fills[i].tokens.color`");
     }
     const strokes = nameList(t.strokes);
-    const colors = isObj4(n.strokes) && Array.isArray(n.strokes.colors) ? n.strokes.colors : null;
+    const colors = isObj5(n.strokes) && Array.isArray(n.strokes.colors) ? n.strokes.colors : null;
     if (t.strokes !== void 0 && colors && colors.length !== strokes.length) say2("`tokens.strokes` names " + strokes.length + " variable" + (strokes.length === 1 ? "" : "s") + " for " + colors.length + " stroke colour" + (colors.length === 1 ? "" : "s") + "; give one per colour, in order (or leave `strokes.colors` out)");
   }
   var NODE_ID = /^[^\s:;]+:[^\s:;]+$/;
   var INSTANCE_LAYER = /^I[^\s]*;/;
   var CLONE_RULES = {
     clone: (v) => typeof v !== "string" ? 'must be the id of the node to copy (e.g. "12:34")' : INSTANCE_LAYER.test(v) ? "'" + v + "' is a layer inside an instance, which is not copied on its own; copy the instance or a frame that holds it" : NODE_ID.test(v) ? null : 'must be a node id (e.g. "12:34", as the read gives it); a copy names its source by id, never by name',
-    edits: (v) => isObj4(v) ? null : "must be an object of a layer of the source (its exact name, or its id) \u2192 the fields it changes",
+    edits: (v) => isObj5(v) ? null : "must be an object of a layer of the source (its exact name, or its id) \u2192 the fields it changes",
     handle: NODE_RULES.handle,
     key: NODE_RULES.key,
     x: num,
@@ -3025,7 +3104,7 @@
     const joined2 = runs.map((r) => r.text).join("");
     if (n.text !== void 0 && n.text !== joined2) say2("`text` is not the runs joined (" + JSON.stringify(joined2.length > 60 ? joined2.slice(0, 60) + "\u2026" : joined2) + "); leave `text` out with `runs`, or make the two match");
     for (const k of ["href", "list", "indent"]) if (n[k] !== void 0) say2("`" + k + "` beside `runs`: give it on each run it is on, as the read does");
-    if (isObj4(n.propRefs) && n.propRefs.characters !== void 0) say2("a text that follows a property (`propRefs.characters`) shows the property's value in one style; leave `runs` out");
+    if (isObj5(n.propRefs) && n.propRefs.characters !== void 0) say2("a text that follows a property (`propRefs.characters`) shows the property's value in one style; leave `runs` out");
     for (const p of runParagraphs(runs)) {
       const first2 = p.runs[0];
       if (!first2) continue;
@@ -3091,11 +3170,11 @@
     summary.warnings.push(...ex.warnings);
     const tree = ex.tree;
     const root = componentRootOf(tree);
-    const variantList = root && root.type === "COMPONENT_SET" && isObj4(tree) && Array.isArray(tree.children) ? tree.children : [];
+    const variantList = root && root.type === "COMPONENT_SET" && isObj5(tree) && Array.isArray(tree.children) ? tree.children : [];
     const firstVariant = variantList[0];
-    const columns = isObj4(firstVariant) && typeof firstVariant.name === "string" ? variantColumns(firstVariant.name) : [];
-    const declared = isObj4(tree) ? propDefsOf(tree) : [];
-    const comp = root && isObj4(tree) ? { ...root, defs: new Map(declared.map(([k, d]) => [k, d.type])), defaults: new Map(declared.map(([k, d]) => [k, d.default])), used: /* @__PURE__ */ new Set() } : null;
+    const columns = isObj5(firstVariant) && typeof firstVariant.name === "string" ? variantColumns(firstVariant.name) : [];
+    const declared = isObj5(tree) ? propDefsOf(tree) : [];
+    const comp = root && isObj5(tree) ? { ...root, defs: new Map(declared.map(([k, d]) => [k, d.type])), defaults: new Map(declared.map(([k, d]) => [k, d.default])), used: /* @__PURE__ */ new Set() } : null;
     const seenHandles = /* @__PURE__ */ new Set();
     const seenFonts = /* @__PURE__ */ new Set();
     const addRef = (list, name) => {
@@ -3129,8 +3208,8 @@
       if (parentFlex === null && n.hidden !== void 0) say2("`hidden` on the root copy: the copy shows what its source shows; hide it with a patch once it has landed");
       placeProblems(n, parentFlex, say2, (m) => summary.warnings.push(path + ": " + m));
       const edits = [];
-      if (isObj4(n.edits)) {
-        const keys2 = Object.keys(n.edits).filter((k) => isObj4(n.edits) && n.edits[k] !== void 0);
+      if (isObj5(n.edits)) {
+        const keys2 = Object.keys(n.edits).filter((k) => isObj5(n.edits) && n.edits[k] !== void 0);
         if (!keys2.length) say2("`edits` is empty; leave it out for an exact copy");
         for (const k of keys2) {
           if (!k.trim()) {
@@ -3165,9 +3244,9 @@
         tooMany = true;
         return;
       }
-      const label11 = isObj4(n) ? ex.labels.get(n) : void 0;
+      const label11 = isObj5(n) ? ex.labels.get(n) : void 0;
       const path = label11 !== void 0 ? label11 : at3;
-      if (!isObj4(n)) {
+      if (!isObj5(n)) {
         problems.push(path + ": must be a node object");
         return;
       }
@@ -3205,7 +3284,7 @@
       }
       if (isVariant && n.props !== void 0) say2("a variant's properties are the set's: declare them in the root's `props`");
       if (isVariant && n.key !== void 0) say2("a component's name is its key: leave `key` out");
-      if (n.propRefs !== void 0 && isObj4(n.propRefs) && propRefsShape(n.propRefs) === null) {
+      if (n.propRefs !== void 0 && isObj5(n.propRefs) && propRefsShape(n.propRefs) === null) {
         if (!comp) say2("`propRefs` wires a layer to a property of the component it is in, so it is only inside a COMPONENT or COMPONENT_SET root");
         else if (isCompRoot || isVariant) say2("`propRefs` wires a layer inside the component to one of its properties; the component itself cannot be wired");
         else {
@@ -3248,7 +3327,7 @@
         if (n.svg === void 0 && n.svgFile === void 0) say2("an SVG node needs `svg` (its markup) or `svgFile` (a path to an .svg file, read by the server)");
         for (const k of Object.keys(n)) if (n[k] !== void 0 && !SVG_FIELDS.has(k) && settable(NODE_RULES, k)) say2("`" + k + "` is not on an SVG node (its layers come from the markup; recolour it with `color`)");
         for (const axis of ["widthMode", "heightMode"]) if (n[axis] === "hug") say2("`" + axis + ': "hug"` is not on an SVG node (it has no auto-layout; give `box`, or `fill` in an auto-layout parent)');
-        if (isObj4(n.propRefs) && (n.propRefs.characters !== void 0 || n.propRefs.mainComponent !== void 0)) say2("an SVG node follows only a boolean property (`propRefs.visible`)");
+        if (isObj5(n.propRefs) && (n.propRefs.characters !== void 0 || n.propRefs.mainComponent !== void 0)) say2("an SVG node follows only a boolean property (`propRefs.visible`)");
       } else if (kind === "INSTANCE") {
         if (n.component === void 0) say2("an INSTANCE node needs `component` (a component's name, key or id)");
         for (const k of Object.keys(n)) if (n[k] !== void 0 && !INSTANCE_FIELDS.has(k) && settable(NODE_RULES, k)) say2("`" + k + "` is not on an INSTANCE node (its content comes from its component; set its `props`)");
@@ -3256,11 +3335,11 @@
       if (kind !== "INSTANCE") {
         for (const k of ["component", "props"]) if (n[k] !== void 0 && !isCompRoot && !(isVariant && k === "props")) say2("`" + k + "` is only on an INSTANCE node");
       }
-      if (isObj4(n.styles) && n.styles.text !== void 0 && kind !== "TEXT") say2("`styles.text` is only on a TEXT node");
+      if (isObj5(n.styles) && n.styles.text !== void 0 && kind !== "TEXT") say2("`styles.text` is only on a TEXT node");
       for (const axis of ["widthMode", "heightMode"]) {
         if (n[axis] === "hug" && !flex && kind === "FRAME") say2("`" + axis + ': "hug"` needs the node itself to have auto-layout (layout.display "flex") or be TEXT');
       }
-      if (isObj4(n.tokens) && kind !== null && kind !== "CLONE") tokenProblems(n, n.tokens, kind, flex, parentFlex === true, say2);
+      if (isObj5(n.tokens) && kind !== null && kind !== "CLONE") tokenProblems(n, n.tokens, kind, flex, parentFlex === true, say2);
       placeProblems(n, parentFlex, say2, (m) => summary.warnings.push(path + ": " + m));
       if (n.sizeLimits !== void 0 && !flex && parentFlex !== true) say2("`sizeLimits` needs auto-layout on the node or its parent");
       if (kind === "FRAME" && n.strokesInLayout === true && !flex) summary.warnings.push(path + ": `strokesInLayout` has no effect without auto-layout on the frame, so it is not set");
@@ -3268,7 +3347,7 @@
         const spread = spreadWarning(n, kind);
         if (spread !== null) summary.warnings.push(path + ": " + spread);
       }
-      if (isObj4(n.layout) && n.layout.display === "flex") {
+      if (isObj5(n.layout) && n.layout.display === "flex") {
         const l = n.layout;
         const column = l.flexDirection === "column";
         if (l.alignItems === "baseline" && column) say2('`layout.alignItems: "baseline"` works only in a row (Figma refuses it in a column)');
@@ -3279,28 +3358,28 @@
           say2("`layout." + (column ? "rowGap" : "columnGap") + "` is the main-axis gap in a wrapping " + (column ? "column" : "row") + "; use `gap`, and `" + (column ? "columnGap" : "rowGap") + "` between the wrapped tracks");
         }
       }
-      if (kind === "TEXT" && isObj4(n.strokes) && n.strokes.weights !== void 0) say2("`strokes.weights` (per side) is not on a TEXT node; use `strokes.weight`");
-      if (isObj4(n.sizeLimits)) {
+      if (kind === "TEXT" && isObj5(n.strokes) && n.strokes.weights !== void 0) say2("`strokes.weights` (per side) is not on a TEXT node; use `strokes.weight`");
+      if (isObj5(n.sizeLimits)) {
         const m = n.sizeLimits;
-        if (isNum(m.minWidth) && isNum(m.maxWidth) && m.minWidth > m.maxWidth) say2("`sizeLimits.minWidth` is above `maxWidth`");
-        if (isNum(m.minHeight) && isNum(m.maxHeight) && m.minHeight > m.maxHeight) say2("`sizeLimits.minHeight` is above `maxHeight`");
+        if (isNum2(m.minWidth) && isNum2(m.maxWidth) && m.minWidth > m.maxWidth) say2("`sizeLimits.minWidth` is above `maxWidth`");
+        if (isNum2(m.minHeight) && isNum2(m.maxHeight) && m.minHeight > m.maxHeight) say2("`sizeLimits.minHeight` is above `maxHeight`");
       }
-      if (isObj4(n.layout) && n.layout.mode === "absolute") {
+      if (isObj5(n.layout) && n.layout.mode === "absolute") {
         const l = n.layout;
         if (l.display !== void 0) say2('`layout` is either `display: "flex"` or `mode: "absolute"`, not both');
         else for (const k of Object.keys(l)) if (l[k] !== void 0 && k !== "mode" && k !== "width" && k !== "height" && settable(LAYOUT_RULES, k)) say2("`layout." + k + '` is an auto-layout field; `mode: "absolute"` has none (use `display: "flex"`)');
       }
-      if (isObj4(n.layout) && n.layout.display === void 0 && n.layout.mode === void 0) say2('`layout` needs `display: "flex"` (or `mode: "absolute"` for none)');
+      if (isObj5(n.layout) && n.layout.display === void 0 && n.layout.mode === void 0) say2('`layout` needs `display: "flex"` (or `mode: "absolute"` for none)');
       handleOf(n, say2);
       if (problems.length === before && kind !== null && kind !== "CLONE") {
-        const styled2 = isObj4(n.styles) && typeof n.styles.text === "string";
+        const styled2 = isObj5(n.styles) && typeof n.styles.text === "string";
         if (kind === "TEXT") {
           summary.texts++;
           if (styled2) {
-            const set = isObj4(n.font) ? STYLE_FONT_FIELDS.filter((k) => isObj4(n.font) && n.font[k] !== void 0) : [];
+            const set = isObj5(n.font) ? STYLE_FONT_FIELDS.filter((k) => isObj5(n.font) && n.font[k] !== void 0) : [];
             if (set.length) summary.warnings.push(path + ": " + set.map((k) => "`font." + k + "`").join(", ") + " " + (set.length === 1 ? "is" : "are") + " set by the text style, so " + (set.length === 1 ? "it is" : "they are") + " not set");
           } else {
-            const f = fontOf(isObj4(n.font) ? n.font : void 0);
+            const f = fontOf(isObj5(n.font) ? n.font : void 0);
             const key = f.family + "|" + f.weight;
             if (!seenFonts.has(key)) {
               seenFonts.add(key);
@@ -3308,7 +3387,7 @@
             }
           }
           if (Array.isArray(n.runs)) {
-            const r = runSummary(n.runs, isObj4(n.font) ? n.font : void 0, styled2);
+            const r = runSummary(n.runs, isObj5(n.font) ? n.font : void 0, styled2);
             for (const f of r.fonts) {
               const key = f.family + "|" + f.weight;
               if (!seenFonts.has(key)) {
@@ -3328,24 +3407,24 @@
         if (typeof n.handle === "string" && n.handle) summary.handles.push(n.handle);
         if (kind === "INSTANCE") addRef(summary.refs.components, n.component);
         if (isCompRoot) for (const c of propDefComponents(n)) addRef(summary.refs.components, c);
-        if (styled2 && isObj4(n.styles)) addRef(summary.refs.textStyles, n.styles.text);
-        if (isObj4(n.styles)) {
+        if (styled2 && isObj5(n.styles)) addRef(summary.refs.textStyles, n.styles.text);
+        if (isObj5(n.styles)) {
           for (const k of ["fill", "stroke"]) if (typeof n.styles[k] === "string") addRef(summary.refs.paintStyles, n.styles[k]);
         }
-        if (isObj4(n.styles)) addRef(summary.refs.effectStyles, n.styles.effect);
+        if (isObj5(n.styles)) addRef(summary.refs.effectStyles, n.styles.effect);
         for (const name of effectVariables(n.effects)) addRef(summary.refs.variables, name);
         if (Array.isArray(n.fills)) {
-          for (const p of n.fills) if (isObj4(p) && isObj4(p.tokens)) addRef(summary.refs.variables, p.tokens.color);
+          for (const p of n.fills) if (isObj5(p) && isObj5(p.tokens)) addRef(summary.refs.variables, p.tokens.color);
         }
-        if (isObj4(n.tokens)) for (const v of Object.values(n.tokens)) for (const name of nameList(v)) addRef(summary.refs.variables, name);
+        if (isObj5(n.tokens)) for (const v of Object.values(n.tokens)) for (const name of nameList(v)) addRef(summary.refs.variables, name);
         summary.unbound += unboundOf(n, kind);
       }
       if (Array.isArray(n.children)) n.children.forEach((c, i) => walk2(c, path + ".children[" + i + "]", depth2 + 1, flex));
     };
-    if (!isObj4(tree)) problems.push("tree: must be a node object (the root frame)");
+    if (!isObj5(tree)) problems.push("tree: must be a node object (the root frame)");
     else {
       walk2(tree, "tree", 0, null);
-      if (comp && isObj4(tree)) {
+      if (comp && isObj5(tree)) {
         for (const name of comp.defs.keys()) if (!comp.used.has(name)) summary.warnings.push("tree.props[" + JSON.stringify(name) + "]: no layer uses it (wire one with `propRefs`), so an instance can set it but nothing shows it");
         summary.component = { type: comp.type, name: comp.name, variants: comp.type === "COMPONENT_SET" && Array.isArray(tree.children) ? tree.children.length : 0, props: [...comp.defs.keys()] };
       }
@@ -3353,7 +3432,7 @@
       if (k !== "FRAME" && k !== "CLONE") problems.push("tree: the root must be a FRAME (a screen)" + (k === "INSTANCE" || k === "TEXT" || k === "SVG" ? "; put the " + (k === "INSTANCE" ? "instance" : k === "SVG" ? "drawing (an icon: inside a COMPONENT root)" : "text") + " inside one" : ""));
       if (tooMany) problems.push("tree: more than " + MAX_TREE_NODES + " nodes \u2014 send a large screen as several trees");
     }
-    return { problems, summary, expanded: problems.length || !isObj4(tree) ? null : tree, labels: ex.labels };
+    return { problems, summary, expanded: problems.length || !isObj5(tree) ? null : tree, labels: ex.labels };
   }
   function treeRefusal(problems) {
     const first2 = problems[0];
@@ -3487,7 +3566,7 @@
     opacity: unit,
     layout: objOf(PATCH_LAYOUT_RULES),
     box: (v) => {
-      if (!isObj4(v)) return "must be an object {w, h}";
+      if (!isObj5(v)) return "must be an object {w, h}";
       const bad = objOf(BOX_RULES2)(v);
       return bad !== null ? bad : v.w === void 0 && v.h === void 0 ? "needs `w`, `h` or both" : null;
     },
@@ -3496,7 +3575,7 @@
     radius: NODE_RULES.radius,
     fills: fillsCheck,
     strokes: (v) => {
-      if (!isObj4(v)) return "must be an object";
+      if (!isObj5(v)) return "must be an object";
       const bad = objOf(PATCH_STROKE_RULES)(v);
       return bad !== null ? bad : Object.keys(v).every((k) => v[k] === void 0) ? "is empty" : null;
     },
@@ -3532,7 +3611,7 @@
   });
   function checkPatch(set, path = "set") {
     const summary = { fields: [], refs: { variables: [], textStyles: [], paintStyles: [], effectStyles: [] }, unbound: 0, warnings: [] };
-    if (!isObj4(set)) return { problems: [path + ': must be an object of the fields to change, e.g. {text: "\u2026"}'], summary };
+    if (!isObj5(set)) return { problems: [path + ': must be an object of the fields to change, e.g. {text: "\u2026"}'], summary };
     const problems = [];
     const say2 = (m) => {
       problems.push(path + ": " + m);
@@ -3554,7 +3633,7 @@
     const fields2 = PATCH_FIELD_NAMES.filter((k) => set[k] !== void 0);
     if (!fields2.length && !problems.length) say2("sets nothing; give at least one of " + PATCH_FIELD_NAMES.join(", "));
     if (problems.length) return { problems, summary };
-    const l = isObj4(set.layout) ? set.layout : null;
+    const l = isObj5(set.layout) ? set.layout : null;
     if (l) {
       if (l.mode !== void 0 && l.display !== void 0) say2('`layout` is either `display: "flex"` or `mode: "absolute"`, not both');
       else if (l.mode !== void 0) {
@@ -3565,14 +3644,14 @@
         for (const k of ["rowGap", "columnGap", "alignContent"]) if (l[k] !== void 0) say2("`layout." + k + '` needs wrapping; `flexWrap: "nowrap"` turns it off');
       }
     }
-    const box = isObj4(set.box) ? set.box : null;
+    const box = isObj5(set.box) ? set.box : null;
     if (box && box.w !== void 0 && set.widthMode !== void 0 && set.widthMode !== "fixed") say2('`box.w` gives a fixed width, which `widthMode: "' + String(set.widthMode) + '"` contradicts; leave one out');
     if (box && box.h !== void 0 && set.heightMode !== void 0 && set.heightMode !== "fixed") say2('`box.h` gives a fixed height, which `heightMode: "' + String(set.heightMode) + '"` contradicts; leave one out');
-    const t = isObj4(set.tokens) ? set.tokens : {};
+    const t = isObj5(set.tokens) ? set.tokens : {};
     if (t.width !== void 0 && t.width !== null && set.widthMode !== void 0 && set.widthMode !== "fixed") say2("`tokens.width` sizes the node, which `widthMode` already does; leave one out");
     if (t.height !== void 0 && t.height !== null && set.heightMode !== void 0 && set.heightMode !== "fixed") say2("`tokens.height` sizes the node, which `heightMode` already does; leave one out");
     if (Array.isArray(set.fills) && t.fills !== void 0) {
-      const onPaints = set.fills.map((p) => isObj4(p) && isObj4(p.tokens) ? p.tokens.color : void 0);
+      const onPaints = set.fills.map((p) => isObj5(p) && isObj5(p.tokens) ? p.tokens.color : void 0);
       if (t.fills === null) say2("`tokens.fills: null` unbinds the node's paints, and `fills` replaces them; give one");
       else for (const name of typeof t.fills === "string" ? [t.fills] : Array.isArray(t.fills) ? t.fills : []) if (onPaints.indexOf(name) < 0) say2("`tokens.fills` names '" + String(name) + "', which no paint in `fills` is bound to; bind the paint instead: `fills[i].tokens.color`");
     }
@@ -3581,7 +3660,7 @@
       problems.push(...bad);
       if (!bad.length) runProblems(set, set.runs, say2);
     }
-    const st = isObj4(set.strokes) ? set.strokes : null;
+    const st = isObj5(set.strokes) ? set.strokes : null;
     if (st && Array.isArray(st.colors) && t.strokes !== void 0 && t.strokes !== null) {
       const n = typeof t.strokes === "string" ? 1 : Array.isArray(t.strokes) ? t.strokes.length : 0;
       if (n !== st.colors.length) say2("`tokens.strokes` names " + n + " variable" + (n === 1 ? "" : "s") + " for " + st.colors.length + " stroke colour" + (st.colors.length === 1 ? "" : "s") + "; give one per colour, in order");
@@ -3592,10 +3671,10 @@
       if (typeof name === "string" && list.indexOf(name) < 0) list.push(name);
     };
     if (Array.isArray(set.fills)) {
-      for (const p of set.fills) if (isObj4(p) && isObj4(p.tokens)) add(summary.refs.variables, p.tokens.color);
+      for (const p of set.fills) if (isObj5(p) && isObj5(p.tokens)) add(summary.refs.variables, p.tokens.color);
     }
     for (const v of Object.values(t)) for (const name of typeof v === "string" ? [v] : Array.isArray(v) ? v : []) add(summary.refs.variables, name);
-    if (isObj4(set.styles)) {
+    if (isObj5(set.styles)) {
       add(summary.refs.textStyles, set.styles.text);
       add(summary.refs.paintStyles, set.styles.fill);
       add(summary.refs.paintStyles, set.styles.stroke);
@@ -3604,7 +3683,7 @@
     for (const name of effectVariables(set.effects)) add(summary.refs.variables, name);
     summary.unbound = unboundOf2(set, t);
     if (Array.isArray(set.runs)) {
-      const r = runSummary(set.runs, void 0, isObj4(set.styles) && set.styles.text !== void 0);
+      const r = runSummary(set.runs, void 0, isObj5(set.styles) && set.styles.text !== void 0);
       for (const x of r.textStyles) add(summary.refs.textStyles, x);
       for (const x of r.variables) add(summary.refs.variables, x);
       summary.unbound += r.unbound;
@@ -3615,20 +3694,20 @@
   }
   function unboundOf2(set, t) {
     const has3 = (k) => t[k] !== void 0 && t[k] !== null;
-    const paintStyled = (k) => isObj4(set.styles) && set.styles[k] !== void 0;
+    const paintStyled = (k) => isObj5(set.styles) && set.styles[k] !== void 0;
     let c = 0;
     if (Array.isArray(set.fills) && !paintStyled("fill")) {
-      for (const p of set.fills) if (isObj4(p) && p.type !== "image" && p.tokens === void 0) c++;
+      for (const p of set.fills) if (isObj5(p) && rawPaint(p)) c++;
     }
-    const st = isObj4(set.strokes) ? set.strokes : null;
+    const st = isObj5(set.strokes) ? set.strokes : null;
     if (st) {
       if (Array.isArray(st.colors) && !has3("strokes") && !paintStyled("stroke")) c += st.colors.length;
       if (st.weight !== void 0 && !has3("strokeWeight")) c++;
-      if (isObj4(st.weights)) {
+      if (isObj5(st.weights)) {
         for (const [side2, f] of [["top", "strokeTopWeight"], ["right", "strokeRightWeight"], ["bottom", "strokeBottomWeight"], ["left", "strokeLeftWeight"]]) if (st.weights[side2] !== void 0 && !has3(f)) c++;
       }
     }
-    const l = isObj4(set.layout) ? set.layout : null;
+    const l = isObj5(set.layout) ? set.layout : null;
     if (l) {
       if (l.gap !== void 0 && !has3("itemSpacing")) c++;
       if (Array.isArray(l.padding)) {
@@ -3638,7 +3717,7 @@
     const corners = [["tl", "topLeftRadius"], ["tr", "topRightRadius"], ["br", "bottomRightRadius"], ["bl", "bottomLeftRadius"]];
     if (typeof set.radius === "number") {
       if (!corners.every(([, f]) => has3(f))) c++;
-    } else if (isObj4(set.radius)) {
+    } else if (isObj5(set.radius)) {
       for (const [k, f] of corners) if (set.radius[k] !== void 0 && !has3(f)) c++;
     }
     return c + rawEffects(set);
@@ -3669,14 +3748,14 @@
   var RULE_SAMPLES = 3;
   var RULE_KINDS = ["text", "fill", "variable", "instanceOf", "name"];
   var SCOPE_WORDS = ["selection", "page", "file"];
-  var isObj5 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+  var isObj6 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
   var isStr = (v) => typeof v === "string";
   var isKind = (k) => RULE_KINDS.indexOf(k) >= 0;
   function checkRule(o, at3) {
     const problems = [];
     const where = {};
     const w = o.where;
-    if (!isObj5(w)) problems.push(at3 + '.where: must be an object of the rule, e.g. {text: "Sign in"} (' + RULE_KINDS.join(", ") + ")");
+    if (!isObj6(w)) problems.push(at3 + '.where: must be an object of the rule, e.g. {text: "Sign in"} (' + RULE_KINDS.join(", ") + ")");
     else {
       let kinds = 0;
       for (const k of Object.keys(w)) {
@@ -3798,14 +3877,14 @@
     paragraphSpacing: "FLOAT",
     paragraphIndent: "FLOAT"
   };
-  var isNum2 = (v) => typeof v === "number" && Number.isFinite(v);
+  var isNum3 = (v) => typeof v === "number" && Number.isFinite(v);
   var length = (units, auto) => (v) => {
-    if (!isObj4(v)) return "must be an object {unit, value}";
+    if (!isObj5(v)) return "must be an object {unit, value}";
     if (auto && v.unit === "auto") return Object.keys(v).some((k) => k !== "unit" && v[k] !== void 0) ? '`{unit:"auto"}` takes no value' : null;
     if (typeof v.unit !== "string" || units.indexOf(v.unit) < 0) return "unit must be one of " + (auto ? [...units, "auto"] : units).join(" | ");
     const extra = Object.keys(v).filter((k) => k !== "unit" && k !== "value" && v[k] !== void 0);
     if (extra.length) return "." + extra[0] + ": not a field of a length (it is {unit, value})";
-    if (!isNum2(v.value)) return "is missing value (a number)";
+    if (!isNum3(v.value)) return "is missing value (a number)";
     return auto && v.value < 0 ? "value must be \u2265 0" : null;
   };
   var STYLE_FIELDS = {
@@ -3814,7 +3893,7 @@
     paints: { rule: fillsCheck, kind: "paint" },
     font: { rule: (v) => typeof v === "string" && v.trim().length > 0 ? null : "must be a font family name", kind: "text" },
     weight: { rule: (v) => typeof v === "string" && v.trim().length > 0 ? null : 'must be a font style name, e.g. "Semi Bold"', kind: "text" },
-    size: { rule: (v) => isNum2(v) && v >= 1 ? null : "must be a number \u2265 1", kind: "text" },
+    size: { rule: (v) => isNum3(v) && v >= 1 ? null : "must be a number \u2265 1", kind: "text" },
     lineHeight: { rule: length(["px", "percent"], true), kind: "text" },
     letterSpacing: { rule: length(["px", "percent"], false), kind: "text" },
     case: { rule: oneOf("original", "upper", "lower", "title", "small_caps", "small_caps_forced"), kind: "text" },
@@ -3825,7 +3904,7 @@
     // Bound after the raw values above (setting a raw value unbinds the field).
     tokens: {
       rule: (v) => {
-        if (!isObj4(v)) return "must be an object of text style field \u2192 variable (or null to unbind)";
+        if (!isObj5(v)) return "must be an object of text style field \u2192 variable (or null to unbind)";
         const keys2 = Object.keys(v).filter((k) => v[k] !== void 0);
         if (!keys2.length) return "is empty";
         for (const k of keys2) {
@@ -3857,7 +3936,7 @@
   };
   function checkStyleSet(set, path = "set") {
     const summary = { fields: [], kind: null, variables: [] };
-    if (!isObj4(set)) return { problems: [path + `: must be an object of the style's fields to change, e.g. {paints: [{type: "solid", color: "#2563eb"}]}`], summary };
+    if (!isObj5(set)) return { problems: [path + `: must be an object of the style's fields to change, e.g. {paints: [{type: "solid", color: "#2563eb"}]}`], summary };
     const problems = [];
     for (const [k, v] of Object.entries(set)) {
       if (v === void 0 || Object.prototype.hasOwnProperty.call(STYLE_FIELDS, k)) continue;
@@ -3887,11 +3966,11 @@
       if (typeof name === "string" && summary.variables.indexOf(name) < 0) summary.variables.push(name);
     };
     if (Array.isArray(set.paints)) {
-      for (const p of set.paints) if (isObj4(p) && isObj4(p.tokens)) add(p.tokens.color);
+      for (const p of set.paints) if (isObj5(p) && isObj5(p.tokens)) add(p.tokens.color);
     }
-    if (isObj4(set.tokens)) for (const k of Object.keys(set.tokens)) add(set.tokens[k]);
+    if (isObj5(set.tokens)) for (const k of Object.keys(set.tokens)) add(set.tokens[k]);
     if (Array.isArray(set.effects)) {
-      for (const e of set.effects) if (isObj4(e) && isObj4(e.tokens)) for (const k of Object.keys(e.tokens)) add(e.tokens[k]);
+      for (const e of set.effects) if (isObj5(e) && isObj5(e.tokens)) for (const k of Object.keys(e.tokens)) add(e.tokens[k]);
     }
     return { problems, summary };
   }
@@ -3899,8 +3978,8 @@
     return checkStyleSet(v).problems.length === 0;
   }
   var checkSourceValue = (v) => {
-    if (typeof v === "string" || typeof v === "boolean" || isNum2(v)) return null;
-    if (isObj4(v)) {
+    if (typeof v === "string" || typeof v === "boolean" || isNum3(v)) return null;
+    if (isObj5(v)) {
       if (v.composed !== void 0) return "a composed colour (a colour and a separate opacity) cannot be written yet";
       const extra = Object.keys(v).filter((k) => k !== "aliasOf" && v[k] !== void 0);
       if (extra.length) return "." + extra[0] + ": an alias is {aliasOf: <variable name, key or id>}";
@@ -3914,7 +3993,7 @@
     const at3 = (k) => (path ? path + "." : "") + k;
     const problems = [];
     const add = (v) => {
-      if (isObj4(v) && typeof v.aliasOf === "string" && summary.aliases.indexOf(v.aliasOf) < 0) summary.aliases.push(v.aliasOf);
+      if (isObj5(v) && typeof v.aliasOf === "string" && summary.aliases.indexOf(v.aliasOf) < 0) summary.aliases.push(v.aliasOf);
     };
     if (o.values !== void 0 && o.value !== void 0) return { problems: [at3("value") + ": give `values` (by mode) or `value` (a collection with one mode), not both"], summary };
     if (o.values === void 0 && o.value === void 0) return { problems: [(path || "setVariable") + ": missing values \u2014 `values: {<mode>: value}`, or `value` for a collection with one mode"], summary };
@@ -3924,7 +4003,7 @@
       else add(o.value);
       return { problems, summary };
     }
-    if (!isObj4(o.values) || !Object.keys(o.values).some((k) => isObj4(o.values) && o.values[k] !== void 0)) return { problems: [at3("values") + ": must be an object of mode name (or modeId) \u2192 value, with at least one mode"], summary };
+    if (!isObj5(o.values) || !Object.keys(o.values).some((k) => isObj5(o.values) && o.values[k] !== void 0)) return { problems: [at3("values") + ": must be an object of mode name (or modeId) \u2192 value, with at least one mode"], summary };
     for (const [mode2, v] of Object.entries(o.values)) {
       if (v === void 0) continue;
       if (!mode2.trim()) {
@@ -3968,9 +4047,9 @@
     return t === "color" ? "COLOR" : t === "number" ? "FLOAT" : t === "string" ? "STRING" : "BOOLEAN";
   }
   var MAX_TABLE_ROWS = 1e3;
-  var isObj6 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+  var isObj7 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
   var nonEmpty3 = (v) => typeof v === "string" && v.trim().length > 0;
-  var isNum3 = (v) => typeof v === "number" && Number.isFinite(v);
+  var isNum4 = (v) => typeof v === "number" && Number.isFinite(v);
   var isTypeName = (v) => typeof v === "string" && VARIABLE_TYPE_NAMES.indexOf(v) >= 0;
   function variableNameProblem(name) {
     const bad = [".", "{", "}"].filter((c) => name.indexOf(c) >= 0);
@@ -3983,7 +4062,7 @@
   function cellProblem(v, type) {
     if (typeof v === "object") return null;
     if (type === "color") return typeof v === "string" && parseHexColor(v) ? null : "a color row takes a hex colour (#rrggbb or #rrggbbaa) or {aliasOf}";
-    if (type === "number") return isNum3(v) ? null : "a number row takes a number or {aliasOf}";
+    if (type === "number") return isNum4(v) ? null : "a number row takes a number or {aliasOf}";
     if (type === "string") return typeof v === "string" ? null : "a string row takes a string or {aliasOf}";
     return typeof v === "boolean" ? null : "a boolean row takes true, false or {aliasOf}";
   }
@@ -4123,7 +4202,7 @@
     const seen = /* @__PURE__ */ new Map();
     for (const [i, s] of o.styles.entries()) {
       const sp = at3("styles") + "[" + i + "]";
-      if (!isObj6(s)) {
+      if (!isObj7(s)) {
         problems.push(sp + ": must be a style {name, kind, set}");
         continue;
       }
@@ -4141,7 +4220,7 @@
         problems.push(sp + ".kind: must be paint | text | effect");
         continue;
       }
-      if (isObj6(s.set) && s.set.name !== void 0) {
+      if (isObj7(s.set) && s.set.name !== void 0) {
         problems.push(sp + ".set.name: a new style is named by the row's `name` (rename an existing one with setStyle)");
         continue;
       }
@@ -4206,16 +4285,16 @@
   var DIRECTIONS = ["left", "right", "top", "bottom"];
   var EASINGS = ["ease_in", "ease_out", "ease_in_and_out", "linear", "ease_in_back", "ease_out_back", "ease_in_and_out_back", "custom_cubic_bezier", "gentle", "quick", "bouncy", "slow", "custom_spring"];
   var DEVICES = ["keyboard", "xbox_one", "ps4", "switch_pro", "unknown_controller"];
-  var isNum4 = (v) => typeof v === "number" && Number.isFinite(v);
+  var isNum5 = (v) => typeof v === "number" && Number.isFinite(v);
   var bool2 = (v) => typeof v === "boolean" ? null : "must be true or false";
-  var seconds = (v) => isNum4(v) && v >= 0 ? null : "must be a number of seconds \u2265 0 (2 is 2000 ms in Figma's Prototype panel)";
+  var seconds = (v) => isNum5(v) && v >= 0 ? null : "must be a number of seconds \u2265 0 (2 is 2000 ms in Figma's Prototype panel)";
   var nonEmpty4 = (v) => typeof v === "string" && v.trim().length > 0 ? null : "must be a non-empty string";
-  var xy3 = (v) => isObj4(v) && isNum4(v.x) && isNum4(v.y) && Object.keys(v).every((k) => k === "x" || k === "y") ? null : "must be {x, y}, two numbers";
-  var unitNum = (v) => isNum4(v) && v >= 0 && v <= 1 ? null : "must be a number from 0 to 1";
-  var realNum = (v) => isNum4(v) ? null : "must be a number";
-  var positiveNum = (v) => isNum4(v) && v > 0 ? null : "must be a number > 0";
+  var xy3 = (v) => isObj5(v) && isNum5(v.x) && isNum5(v.y) && Object.keys(v).every((k) => k === "x" || k === "y") ? null : "must be {x, y}, two numbers";
+  var unitNum = (v) => isNum5(v) && v >= 0 && v <= 1 ? null : "must be a number from 0 to 1";
+  var realNum = (v) => isNum5(v) ? null : "must be a number";
+  var positiveNum = (v) => isNum5(v) && v > 0 ? null : "must be a number > 0";
   var fields = (rules, required) => (v) => {
-    if (!isObj4(v)) return "must be an object {" + Object.keys(rules).join(", ") + "}";
+    if (!isObj5(v)) return "must be an object {" + Object.keys(rules).join(", ") + "}";
     const bad = objectProblems(v, rules, "");
     if (bad.length) return bad[0] || null;
     const missing = required.filter((k) => v[k] === void 0);
@@ -4227,7 +4306,7 @@
     type: (v) => v === "instant" ? "an instant change has no transition; leave `transition` out" : oneOf(...SIMPLE_TRANSITIONS, ...DIRECTIONAL_TRANSITIONS)(v),
     direction: oneOf(...DIRECTIONS),
     matchLayers: bool2,
-    duration: (v) => isNum4(v) && v >= 0 && v <= MAX_DURATION ? null : "must be a number of seconds from 0 to " + MAX_DURATION,
+    duration: (v) => isNum5(v) && v >= 0 && v <= MAX_DURATION ? null : "must be a number of seconds from 0 to " + MAX_DURATION,
     easing: oneOf(...EASINGS),
     cubicBezier: fields({ x1: unitNum, y1: realNum, x2: unitNum, y2: realNum }, ["x1", "y1", "x2", "y2"]),
     spring: fields({ mass: positiveNum, stiffness: positiveNum, damping: positiveNum, initialVelocity: realNum }, ["mass", "stiffness", "damping", "initialVelocity"])
@@ -4239,7 +4318,7 @@
     navigation: oneOf(...NAVIGATIONS),
     destination: nonEmpty4,
     destinationId: nonEmpty4,
-    transition: (v) => isObj4(v) ? null : "must be an object {type, duration?, easing?, \u2026} (leave it out for an instant change)",
+    transition: (v) => isObj5(v) ? null : "must be an object {type, duration?, easing?, \u2026} (leave it out for an instant change)",
     preserveScroll: bool2,
     resetScroll: bool2,
     resetVideo: bool2,
@@ -4259,7 +4338,7 @@
     trigger: (v) => v === "on_drag" ? "an on_drag trigger cannot be written yet (Figma refuses it from a plugin: seen live, with a close or a navigate action)" : v === "on_media_hit" || v === "on_media_end" ? MEDIA : v === "unknown" ? "a trigger the read could not name cannot be written; give one of " + TRIGGERS.join(" | ") : oneOf(...TRIGGERS)(v),
     timeout: seconds,
     delay: seconds,
-    keyCodes: (v) => Array.isArray(v) && v.length > 0 && v.every((k) => isNum4(k) && Number.isInteger(k) && k >= 0) ? null : "must be a non-empty list of key codes (whole numbers \u2265 0)",
+    keyCodes: (v) => Array.isArray(v) && v.length > 0 && v.every((k) => isNum5(k) && Number.isInteger(k) && k >= 0) ? null : "must be a non-empty list of key codes (whole numbers \u2265 0)",
     device: oneOf(...DEVICES),
     actions: (v) => Array.isArray(v) ? null : "must be a list of actions",
     mediaHitTime: refuse(MEDIA)
@@ -4278,7 +4357,7 @@
     if (list.length > MAX_REACTIONS) problems.push(path + ": " + list.length + " reactions; a layer takes at most " + MAX_REACTIONS + " in one op");
     list.forEach((r, i) => {
       const at3 = path + "[" + i + "]";
-      if (!isObj4(r)) {
+      if (!isObj5(r)) {
         problems.push(at3 + ": must be an object {trigger?, actions}");
         return;
       }
@@ -4306,7 +4385,7 @@
     return { problems, summary };
   }
   function checkAction(a, at3, problems, summary) {
-    if (!isObj4(a)) {
+    if (!isObj5(a)) {
       problems.push(at3 + ": must be an object {type, \u2026}");
       return;
     }
@@ -4329,7 +4408,7 @@
     const dest = typeof a.destination === "string" ? a.destination : void 0;
     if (id === void 0 && dest === void 0) problems.push(at3 + ": a node action needs `destination` (a node's exact name or id) or `destinationId`");
     if (a.overlayOffset !== void 0 && navigation !== "overlay" && navigation !== "swap") problems.push(at3 + ".overlayOffset: only when the action opens an overlay (navigation overlay or swap)");
-    if (isObj4(a.transition)) {
+    if (isObj5(a.transition)) {
       const tp = at3 + ".transition";
       const t = a.transition;
       const bad = objectProblems(t, TRANSITION_RULES, tp);
@@ -4405,7 +4484,7 @@
 
   // ../bridge/src/swap-spec.ts
   var SWAP_OP = "replaceWithInstance";
-  var isObj7 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+  var isObj8 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
   function swapFieldError(o, at3) {
     if (o.op !== SWAP_OP) {
       if (o.component !== void 0 || o.props !== void 0) return "`" + at3 + "." + (o.component !== void 0 ? "component" : "props") + "`: only a replaceWithInstance op names a component to swap a layer for (an instance in a new screen is a createTree spec's `component` and `props`)";
@@ -4413,7 +4492,7 @@
     }
     if (typeof o.component !== "string" || !o.component.trim()) return "`" + at3 + ".component`: the component to swap the layer for \u2014 its exact name, key or id";
     if (o.props !== void 0) {
-      if (!isObj7(o.props)) return "`" + at3 + ".props` is not an object of property values (a name \u2192 a string or a boolean)";
+      if (!isObj8(o.props)) return "`" + at3 + ".props` is not an object of property values (a name \u2192 a string or a boolean)";
       for (const k of Object.keys(o.props)) {
         const v = o.props[k];
         if (typeof v !== "string" && typeof v !== "boolean") return "`" + at3 + ".props." + k + "` is not a string or a boolean";
@@ -4425,7 +4504,7 @@
     return null;
   }
   function swapBatchError(ops) {
-    const ids = ops.map((o) => isObj7(o) ? o : {});
+    const ids = ops.map((o) => isObj8(o) ? o : {});
     const swaps = ids.filter((o) => o.op === SWAP_OP);
     if (!swaps.length) return null;
     const other = ids.findIndex((o) => o.op !== SWAP_OP);
@@ -4689,7 +4768,7 @@
   var NO_NODE_ID = "No node id provided.";
   var isBool = (v) => typeof v === "boolean";
   var isStr2 = (v) => typeof v === "string";
-  var isNum5 = (v) => typeof v === "number";
+  var isNum6 = (v) => typeof v === "number";
   function opt(a, key, ok, what, label11 = key) {
     const v = a[key];
     return v === void 0 || ok(v) ? null : `\`${label11}\` is not ${what}`;
@@ -4704,10 +4783,10 @@
   var designSystemArgs = (a) => opt(a, "variantVisuals", isBool, "a boolean");
   var isPageSel = (v) => isStr2(v) || Array.isArray(v) && v.every(isStr2);
   var isWriteOpName = (v) => isStr2(v) && Object.prototype.hasOwnProperty.call(WRITE_OPS, v);
-  var isPadding = (v) => Array.isArray(v) && v.length === 4 && v.every(isNum5);
+  var isPadding = (v) => Array.isArray(v) && v.length === 4 && v.every(isNum6);
   var WRITE_STR_FIELDS = ["parentId", "name", "fill", "text", "nodeId", "color", "collection", "mode", "page", "section", "variable", "style", "component"];
   var WRITE_NUM_FIELDS = ["width", "height", "itemSpacing", "fontSize"];
-  var isIndex = (v) => isNum5(v) && Number.isInteger(v) && v >= 0;
+  var isIndex = (v) => isNum6(v) && Number.isInteger(v) && v >= 0;
   function writeOpError(o, i) {
     const at3 = `ops[${i}]`;
     if (!isRecord(o)) return `\`${at3}\` is not an object`;
@@ -4715,7 +4794,7 @@
     if (!isWriteOpName(op)) return `\`${at3}.op\` is not one of ${WRITE_OP_NAMES.join(" | ")}`;
     const typeErr = first([
       ...WRITE_STR_FIELDS.map((k) => opt(o, k, isStr2, "a string", `${at3}.${k}`)),
-      ...WRITE_NUM_FIELDS.map((k) => opt(o, k, isNum5, "a number", `${at3}.${k}`)),
+      ...WRITE_NUM_FIELDS.map((k) => opt(o, k, isNum6, "a number", `${at3}.${k}`)),
       opt(o, "layoutMode", (v) => v === "HORIZONTAL" || v === "VERTICAL", "HORIZONTAL or VERTICAL", `${at3}.layoutMode`),
       opt(o, "padding", isPadding, "four numbers", `${at3}.padding`),
       opt(o, "index", isIndex, "a whole number \u2265 0", `${at3}.index`),
@@ -4725,9 +4804,9 @@
     ]);
     if (typeErr !== null) return typeErr;
     const sizeErr = first([
-      ...["width", "height"].map((k) => opt(o, k, (v) => v === 0 || isNum5(v) && v >= 0.01, "0.01 or more", `${at3}.${k}`)),
-      opt(o, "fontSize", (v) => v === 0 || isNum5(v) && v >= 1, "1 or more", `${at3}.fontSize`),
-      opt(o, "padding", (v) => Array.isArray(v) && v.every((n) => isNum5(n) && n >= 0), "four numbers of 0 or more", `${at3}.padding`)
+      ...["width", "height"].map((k) => opt(o, k, (v) => v === 0 || isNum6(v) && v >= 0.01, "0.01 or more", `${at3}.${k}`)),
+      opt(o, "fontSize", (v) => v === 0 || isNum6(v) && v >= 1, "1 or more", `${at3}.fontSize`),
+      opt(o, "padding", (v) => Array.isArray(v) && v.every((n) => isNum6(n) && n >= 0), "four numbers of 0 or more", `${at3}.padding`)
     ]);
     if (sizeErr !== null) return sizeErr;
     if (o.treeFile !== void 0) return `\`${at3}.treeFile\`: a spec path is read by figma_write on the MCP server; send the spec itself as \`tree\``;
@@ -4781,11 +4860,11 @@
   }
   var writeArgs = (a) => {
     if (!Array.isArray(a.ops)) return a.ops === void 0 ? "`ops` is missing" : "`ops` is not an array";
-    return first([...a.ops.map(writeOpError), swapBatchError(a.ops), imageTableError(a.images), opt(a, "holdMs", isNum5, "a number")]);
+    return first([...a.ops.map(writeOpError), swapBatchError(a.ops), imageTableError(a.images), opt(a, "holdMs", isNum6, "a number")]);
   };
   var writeTicketArgs = (a) => first([
     isStr2(a.ticket) && a.ticket ? null : a.ticket === void 0 ? "`ticket` is missing" : "`ticket` is not a non-empty string",
-    opt(a, "holdMs", isNum5, "a number"),
+    opt(a, "holdMs", isNum6, "a number"),
     opt(a, "cancel", isBool, "a boolean")
   ]);
   var noArgs = () => null;
@@ -4793,7 +4872,7 @@
     ping: noArgs,
     whoami: noArgs,
     getSelection: noArgs,
-    getChanges: (a) => opt(a, "since", (v) => isNum5(v) && Number.isSafeInteger(v) && v >= 0, "a whole number \u2265 0"),
+    getChanges: (a) => opt(a, "since", (v) => isNum6(v) && Number.isSafeInteger(v) && v >= 0, "a whole number \u2265 0"),
     listPages: (a) => opt(a, "depth", (v) => v === 1 || v === 2, "1 or 2"),
     listChildren: nodeArgs,
     listLibraries: noArgs,
@@ -4802,7 +4881,7 @@
     exportLibrary: (a) => first([designSystemArgs(a), opt(a, "asLibrary", isStr2, "a string")]),
     exportSelection: readOptArgs,
     exportNode: (a) => first([nodeArgs(a), readOptArgs(a)]),
-    screenshot: (a) => first([nodeArgs(a), opt(a, "scale", isNum5, "a number")]),
+    screenshot: (a) => first([nodeArgs(a), opt(a, "scale", isNum6, "a number")]),
     write: writeArgs,
     writeTicket: writeTicketArgs,
     writeImpact: writeArgs
@@ -6705,9 +6784,9 @@
     }
   }
   var isRecord2 = (v) => !!v && typeof v === "object";
-  var isNum6 = (v) => typeof v === "number" && isFinite(v);
+  var isNum7 = (v) => typeof v === "number" && isFinite(v);
   function originAxis(v) {
-    if (!isRecord2(v) || !isNum6(v.value)) return void 0;
+    if (!isRecord2(v) || !isNum7(v.value)) return void 0;
     if (v.unit === "PERCENT") return { unit: "percent", value: round(v.value) };
     if (v.unit === "PIXELS") return { unit: "pixels", value: round(v.value) };
     return void 0;
@@ -6725,7 +6804,7 @@
     if (!isRecord2(t) || typeof t.type !== "string" || !t.type || t.type === "NONE") return void 0;
     const out = { type: lower(t.type) };
     if (t.type === "FIXED_ORDER") {
-      if (!isNum6(t.translateZ) || !isNum6(t.rotateX) || !isNum6(t.rotateY) || !isNum6(t.rotateZ)) return void 0;
+      if (!isNum7(t.translateZ) || !isNum7(t.rotateX) || !isNum7(t.rotateY) || !isNum7(t.rotateZ)) return void 0;
       out.translateZ = round(t.translateZ);
       out.rotateX = round(t.rotateX);
       out.rotateY = round(t.rotateY);
@@ -6737,7 +6816,7 @@
   }
   function scene3dOf(node) {
     const s = "scene3d" in node ? readBeta(() => node.scene3d) : void 0;
-    if (!isRecord2(s) || !isNum6(s.perspective) || typeof s.preserve3d !== "boolean") return void 0;
+    if (!isRecord2(s) || !isNum7(s.perspective) || typeof s.preserve3d !== "boolean") return void 0;
     const out = { perspective: round(s.perspective), preserve3d: s.preserve3d };
     if (s.visible === false) out.visible = false;
     return out;
@@ -8525,6 +8604,333 @@
   var lockedLine = (l) => "Changes " + words2(l);
   var skippedLocked = (l) => "skips " + words2(l);
 
+  // ../bridge/src/bind-values.ts
+  var AMBIGUOUS_SAMPLES = 5;
+  var SCOPES = {
+    fill: ["ALL_SCOPES", "ALL_FILLS", "FRAME_FILL"],
+    text: ["ALL_SCOPES", "ALL_FILLS", "TEXT_FILL"],
+    stroke: ["ALL_SCOPES", "STROKE_COLOR"],
+    spacing: ["ALL_SCOPES", "GAP"],
+    radius: ["ALL_SCOPES", "CORNER_RADIUS"]
+  };
+  var WORDS = {
+    fill: ["bg", "background", "surface", "fill"],
+    text: ["text", "fg", "foreground", "content"],
+    stroke: ["border", "stroke", "outline", "divider"],
+    spacing: ["space", "spacing", "gap", "padding", "inset", "gutter"],
+    radius: ["radius", "radii", "round", "corner"]
+  };
+  function wordsOf(name) {
+    return name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w !== "");
+  }
+  var hasWordFor = (name, kind) => wordsOf(name).some((w) => WORDS[kind].some((k) => w.indexOf(k) === 0));
+  var allows = (v, kind) => v.scopes.some((s) => SCOPES[kind].indexOf(s) >= 0);
+  function canonicalHex(hex2) {
+    const c = parseHexColor(hex2);
+    if (!c) return null;
+    return formatHex({ r: c.r * 255, g: c.g * 255, b: c.b * 255, a: c.a === void 0 ? 1 : c.a });
+  }
+  var isObj9 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+  var NUMBER_TOLERANCE = 0.01;
+  function resolveAll(list) {
+    const byRef = /* @__PURE__ */ new Map();
+    for (const v of list) if (!byRef.has(v.ref)) byRef.set(v.ref, v);
+    const out = /* @__PURE__ */ new Map();
+    for (const v of list) {
+      const chain2 = [];
+      let at3 = v;
+      let value = null;
+      const seen = /* @__PURE__ */ new Set();
+      while (at3) {
+        if (seen.has(at3.ref)) {
+          value = null;
+          break;
+        }
+        seen.add(at3.ref);
+        if (at3.aliasOf === void 0) {
+          value = at3.value === void 0 ? null : at3.value;
+          break;
+        }
+        chain2.push(at3.aliasOf);
+        at3 = byRef.get(at3.aliasOf);
+        if (!at3) value = null;
+      }
+      out.set(v.ref, { value, chain: chain2 });
+    }
+    return out;
+  }
+  function chooser(list, eq) {
+    const resolved = resolveAll(list);
+    const usable = list.filter((v) => v.candidate !== false);
+    return (value, kind) => {
+      let cands = usable.filter((v) => {
+        const r = resolved.get(v.ref);
+        return r !== void 0 && r.value !== null && eq(r.value, value);
+      });
+      cands = cands.filter((v) => allows(v, kind));
+      if (cands.length > 1) {
+        const named3 = cands.filter((v) => hasWordFor(v.name, kind));
+        if (named3.length) cands = named3;
+      }
+      if (cands.length > 1) {
+        const reached = /* @__PURE__ */ new Set();
+        for (const v of cands) {
+          const r = resolved.get(v.ref);
+          if (r) for (const x of r.chain) reached.add(x);
+        }
+        const top = cands.filter((v) => !reached.has(v.ref));
+        if (top.length) cands = top;
+      }
+      const first2 = cands[0];
+      if (cands.length === 1 && first2) return { one: first2 };
+      return cands.length ? { many: cands } : { none: true };
+    };
+  }
+  function textFont(font) {
+    if (isObj9(font.variationSettings) && Object.keys(font.variationSettings).length) return null;
+    const size2 = typeof font.size === "number" ? font.size : 12;
+    const lh = isObj9(font.lineHeight) ? font.lineHeight : null;
+    const lineHeight = !lh || lh.unit === "auto" ? null : typeof lh.value !== "number" ? null : lh.unit === "percent" ? lh.value * size2 / 100 : lh.value;
+    const ls = isObj9(font.letterSpacing) ? font.letterSpacing : null;
+    const letterSpacing = !ls || typeof ls.value !== "number" ? 0 : ls.unit === "percent" ? ls.value * size2 / 100 : ls.value;
+    return {
+      family: typeof font.family === "string" ? font.family : DEFAULT_FONT.family,
+      style: typeof font.weight === "string" ? font.weight : DEFAULT_FONT.weight,
+      size: size2,
+      lineHeight,
+      letterSpacing,
+      textCase: typeof font.case === "string" ? font.case : "original",
+      decoration: typeof font.decoration === "string" ? font.decoration : "none"
+    };
+  }
+  var near = (a, b) => Math.abs(a - b) < NUMBER_TOLERANCE;
+  var sameFont = (a, b) => a.family === b.family && a.style === b.style && near(a.size, b.size) && (a.lineHeight === null ? b.lineHeight === null : b.lineHeight !== null && near(a.lineHeight, b.lineHeight)) && near(a.letterSpacing, b.letterSpacing) && a.textCase === b.textCase && a.decoration === b.decoration;
+  var RUN_FIELDS = ["family", "size", "lineHeight", "letterSpacing", "case"];
+  var SPACED = (r, font) => r.textStyle === void 0 && r.font !== void 0 && (r.font.letterSpacing !== void 0 || r.font.lineHeight !== void 0) && Object.entries(r.font).every(([k, v]) => k === "letterSpacing" || k === "lineHeight" || k === "case" && v === font.case || k === "decoration" && v === (font.decoration || "none"));
+  function runsFit(runs, font, spaced2 = false) {
+    const base2 = textFont({ ...font });
+    if (runs.some((r) => r.paragraphIndent)) return false;
+    if (spaced2 && !runs.some((r) => r.text.trim() !== "" && !SPACED(r, font))) return false;
+    return runs.every((r) => {
+      if (!r.font || r.textStyle !== void 0) return true;
+      if (spaced2 && SPACED(r, font)) return true;
+      const own4 = { ...font, ...r.font };
+      if (r.font.letterSpacing === void 0) delete own4.letterSpacing;
+      if (r.font.case === void 0) delete own4.case;
+      const f = textFont(own4);
+      return f !== null && base2 !== null && f.family === base2.family && near(f.size, base2.size) && f.textCase === base2.textCase && near(f.letterSpacing, base2.letterSpacing) && (f.lineHeight === null ? base2.lineHeight === null : base2.lineHeight !== null && near(f.lineHeight, base2.lineHeight));
+    });
+  }
+  function textStyleEntry(ref2, name, s) {
+    const lineHeight = s.lineHeight.unit === "AUTO" || typeof s.lineHeight.value !== "number" ? null : s.lineHeight.unit === "PERCENT" ? s.lineHeight.value * s.size / 100 : s.lineHeight.value;
+    const letterSpacing = s.letterSpacing.unit === "PERCENT" ? s.letterSpacing.value * s.size / 100 : s.letterSpacing.value;
+    return { ref: ref2, name, family: s.family, style: s.style, size: s.size, lineHeight, letterSpacing, textCase: s.textCase.toLowerCase(), decoration: s.textDecoration.toLowerCase() };
+  }
+  function sameEffect(a, b) {
+    if (a.type !== b.type || !near(a.radius, b.radius)) return false;
+    if (!("color" in a) || !("color" in b)) return !("color" in a) && !("color" in b);
+    const hex2 = canonicalHex(a.color);
+    return hex2 !== null && hex2 === canonicalHex(b.color) && near(a.offset.x, b.offset.x) && near(a.offset.y, b.offset.y) && near(a.spread === void 0 ? 0 : a.spread, b.spread === void 0 ? 0 : b.spread) && a.behindNode === true === (b.behindNode === true);
+  }
+  var sameEffects = (a, b) => a.length === b.length && a.every((e, i) => {
+    const f = b[i];
+    return f !== void 0 && sameEffect(e, f);
+  });
+  function effectWord(e, round2 = false) {
+    if (typeof e !== "object" || e === null) return "effect";
+    const f = e;
+    const n = (v) => String(round2 && typeof v === "number" ? Math.round(v * 100) / 100 : v);
+    const color = canonicalHex(typeof f.color === "string" ? f.color : void 0);
+    return (typeof f.type === "string" ? f.type : "effect") + (color !== null ? " " + color : "") + (f.offset ? " " + n(f.offset.x) + "," + n(f.offset.y) : "") + (f.radius !== void 0 ? " " + n(f.radius) : "") + (f.spread ? " " + n(f.spread) : "");
+  }
+  var effectWords = (fx) => fx.map((e) => effectWord(e)).join(", ");
+  var STYLE_SET_FIELDS = ["family", "weight", "weightValue", "size", "lineHeight", "letterSpacing", "case", "decoration", "variationSettings"];
+  var SIDES2 = ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"];
+  var CORNERS2 = [["tl", "topLeftRadius"], ["tr", "topRightRadius"], ["br", "bottomRightRadius"], ["bl", "bottomLeftRadius"]];
+  function bindSpec(spec, table) {
+    const copy2 = JSON.parse(JSON.stringify(spec));
+    const outcome = { bound: 0, ambiguous: { count: 0, samples: [] }, styles: { count: 0, samples: [] } };
+    const color = chooser(table.colors, (a, b) => a === b);
+    const number = chooser(table.numbers, (a, b) => typeof a === "number" && typeof b === "number" && near(a, b));
+    const unsure = (path, field2, value, many) => {
+      outcome.ambiguous.count++;
+      if (outcome.ambiguous.samples.length < AMBIGUOUS_SAMPLES) outcome.ambiguous.samples.push({ path, field: field2, value, candidates: many.slice(0, 3).map((v) => v.name) });
+    };
+    const choose = (pick, value, kind, path, field2) => {
+      const p = pick(value, kind);
+      if ("one" in p) return p.one.ref;
+      if ("many" in p) {
+        unsure(path, field2, value, p.many);
+        return null;
+      }
+      return false;
+    };
+    const bindOne = (pick, value, kind, path, field2) => {
+      const r = choose(pick, value, kind, path, field2);
+      return r === false ? null : r;
+    };
+    const paintStyles = table.paintStyles || [];
+    const paintStyle = (hex2, path, k) => {
+      const hits = paintStyles.filter((s) => s.color === hex2);
+      const one = hits[0];
+      if (hits.length === 1 && one) return one.ref;
+      if (hits.length > 1) unsure(path, "styles." + k, hex2, hits);
+      return null;
+    };
+    const styleNode = (n, k, ref2, path, name, covers = 1) => {
+      if (!n.styles) n.styles = {};
+      n.styles[k] = ref2;
+      outcome.bound += covers;
+      outcome.styles.count++;
+      if (outcome.styles.samples.length < AMBIGUOUS_SAMPLES) outcome.styles.samples.push({ path, field: k === "fill" ? "styles.fill" : k === "stroke" ? "styles.stroke" : "styles.effect", style: name });
+    };
+    const paintStyleNode = (n, hex2, path, k) => {
+      const ref2 = paintStyle(hex2, path, k);
+      const st = ref2 === null ? void 0 : paintStyles.find((x) => x.ref === ref2);
+      if (ref2 !== null && st) styleNode(n, k, ref2, path, st.name);
+    };
+    const effectStyles = table.effectStyles || [];
+    const paintStyled = (n, k) => !!n.styles && n.styles[k] !== void 0;
+    const tokensOf = (n) => {
+      if (!n.tokens) n.tokens = {};
+      return n.tokens;
+    };
+    const walk2 = (n, path) => {
+      const kind = nodeKind(n);
+      if (kind === "CLONE" || kind === "INSTANCE" || kind === "SVG" || kind === null) return;
+      const t = n.tokens ? n.tokens : {};
+      const fills = n.fills || [];
+      if (!paintStyled(n, "fill")) fills.forEach((p, i) => {
+        if (p.type !== "solid" || p.tokens !== void 0 || p.opacity !== void 0 && p.opacity !== 1) return;
+        const hex2 = canonicalHex(p.color);
+        if (hex2 === null) return;
+        const ref2 = choose(color, hex2, kind === "TEXT" ? "text" : "fill", path, "fills[" + i + "]");
+        if (ref2 === false && fills.length === 1) paintStyleNode(n, hex2, path, "fill");
+        if (typeof ref2 !== "string") return;
+        p.tokens = { color: ref2 };
+        outcome.bound++;
+      });
+      if (kind === "TEXT") {
+        const font = n.font;
+        if (n.fills === void 0 && t.fills === void 0 && !paintStyled(n, "fill") && font && font.color !== void 0) {
+          const hex2 = canonicalHex(font.color);
+          const ref2 = hex2 === null ? null : choose(color, hex2, "text", path, "font.color");
+          if (typeof ref2 === "string") {
+            tokensOf(n).fills = ref2;
+            outcome.bound++;
+          } else if (ref2 === false && hex2 !== null) paintStyleNode(n, hex2, path, "fill");
+        }
+        if (!(n.styles && n.styles.text !== void 0)) {
+          const want = textFont(isObj9(font) ? font : {});
+          if (want) {
+            const hits = table.textStyles.filter((s) => sameFont(s, want));
+            const one = hits[0];
+            if (hits.length === 1 && one && n.runs && !runsFit(n.runs, font || {}) && runsFit(n.runs, font || {}, true)) {
+              for (const r of n.runs) if (!SPACED(r, font || {}) && r.textStyle === void 0) {
+                r.textStyle = one.ref;
+                if (r.font) {
+                  for (const k of RUN_FIELDS) delete r.font[k];
+                  if (!Object.keys(r.font).length) delete r.font;
+                }
+              }
+              outcome.bound++;
+            } else if (one && n.runs && !runsFit(n.runs, font || {})) {
+            } else if (hits.length === 1 && one) {
+              for (const r of n.runs || []) if (r.font && r.textStyle === void 0) for (const k of RUN_FIELDS) delete r.font[k];
+              n.styles = { text: one.ref };
+              if (font) {
+                for (const k of STYLE_SET_FIELDS) delete font[k];
+                if (!Object.keys(font).length) delete n.font;
+              }
+              outcome.bound++;
+            } else if (hits.length > 1) unsure(path, "styles.text", want.family + " " + want.style + " " + want.size, hits);
+          }
+        }
+      }
+      const st = n.strokes;
+      if (st && st.colors && st.colors.length && t.strokes === void 0 && !paintStyled(n, "stroke")) {
+        const refs2 = [];
+        for (const [i, c] of st.colors.entries()) {
+          const hex2 = canonicalHex(c);
+          const ref2 = hex2 === null ? null : choose(color, hex2, "stroke", path, "strokes.colors[" + i + "]");
+          if (ref2 === false && hex2 !== null && st.colors.length === 1) paintStyleNode(n, hex2, path, "stroke");
+          if (typeof ref2 !== "string") break;
+          refs2.push(ref2);
+        }
+        if (refs2.length === st.colors.length) {
+          const only2 = refs2[0];
+          tokensOf(n).strokes = refs2.length === 1 && only2 !== void 0 ? only2 : refs2;
+          outcome.bound += refs2.length;
+        }
+      }
+      const fx = n.effects;
+      if (fx && fx.length && !(n.styles && n.styles.effect !== void 0) && fx.every((e) => e.tokens === void 0)) {
+        const hits = effectStyles.filter((s) => sameEffects(s.effects, fx));
+        const one = hits[0];
+        if (hits.length === 1 && one) styleNode(n, "effect", one.ref, path, one.name, fx.length);
+        else if (hits.length > 1) unsure(path, "styles.effect", effectWords(fx), hits);
+      }
+      if (kind === "FRAME") {
+        const l = n.layout;
+        if (l && l.display === "flex") {
+          if (l.gap !== void 0 && t.itemSpacing === void 0) {
+            const ref2 = bindOne(number, l.gap, "spacing", path, "itemSpacing");
+            if (ref2 !== null) {
+              tokensOf(n).itemSpacing = ref2;
+              outcome.bound++;
+            }
+          }
+          const track = l.flexDirection === "column" ? l.columnGap : l.rowGap;
+          if (l.flexWrap !== void 0 && track !== void 0 && t.counterAxisSpacing === void 0) {
+            const ref2 = bindOne(number, track, "spacing", path, "counterAxisSpacing");
+            if (ref2 !== null) {
+              tokensOf(n).counterAxisSpacing = ref2;
+              outcome.bound++;
+            }
+          }
+          const pad = l.padding;
+          if (pad) SIDES2.forEach((side2, i) => {
+            const v = pad[i];
+            if (v === void 0 || t[side2] !== void 0) return;
+            const ref2 = bindOne(number, v, "spacing", path, side2);
+            if (ref2 !== null) {
+              tokensOf(n)[side2] = ref2;
+              outcome.bound++;
+            }
+          });
+        }
+        const r = n.radius;
+        if (typeof r === "number" && CORNERS2.every(([, f]) => t[f] === void 0)) {
+          const ref2 = bindOne(number, r, "radius", path, "radius");
+          if (ref2 !== null) {
+            const tk = tokensOf(n);
+            for (const [, f] of CORNERS2) tk[f] = ref2;
+            outcome.bound++;
+          }
+        } else if (isObj9(r)) {
+          for (const [k, f] of CORNERS2) {
+            const v = r[k];
+            if (typeof v !== "number" || t[f] !== void 0) continue;
+            const ref2 = bindOne(number, v, "radius", path, f);
+            if (ref2 !== null) {
+              tokensOf(n)[f] = ref2;
+              outcome.bound++;
+            }
+          }
+        }
+      }
+      (n.children || []).forEach((c, i) => walk2(c, path + ".children[" + i + "]"));
+    };
+    walk2(copy2, "tree");
+    return { spec: copy2, outcome };
+  }
+  function bindCounts(outcome, instanced, unbound) {
+    const out = { bound: outcome.bound, instanced, unbound };
+    if (outcome.ambiguous.count) out.ambiguous = { count: outcome.ambiguous.count, samples: outcome.ambiguous.samples };
+    if (outcome.styles.count) out.styles = { count: outcome.styles.count, samples: outcome.styles.samples };
+    return out;
+  }
+
   // ../bridge/src/review-card.ts
   function lineText(l) {
     return l.head + (l.rows.length ? ": " + l.rows.map(rowText).join(", ") : "") + (l.tail ? " \u2014 " + l.tail : "");
@@ -8533,9 +8939,9 @@
     return (r.field ? r.field + " " : "") + (r.from !== void 0 ? r.from + " \u2192 " : "\u2192 ") + r.to;
   }
   var plural2 = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
-  var isObj8 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+  var isObj10 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
   var cut = (s, n = 40) => s.length > n ? s.slice(0, n - 1) + "\u2026" : s;
-  var isBound = (v) => isObj8(v) && typeof v.boundTo === "string" && "value" in v;
+  var isBound = (v) => isObj10(v) && typeof v.boundTo === "string" && "value" in v;
   var boundWords = (v, value) => "variable '" + v.boundTo + "' (" + value + ")";
   function colourText(hex2, opacity) {
     const c = parseHexColor(hex2);
@@ -8544,9 +8950,24 @@
     return solid2 + atOpacity(alpha * (typeof opacity === "number" ? opacity : 1));
   }
   var atOpacity = (a) => Math.round(a * 100) < 100 ? " at " + Math.round(a * 100) + "%" : "";
+  var r3 = (v) => typeof v === "number" ? String(Math.round(v * 1e3) / 1e3 || 0) : "?";
+  function gradientText(p, max) {
+    const kind = gradientKindWord(p.kind);
+    const stops = (Array.isArray(p.stops) ? p.stops : []).map((s) => {
+      if (!isObj10(s)) return "?";
+      const name = isObj10(s.tokens) && typeof s.tokens.color === "string" ? s.tokens.color : void 0;
+      const colour = typeof s.color === "string" ? colourText(s.color, void 0) : "?";
+      return (name !== void 0 ? "variable '" + name + "' (" + colour + ")" : colour) + (max === Infinity ? " (" + r3(s.pos) + ")" : "");
+    });
+    const shown4 = max === Infinity || stops.length <= 3 ? stops.join(" \u2192 ") : stops[0] + " \u2192 \u2026 \u2192 " + stops[stops.length - 1] + " (" + stops.length + " stops)";
+    const opacity = typeof p.opacity === "number" && Math.round(p.opacity * 100) < 100 ? ", opacity " + Math.round(p.opacity * 100) + "%" : "";
+    const place3 = max === Infinity && Array.isArray(p.transform) ? ", transform " + p.transform.map((row) => "[" + (Array.isArray(row) ? row.map(r3).join(", ") : "?") + "]").join(" ") : "";
+    return (kind ? kind + " " : "") + "gradient" + (shown4 ? " " + shown4 : "") + opacity + place3;
+  }
   function paintText(p, max) {
-    if (!isObj8(p)) return "paint";
-    const name = isObj8(p.tokens) && typeof p.tokens.color === "string" ? p.tokens.color : void 0;
+    if (!isObj10(p)) return "paint";
+    if (p.type === "gradient") return gradientText(p, max);
+    const name = isObj10(p.tokens) && typeof p.tokens.color === "string" ? p.tokens.color : void 0;
     const colour = typeof p.color === "string" ? colourText(p.color, p.opacity) : void 0;
     if (name !== void 0) return "variable '" + name + "'" + (colour !== void 0 ? " (" + colour + ")" : typeof p.opacity === "number" ? atOpacity(p.opacity) : "");
     if (colour !== void 0) return colour;
@@ -8558,11 +8979,21 @@
     if (max === Infinity) return v.map((p) => paintText(p, max)).join(" + ");
     return paintText(v[0], max) + (v.length > 1 ? " +" + (v.length - 1) : "");
   }
+  function effectText(e) {
+    const f = isObj10(e) ? e : {};
+    const tokens = isObj10(f.tokens) ? f.tokens : {};
+    const bound = Object.keys(tokens).filter((k) => tokens[k] !== void 0).map((k) => k + " from variable '" + String(tokens[k]) + "'");
+    return effectWord(e, true) + (f.behindNode === true ? " behind the layer" : "") + (bound.length ? " (" + bound.join(", ") + ")" : "");
+  }
+  function effectsText(v, max) {
+    if (!v.length) return "none";
+    return max === Infinity ? v.map(effectText).join(" + ") : effectText(v[0]) + (v.length > 1 ? " +" + (v.length - 1) : "");
+  }
   var TEXT_FIELDS = ["text", "characters", "runs"];
   function charactersOf(field2, v) {
     if (TEXT_FIELDS.indexOf(field2) < 0) return null;
     if (typeof v === "string") return v;
-    return field2 === "runs" && Array.isArray(v) ? v.map((r) => isObj8(r) && typeof r.text === "string" ? r.text : "").join("") : null;
+    return field2 === "runs" && Array.isArray(v) ? v.map((r) => isObj10(r) && typeof r.text === "string" ? r.text : "").join("") : null;
   }
   function valueText(field2, v, max = 40) {
     if (v === void 0) return "\u2014";
@@ -8573,8 +9004,9 @@
     const chars = charactersOf(field2, v);
     if (chars !== null) return textWords(cut(chars, max), v);
     if (typeof v === "string") return cut(v, max);
+    if (Array.isArray(v) && field2 === "effects") return effectsText(v, max);
     if (Array.isArray(v)) return field2 === "fills" || field2 === "strokes" || field2 === "paints" || field2 === "fill" ? paintsText(v, max) : cut(v.map((x) => valueText("", x, max)).join(", "), max);
-    if (isObj8(v)) {
+    if (isObj10(v)) {
       if (typeof v.aliasOf === "string") return "alias of '" + v.aliasOf + "'";
       if (field2 === "box" && !isBound(v.w) && !isBound(v.h) && (typeof v.w === "number" || typeof v.h === "number")) return (typeof v.w === "number" ? v.w : "\u2026") + "\xD7" + (typeof v.h === "number" ? v.h : "\u2026");
       if (field2 === "strokes" && Array.isArray(v.paints)) return paintsText(v.paints, max) + (typeof v.weight === "number" ? ", " + v.weight + " px" : "");
@@ -8754,7 +9186,7 @@
           return;
         }
         case "setVariable": {
-          const vals = o.value !== void 0 ? [["", o.value]] : isObj8(o.values) ? Object.entries(o.values) : [];
+          const vals = o.value !== void 0 ? [["", o.value]] : isObj10(o.values) ? Object.entries(o.values) : [];
           const rows = vals.map(([mode2, v]) => {
             const was = r && r.old ? mode2 === "" ? Object.values(r.old)[0] : r.old[mode2] : void 0;
             return { field: mode2, ...was !== void 0 ? changeText("", was, v) : { to: valueText("", v) } };
@@ -9190,6 +9622,56 @@
     return result(!allowed2());
   }
 
+  // src/gradient-of.ts
+  function gradientPaint(f) {
+    const stops = f.stops.map((s) => {
+      const c = parseHexColor(s.color);
+      return { position: s.pos, color: c ? { r: c.r, g: c.g, b: c.b, a: c.a === void 0 ? 1 : c.a } : { r: 0, g: 0, b: 0, a: 1 } };
+    });
+    const t = f.transform;
+    const p = {
+      type: f.kind,
+      gradientStops: stops,
+      gradientTransform: [[t[0][0], t[0][1], t[0][2]], [t[1][0], t[1][1], t[1][2]]]
+    };
+    if (f.opacity !== void 0 && f.opacity < 1) p.opacity = f.opacity;
+    return p;
+  }
+  function isGradient(p) {
+    return !!p && isGradientKind(p.type);
+  }
+  function gradientSpecOf(p) {
+    const r = (n, f) => {
+      const v = Math.round(n * f) / f;
+      return v === 0 ? 0 : v;
+    };
+    const row = (i) => {
+      const t = p.gradientTransform[i];
+      return [r(t[0], 1e6), r(t[1], 1e6), r(t[2], 1e6)];
+    };
+    const out = {
+      type: "gradient",
+      kind: p.type,
+      stops: p.gradientStops.map((s) => ({ pos: r(s.position, 1e4), color: formatHex({ r: s.color.r * 255, g: s.color.g * 255, b: s.color.b * 255, a: s.color.a }) })),
+      transform: [row(0), row(1)]
+    };
+    if (p.opacity !== void 0 && p.opacity < 1) out.opacity = p.opacity;
+    return out;
+  }
+  function gradientIs(now, f, near7) {
+    if (!isGradient(now) || now.visible === false || now.type !== f.kind) return false;
+    const want = gradientPaint(f);
+    const close2 = (a, b) => Math.abs(a - b) <= 1e-3;
+    if (now.gradientStops.length !== want.gradientStops.length) return false;
+    for (let i = 0; i < want.gradientStops.length; i++) {
+      const a = now.gradientStops[i], b = want.gradientStops[i];
+      if (!a || !b || a.boundVariables && a.boundVariables.color) return false;
+      if (!close2(a.position, b.position) || !near7(a.color.r, b.color.r) || !near7(a.color.g, b.color.g) || !near7(a.color.b, b.color.b) || !near7(a.color.a, b.color.a)) return false;
+    }
+    for (const i of [0, 1]) for (const j of [0, 1, 2]) if (!close2(now.gradientTransform[i][j], want.gradientTransform[i][j])) return false;
+    return near7(now.opacity === void 0 ? 1 : now.opacity, want.opacity === void 0 ? 1 : want.opacity);
+  }
+
   // ../bridge/src/tree-match.ts
   var editedIn = (o) => o.edited === true || o.children.some(editedIn);
   var listed = (of) => {
@@ -9198,7 +9680,7 @@
   };
   var kindOf = (s) => nodeKind(s) || "FRAME";
   var MAX_WORDS = 2e3;
-  function wordsOf(s, kids2) {
+  function wordsOf2(s, kids2) {
     const own4 = [];
     if (kindOf(s) === "TEXT") own4.push(textOf(s));
     if (s.component !== void 0) own4.push(s.component);
@@ -9245,7 +9727,7 @@
       const f = fieldsOf(s);
       const fields2 = /* @__PURE__ */ new Map();
       for (const k of Object.keys(f)) if (f[k] !== void 0) fields2.set(k, say2(f[k]));
-      const text = wordsOf(s, said2);
+      const text = wordsOf2(s, said2);
       const whole3 = idOf3(JSON.stringify([kindOf(s), [...fields2].sort((a, b) => a[0] < b[0] ? -1 : 1), say2(s.propRefs), kids2.map((k) => k.whole)]));
       const byId = /* @__PURE__ */ new Map();
       fields2.forEach((v, k) => byId.set(names2.idOf(k), values2.idOf(v)));
@@ -9624,7 +10106,7 @@
     }
     return out;
   }
-  var isObj9 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+  var isObj11 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
   function canonical2(v) {
     if (v === void 0) return "undefined";
     if (v === null || typeof v !== "object") return JSON.stringify(v);
@@ -9634,7 +10116,7 @@
   }
   var same = (a, b) => canonical2(a) === canonical2(b);
   function without(o, keys2) {
-    if (!isObj9(o)) return void 0;
+    if (!isObj11(o)) return void 0;
     const out = {};
     for (const k of Object.keys(o)) if (keys2.indexOf(k) < 0 && o[k] !== void 0) out[k] = o[k];
     return Object.keys(out).length ? out : void 0;
@@ -9703,7 +10185,7 @@
     }
     return null;
   }
-  var SIDES2 = ["top", "right", "bottom", "left"];
+  var SIDES3 = ["top", "right", "bottom", "left"];
   var styleOf = (s, k) => s.styles ? s.styles[k] : void 0;
   function translate(kind, a, b, changed) {
     const set = {};
@@ -9800,7 +10282,7 @@
       else if (sa.weight !== void 0) st.weight = 1;
       if (kind === "FRAME" && (sb.weights !== void 0 || sa.weights !== void 0)) {
         const w = {};
-        for (const side2 of SIDES2) {
+        for (const side2 of SIDES3) {
           const v = sb.weights && sb.weights[side2];
           if (v !== void 0) w[side2] = v;
           else if (sa.weights && sa.weights[side2] !== void 0) w[side2] = sb.weight !== void 0 ? sb.weight : 1;
@@ -10264,7 +10746,7 @@
   }
 
   // src/kept.ts
-  var isObj10 = (v) => typeof v === "object" && v !== null;
+  var isObj12 = (v) => typeof v === "object" && v !== null;
   var getF = (n, k) => Reflect.get(n, k);
   function canonical3(v) {
     if (v === void 0) return "undefined";
@@ -10276,14 +10758,14 @@
   var same2 = (a, b) => a === b || canonical3(a) === canonical3(b);
   function meaning(v) {
     if (Array.isArray(v)) return v.map(meaning);
-    if (!isObj10(v)) return v;
+    if (!isObj12(v)) return v;
     const bound = getF(v, "boundVariables");
     const out = {};
-    for (const k of Object.keys(v)) if (!isObj10(bound) || !isObj10(getF(bound, k))) out[k] = meaning(getF(v, k));
+    for (const k of Object.keys(v)) if (!isObj12(bound) || !isObj12(getF(bound, k))) out[k] = meaning(getF(v, k));
     return out;
   }
   function fontUnder(font, family, style) {
-    if (!isObj10(font)) return font;
+    if (!isObj12(font)) return font;
     const out = {};
     for (const k of Object.keys(font)) if (!(k === "family" && family) && !(k !== "family" && style)) out[k] = getF(font, k);
     return out;
@@ -10447,8 +10929,8 @@
   var coordTo = (w, k) => w.to(k).v;
   function boundId(n, k) {
     const bv = "boundVariables" in n ? getF(n, "boundVariables") : void 0;
-    const a = isObj10(bv) ? getF(bv, k) : void 0;
-    const id = isObj10(a) ? getF(a, "id") : void 0;
+    const a = isObj12(bv) ? getF(bv, k) : void 0;
+    const id = isObj12(a) ? getF(a, "id") : void 0;
     return typeof id === "string" ? id : null;
   }
   function addField(w, n, k, label11) {
@@ -10472,7 +10954,7 @@
   var styledTo = (w, k) => w.to(k);
 
   // src/hand-edits.ts
-  var near = (a, b) => Math.abs(a - b) <= 0.6 / 255;
+  var near2 = (a, b) => Math.abs(a - b) <= 0.6 / 255;
   function wordsEdited(n, s) {
     return !(s.propRefs && s.propRefs.characters !== void 0) && n.characters !== textOf(s);
   }
@@ -10480,7 +10962,7 @@
     const c = parseHexColor(hex2);
     if (!p || !c || p.type !== "SOLID" || p.visible === false) return false;
     const alpha = (c.a === void 0 ? 1 : c.a) * (opacity === void 0 ? 1 : opacity);
-    return near(p.color.r, c.r) && near(p.color.g, c.g) && near(p.color.b, c.b) && near(p.opacity === void 0 ? 1 : p.opacity, alpha);
+    return near2(p.color.r, c.r) && near2(p.color.g, c.g) && near2(p.color.b, c.b) && near2(p.opacity === void 0 ? 1 : p.opacity, alpha);
   }
   function madeBy(now, style, c) {
     const p = now[0];
@@ -10498,6 +10980,7 @@
     return want.some((f, i) => {
       const p = now[i];
       if (f.type === "image") return !p || p.type !== "IMAGE";
+      if (f.type === "gradient") return !gradientIs(p, f, near2);
       const isBound2 = !!p && p.type === "SOLID" && !!p.boundVariables && !!p.boundVariables.color;
       if (f.tokens && f.tokens.color !== void 0) return !isBound2;
       return isBound2 || !isSolid(p, f.color === void 0 ? "#000000" : f.color, f.opacity);
@@ -10751,7 +11234,7 @@
         }
         for (const c of ["r", "g", "b", "a"]) {
           const x = read(a, c), y = read(b, c);
-          if (!near(typeof x === "number" ? x : 1, typeof y === "number" ? y : 1)) return false;
+          if (!near2(typeof x === "number" ? x : 1, typeof y === "number" ? y : 1)) return false;
         }
       } else if (Math.abs((typeof a === "number" ? a : 0) - (typeof b === "number" ? b : 0)) > 0.01) return false;
     }
@@ -10975,12 +11458,12 @@
     }
     return out;
   }
-  var WORDS = "put the words it has now in the spec";
+  var WORDS2 = "put the words it has now in the spec";
   var fillOf = (s) => JSON.stringify([Array.isArray(s.runs) ? s.runs.map((r) => [r.text, r.font && r.font.color || null, r.tokens && r.tokens.fills || null]) : null, s.fills || null, s.tokens && s.tokens.fills || null, s.styles && s.styles.fill || null, s.fills || !s.font ? null : s.font.color || null]);
   function carriedFrom(n, was, next, styleOf2 = () => void 0, held2) {
     const out = {};
     if (wordsEdited(n, was) && textOf(was) === textOf(next) && n.characters !== textOf(next)) {
-      if (Array.isArray(next.runs)) return { problem: "its words were changed by hand to \u201C" + n.characters + "\u201D, and the spec's `runs` say the old ones", way: WORDS };
+      if (Array.isArray(next.runs)) return { problem: "its words were changed by hand to \u201C" + n.characters + "\u201D, and the spec's `runs` say the old ones", way: WORDS2 };
       if (!n.characters.length) return { problem: "its words were deleted by hand, and the spec still has them", way: "leave the text out of the spec, or give it other words" };
       out.words = n.characters;
     }
@@ -11067,7 +11550,7 @@
   function writeIndex(key, id) {
     figma.root.setPluginData(indexEntry(key), id);
   }
-  var isObj11 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+  var isObj13 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
   var holds = (n) => n.type === "FRAME" || n.type === "COMPONENT" || n.type === "COMPONENT_SET";
   function readOld(n, key) {
     const root = readNode(n, key);
@@ -11104,7 +11587,7 @@
     } catch {
       return null;
     }
-    if (!isObj11(spec)) return null;
+    if (!isObj13(spec)) return null;
     const children = [];
     const whole3 = spec.clone !== void 0 || spec.svg !== void 0 || spec.svgFile !== void 0;
     const strays2 = whole3 ? movedInto(n, key) : [];
@@ -11144,7 +11627,7 @@
     out.push(...paintStyleUses(index, op, path, s.styles));
     out.push(...effectUses(index, op, path, s.effects));
     (s.fills || []).forEach((f, i) => {
-      if (f.type !== "image" && f.tokens) out.push({ index, op, path: path + ".fills[" + i + "].tokens.color", kind: "variable", ref: f.tokens.color, type: "COLOR" });
+      if (f.type === "solid" && f.tokens) out.push({ index, op, path: path + ".fills[" + i + "].tokens.color", kind: "variable", ref: f.tokens.color, type: "COLOR" });
     });
     const t = s.tokens || {};
     for (const k of Object.keys(t)) {
@@ -11186,7 +11669,7 @@
     const out = [];
     const op = "patch";
     (set.fills || []).forEach((f, i) => {
-      if (f.type !== "image" && f.tokens) out.push({ index, op, path: "set.fills[" + i + "].tokens.color", kind: "variable", ref: f.tokens.color, type: "COLOR" });
+      if (f.type === "solid" && f.tokens) out.push({ index, op, path: "set.fills[" + i + "].tokens.color", kind: "variable", ref: f.tokens.color, type: "COLOR" });
     });
     const t = set.tokens || {};
     for (const k of Object.keys(t)) {
@@ -11831,13 +12314,13 @@
   var held = null;
   var loose = /* @__PURE__ */ new Set();
   var current3 = -1;
-  var near2 = null;
+  var near3 = null;
   var on0 = /* @__PURE__ */ new Map();
   function guardWith(entries, unchecked = /* @__PURE__ */ new Set()) {
     loose = unchecked;
     held = entries ? [...entries].map((e) => ({ ...e, card: new Set(Object.keys(e.value)) })) : null;
     current3 = -1;
-    near2 = null;
+    near3 = null;
     on0 = /* @__PURE__ */ new Map();
     for (const e of held || []) if (e.on) {
       const l = on0.get(idOf2(e.on));
@@ -11875,13 +12358,13 @@
   function beside(on) {
     if (!held) return [];
     if (!isNode(on)) return held.filter((e) => open(e) && e.on === on);
-    if (!near2) {
-      near2 = /* @__PURE__ */ new Map();
+    if (!near3) {
+      near3 = /* @__PURE__ */ new Map();
       const put3 = (id, e) => {
-        let s = near2.get(id);
+        let s = near3.get(id);
         if (!s) {
           s = /* @__PURE__ */ new Set();
-          near2.set(id, s);
+          near3.set(id, s);
         }
         s.add(e);
       };
@@ -11891,7 +12374,7 @@
         if (e.ids) for (const id of e.ids()) put3(id, e);
       }
     }
-    const out = new Set(near2.get(idOf2(on)) || []);
+    const out = new Set(near3.get(idOf2(on)) || []);
     for (const id of chain(on).slice(1)) for (const e of on0.get(id) || []) out.add(e);
     return [...out].filter(open);
   }
@@ -11975,7 +12458,7 @@
     }
   }
   function layersMoved() {
-    near2 = null;
+    near3 = null;
   }
   function changesOf(op) {
     return (held || []).filter((e) => e.op === op && !!e.on && !e.ids).map((e) => e.on);
@@ -12038,13 +12521,13 @@
   var STYLED = [{ key: "font", label: "font", fields: [...FONT, ...DECORATION2, "hyperlink"] }, FILL2, LIST, WRAP];
   var PLAIN = [{ key: "font", label: "font", fields: FONT }, { key: "decoration", label: "decoration", fields: DECORATION2 }, { key: "link", label: "link", fields: ["hyperlink"] }, FILL2, LIST, WRAP];
   var DECIDES = { fontSize: "fontSize", letterSpacing: "letterSpacing", lineHeight: "lineHeight", paragraphSpacing: "paragraphSpacing", paragraphIndent: "paragraphIndent" };
-  var isObj12 = (v) => typeof v === "object" && v !== null;
+  var isObj14 = (v) => typeof v === "object" && v !== null;
   function view(g, r) {
     const out = {};
     const styled2 = g.key === "font" && typeof r.textStyleId === "string" && r.textStyleId !== "" && !(Array.isArray(r.textStyleOverrides) && r.textStyleOverrides.length);
-    const bound = (k) => isObj12(r.boundVariables) && !!r.boundVariables[k];
+    const bound = (k) => isObj14(r.boundVariables) && !!r.boundVariables[k];
     const hidden2 = /* @__PURE__ */ new Set();
-    if (isObj12(r.boundVariables)) for (const k of Object.keys(r.boundVariables)) {
+    if (isObj14(r.boundVariables)) for (const k of Object.keys(r.boundVariables)) {
       const f = DECIDES[k];
       if (f !== void 0 && r.boundVariables[k]) hidden2.add(f);
     }
@@ -12054,7 +12537,7 @@
       if (styled2 && f !== "textStyleId") continue;
       if (f === "fills" && typeof r.fillStyleId === "string" && r.fillStyleId !== "") continue;
       if (f === "textStyleOverrides" && Array.isArray(v) && !v.length) continue;
-      if (f === "boundVariables" && isObj12(v) && !Object.keys(v).length) continue;
+      if (f === "boundVariables" && isObj14(v) && !Object.keys(v).length) continue;
       if ((f === "textStyleId" || f === "fillStyleId") && v === "") continue;
       out[f] = f === "boundVariables" ? v : f === "fontName" ? fontUnder(v, bound("fontFamily"), bound("fontStyle") || bound("fontWeight")) : meaning(v);
     }
@@ -13224,7 +13707,7 @@
   }
   var bindPaint = (t, p, ref2) => ref2 === void 0 ? p : figma.variables.setBoundVariableForPaint(p, "color", variable(t, ref2));
   var unbindPaints = (paints3) => paints3.map((p) => p.type === "SOLID" && p.boundVariables && p.boundVariables.color ? figma.variables.setBoundVariableForPaint(p, "color", null) : p);
-  var fillPaints = (t, fills) => fills.map((f) => f.type === "image" ? imagePaint(f) : bindPaint(t, solid(f.color === void 0 ? "#000000" : f.color, f.opacity), f.tokens && f.tokens.color));
+  var fillPaints = (t, fills) => fills.map((f) => f.type === "image" ? imagePaint(f) : f.type === "gradient" ? gradientPaint(f) : bindPaint(t, solid(f.color === void 0 ? "#000000" : f.color, f.opacity), f.tokens && f.tokens.color));
   async function setFields(t, consent2, kept) {
     const n = t.node;
     const leave = () => {
@@ -14222,326 +14705,6 @@
     out.push(node);
     if (node.type === "INSTANCE" || !("children" in node)) return out;
     for (const c of node.children) layersTaken(c, out);
-    return out;
-  }
-
-  // ../bridge/src/bind-values.ts
-  var AMBIGUOUS_SAMPLES = 5;
-  var SCOPES = {
-    fill: ["ALL_SCOPES", "ALL_FILLS", "FRAME_FILL"],
-    text: ["ALL_SCOPES", "ALL_FILLS", "TEXT_FILL"],
-    stroke: ["ALL_SCOPES", "STROKE_COLOR"],
-    spacing: ["ALL_SCOPES", "GAP"],
-    radius: ["ALL_SCOPES", "CORNER_RADIUS"]
-  };
-  var WORDS2 = {
-    fill: ["bg", "background", "surface", "fill"],
-    text: ["text", "fg", "foreground", "content"],
-    stroke: ["border", "stroke", "outline", "divider"],
-    spacing: ["space", "spacing", "gap", "padding", "inset", "gutter"],
-    radius: ["radius", "radii", "round", "corner"]
-  };
-  function wordsOf2(name) {
-    return name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w !== "");
-  }
-  var hasWordFor = (name, kind) => wordsOf2(name).some((w) => WORDS2[kind].some((k) => w.indexOf(k) === 0));
-  var allows = (v, kind) => v.scopes.some((s) => SCOPES[kind].indexOf(s) >= 0);
-  function canonicalHex(hex2) {
-    const c = parseHexColor(hex2);
-    if (!c) return null;
-    return formatHex({ r: c.r * 255, g: c.g * 255, b: c.b * 255, a: c.a === void 0 ? 1 : c.a });
-  }
-  var isObj13 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-  var NUMBER_TOLERANCE = 0.01;
-  function resolveAll(list) {
-    const byRef = /* @__PURE__ */ new Map();
-    for (const v of list) if (!byRef.has(v.ref)) byRef.set(v.ref, v);
-    const out = /* @__PURE__ */ new Map();
-    for (const v of list) {
-      const chain2 = [];
-      let at3 = v;
-      let value = null;
-      const seen = /* @__PURE__ */ new Set();
-      while (at3) {
-        if (seen.has(at3.ref)) {
-          value = null;
-          break;
-        }
-        seen.add(at3.ref);
-        if (at3.aliasOf === void 0) {
-          value = at3.value === void 0 ? null : at3.value;
-          break;
-        }
-        chain2.push(at3.aliasOf);
-        at3 = byRef.get(at3.aliasOf);
-        if (!at3) value = null;
-      }
-      out.set(v.ref, { value, chain: chain2 });
-    }
-    return out;
-  }
-  function chooser(list, eq) {
-    const resolved = resolveAll(list);
-    const usable = list.filter((v) => v.candidate !== false);
-    return (value, kind) => {
-      let cands = usable.filter((v) => {
-        const r = resolved.get(v.ref);
-        return r !== void 0 && r.value !== null && eq(r.value, value);
-      });
-      cands = cands.filter((v) => allows(v, kind));
-      if (cands.length > 1) {
-        const named3 = cands.filter((v) => hasWordFor(v.name, kind));
-        if (named3.length) cands = named3;
-      }
-      if (cands.length > 1) {
-        const reached = /* @__PURE__ */ new Set();
-        for (const v of cands) {
-          const r = resolved.get(v.ref);
-          if (r) for (const x of r.chain) reached.add(x);
-        }
-        const top = cands.filter((v) => !reached.has(v.ref));
-        if (top.length) cands = top;
-      }
-      const first2 = cands[0];
-      if (cands.length === 1 && first2) return { one: first2 };
-      return cands.length ? { many: cands } : { none: true };
-    };
-  }
-  function textFont(font) {
-    if (isObj13(font.variationSettings) && Object.keys(font.variationSettings).length) return null;
-    const size2 = typeof font.size === "number" ? font.size : 12;
-    const lh = isObj13(font.lineHeight) ? font.lineHeight : null;
-    const lineHeight = !lh || lh.unit === "auto" ? null : typeof lh.value !== "number" ? null : lh.unit === "percent" ? lh.value * size2 / 100 : lh.value;
-    const ls = isObj13(font.letterSpacing) ? font.letterSpacing : null;
-    const letterSpacing = !ls || typeof ls.value !== "number" ? 0 : ls.unit === "percent" ? ls.value * size2 / 100 : ls.value;
-    return {
-      family: typeof font.family === "string" ? font.family : DEFAULT_FONT.family,
-      style: typeof font.weight === "string" ? font.weight : DEFAULT_FONT.weight,
-      size: size2,
-      lineHeight,
-      letterSpacing,
-      textCase: typeof font.case === "string" ? font.case : "original",
-      decoration: typeof font.decoration === "string" ? font.decoration : "none"
-    };
-  }
-  var near3 = (a, b) => Math.abs(a - b) < NUMBER_TOLERANCE;
-  var sameFont = (a, b) => a.family === b.family && a.style === b.style && near3(a.size, b.size) && (a.lineHeight === null ? b.lineHeight === null : b.lineHeight !== null && near3(a.lineHeight, b.lineHeight)) && near3(a.letterSpacing, b.letterSpacing) && a.textCase === b.textCase && a.decoration === b.decoration;
-  var RUN_FIELDS = ["family", "size", "lineHeight", "letterSpacing", "case"];
-  var SPACED = (r, font) => r.textStyle === void 0 && r.font !== void 0 && (r.font.letterSpacing !== void 0 || r.font.lineHeight !== void 0) && Object.entries(r.font).every(([k, v]) => k === "letterSpacing" || k === "lineHeight" || k === "case" && v === font.case || k === "decoration" && v === (font.decoration || "none"));
-  function runsFit(runs, font, spaced2 = false) {
-    const base2 = textFont({ ...font });
-    if (runs.some((r) => r.paragraphIndent)) return false;
-    if (spaced2 && !runs.some((r) => r.text.trim() !== "" && !SPACED(r, font))) return false;
-    return runs.every((r) => {
-      if (!r.font || r.textStyle !== void 0) return true;
-      if (spaced2 && SPACED(r, font)) return true;
-      const own4 = { ...font, ...r.font };
-      if (r.font.letterSpacing === void 0) delete own4.letterSpacing;
-      if (r.font.case === void 0) delete own4.case;
-      const f = textFont(own4);
-      return f !== null && base2 !== null && f.family === base2.family && near3(f.size, base2.size) && f.textCase === base2.textCase && near3(f.letterSpacing, base2.letterSpacing) && (f.lineHeight === null ? base2.lineHeight === null : base2.lineHeight !== null && near3(f.lineHeight, base2.lineHeight));
-    });
-  }
-  function textStyleEntry(ref2, name, s) {
-    const lineHeight = s.lineHeight.unit === "AUTO" || typeof s.lineHeight.value !== "number" ? null : s.lineHeight.unit === "PERCENT" ? s.lineHeight.value * s.size / 100 : s.lineHeight.value;
-    const letterSpacing = s.letterSpacing.unit === "PERCENT" ? s.letterSpacing.value * s.size / 100 : s.letterSpacing.value;
-    return { ref: ref2, name, family: s.family, style: s.style, size: s.size, lineHeight, letterSpacing, textCase: s.textCase.toLowerCase(), decoration: s.textDecoration.toLowerCase() };
-  }
-  function sameEffect(a, b) {
-    if (a.type !== b.type || !near3(a.radius, b.radius)) return false;
-    if (!("color" in a) || !("color" in b)) return !("color" in a) && !("color" in b);
-    const hex2 = canonicalHex(a.color);
-    return hex2 !== null && hex2 === canonicalHex(b.color) && near3(a.offset.x, b.offset.x) && near3(a.offset.y, b.offset.y) && near3(a.spread === void 0 ? 0 : a.spread, b.spread === void 0 ? 0 : b.spread) && a.behindNode === true === (b.behindNode === true);
-  }
-  var sameEffects = (a, b) => a.length === b.length && a.every((e, i) => {
-    const f = b[i];
-    return f !== void 0 && sameEffect(e, f);
-  });
-  var effectWords = (fx) => fx.map((e) => "color" in e ? e.type + " " + String(canonicalHex(e.color)) + " " + e.offset.x + "," + e.offset.y + " " + e.radius + (e.spread ? " " + e.spread : "") : e.type + " " + e.radius).join(", ");
-  var STYLE_SET_FIELDS = ["family", "weight", "weightValue", "size", "lineHeight", "letterSpacing", "case", "decoration", "variationSettings"];
-  var SIDES3 = ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"];
-  var CORNERS2 = [["tl", "topLeftRadius"], ["tr", "topRightRadius"], ["br", "bottomRightRadius"], ["bl", "bottomLeftRadius"]];
-  function bindSpec(spec, table) {
-    const copy2 = JSON.parse(JSON.stringify(spec));
-    const outcome = { bound: 0, ambiguous: { count: 0, samples: [] }, styles: { count: 0, samples: [] } };
-    const color = chooser(table.colors, (a, b) => a === b);
-    const number = chooser(table.numbers, (a, b) => typeof a === "number" && typeof b === "number" && near3(a, b));
-    const unsure = (path, field2, value, many) => {
-      outcome.ambiguous.count++;
-      if (outcome.ambiguous.samples.length < AMBIGUOUS_SAMPLES) outcome.ambiguous.samples.push({ path, field: field2, value, candidates: many.slice(0, 3).map((v) => v.name) });
-    };
-    const choose = (pick, value, kind, path, field2) => {
-      const p = pick(value, kind);
-      if ("one" in p) return p.one.ref;
-      if ("many" in p) {
-        unsure(path, field2, value, p.many);
-        return null;
-      }
-      return false;
-    };
-    const bindOne = (pick, value, kind, path, field2) => {
-      const r = choose(pick, value, kind, path, field2);
-      return r === false ? null : r;
-    };
-    const paintStyles = table.paintStyles || [];
-    const paintStyle = (hex2, path, k) => {
-      const hits = paintStyles.filter((s) => s.color === hex2);
-      const one = hits[0];
-      if (hits.length === 1 && one) return one.ref;
-      if (hits.length > 1) unsure(path, "styles." + k, hex2, hits);
-      return null;
-    };
-    const styleNode = (n, k, ref2, path, name, covers = 1) => {
-      if (!n.styles) n.styles = {};
-      n.styles[k] = ref2;
-      outcome.bound += covers;
-      outcome.styles.count++;
-      if (outcome.styles.samples.length < AMBIGUOUS_SAMPLES) outcome.styles.samples.push({ path, field: k === "fill" ? "styles.fill" : k === "stroke" ? "styles.stroke" : "styles.effect", style: name });
-    };
-    const paintStyleNode = (n, hex2, path, k) => {
-      const ref2 = paintStyle(hex2, path, k);
-      const st = ref2 === null ? void 0 : paintStyles.find((x) => x.ref === ref2);
-      if (ref2 !== null && st) styleNode(n, k, ref2, path, st.name);
-    };
-    const effectStyles = table.effectStyles || [];
-    const paintStyled = (n, k) => !!n.styles && n.styles[k] !== void 0;
-    const tokensOf = (n) => {
-      if (!n.tokens) n.tokens = {};
-      return n.tokens;
-    };
-    const walk2 = (n, path) => {
-      const kind = nodeKind(n);
-      if (kind === "CLONE" || kind === "INSTANCE" || kind === "SVG" || kind === null) return;
-      const t = n.tokens ? n.tokens : {};
-      const fills = n.fills || [];
-      if (!paintStyled(n, "fill")) fills.forEach((p, i) => {
-        if (p.type !== "solid" || p.tokens !== void 0 || p.opacity !== void 0 && p.opacity !== 1) return;
-        const hex2 = canonicalHex(p.color);
-        if (hex2 === null) return;
-        const ref2 = choose(color, hex2, kind === "TEXT" ? "text" : "fill", path, "fills[" + i + "]");
-        if (ref2 === false && fills.length === 1) paintStyleNode(n, hex2, path, "fill");
-        if (typeof ref2 !== "string") return;
-        p.tokens = { color: ref2 };
-        outcome.bound++;
-      });
-      if (kind === "TEXT") {
-        const font = n.font;
-        if (n.fills === void 0 && t.fills === void 0 && !paintStyled(n, "fill") && font && font.color !== void 0) {
-          const hex2 = canonicalHex(font.color);
-          const ref2 = hex2 === null ? null : choose(color, hex2, "text", path, "font.color");
-          if (typeof ref2 === "string") {
-            tokensOf(n).fills = ref2;
-            outcome.bound++;
-          } else if (ref2 === false && hex2 !== null) paintStyleNode(n, hex2, path, "fill");
-        }
-        if (!(n.styles && n.styles.text !== void 0)) {
-          const want = textFont(isObj13(font) ? font : {});
-          if (want) {
-            const hits = table.textStyles.filter((s) => sameFont(s, want));
-            const one = hits[0];
-            if (hits.length === 1 && one && n.runs && !runsFit(n.runs, font || {}) && runsFit(n.runs, font || {}, true)) {
-              for (const r of n.runs) if (!SPACED(r, font || {}) && r.textStyle === void 0) {
-                r.textStyle = one.ref;
-                if (r.font) {
-                  for (const k of RUN_FIELDS) delete r.font[k];
-                  if (!Object.keys(r.font).length) delete r.font;
-                }
-              }
-              outcome.bound++;
-            } else if (one && n.runs && !runsFit(n.runs, font || {})) {
-            } else if (hits.length === 1 && one) {
-              for (const r of n.runs || []) if (r.font && r.textStyle === void 0) for (const k of RUN_FIELDS) delete r.font[k];
-              n.styles = { text: one.ref };
-              if (font) {
-                for (const k of STYLE_SET_FIELDS) delete font[k];
-                if (!Object.keys(font).length) delete n.font;
-              }
-              outcome.bound++;
-            } else if (hits.length > 1) unsure(path, "styles.text", want.family + " " + want.style + " " + want.size, hits);
-          }
-        }
-      }
-      const st = n.strokes;
-      if (st && st.colors && st.colors.length && t.strokes === void 0 && !paintStyled(n, "stroke")) {
-        const refs2 = [];
-        for (const [i, c] of st.colors.entries()) {
-          const hex2 = canonicalHex(c);
-          const ref2 = hex2 === null ? null : choose(color, hex2, "stroke", path, "strokes.colors[" + i + "]");
-          if (ref2 === false && hex2 !== null && st.colors.length === 1) paintStyleNode(n, hex2, path, "stroke");
-          if (typeof ref2 !== "string") break;
-          refs2.push(ref2);
-        }
-        if (refs2.length === st.colors.length) {
-          const only2 = refs2[0];
-          tokensOf(n).strokes = refs2.length === 1 && only2 !== void 0 ? only2 : refs2;
-          outcome.bound += refs2.length;
-        }
-      }
-      const fx = n.effects;
-      if (fx && fx.length && !(n.styles && n.styles.effect !== void 0) && fx.every((e) => e.tokens === void 0)) {
-        const hits = effectStyles.filter((s) => sameEffects(s.effects, fx));
-        const one = hits[0];
-        if (hits.length === 1 && one) styleNode(n, "effect", one.ref, path, one.name, fx.length);
-        else if (hits.length > 1) unsure(path, "styles.effect", effectWords(fx), hits);
-      }
-      if (kind === "FRAME") {
-        const l = n.layout;
-        if (l && l.display === "flex") {
-          if (l.gap !== void 0 && t.itemSpacing === void 0) {
-            const ref2 = bindOne(number, l.gap, "spacing", path, "itemSpacing");
-            if (ref2 !== null) {
-              tokensOf(n).itemSpacing = ref2;
-              outcome.bound++;
-            }
-          }
-          const track = l.flexDirection === "column" ? l.columnGap : l.rowGap;
-          if (l.flexWrap !== void 0 && track !== void 0 && t.counterAxisSpacing === void 0) {
-            const ref2 = bindOne(number, track, "spacing", path, "counterAxisSpacing");
-            if (ref2 !== null) {
-              tokensOf(n).counterAxisSpacing = ref2;
-              outcome.bound++;
-            }
-          }
-          const pad = l.padding;
-          if (pad) SIDES3.forEach((side2, i) => {
-            const v = pad[i];
-            if (v === void 0 || t[side2] !== void 0) return;
-            const ref2 = bindOne(number, v, "spacing", path, side2);
-            if (ref2 !== null) {
-              tokensOf(n)[side2] = ref2;
-              outcome.bound++;
-            }
-          });
-        }
-        const r = n.radius;
-        if (typeof r === "number" && CORNERS2.every(([, f]) => t[f] === void 0)) {
-          const ref2 = bindOne(number, r, "radius", path, "radius");
-          if (ref2 !== null) {
-            const tk = tokensOf(n);
-            for (const [, f] of CORNERS2) tk[f] = ref2;
-            outcome.bound++;
-          }
-        } else if (isObj13(r)) {
-          for (const [k, f] of CORNERS2) {
-            const v = r[k];
-            if (typeof v !== "number" || t[f] !== void 0) continue;
-            const ref2 = bindOne(number, v, "radius", path, f);
-            if (ref2 !== null) {
-              tokensOf(n)[f] = ref2;
-              outcome.bound++;
-            }
-          }
-        }
-      }
-      (n.children || []).forEach((c, i) => walk2(c, path + ".children[" + i + "]"));
-    };
-    walk2(copy2, "tree");
-    return { spec: copy2, outcome };
-  }
-  function bindCounts(outcome, instanced, unbound) {
-    const out = { bound: outcome.bound, instanced, unbound };
-    if (outcome.ambiguous.count) out.ambiguous = { count: outcome.ambiguous.count, samples: outcome.ambiguous.samples };
-    if (outcome.styles.count) out.styles = { count: outcome.styles.count, samples: outcome.styles.samples };
     return out;
   }
 
@@ -15612,7 +15775,7 @@
   var ALIGN_CROSS2 = { "flex-start": "MIN", center: "CENTER", "flex-end": "MAX", baseline: "BASELINE" };
   var SIZING2 = { fill: "FILL", hug: "HUG" };
   function paints2(fills, names2, made2) {
-    if (fills) return fills.map((f) => f.type === "image" ? imagePaint(f) : bindPaint2(solid(f.color === void 0 ? "#000000" : f.color, f.opacity), f.tokens && f.tokens.color, made2));
+    if (fills) return fills.map((f) => f.type === "image" ? imagePaint(f) : f.type === "gradient" ? gradientPaint(f) : bindPaint2(solid(f.color === void 0 ? "#000000" : f.color, f.opacity), f.tokens && f.tokens.color, made2));
     return nameList3(names2).map((n) => bindPaint2(solid("#000000"), n, made2));
   }
   var nameList3 = (v) => v === void 0 ? [] : typeof v === "string" ? [v] : v;
@@ -17037,7 +17200,7 @@
   function styleUses(index, op, set, at3) {
     const out = [];
     (set.paints || []).forEach((p, i) => {
-      if (p.type !== "image" && p.tokens) out.push({ index, op, path: at3 + ".paints[" + i + "].tokens.color", kind: "variable", ref: p.tokens.color, type: "COLOR" });
+      if (p.type === "solid" && p.tokens) out.push({ index, op, path: at3 + ".paints[" + i + "].tokens.color", kind: "variable", ref: p.tokens.color, type: "COLOR" });
     });
     const tok = set.tokens || {};
     for (const k of Object.keys(tok)) {
@@ -17337,6 +17500,7 @@
       if (st.type === "PAINT" && set.paints) {
         const wanted2 = set.paints.map((p) => {
           if (p.type === "image") return imagePaint(p);
+          if (p.type === "gradient") return gradientPaint(p);
           const paint = solid(p.color === void 0 ? "#000000" : p.color, p.opacity);
           const ref2 = p.tokens && p.tokens.color;
           if (ref2 === void 0) return paint;
@@ -18160,7 +18324,7 @@
   }
 
   // src/keyed.ts
-  var isObj14 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+  var isObj15 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
   var label8 = (n) => "'" + n.name + "' (" + n.id + ")";
   var listed3 = (xs) => xs.length > 1 ? xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1] : xs.join("");
   var lossWhere = (l) => [...l.lost.length ? ["on it (" + listed3(l.lost) + ")"] : [], ...l.inside ? ["on " + l.inside + (l.inside === 1 ? " layer" : " layers") + " inside it"] : []].join(" and ");
@@ -18352,7 +18516,7 @@
     };
     for (const [index, op] of ops.entries()) {
       const comp = op.op === "createTree" ? componentRootOf(op.tree) : null;
-      if (op.op !== "createTree" || !isObj14(op.tree) || typeof op.tree.key !== "string" && !comp) continue;
+      if (op.op !== "createTree" || !isObj15(op.tree) || typeof op.tree.key !== "string" && !comp) continue;
       const key = comp ? componentKey(comp.name) : String(op.tree.key);
       const what = comp ? "component '" + comp.name + "'" : "tree.key '" + key + "'";
       const bad = (message) => {
@@ -18695,7 +18859,7 @@
   async function keyedImpact(ops, bound, own4, warn, updates) {
     const steps2 = [];
     for (const [index, op] of ops.entries()) {
-      if (op.op !== "createTree" || !isObj14(op.tree)) continue;
+      if (op.op !== "createTree" || !isObj15(op.tree)) continue;
       const comp = componentRootOf(op.tree);
       if (typeof op.tree.key !== "string" && !comp) continue;
       try {
@@ -21087,7 +21251,14 @@
         const bound = x.boundVariables && x.boundVariables.color;
         out.push({ type: "solid", color: hexOf(x.color), ...opacity, ...bound ? { tokens: { color: await nameOf2(bound.id) } } : {} });
       } else if (x.type === "IMAGE") out.push({ type: "image", ...x.imageHash ? { hash: x.imageHash } : {}, ...opacity });
-      else out.push({ type: x.type.toLowerCase(), ...opacity });
+      else if (isGradient(x)) {
+        const stops = [], spec = gradientSpecOf(x);
+        for (const [i, s] of spec.stops.entries()) {
+          const held2 = x.gradientStops[i], bound = held2 && held2.boundVariables && held2.boundVariables.color;
+          stops.push(bound ? { ...s, tokens: { color: await nameOf2(bound.id) } } : s);
+        }
+        out.push({ ...spec, stops });
+      } else out.push({ type: x.type.toLowerCase(), ...opacity });
     }
     return out;
   }
@@ -21121,10 +21292,11 @@
     const bound = { boundTo: names2.join("', '"), value };
     return names2.length ? bound : value;
   }
-  var isNum7 = (v) => typeof v === "number";
+  var isNum8 = (v) => typeof v === "number";
   async function oldOf(node, field2, to, nameOf2) {
     const r = node;
     if (field2 === "fills" || field2 === "strokes") return field2 in node ? paintsOf2(field2 === "fills" ? shownFills(node) : r[field2], nameOf2) : void 0;
+    if (field2 === "effects") return effectsOf2(r.effects, nameOf2);
     if (field2 === "tokens" && typeof to === "object" && to !== null) {
       const out = {};
       for (const k of Object.keys(to)) {
@@ -21142,6 +21314,26 @@
     }
     return withBound(node, field2, value, nameOf2);
   }
+  async function effectsOf2(list, nameOf2) {
+    if (!Array.isArray(list)) return void 0;
+    const out = [];
+    for (const e of list) {
+      if (e.visible === false) continue;
+      const held2 = "boundVariables" in e && e.boundVariables || {};
+      const names2 = {};
+      for (const k of Object.keys(held2)) {
+        const a = held2[k];
+        if (a) names2[k] = await nameOf2(a.id);
+      }
+      const tokens = Object.keys(names2).length ? { tokens: names2 } : {};
+      if (e.type === "DROP_SHADOW" || e.type === "INNER_SHADOW") {
+        const behind = e.type === "DROP_SHADOW" && e.showShadowBehindNode ? { behindNode: true } : {};
+        out.push({ type: e.type === "DROP_SHADOW" ? "drop_shadow" : "inner_shadow", color: hexOf(e.color), offset: { x: e.offset.x, y: e.offset.y }, radius: e.radius, ...e.spread ? { spread: e.spread } : {}, ...behind, ...tokens });
+      } else if (e.type === "LAYER_BLUR" || e.type === "BACKGROUND_BLUR") out.push({ type: e.blurType === "PROGRESSIVE" ? "progressive " + e.type.toLowerCase() : e.type.toLowerCase(), radius: e.radius, ...tokens });
+      else out.push({ type: String(e.type).toLowerCase() });
+    }
+    return out;
+  }
   function rawOf(node, field2, to) {
     const r = node;
     switch (field2) {
@@ -21150,12 +21342,12 @@
       case "hidden":
         return !node.visible;
       case "opacity":
-        return isNum7(r.opacity) ? r.opacity : void 0;
+        return isNum8(r.opacity) ? r.opacity : void 0;
       case "text":
       case "runs":
         return node.type === "TEXT" ? node.characters : void 0;
       case "radius":
-        return isNum7(r.cornerRadius) ? r.cornerRadius : r.cornerRadius === figma.mixed ? "mixed" : void 0;
+        return isNum8(r.cornerRadius) ? r.cornerRadius : r.cornerRadius === figma.mixed ? "mixed" : void 0;
       case "box":
         return { w: Math.round(node.width), h: Math.round(node.height) };
       case "widthMode":
@@ -21396,6 +21588,7 @@
             const old = {};
             for (const k of Object.keys(st.set)) {
               if (k === "paints" && st.style.type === "PAINT") old.paints = await paintsOf2(st.style.paints, nameOf2);
+              else if (k === "effects" && st.style.type === "EFFECT") old.effects = await effectsOf2(st.style.effects, nameOf2);
               else {
                 const v = Reflect.get(st.style, k);
                 if (typeof v === "string" || typeof v === "number") old[k] = v;
@@ -22028,9 +22221,9 @@
     if (p) {
       if (e.end === "edits-off" || !editsAllowedNow()) {
         msg();
-        const r3 = landedResult({ ok: false, applied: p.result.applied, refused: "edits-off", error: "'Allow edits' was turned off while a preview of this write was on the canvas, so the preview stays applied (listed in `applied`); nothing was put back." + (p.aside ? p.aside() : "") }, card.landed);
-        card.input.announce(r3, card.landed);
-        finish2(card, r3);
+        const r4 = landedResult({ ok: false, applied: p.result.applied, refused: "edits-off", error: "'Allow edits' was turned off while a preview of this write was on the canvas, so the preview stays applied (listed in `applied`); nothing was put back." + (p.aside ? p.aside() : "") }, card.landed);
+        card.input.announce(r4, card.landed);
+        finish2(card, r4);
         return;
       }
       setState(card, "busy", "Putting the preview back\u2026");
@@ -22620,7 +22813,7 @@
 
   // src/review-compare.ts
   var getF6 = (n, k) => k in n ? Reflect.get(n, k) : void 0;
-  var isObj15 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+  var isObj16 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
   var label10 = (n) => "'" + n.name + "'";
   var LAYOUT = ["layoutMode", "layoutWrap", "itemSpacing", "counterAxisSpacing", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "primaryAxisAlignItems", "counterAxisAlignItems", "counterAxisAlignContent", "itemReverseZIndex"];
   var STROKES = ["strokeWeight", "strokeTopWeight", "strokeRightWeight", "strokeBottomWeight", "strokeLeftWeight", "strokeAlign"];
@@ -22697,7 +22890,7 @@
       else if (k === "strokes") strokes();
       else if (k === "effects") effects();
       else if (k === "box" || k === "widthMode" || k === "heightMode") size2();
-      else if (k === "props" && n.type === "INSTANCE" && isObj15(set.props)) {
+      else if (k === "props" && n.type === "INSTANCE" && isObj16(set.props)) {
         let now;
         try {
           now = n.componentProperties;
@@ -22710,13 +22903,13 @@
           const v = key === void 0 ? void 0 : now[key];
           return v ? [p, v.value, v.boundVariables && v.boundVariables.value ? v.boundVariables.value.id : null] : [p];
         });
-      } else if (k === "styles" && isObj15(set.styles)) {
+      } else if (k === "styles" && isObj16(set.styles)) {
         const s = set.styles;
         if (s.text !== void 0) font();
         if (s.fill !== void 0) fills();
         if (s.stroke !== void 0) strokes();
         if (s.effect !== void 0) effects();
-      } else if (k === "tokens" && isObj15(set.tokens)) {
+      } else if (k === "tokens" && isObj16(set.tokens)) {
         for (const f of Object.keys(set.tokens)) if (f === "fills") fills();
         else if (f === "strokes") strokes();
         else if (f === "width" || f === "height") size2();
@@ -22729,9 +22922,9 @@
   var REST = ["rotation", "blendMode", "isMask", "maskType", "locked", "constraints", "targetAspectRatio", "reactions", "arcData", "pointCount", "innerRadius", "booleanOperation", "cornerSmoothing", "strokeCap", "strokeJoin", "strokeMiterLimit", "dashPattern", "textTruncation", "maxLines", "leadingTrim", "hangingPunctuation", "hangingList", "autoRename", "gridStyleId", "layoutGrids", "guides", "gridRowCount", "gridColumnCount", "gridRowGap", "gridColumnGap", "gridRowSizes", "gridColumnSizes", "gridRowAnchorIndex", "gridColumnAnchorIndex", "gridRowSpan", "gridColumnSpan", "gridChildHorizontalAlign", "gridChildVerticalAlign", "overflowDirection", "numberOfFixedChildren", "sectionContentsHidden", "devStatus", "isExposedInstance", "exportSettings", "explicitVariableModes", "componentPropertyReferences", "annotations", "description", "descriptionMarkdown", "documentationLinks", "constrainProportions", "handleMirroring", "variableWidthStrokeProperties", "complexStrokeProperties", "transformModifiers", "transform3d", "transformOrigin", "scene3d", "textPathStartData", "characters", "fontName", "fontSize", "openTypeFeatures"];
   function relative(net, w, h) {
     const at3 = (v, all) => typeof v === "number" ? Math.round(v / (all || 1) * 1e3) / 1e3 + 0 : v;
-    const point = (p) => isObj15(p) ? { ...p, x: at3(p.x, w), y: at3(p.y, h) } : p;
+    const point = (p) => isObj16(p) ? { ...p, x: at3(p.x, w), y: at3(p.y, h) } : p;
     const list = (v) => Array.isArray(v) ? v : [];
-    return meaning({ ...net, vertices: list(net.vertices).map(point), segments: list(net.segments).map((g) => isObj15(g) ? { ...g, tangentStart: point(g.tangentStart), tangentEnd: point(g.tangentEnd) } : g) });
+    return meaning({ ...net, vertices: list(net.vertices).map(point), segments: list(net.segments).map((g) => isObj16(g) ? { ...g, tangentStart: point(g.tangentStart), tangentEnd: point(g.tangentEnd) } : g) });
   }
   var grouped = (n) => n.type === "GROUP" || n.type === "BOOLEAN_OPERATION" || n.type === "TRANSFORM_GROUP";
   function place2(x, root, sized = true) {
@@ -22750,7 +22943,7 @@
     const near7 = (v) => Math.round(v * 10) / 10;
     let resized = false;
     for (const [at3, size2, side2, sizing2] of [["x", "width", "horizontal", "layoutSizingHorizontal"], ["y", "height", "vertical", "layoutSizingVertical"]]) {
-      const by = !flows && !from && isObj15(held2) && frame && size2 in frame ? held2[side2] : "MIN";
+      const by = !flows && !from && isObj16(held2) && frame && size2 in frame ? held2[side2] : "MIN";
       const all = Number(frame ? getF6(frame, size2) : 0), v = x[at3] - (from ? from[at3] : 0), own4 = x[size2];
       const follows = by === "STRETCH" || by === "SCALE";
       if (follows || getF6(x, sizing2) === "FILL" || getF6(x, sizing2) === "HUG") resized = true;
@@ -22770,7 +22963,7 @@
     } catch {
       net = void 0;
     }
-    if (isObj15(net)) out.push(resized ? relative(net, x.width, x.height) : meaning(net));
+    if (isObj16(net)) out.push(resized ? relative(net, x.width, x.height) : meaning(net));
     else {
       let paths;
       try {
@@ -22880,9 +23073,9 @@
       return d && d.type !== "VARIANT" ? [k, meaning(d)] : null;
     }).filter((d) => d !== null);
   }
-  var values = (p) => isObj15(p) ? Object.keys(p).map((k) => {
+  var values = (p) => isObj16(p) ? Object.keys(p).map((k) => {
     const v = p[k];
-    return [k, isObj15(v) ? v.value : null];
+    return [k, isObj16(v) ? v.value : null];
   }) : null;
   function whole2(n) {
     const all = {};

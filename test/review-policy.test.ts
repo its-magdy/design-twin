@@ -127,6 +127,30 @@ says("a text bound to a variable, where the two differ", firstLine(cardLines([{ 
 says("a colour bound to a variable is named, with its value", fills([solid("#3b82f6", { tokens: { color: "color/accent" } })], [solid("#3b82f6")]), "Layer 'A': fills variable 'color/accent' (#3b82f6) → #3b82f6");
 says("…and so is one the patch binds", fills([solid("#3b82f6")], [solid("#3b82f6", { tokens: { color: "color/accent" } })]), "Layer 'A': fills #3b82f6 → variable 'color/accent' (#3b82f6)");
 says("a change below the first paint", fills([solid("#ffffff"), solid("#000000")], [solid("#ffffff"), solid("#111111")]), "Layer 'A': fills #ffffff + #000000 → #ffffff + #111111");
+const grad = (colours: string[], more: Record<string, unknown> = {}): Record<string, unknown> =>
+  ({ type: "gradient", kind: "GRADIENT_LINEAR", stops: colours.map((color, i) => ({ pos: i / (colours.length - 1), color })), transform: [[1, 0, 0], [0, 1, 0]], ...more });
+const two = ["#6366f1", "#ec4899"];
+says("a gradient is its kind and its colours", fills([solid("#ffffff")], [grad(two)]), "Layer 'A': fills #ffffff → linear gradient #6366f1 → #ec4899");
+says("…three stops are all said, with a see-through one's opacity and the paint's own", valueText("fills", [grad(["#000000b3", "#111", "#fff"], { kind: "GRADIENT_RADIAL", opacity: 0.5 })]), "radial gradient #000000 at 70% → #111 → #fff, opacity 50%");
+says("…of more, the first and the last, and how many", valueText("fills", [grad(["#111111", "#222222", "#333333", "#444444", "#555555"]), solid("#ffffff")]), "linear gradient #111111 → … → #555555 (5 stops) +1");
+says("…a style's paints too", valueText("paints", [grad(two, { kind: "GRADIENT_ANGULAR" })]), "angular gradient #6366f1 → #ec4899");
+{
+  says("a gradient that only turns shows its transform, never 'x → x'", fills([grad(two)], [grad(two, { transform: [[0, 1, 0], [-1, 0, 1]] })]), "Layer 'A': fills … transform [1, 0, 0] [0, 1, 0] → … transform [0, 1, 0] [-1, 0, 1]");
+  const middle = fills([grad(["#111111", "#222222", "#333333", "#444444"])], [grad(["#111111", "#aaaaaa", "#333333", "#444444"])]);
+  check(`…one whose middle stop alone changes shows that stop (got ${middle})`, middle.includes("#222222") && middle.includes("#aaaaaa"));
+}
+says("a stop bound to a variable in the file is named", fills([{ ...grad(two), stops: [{ pos: 0, color: "#6366f1", tokens: { color: "brand/a" } }, { pos: 1, color: "#ec4899" }] }], [grad(two)]), "Layer 'A': fills linear gradient variable 'brand/a' (#6366f1) → #ec4899 → linear gradient #6366f1 → #ec4899");
+const shadow = (more: Record<string, unknown> = {}): Record<string, unknown> => ({ type: "drop_shadow", color: "#0000001a", offset: { x: 0, y: 4 }, radius: 6, ...more });
+const effects = (from: unknown, to: unknown[]): string => firstLine(cardLines([patch("1:1", { effects: to })], [{ name: "A", old: { effects: from } }]));
+says("shadows: the first in words, the rest counted", effects([], [shadow({ spread: -1 }), shadow()]), "Layer 'A': effects none → drop_shadow #0000001a 0,4 6 -1 +1");
+says("…taken away", effects([shadow()], []), "Layer 'A': effects drop_shadow #0000001a 0,4 6 → none");
+says("…numbers as the file keeps them (32-bit) are rounded", valueText("effects", [shadow({ offset: { x: 0, y: 0.30000001192092896 } })]), "drop_shadow #0000001a 0,0.3 6");
+says("…a blur, and a kind a spec cannot write", valueText("effects", [{ type: "layer_blur", radius: 4 }]) + " / " + valueText("effects", [{ type: "glass" }]), "layer_blur 4 / glass");
+says("…a variable it was bound to", effects([shadow({ tokens: { color: "shadow/ink" } })], [shadow()]), "Layer 'A': effects drop_shadow #0000001a 0,4 6 (color from variable 'shadow/ink') → drop_shadow #0000001a 0,4 6");
+{
+  const second = effects([shadow(), shadow({ radius: 8 })], [shadow(), shadow({ radius: 12 })]);
+  check(`…a change below the first is shown (got ${second})`, / 8 → /.test(second) && / 12$/.test(second));
+}
 says("a number bound to a variable", firstLine(cardLines([patch("1:1", { radius: 8 })], [{ name: "A", old: { radius: { boundTo: "radius/md", value: 8 } } }])), "Layer 'A': radius variable 'radius/md' (8) → 8");
 const long = "By continuing you agree to the terms of service and the privacy policy, ";
 const longText = firstLine(cardLines([{ op: "setText", nodeId: "1:1", text: long + "valid from May" }], [{ name: "T", old: { text: long + "valid from June" } }]));

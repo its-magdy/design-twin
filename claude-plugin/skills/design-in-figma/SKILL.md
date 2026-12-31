@@ -72,6 +72,8 @@ Not available yet — say so to the user instead of improvising one:
   when the batch then fails and is put back, a library import fails late, a preview is put back, or Figma cannot open an
   image: the Plugin API cannot delete an image, and sending the batch again reuses it, since an image's hash is its
   content's.)
+  (A gradient is a fill too: `{type: "gradient", kind, stops, transform}`, the read's own fields; references/grammar.md,
+  Gradients, gives the transform for each side.)
 
 ## Capture a page
 
@@ -116,8 +118,9 @@ bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/capture-page.js" -
   `design/capture/verify/<Layer>__<id>.report.md` (under the capture's `--out`; never in `design/verify`, so it is no
   screen's verify evidence) for what differs, then `patch` those layers by id or capture
   again. A line `NOT COMPARED — look at these by eye: …` names what the verdict says nothing about, also on a pass: what the
-  capture could not write (a shadow, a gradient, a transform) and pictures. Tell the user about it. A page on a gradient is
-  never a pass. A text in several styles is compared part by part (`color of 'per month'`). A form control is compared like any other layer, a password by its dots and a list box by the options it
+  capture could not write (a tiled gradient, a transform) and pictures. Tell the user about it. Shadows and gradients that
+  were written are compared by value (rows `shadow` and `gradient`, which say what differs). A page on a gradient that could not be
+  written is never a pass, nor are letters filled by a gradient (a `color` row: the file has a plain colour there). A text in several styles is compared part by part (`color of 'per month'`). A form control is compared like any other layer, a password by its dots and a list box by the options it
   shows; a `<select>`'s arrow, a text area's resize handle or a check box's picture is listed as not checked. It takes a minute or two (the probe also runs its behaviour checks, which are about the page, not the write).
   A screen renamed since: `--name <the capture's name> --width <its width>`; the page moved: `--url`. Layers the
   designer added, removed, retyped or renamed since are not paired: the line says where, and it is no pass (exit 1).
@@ -150,8 +153,16 @@ bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/capture-page.js" -
   its strokes are lighter. The report counts each such text under `approximated` as `generic-font` and says so in
   `notes`; if the file lacks Courier New, that is the font to enable. A font the page names itself is never written as
   another: a page that names Courier is still refused, and `notes` says so before the write, with what to change in
-  the page's CSS. Shadows, gradients, `::before`/`::after` content, transforms and filters are not captured yet (a tree spec
-  can carry a node's `effects`, but the capture does not map CSS shadows to them); the report counts them under `dropped`, and what was mapped to the nearest thing under `approximated`. A
+  the page's CSS. Shadows (`box-shadow`, `text-shadow`) land as effects, and linear, radial and conic
+  gradients as gradient fills. Not captured, and counted under `dropped`: `::before`/`::after` content, transforms, filters, and what
+  Figma cannot draw: a repeating or tiled gradient (stripes, dot grids), one in the letters of a text or fixed to the window,
+  the shadow of a box that paints nothing (`notes` says how many and why). What was mapped to the nearest thing is under
+  `approximated`: among others a gradient mixed in another colour space (`gradient-space`: every Tailwind 4 gradient of two hues)
+  and the shadows Figma draws otherwise: a spread on a layer something sticks out of (`shadow-spread`), and that layer's shadow, which follows
+  what sticks out (`shadow-children`); an inset one over what is in its box (`shadow-over`), or beside an uneven or see-through border or an outline centred on the edge (`shadow-inset`); one beside
+  a see-through ring (`shadow-ring`); one of a picture with see-through parts (`shadow-picture`, or `shadow-picture-unread` when that could not be read). Tell the user of them. (A shadow
+  in a border or ring has another `spread` than the page's CSS on purpose: Figma then draws the page's. It then matches no effect
+  style made from that CSS, so the write leaves it `unbound`; `notes` says on how many layers. Tell the user that too.) A
   paragraph that runs on below a float lands as one text per width (a Figma text has one), in a frame of its own. So
   does one with a hanging indent. The room around padded words (`<code>`, a link) is spacing on the letters beside them, or on a
   character without width (U+2060) where a line starts with them; their

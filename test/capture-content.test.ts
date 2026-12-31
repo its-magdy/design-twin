@@ -768,7 +768,7 @@ async function cases(browser: Browser): Promise<void> {
       const f = node(r, "div#two")?.n.fills ?? [];
       check(`every background image is a fill, the first one on top, each with its own size (${JSON.stringify(f)})`, f.length === 2 && f.every((x) => x.type === "image") && f.map((x) => (x.type === "image" ? x.scaleMode : "")).join() === "fill,fit");
       const g = node(r, "div#grad")?.n.fills ?? [];
-      check(`…a gradient above one does not lend it its size, and is dropped, counted (${JSON.stringify(g)})`, g.length === 1 && g[0]?.type === "image" && g[0].scaleMode === "fill" && r.stats.dropped.gradient?.count === 1);
+      check(`…a gradient above one does not lend it its size, and is a fill over it (${JSON.stringify(g)})`, g.length === 2 && g[0]?.type === "image" && g[0].scaleMode === "fill" && g[1]?.type === "gradient" && r.stats.dropped.gradient === undefined);
     }
     {
       const long = "A long label that does not fit in its box at all";
@@ -782,7 +782,7 @@ async function cases(browser: Browser): Promise<void> {
 
     console.log("the summary line:");
     {
-      const r = await capture(`<div style="display:none">x</div><div style="width:20px;height:20px;box-shadow:0 1px 2px #000;background:#fff"></div><p>H<sub>2</sub>O</p>`);
+      const r = await capture(`<div style="display:none">x</div><div style="width:20px;height:20px;box-shadow:0 1px 2px #000;border:1px solid #000"></div><p>H<sub>2</sub>O</p>`);
       const line = summaryLine("t", [r], 1, "out/t.capture.json");
       check(`it says how much was skipped, dropped and approximated (${line})`, / 1 skipped, 1 dropped, 1 approximated/.test(line));
     }

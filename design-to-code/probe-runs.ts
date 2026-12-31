@@ -6,9 +6,10 @@
 // are runs too). The page map names such a TEXT by its element and which of that element's runs it is, and the walk that
 // found the runs for the capture (probe-capture.ts walkCapture) finds them again here: the characters, the box of their
 // Range and the style of each part, as the page draws them now. Never looked for by their words.
-import { fadedColor } from "./color.ts";
+import { fadedColor, parseCssColor } from "./color.ts";
 import { normText } from "./probe-match.ts";
 import { spacedParts, spacesOf, withHyphen } from "./text-spacing.ts";
+import { backgroundsOf, isGradientLayer, onCanvas, placedGradient, ringOf, shadowsOf, spreadBy, strokeRoom, textShadowsOf } from "./css-paint.ts";
 import type { InlineBox, WalkEl, WalkOutput, WalkRun } from "./probe-capture.ts";
 import type { PageDocument, PageWindow } from "./page-dom.ts";
 import type { MeasuredNode, TextPart, WalkCount } from "./types.ts";
@@ -58,6 +59,49 @@ export function boxesByPath(root: WalkEl | null): Map<string, InlineBox[]> {
   const walk = (e: WalkEl): void => { add(e.text?.paints); for (const c of e.children) if (c.kind === "el") walk(c); else add(c.paints); };
   if (root) walk(root);
   return out;
+}
+/** The elements of the walk, by path. */
+export function elsByPath(root: WalkEl | null): Map<string, WalkEl> {
+  const out = new Map<string, WalkEl>();
+  const walk = (e: WalkEl): void => { out.set(e.path, e); for (const c of e.children) if (c.kind === "el") walk(c); };
+  if (root) walk(root);
+  return out;
+}
+type Styles = NonNullable<MeasuredNode["styles"]>;
+/** A text's own shadows, as the capture writes them: of the run it is, else of the element (`e`) that is it. Its words have
+ *  several: none are said, as none are written. */
+export function putShade(styles: Styles, run: WalkRun | undefined, e: WalkEl | undefined): void {
+  if (!run && !e?.text && !e?.control) return;
+  const { value, fade } = run ?? e?.text ? shadeOf(run ?? e?.text ?? {}) : controlShade(e);
+  if (value !== null) styles.shadows = textShadowsOf(value, fade).effects; else styles.shadowsMixed = true;
+}
+/** The text-shadow of a text of the walk (null: its words have several), and how much of it an opacity on its words leaves. */
+export const shadeOf = (t: { textShadow?: string | null; textFade?: number }): { value: string | null | undefined; fade: number } => ({ value: t.textShadow, fade: t.textFade ?? 1 });
+/** …of the words a control shows: its placeholder's are that rule's. */
+export const controlShade = (e: WalkEl | undefined): { value: string | null | undefined; fade: number } => { const hint = e?.control?.hint; return hint ? { value: hint.textShadow, fade: hint.opacity } : { value: e?.textShadow, fade: 1 }; };
+/** The shadows and gradients of the element at `path` (`e`), as the capture writes them on its layer (capture-page.ts convert,
+ *  capture-spec.ts look). `shot`: its layer is a picture of it, which has its gradients and inset shadows in it. `fit`: its shadows
+ *  were written with their spread fitted to its border or ring (css-paint.ts spreadBy). */
+export function putPaints(node: MeasuredNode, w: WalkOutput, path: string, e: WalkEl | undefined, { shot, fit }: { shot: boolean; fit: boolean }): void {
+  const styles = node.styles;
+  if (!styles) return;
+  const c = w.canvas, page = path === w.htmlPath, body = path === w.bodyPath && w.root?.path === path;
+  const back = page ? (c?.from === "html" ? c.backgrounds && backgroundsOf(c.backgrounds, w.root?.rect ?? c.html, c.html) : c && w.root?.backgrounds && backgroundsOf(onCanvas(w.root.backgrounds, c.edges), w.root.rect, c.html))
+    : body && c ? (c.from === "html" && e?.backgrounds ? backgroundsOf(e.backgrounds, c.body) : undefined) : e?.backgrounds && backgroundsOf(e.backgrounds, e.rect);
+  if (!page && !e) return;
+  const box = page ? w.root?.rect : body && c ? c.body : e?.rect, layers = (back?.layers ?? []).filter(isGradientLayer).reverse();
+  if (!shot && box) styles.gradients = layers.flatMap((g) => placedGradient(g, box) ?? []);
+  // (the page's colour under its own gradient, or under that of the --root element, is the capture's: no one colour shows there)
+  if (layers.length && back && !back.lost.length && back.layers.length === layers.length && w.ground !== undefined && (page || path === w.root?.path) && styles.backgroundColor === null) {
+    styles.backgroundColor = w.ground;
+    if (node.unmeasured) { delete node.unmeasured.backgroundColor; if (!Object.keys(node.unmeasured).length) delete node.unmeasured; }
+  }
+  if (page || !e) { styles.shadows = []; return; }
+  const widths = (styles.borderWidths ?? []).map((v) => v ?? 0), border = typeof styles.borderColor === "string" && widths.length === 4 ? { widths, color: styles.borderColor, from: styles.strokeFrom ?? "", align: styles.strokeAlign ?? "outside" } : null;
+  // (the shadow of a box that paints nothing is not written)
+  const filled = shot || e.media !== null || layers.length > 0 || e.backgroundImages.length > 0 || (parseCssColor(styles.backgroundColor)?.a ?? 0) > 0;
+  const shadows = filled ? shadowsOf(e.boxShadow, shot ? null : ringOf(border)).effects.filter((s) => s.type === "drop_shadow" || !(shot || e.media)) : [];
+  styles.shadows = fit ? spreadBy(shadows, strokeRoom(border, e.insetBorder)) : shadows;
 }
 /** What a walk counted (the capture's page map keeps it, and its check counts again). */
 export function walkCount(w: WalkOutput): WalkCount {

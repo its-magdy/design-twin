@@ -41,7 +41,8 @@ import type { ServerNotification, ServerRequest } from "@modelcontextprotocol/sd
 // typed per command from it, so a tool cannot read a reply field the plugin never sends.
 import { componentRootOf } from "./component-spec.ts";
 import { swapBatchError } from "./swap-spec.ts";
-import { EDITS_OFF_MESSAGE, WRITE_OPS, WRITE_OP_NAMES, isPending, unreviewedMessage, writeOpPreview, type Cmd, type Commands, type ExportReply, type WriteEffect, type WriteImpactReply, type WriteOp, type WriteOpName, type WriteReply, type WriteResult } from "./commands.ts";
+import { otherAgeNote } from "./staleness.ts";
+import { EDITS_OFF_MESSAGE, WRITE_OPS, WRITE_OP_NAMES, argsShapeError, isPending, unreviewedMessage, writeOpPreview, type Cmd, type Commands, type ExportReply, type WriteEffect, type WriteImpactReply, type WriteOp, type WriteOpName, type WriteReply, type WriteResult } from "./commands.ts";
 import { RULE_TOKEN_MIN } from "./rule-spec.ts";
 // TIMEOUTS is the per-command budget table shared with the dtwin CLI. Every EXPORT tool needs a
 // budget well above server-core's 120s default (tuned for ping/getSelection, not for a walk of every
@@ -981,6 +982,21 @@ function counted(steps: ReadonlyArray<{ effect: WriteEffect }>, effect: "moves" 
   return n ? { [effect]: n } : {};
 }
 
+/** Send a batch to the plugin. One whose shape it refuses though this server's copy of the same check takes it was sent
+ *  to a plugin of another age: the refusal then says that too (staleness.ts), or it would read as a fault in the spec. */
+async function askWrite<C extends "write" | "writeImpact">(cmd: C, args: Commands[C]["args"], a: { client?: string | undefined } | undefined, o: Omit<RouteRequest, "target">): Promise<Commands[C]["reply"]> {
+  try {
+    return await ask(cmd, args, { ...o, target: a && a.client });
+  } catch (e) {
+    const said = errMsg(e);
+    // The plugin's wire check speaks in these words (commands.ts argsShapeError); every other error is not about shape.
+    if (!said.includes(`bad ${cmd} args`) || argsShapeError(cmd, args) !== null) throw e;
+    let version: string | null = null;
+    try { const p = pluginPresence(await route.listClients(), a && a.client); if (p.kind === "one") version = p.row.pluginVersion; } catch { /* not known: said as an older one */ }
+    throw new Error(`${said}\n${otherAgeNote(version)}${/Nothing was changed/.test(said) ? "" : " Nothing was changed."}`, { cause: e });
+  }
+}
+
 // The dry run's count of what a source edit carries to (writeImpact): asked only when the batch has a source edit and
 // one plugin is reachable, never waited for; `asked` false when the batch has none, `reply` null when nothing answered.
 interface ImpactRead { asked: boolean; reply: WriteImpactReply | null; why: string }
@@ -1002,7 +1018,7 @@ async function readImpact(ops: WriteOp[], a: { client?: string | undefined } | u
   try {
     const p = pluginPresence(await route.listClients(), a && a.client);
     if (p.kind !== "one") return { asked: true, reply: null, why: p.kind === "none" ? "no plugin is connected" : "several plugins are connected; name one with `client`" };
-    return { asked: true, reply: await ask("writeImpact", { ops }, { timeoutMs: TIMEOUTS.list, target: a && a.client, signal: callSignal(extra) }), why: "" };
+    return { asked: true, reply: await askWrite("writeImpact", { ops }, a, { timeoutMs: TIMEOUTS.list, signal: callSignal(extra) }), why: "" };
   } catch (e) {
     return { asked: true, reply: null, why: errMsg(e) };
   }
@@ -1183,7 +1199,7 @@ registerTool(
     // The write's own budget (TIMEOUTS.write): the hold for the designer's review plus the batch itself. The plugin
     // answers within the hold either way — the result, or `{pending, ticket}` with the card still up — so ending this
     // call (the agent's cancel) does not withdraw the card: only {ticket, cancel} does, or the agent not asking again.
-    const sent = await ask("write", { ops, ...(images ? { images } : {}), holdMs: holdLeft() }, { timeoutMs: TIMEOUTS.write, target: a && a.client, signal: callSignal(extra) });
+    const sent = await askWrite("write", { ops, ...(images ? { images } : {}), holdMs: holdLeft() }, a, { timeoutMs: TIMEOUTS.write, signal: callSignal(extra) });
     return writeAnswer(sent, seeds);
   })
 );

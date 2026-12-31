@@ -21,6 +21,8 @@ import { checkCreateStyles, checkCreateVariables } from "./create-spec.ts";
 import { checkTree } from "./tree-check.ts";
 import { componentRootOf } from "./component-spec.ts";
 import { sizePhrase, type TreeNodeSpec } from "./tree-spec.ts";
+import { gradientKindWord } from "./gradient-spec.ts";
+import { effectWord } from "./bind-values.ts";
 import { isReactionList, reactionsText } from "./reaction-spec.ts";
 import { swapPlanText, type SwapPlan } from "./swap-spec.ts";
 
@@ -107,10 +109,29 @@ function colourText(hex: string, opacity: unknown): string {
 }
 const atOpacity = (a: number): string => (Math.round(a * 100) < 100 ? " at " + Math.round(a * 100) + "%" : "");
 
-/** One paint: its colour or its variable (with the colour, when known), "image", or its kind; then its opacity. `max`
+/** A number of a gradient's place, to 3 decimals: what the file gives back is a 32-bit float. */
+const r3 = (v: unknown): string => (typeof v === "number" ? String(Math.round(v * 1000) / 1000 || 0) : "?");
+/** A gradient paint: its kind and its stops' colours ("linear gradient #6366f1 → #ec4899"), the first and the last when
+ *  there are more than three, then the paint's own opacity. `max` Infinity says every stop with its place, and the
+ *  transform. */
+function gradientText(p: Record<string, unknown>, max: number): string {
+  const kind = gradientKindWord(p.kind);
+  const stops = (Array.isArray(p.stops) ? p.stops : []).map((s: unknown): string => {
+    if (!isObj(s)) return "?";
+    const name = isObj(s.tokens) && typeof s.tokens.color === "string" ? s.tokens.color : undefined;
+    const colour = typeof s.color === "string" ? colourText(s.color, undefined) : "?";
+    return (name !== undefined ? "variable '" + name + "' (" + colour + ")" : colour) + (max === Infinity ? " (" + r3(s.pos) + ")" : "");
+  });
+  const shown = max === Infinity || stops.length <= 3 ? stops.join(" → ") : stops[0] + " → … → " + stops[stops.length - 1] + " (" + stops.length + " stops)";
+  const opacity = typeof p.opacity === "number" && Math.round(p.opacity * 100) < 100 ? ", opacity " + Math.round(p.opacity * 100) + "%" : "";
+  const place = max === Infinity && Array.isArray(p.transform) ? ", transform " + p.transform.map((row: unknown) => "[" + (Array.isArray(row) ? row.map(r3).join(", ") : "?") + "]").join(" ") : "";
+  return (kind ? kind + " " : "") + "gradient" + (shown ? " " + shown : "") + opacity + place;
+}
+/** One paint: its colour or its variable (with the colour, when known), a gradient's kind and colours, "image", or its kind; then its opacity. `max`
  *  Infinity says which image too. */
 function paintText(p: unknown, max: number): string {
   if (!isObj(p)) return "paint";
+  if (p.type === "gradient") return gradientText(p, max);
   const name = isObj(p.tokens) && typeof p.tokens.color === "string" ? p.tokens.color : undefined;
   const colour = typeof p.color === "string" ? colourText(p.color, p.opacity) : undefined;
   if (name !== undefined) return "variable '" + name + "'" + (colour !== undefined ? " (" + colour + ")" : typeof p.opacity === "number" ? atOpacity(p.opacity) : "");
@@ -123,6 +144,19 @@ function paintsText(v: unknown[], max: number): string {
   if (!v.length) return "none";
   if (max === Infinity) return v.map((p) => paintText(p, max)).join(" + ");
   return paintText(v[0], max) + (v.length > 1 ? " +" + (v.length - 1) : "");
+}
+
+/** One effect: effectWord, whether it shows behind its layer, and the variables its values are bound to. */
+function effectText(e: unknown): string {
+  const f = isObj(e) ? e : {};
+  const tokens = isObj(f.tokens) ? f.tokens : {};
+  const bound = Object.keys(tokens).filter((k) => tokens[k] !== undefined).map((k) => k + " from variable '" + String(tokens[k]) + "'");
+  return effectWord(e, true) + (f.behindNode === true ? " behind the layer" : "") + (bound.length ? " (" + bound.join(", ") + ")" : "");
+}
+/** A list of effects in a few words: its first, "none" (the others as "+N", or each one with `max` Infinity). */
+function effectsText(v: unknown[], max: number): string {
+  if (!v.length) return "none";
+  return max === Infinity ? v.map(effectText).join(" + ") : effectText(v[0]) + (v.length > 1 ? " +" + (v.length - 1) : "");
 }
 
 const TEXT_FIELDS = ["text", "characters", "runs"];
@@ -144,6 +178,7 @@ export function valueText(field: string, v: unknown, max = 40): string {
   const chars = charactersOf(field, v);
   if (chars !== null) return textWords(cut(chars, max), v);
   if (typeof v === "string") return cut(v, max);
+  if (Array.isArray(v) && field === "effects") return effectsText(v, max);
   if (Array.isArray(v)) return field === "fills" || field === "strokes" || field === "paints" || field === "fill" ? paintsText(v, max) : cut(v.map((x) => valueText("", x, max)).join(", "), max);
   if (isObj(v)) {
     if (typeof v.aliasOf === "string") return "alias of '" + v.aliasOf + "'";

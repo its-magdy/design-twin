@@ -49,6 +49,7 @@ src/
   bind.ts        createTree `bind: true`: raw values bound to the file's variables and styles
   images.ts      a batch's image paints
   effect-of.ts   a spec's shadow or blur as Figma's effect
+  gradient-of.ts a spec's gradient fill as Figma's gradient paint, and back
   text-runs.ts   a text's mixed-format runs, written range by range
   locks.ts       the designer's locked layers: nothing moved or deleted, a value change waits for review
   node-lookup.ts lookup by id that treats a deleted main component as gone
