@@ -732,7 +732,8 @@ below; the read rounds a stop's `pos` to 2 decimals). It goes wherever paints go
   stroke or on a run (it goes on the whole text's `fills`). `bind` leaves a gradient as it is, and it is not counted as
   `unbound`.
 - A re-send with the same gradient changes nothing; one the designer changed by hand stays unless the new spec changes that
-  layer's `fills`. A layer built anew loses it, which the review card and `warnings` say ("colour").
+  layer's `fills`: then the new one is written, and the reply's `changed` lists the layer and field, not that it was theirs (a
+  shadow and `effects` the same). A layer built anew loses it, which the review card and `warnings` say ("colour").
 - A Figma plugin older than this dtwin refuses it; the error then says to run `dtwin plugin update` and reopen the plugin.
   Do that rather than rewriting the spec.
 
