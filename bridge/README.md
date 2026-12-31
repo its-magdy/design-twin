@@ -1739,8 +1739,9 @@ that two tables make, is refused for the op that names it, since the name would 
   whose name the collection has with another type is refused. A new mode beyond the file plan's limit is refused by
   Figma; the error names the mode and the plan, and the batch is put back. A new variable takes its first value in an
   existing mode the table leaves out; the variables the table does not list keep their values (and, in an added mode,
-  start with the default mode's, as Figma does). New variables keep Figma's default scopes. A name Figma refuses (with
-  `.`, `{` or `}`, an empty part between slashes, or a part that starts with `$`) is refused before anything runs. A
+  start with the default mode's, as Figma does). New variables keep Figma's default scopes. A name with
+  `.`, `{` or `}`, an empty part between slashes, or a part that starts with `$` is refused before anything runs
+  (Figma's own variables panel refuses all but the empty part, which it joins: `a//b` becomes `a/b`). A
   table takes at most 1,000 rows (`createStyles` too). The reply is
   `{id, result, modesAdded?, rows}`: the collection's id, `created` / `updated` (it gained modes) / `unchanged`, the
   modes it gained, and per row, in table order, `[variable id, "created" | "updated" | "unchanged"]`.
