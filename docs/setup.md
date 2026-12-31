@@ -137,8 +137,8 @@ The plugin only reads until you tick **Allow edits** in its window. Tick it only
 the file through `figma_write`. The setting is per user and covers every file, so untick it when you are done.
 **Review each change first** is on by default: each change waits in the window until you press Apply or Reject (a
 reason you type goes back to Claude), with Show me and, for big or far-reaching changes, Preview on canvas. Untick it to
-let small changes through; a change to a variable, style or main component, or past 25 layers since your last
-approval, still waits.
+let small changes through; a change to a variable, style, main component or locked layer, a change by rule, a delete
+of a layer it did not create, or one past 25 layers since your last approval, still waits.
 
 ### 3. Check everything
 
@@ -193,9 +193,8 @@ dtwin doctor --wait 60    # every check, with the next step for each failure
 ```
 
 - Before the user's Figma steps, doctor's plugin check fails. That is expected.
-- If Claude Code has already started the MCP server, doctor normally asks it about the plugin. It reports the connection
-  as it is now, and `--wait` has no effect, so if no plugin is connected yet, run doctor again after the user's Figma
-  steps.
+- If Claude Code has already started the MCP server, doctor normally asks it about the plugin. With `--wait` it asks
+  every second until a plugin connects or the time is up.
 - If something doctor can't ask holds the port (another program, a dtwin from an older
   install or one that could not share its bridge), it skips the plugin check and exits 1. When its `next` line names
   `figma_status`, call `mcp__designtwin__figma_status`; a connected file there means it worked.

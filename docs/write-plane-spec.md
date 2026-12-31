@@ -1,6 +1,6 @@
 # Write plane — agreed design (ADR)
 
-Status: **accepted, partly built** (the four ops `figma_write` started with are the baseline this replaces; setting a
+Status: **accepted, built** (the four ops `figma_write` started with are the baseline this replaces; setting a
 node's variable mode by name, `setVariableMode` / `clearVariableMode`, is built; the tree spec, `createTree` — frames,
 auto-layout and text, placement, checked whole — is built; design-system references in it — instances of a named
 component with property values, variables, text styles, library imports under the consent gate — are built; patch by
@@ -31,7 +31,8 @@ TEXT node's or a patch's `runs` in the read form (decision 23) — is built; mov
 create, within limits and with a delete of one always reviewed (decision 24), is built; checking a captured screen once
 written against the page it came from — `capture-page --verify`, the verify step's own expect, probe and compare
 (decision 25) — is built; raw SVG input — a tree spec node `{type: "SVG", svg | svgFile}` drawn by Figma's SVG import,
-its markup checked as untrusted (decision 12) — is built)
+its markup checked as untrusted (decision 12) — is built; swapping a layer built by hand as a copy of a component for an
+instance of it — `replaceWithInstance` (#239) — is built)
 Date: 2026-11-11
 
 This document records the design agreed for letting an agent write to a Figma file at the lowest token
@@ -251,7 +252,8 @@ tables earlier in the batch make (`figma-plugin/src/bind.ts`), and the pure bind
 every raw value equal to exactly one of them into the spec's own reference fields: a solid paint's colour
 (`fills[i].tokens.color`; a text's font colour through `tokens.fills`), the stroke colours (`tokens.strokes`, all or
 none), the gap, the wrapped tracks' gap, each padding side and the radius (`tokens.<field>`), and a text's font
-(`styles.text`, when family, style, size, line height, letter spacing, case and decoration all equal). A colour is equal
+(`styles.text`, when family, style, size, line height, letter spacing, case and decoration all equal, and no run of the text
+is in another family, size, line height, spacing or case). A colour is equal
 by its 8-bit RGBA, a number within 0.01. A variable or style is named by its name when that is its alone in the file
 and the batch (so `seedTokens` and the capture land in one call, and the same batch sent again names each one as the
 first send did: a keyed re-send is unchanged), else by its id. Several equal: those whose scopes leave the field out go, then
@@ -281,7 +283,7 @@ place and size, nothing inside it captured — an inline one too (it is never fo
 `--root` element the map names is that instance inside the keyed screen frame; a component the file lacks refuses the
 batch with candidates, as any name does. A slot (an instance prop the entry maps, `kind: "instance"`) is set to the component the map names for the code component the element puts in its `codeProp` (else `slot`): a component element passed as that prop (a React dev build's fibers) or a string naming one (`data-props`); one left empty or holding a component the map does not name keeps its default, warned, and the dry run's `slotsLeft` counts it (an instance of a library component as `unread`). A swap to a library component the file lacks is imported with the batch. Parts repeated with no component are
 listed in the report as candidate components, each written as a `COMPONENT` spec (a TEXT property per text that differs)
-for a `createTree` of its own; making one does not replace the captured copies — map it, then capture again.
+for a `createTree` of its own; making one does not replace the captured copies — swap them for instances (`replaceWithInstance`), or map it, then capture again.
 
 With tokens seeded from the code first, this is the whole route from an app to a design system plus its
 screens.
@@ -333,8 +335,8 @@ screens.
    inside an instance, a main component or a set are never matched (patching the main component is the source edit). A
    page, variable or component name resolves under decision 15: the variables are the file's own and those layers in scope
    are bound to, the components those its instances in scope are of. The dry run's step is `match: {total, pages,
-   samples (3), token, needsToken}`; the token is the match count and a hash of the rule, scope, `set` and the sorted ids,
-   so it stands for this change on these layers. A real run over 25 matches (the review's layer limit) without it is
+   samples (3), token, needsToken}`; the token is the match count and a hash of the rule, scope, `set`, the sorted ids
+   with each one's page, and a salt of the plugin session, so it stands for this change on these layers until the plugin is reloaded. A real run over 25 matches (the review's layer limit) without it is
    refused, as is one whose token no longer matches, one that matches nothing and one over 2000 matches. Each match then
    resolves and applies as a patch by id (`patch.ts`): a misfit refuses the batch, counted with three named; each keeps
    what it replaces, so the batch is put back whole and stays one undo step. The reply is `{matched, pages}`. A locked
@@ -805,7 +807,7 @@ screens.
     screen and the fix round its check leads to; its eighth starts from nothing (a token table, then a screen bound to
     it); its ninth (`create-components` / `blank-file`) starts from a blank file: 7 colour tokens in light and dark, a
     5-component kit (two icons, a 4-variant Button set with TEXT, BOOLEAN and INSTANCE_SWAP properties, an Input, a
-    Card), then a sign-up screen of their instances — recorded at 4 calls, 7 ops, about 2,171 tokens (1,023 out, 1,148
+    Card), then a sign-up screen of their instances — recorded at 4 calls, 7 ops, about 2,305 tokens (1,101 out, 1,204
     in; the replies' `undoSteps` / `undoNote` count toward the input). Its tenth (`capture-page`) lands one captured
     page: a generic 39-node dashboard captured at 1280 px with three images (`test/fixtures/capture/sample`, the
     converter's output from a committed capture), sent by `treeFile` — recorded at 1 call, 1 op, about 184 tokens
@@ -820,10 +822,10 @@ screens.
     recorded at 1 call, 1 op, about 46 tokens (34 out, 12 in), against 14 calls, 12 ops and about 5,894 tokens for the
     four-op route (a page list, an outline per screen, then the setText ops), and the op does not grow with the matches. The
     way a run over 25 matches goes (`rule-patch-token`: the dry run, then the run carrying its token) is recorded on the
-    same job at 2 calls, 1 op, about 519 tokens (78 out, 441 in: the dry run's preview and `match`).
+    same job at 2 calls, 1 op, about 552 tokens (78 out, 474 in: the dry run's preview and `match`).
     Adding `patchWhere` to the schema and description took `toolDefinition` from 1,287 to 1,400; adding `section`,
     `createPage` and `createSection` (#184) took it to 1,449; the three prototype ops and their `reactions` field (#183)
-    took it to 1,533.
+    took it to 1,533. With the ops and fields added since, it is 1,663.
 
 ### Prototype
 
@@ -932,7 +934,8 @@ screens.
       onto it; a run with no `font` keeps them, and `decoration: "none"` clears one. A run's font is loaded and its axes checked before the batch
       runs, as a tree spec's are. Over the patch's own `styles.text` or a run's `textStyle`, style-owned font fields
       are warned about. The text is kept run by run before (keepText), so a later failure puts its old formatting back.
-    - **Keyed re-send.** A text whose `runs`, `href`, `list` or `indent` changed is built anew, as one whose `font` did.
+    - **Keyed re-send.** A text whose `runs`, `href`, `list` or `indent` changed is built anew, as one with `runs` whose `font`
+      did (a plain text's `font` is set in place, decision 11).
       The `text` beside `runs` is not compared (it is the runs joined); the words of a uniform link or list are, and
       a change of them alone is patched in place (the characters keep the first character's link and list).
     - **Review.** A patch's row shows the new characters and the number of runs.

@@ -22,7 +22,13 @@ src/
   text-paint.ts  the paint a text shows when the layer's own `fills` are left over from before a recolour
   variables.ts   design tokens, style refs, variable modes, boundVariables resolution
   prototype.ts   reactions / actions / transitions (the free interaction layer)
-  components.ts  instances, component-prop refs/overrides, whole-file design-system catalog
+  components.ts  whole-file design-system catalog (prop-defs.ts: one property definition, shared with libraries.ts)
+  instance-refs.ts  an instance's main component, the props that drive its layers, its overrides
+  node-visuals.ts   a node's own paint, read the same way by the walk and the catalog
+  transform3d.ts    the 3D transform reads (Figma beta)
+  fallback-scan.ts  `fallbacks` for a container flattened into one asset
+  change-feed.ts    what changed in the file since the plugin started
+  announce.ts       the file and page names the window sends the bridge, told again on a rename or page switch
   libraries.ts   team-library discovery (which libraries the file uses, usage-derived counts)
   motion.ts      motion / animation reads (the `motion` read option)
   assets.ts      vector/icon -> SVG, image -> PNG, reference PNG (whole-frame + on-demand single-node), dev-resource links
@@ -35,6 +41,18 @@ src/
   keyed.ts       a keyed spec re-sent: its earlier result updated in place (keyed-store.ts: what it keeps in plugin data;
                  hand-edits.ts: what the designer changed on it since)
   patch.ts       patch: an existing node's fields, by id
+  rules.ts       patchWhere: the layers a rule matches, each patched like a patch by id
+  swaps.ts       replaceWithInstance: a hand-built copy of a component becomes an instance of it
+  creates.ts     createVariables / createStyles (batch-plan.ts: what they will make, so later ops can name it)
+  component-build.ts  createTree with a component or component set root (variant-names.ts: variant renames on a re-send)
+  places.ts      where a createTree lands: its page and section
+  bind.ts        createTree `bind: true`: raw values bound to the file's variables and styles
+  images.ts      a batch's image paints
+  effect-of.ts   a spec's shadow or blur as Figma's effect
+  text-runs.ts   a text's mixed-format runs, written range by range
+  locks.ts       the designer's locked layers: nothing moved or deleted, a value change waits for review
+  node-lookup.ts lookup by id that treats a deleted main component as gone
+  around.ts      the layers Figma moves beside what a batch sets, put back on a failure
   fonts.ts       the fonts already loaded, so a batch does not wait for one again at every text; still a wait every 100 ms
   structure.ts   move / delete of any layer, within limits; a delete of one this session did not create waits for review
                  (session.ts keeps the list of what it created)
@@ -46,12 +64,14 @@ src/
   review-reads.ts what the card reads of the file (names, current values, followers, landing spot) and Show me
   review-compare.ts what the write would overwrite, read as the card goes up and again at Apply
                  (card-guard.ts: and once more right before each layer changes)
+  review-picture.ts the card's before/after picture
   toast.ts       Figma's toast; a stale red one comes down when a card goes up
   run.ts         one run's context: read options, counters, warnings, asset tables, memo caches, cancel flag
   state.ts       the run scheduler: queue, bracket (opens/closes each run's context), bridge cancels
   progress.ts    export progress frames + the cancellation flag/error (main thread -> ui.html)
   messages.ts    the main thread <-> window message contract
   relay.ts       the window's bridge relay: main-thread messages <-> socket frames (bundled into ui.html)
+  bridge-auth.ts the plugin's side of the bridge handshake (bundled into ui.html)
   util.ts        pure helpers (hex, base64, rounding)
 figma-augment.d.ts  local typing shims for API newer than the pinned typings (empty by default)
 ui.template.html the window's source; build.ts splices the relay bundle in at its `/*@relay*/` marker
@@ -68,8 +88,9 @@ nothing on the bridge can set it. The setting is saved per user for every file (
 Every applied or refused batch shows a Figma toast and a line in the window.
 
 **Review each change first** (on by default, saved the same way) holds a write that resolves against the file on a
-card at the top of the window; with it clear, a source edit, a bulk change by rule, or one taking the layers changed
-since the last approval over 25 still waits (`bridge/src/review-policy.ts`). The card lists the change in plain words
+card at the top of the window; with it clear, a source edit, a bulk change by rule, a change to a locked layer, a
+delete of a layer this session did not create, or one taking the layers changed since the last approval over 25 still
+waits (`bridge/src/review-policy.ts`). The card lists the change in plain words
 with old → new values, Show me, Details, **Apply**, **Reject** with a reason that goes back to the agent, and for a
 source edit or a large batch **Preview on canvas** → **Keep** / **Put back** (`src/review.ts`). Put back leaves what the designer changed meanwhile
 (`src/kept.ts`), and Apply shows the card anew when a value it would overwrite changed (`src/review-compare.ts`). The agent waits on a
@@ -110,8 +131,8 @@ folder and prints the manifest to import once; see `../bridge/README.md` ("The F
   switch this back to `typeRoots: ["./node_modules/@figma"]`: the TypeScript 7 native compiler no
   longer auto-includes packages found that way, so the globals would go missing (`Cannot find name
   'figma'`). Adding an explicit `typeRoots` alongside `types` also breaks it (`TS2688`).
-- The serializer reads across the whole `SceneNode` union with `"x" in node` guards, so it types
-  `node` broadly and uses `(node as any)` for dynamic-key loops and beta props; the **value-level**
+- The serializer reads across the whole `SceneNode` union with `"x" in node` guards, with no `any`
+  (the `lint:any` suite bans it); the **value-level**
   typing (Paint/Effect/text/variable shapes) lives in the helper modules, which is where the
   historical silent-drop bugs actually were.
 

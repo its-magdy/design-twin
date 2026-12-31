@@ -234,7 +234,7 @@ For each: the profile's approximation, and whether the designer accepts it.
 - Illustrations, images, shadows and elevation in dark mode (dark elevation usually = lighter
   surface, not shadow). Status bar content color per theme.
 - Brand vs platform dynamic color (Android Material You) — opt out?
-- `design-system.json` `colorProfile: display-p3` → hex values are clamped to 8-bit sRGB; use P3 color
+- `design-system.json` `colorProfile: display_p3` → hex values are clamped to 8-bit sRGB; use P3 color
   APIs where exactness matters.
 
 ## 16. Localization and RTL

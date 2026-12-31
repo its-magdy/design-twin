@@ -34,6 +34,12 @@ layer binds; cross-file warnings carry a `confirm` question (also in `questions[
 | `contrast-manual` | info | an image/gradient/video is in the background stack, or the text itself is painted with a gradient or an image that shows: all of it, or a part of a text in several colours (the message quotes the part) | eyedropper the screenshot |
 | `missing-component-states` | warning (info when the catalog row is sampled from instances — `components.library.json`) | control kind from component name → required states vs variant option values + boolean prop names. Lookup (the row's `catalog`/`matchedBy` say which hit): by KEY in `--catalog`, the `--design-system` dir's catalog (`components.local.json`, or a library dir's `components.json`), then each `libraries/<dir>/components.json` beside the export; else by NAME in the same order (a discovered library only if it shares a variable collection with the screen; rows sharing a name are read together), plus the states `components.library.json` saw in use; else `components.library.json` alone (sampled → info) | the state may be a separate component or a boolean |
 | `component-states-unchecked` | warning | a control (not an icon exported as an asset) that no catalog defines — its states were not checked; also asked as a question | pass the catalog that defines it (usually a library export) |
+| `undesigned-open-state` | info | an input instance that reads like a select/picker (a "Select …"/"Choose …"/"Pick …" prompt, or a chevron/caret/calendar layer) whose component draws no open variant; search and filter fields are skipped | screenshot; ask for the native picker or a designed list |
+| `non-text-contrast` | warning (info if background assumed white) | an input/select/toggle border below 3:1 against the colour around the control, with no fill that reaches it; one per border and backdrop on a screen | screenshot |
+| `near-token-color` | info | an unbound opaque colour within ΔE 1 of a token's value, not equal to it | ask: typo or deliberate; the build keeps the literal |
+| `default-copy-in-instance` | info | instances showing the component's default text where other instances of it override that layer | ask: placeholder or intended copy |
+| `duplicate-root-subtree` | warning | an `absolute` direct child of the root with the same visible texts and size as an in-flow node (two texts or more, or at least half the root's width) | screenshot; build the in-flow one |
+| `prototype-target-not-exported` | warning | a dialog/overlay the screen opens or swaps to that no index of the export lists; one per screen | search `design/export/pages` for the id, else pull it |
 | `detached-instance` | warning | `detachedFrom` | |
 | `self-inconsistent-geometry` | warning | padding + the FLOW children's heights (hidden and `absolute` children excluded) contradict `box.h`: content overflows a fixed/fill box, or differs either way from a hug box | compare with the screenshot |
 | `low-token-binding` | warning | a category with ≥5 values under 50% bound | |
@@ -55,15 +61,16 @@ Component kinds and required states:
 | Kind (name matches) | web | touch platforms |
 |---|---|---|
 | button (button, btn, cta, chip, icon button) | hover, pressed, focus, disabled | pressed, disabled |
-| input (input, text field, search, select, dropdown, textarea) | focus, error, disabled | focus, error, disabled |
+| input (input, text field, search, textarea) | focus, error, disabled | focus, error, disabled |
+| select (select, dropdown, combobox, multi-select, picker) | hover, focus, disabled, error, open | focus, disabled, error, open |
 | toggle (checkbox, radio, switch, toggle) | selected, disabled | selected, disabled |
 | tab (tab, segmented, nav item) | selected | selected |
 | link | hover, focus | pressed |
 
 State synonyms matched case-insensitively against whole option values: pressed = pressed/press/active/
-tapped/down; focus = focus/focused/focus-visible; disabled = disabled/inactive; error = error/invalid/
-danger/destructive; selected = selected/checked/on/active/current; loading = loading/busy/in progress;
-hover = hover/hovered. Focus and loading are still worth asking about even when not "required".
+tapped/down; focus = focus/focused/focus-visible; disabled = disabled/inactive; error = error/invalid
+(not danger/destructive, which are style variants); selected = selected/checked/on/active/current; loading =
+loading/busy/in progress; open = open/opened/expanded; hover = hover/hovered. Focus and loading are still worth asking about even when not "required".
 
 ## Known false positives
 - **Screen states** are detected by layer names and copy (loading/skeleton/spinner, empty/no results, error/

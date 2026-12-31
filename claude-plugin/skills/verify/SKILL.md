@@ -186,8 +186,8 @@ What it prints, and why each part matters:
   build is never graded on layers the designer switched off.
 - **`notComparable`** lists design values the method cannot compare, each with the reason — a gap
   that is auto-layout slack (a `space-between`/`space-evenly`/`space-around` row, a row whose child
-  fills the main axis, fewer than two laid-out children), or a shadow, a gradient, a dashed stroke,
-  italics or an underline. They are stated so nobody mistakes them for passes: check those by eye.
+  fills the main axis, fewer than two laid-out children), or a shadow or blur, a gradient, image or stacked
+  fill or stroke, a dashed stroke, italics, underline or strikethrough. They are stated so nobody mistakes them for passes: check those by eye.
 - **Positions are frame-relative** — the file's `coordinates` field says exactly how to measure them.
 - It is byte-deterministic, and it says so when it **replaces** an existing expectation that differed,
   naming any `.measured.json`/`.report.json` beside it that is now stale. Every report records the
@@ -258,13 +258,15 @@ carries that key at all.
 
 The verdict is one of four values:
 
-- **pass** — nothing open: no mismatch, every designed interaction driven and working, everything measured.
+- **pass** — nothing open: no high or medium mismatch (low ones stay listed and do not block, unless a cap lowered them: see incomplete), every designed
+  interaction driven and working, everything measured.
 - **pass-with-deviations** — nothing open, and at least one delta the user accepted (a plan waiver) or
   one interaction the user descoped. The accepted deltas stay listed in the report, marked `accepted`
   with who and why; say them as deviations, never as "matches". It exits 0 like `pass`.
 - **fail** — a high-severity mismatch (type, colour by more than 1 step out of 255, copy, or a node the design places inside the
-  frame rendering outside it — except below the fold of a page that scrolls: a non-fixed node pushed
-  down past the frame's bottom edge by a longer page is medium, so incomplete), a designed interaction that was driven and did not work, or a
+  frame rendering outside it — except below the fold of a page that scrolls: a node, neither fixed nor absolute, pushed
+  down past the frame's bottom edge by a longer page is medium, so incomplete, as is one still inside a frame that
+  renders larger than designed), a designed interaction that was driven and did not work, or a
   component the probe explicitly reported absent (`present: false`) — unless the run's integrity failed (below).
 - **incomplete** — medium mismatches (size, spacing, radius, position), interactions nobody probed,
   node specs never measured (a layer Figma could not read is always one, until it is fixed and pulled again), fields the probe did not report, deltas on low-confidence matches (any
