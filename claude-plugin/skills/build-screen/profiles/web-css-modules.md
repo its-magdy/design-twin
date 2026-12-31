@@ -71,6 +71,12 @@ Use it inside the module CSS (`color: var(--color-text)`), not inline literals.
   it puts the brand aside, as in Figma, and shows the parent's own values without the brand's overrides). Its names keep
   the Figma name's case and turn `/` and spaces into `-`: `Primary/Primary` → `--Primary-Primary`,
   `Space 4` → `--Space-4`. CSS has no built-in scale for them to shadow, so there is no prefix.
+- Figma's text and effect styles are in `tokens.css` too, when it was made from a design system's or library's
+  `tokens.json`: `Heading/Large` → `font: var(--text-Heading-Large)`, then the values `font` does not hold, each when the
+  file has it (`letter-spacing: var(--text-Heading-Large-letter-spacing)`, `-text-transform`, `-font-variant-caps`,
+  `-text-decoration-line`, `-text-indent`, `-text-wrap`; after `font`, which resets some of them). `Card/Raised` →
+  `box-shadow: var(--shadow-Card-Raised)`, `filter: blur(var(--blur-Card-Raised))`, `backdrop-filter:
+  blur(var(--backdrop-blur-Card-Raised))`. A node with `styles.text` / `styles.effect` takes these, not retyped values.
 - A name ending in `-<8 hex>` (`--Space-4-1a2b3c4d`) means two Figma variables share that name with
   different values; the suffix is the variable's key. Use the one whose key the screen's own
   `.vars.json` carries.

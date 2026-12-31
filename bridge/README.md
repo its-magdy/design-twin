@@ -982,8 +982,10 @@ The generated `tokens.css` / `theme.css` start with a provenance line (`designtw
 variables · sha256 <12>`); `tokens.js <input> --check <file>` exits 0 when the file is current, 1 when the
 input has changed since (stale), 2 when the file has no such line (regenerate once; `tokens.js` never replaces a CSS or native file without the line: it writes nothing and exits 1, so move the file away first) or names a different source file (pass that one; a design-system `tokens.json` and a library's are told apart by their parent directory) or the command line is wrong (usage errors are 2 there, never 1). `--lookup <hex>`
 (repeatable; `ffbc1c` or a quoted `'#ffbc1c'`) lists the COLOR variables with that exact value, per mode, following aliases.
-With `--native <platform>` it also reads the style files beside the input (`styles.text.json`, `styles.effect.json`:
-each text style becomes the platform's text style, each effect style its shadows and blurs), and the native file's line adds ` · <n> styles · sha256 <12>` for them.
+It also reads the style files beside the input (`styles.text.json`, `styles.effect.json`): with `--native <platform>` each text style becomes the platform's text
+style and each effect style its shadows and blurs; in `tokens.css` / `theme.css` they are custom properties after the variables' (`--text-…`, `--shadow-…`, `--blur-…`,
+`--backdrop-blur-…`), and the JSON files hold none. The file's line adds ` · <n> styles · sha256 <12>` for them (a CSS file's only when there are some; `--check` on one
+made without them says so). In a Display P3 file the colours stay hex, which code reads as sRGB: a warning and a comment in the file say it.
 A missing style file is fine; one that is there but cannot be read ends the run with exit 2 and nothing written.
 The files of a run are put in place together once all are written: a run that cannot write one of them, or that finds a
 file where a folder goes or a folder where a file goes, says which in one line, exits 1 and leaves the output folder as it was.
@@ -1780,7 +1782,7 @@ tables' own. It goes first in a batch, like them; the 50-op limit counts the tab
   token inside another token (a token cannot also be a group; DTCG puts a group's own token in `$root`; a `$root`
   with no `$value` is read as the group itself), a `$value` on the document root (a token needs a name), a name that is
   empty or has `.`, `{` or `}` in it, and every token under such a name. A description is not carried. A collection over 1,000 variables is refused.
-- From a CSS file: each custom property is a token, named as written without its `--` (`--color-bg` is `color-bg`; CSS
+- From a CSS file (the Figma text and effect styles in a `tokens.css` / `theme.css` that `tokens.js` wrote are left out, in one `unmapped` entry: they are styles, not variables): each custom property is a token, named as written without its `--` (`--color-bg` is `color-bg`; CSS
   has no groups, so write `\/` in a name to keep one: `--color\/bg` is `color/bg`). `:root`, `html` and Tailwind's
   `@theme` (and `@layer` around them) give the base values. A theme selector gives a mode: `[data-theme="dark"]`
   (alone, or on `:root` or `html`), `.dark` or `.light`, a class on `:root` or `html` (`html.sepia`), and

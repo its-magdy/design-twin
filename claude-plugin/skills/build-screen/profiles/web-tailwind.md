@@ -111,20 +111,26 @@ and are written there in plain CSS. This file gives the Tailwind form and what i
 - `theme.css` holds only CSS-usable tokens: font families are `--font-figma-*` (each resolves to a family with a generic
   fallback, `"Inter Display", sans-serif`), applied as `font-figma-*`; STRING tokens that are not font families (a
   style name like "Semi Bold") are left out with a warning — use the weight value.
+- Figma's text and effect styles are in `theme.css` too, when it was made from a design system's or library's
+  `tokens.json`: text style `Heading/Large` → `text-figma-heading-large` (size, line height, letter spacing, weight) with
+  `font-figma-heading-large`; effect style `Card/Raised` → `shadow-figma-card-raised`, `blur-figma-…`,
+  `backdrop-blur-figma-…`. A comment at the top lists each style's classes, with the ones to add beside them (`italic`,
+  `uppercase`, `text-balance`). A node with `styles.text` / `styles.effect` takes that line, not retyped values.
 - Figma's "fully rounded" corner (a literal 1e9) is emitted as `9999px`; `rounded-full` is equivalent.
 - With `--web tailwind`, `tokens.js` writes **only `theme.css`** to the given directory — the generic
   handoff set (`tokens.dtcg.json`, `tokens.css`, `tokens.resolver.json`, `tokens/`) is not written there;
   pass `--also-generic` if you need it, and put it under `design/`, not the app's source tree.
 
-**Effects** (the rules: `web-common.md`) — `background_blur` → `backdrop-blur-[radius/2 px]` + a translucent
+**Effects** (the rules: `web-common.md`) — a named effect style → its `shadow-figma-*` / `blur-figma-*` /
+`backdrop-blur-figma-*` class. Else `background_blur` → `backdrop-blur-[radius/2 px]` + a translucent
 background; `layer_blur` → `blur-[radius/2 px]`. `drop_shadow` → `shadow-[x_y_radius_spread_color]`; `inner_shadow` →
 `shadow-[inset_x_y_radius_spread_color]`; several → comma-join in one arbitrary value; on a TEXT node →
 `[text-shadow:x_y_radius_color]`. `blendMode` → `mix-blend-{mode}`; paint `blend` → `bg-blend-{mode}`. `rotation` →
 `rotate-[${-rotation}deg]` (negate); `flipped` → `-scale-x-100`; `skew` → `skew-x-[${deg}deg]`.
 
 **Text metrics** — sizes in rem (`text-[px/16 rem]`) so user zoom works; fluid type → `clamp()` with rem bounds.
-- Set the line height on every text element: `text-[…]` and the generated `text-figma-*` set only `font-size` (only a
-  theme size with a `--text-*--line-height`, like `text-sm`, carries one), so an inherited leading leaks in. Use
+- Set the line height on every text element: `text-[…]` and a font-size variable's `text-figma-*` set only `font-size` (only a
+  theme size with a `--text-*--line-height`, like `text-sm` or a Figma text style's `text-figma-*`, carries one), so an inherited leading leaks in. Use
   `leading-*` or the size/leading shorthand `text-[0.875rem]/[1.25rem]` (also `text-figma-body/[1.25rem]`).
 - `font.lineHeight`: `percent` → unitless `leading-[pct/100]`; `px` → rem like the size, `leading-[px/16 rem]` (20px →
   `leading-[1.25rem]`); `auto` → `leading-[normal]` (`leading-normal` is Tailwind's 1.5, not CSS `normal`).
@@ -179,7 +185,8 @@ namespace — the font sizes (every `--text-figma-*` in theme.css), the spacing 
 `text: ['huge']`. Unregistered, twMerge reads `text-figma-<size>` as a colour, so a colour plus a size drops one of
 the two, and a size against another size (`text-sm`) is not merged; `p-figma-space-4` against `p-figma-space-6`, or
 `rounded-figma-md` against `rounded-figma-lg`, keeps both, so the stylesheet order decides and the caller's override
-can lose. Or don't accept conflicting utilities: expose a prop.
+can lose. The same goes for the `font`, `shadow`, `blur` and `backdrop-blur`
+names of the Figma styles (`shadow: ['figma-card-raised', …]`; `backdrop-blur` reads the `blur` key). Or don't accept conflicting utilities: expose a prop.
 
 **Output** — React function components (`.tsx`), one screen per file under `outputDir`, colocate helpers; an asset
 may also be `next/image` in a Next project.

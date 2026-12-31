@@ -65,12 +65,16 @@ Figma ──▶ extractor ─────┤                        ──▶ pe
   struct with one instance per mode and an `EnvironmentValues` entry; Compose an `@Immutable` data class
   with one instance per mode and a `staticCompositionLocalOf`; Flutter a `ThemeExtension`; React Native
   typed objects keyed by mode. Text and effect styles (`styles.text.json`, `styles.effect.json` beside the catalog) ride in the same file as
-  each platform's text style (`TypographyTokens`) and shadow type (`EffectTokens`). A Compose file also writes Material 3 `lightColorScheme()` /
+  each platform's text style (`TypographyTokens`) and shadow type (`EffectTokens`); in `tokens.css` / `theme.css` as custom properties after the
+  variables' (`--text-…`, `--shadow-…`, `--blur-…`, `--backdrop-blur-…`; `tokens-web-styles.ts`), a bound value as `var()` so that it follows the modes. The DTCG and
+  resolver files hold variables only. A Compose file also writes Material 3 `lightColorScheme()` /
   `darkColorScheme()` when one collection's colour names map cleanly onto the roles (else none — never a guess). The
   asset-catalog colours first planned here were not built.
 - **Color**: carry `display-p3` components when `documentColorProfile` is P3 (always with a `hex`
   sRGB fallback — do not downgrade at extraction). Keep alpha. (DTCG 2025.10 structured color.)
   Note: Style Dictionary v4 does not yet fully support 2025.10 structured `$value`; the `hex` fallback covers it.
+  `tokens.css`, `theme.css` and the native files hold the P3 values as hex, which code reads as sRGB: said on stderr and in a comment, not
+  converted, because every build check compares hex.
 
 ### Components / variants / props — key-based map + transform vocabulary
 - **Key on the stable component `key`; name is a low-confidence fallback only.** Name-matching is the
