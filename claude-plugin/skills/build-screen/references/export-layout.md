@@ -175,8 +175,8 @@ twins. Use it as a **secondary lookup, never as the codegen source**:
 ## `pages/index.json` — finding a screen
 
 `design/export/pages/index.json` is the root, run-wide manifest + a lean `pageDirs[]`
-(`{page,pageId,dir,index,layers}`, where `index` points at that page's own index file — NOT the full
-layer list).
+(`{page,pageId,dir,index,layers}`, where `index` points at that page's own index file and `layers` is a
+count), plus a root `layers[]` with every page's rows in one list.
 
 - `page` is the display name and is **not unique** — Figma allows two pages with the same name. If a
   name matches more than one entry, tell them apart by `pageId` (the stable Figma page id), never by

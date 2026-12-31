@@ -1267,7 +1267,7 @@ the current page):
 | `patchWhere` | `where` (a rule: `text`, `fill`, `variable`, `instanceOf`, `name`; every one given must hold), `set` (as a patch's) | `scope` (`"selection"`, `"page"` — the current page, the default — `"file"`, or page names or ids), `token` (the dry run's, needed above 25 matches; below) |
 | `move` | `nodeId`, `parentId` (a layer, and its new parent; limits below) | `index` (its place among the new parent's children, 0 first; last when absent) |
 | `delete` | `nodeId` (a layer, with everything inside it; limits below) | — |
-| `replaceWithInstance` | `nodeId` (a frame or group built by hand as a copy of a component), `component` (the component's exact name, key or id; a set or a variant) | `props` (property values by name, as an instance spec's; they win over what is carried over). In a batch that holds only swaps (below) |
+| `replaceWithInstance` | `nodeId` (a frame or group built by hand as a copy of a component), `component` (the component's exact name, key or id; a set or a variant) | `props` (property values by name, as an instance spec's, except an instance-swap property, which is refused; they win over what is carried over). In a batch that holds only swaps (below) |
 | `setVariable` | `variable` (a local variable's exact name, key or id), and `values` (mode name or modeId → value) or `value` (a collection with one mode) | — |
 | `setStyle` | `style` (a local paint, text or effect style's exact name, key or id), `set` (the fields to change, below) | — |
 | `createVariables` | `collection` (a local collection's exact name or id; made when the file has none), `variables` (rows `[name, type, …a value per mode]`, below) | `modes` (the mode names, in the order of each row's values; leave it out for a collection with one mode) |
@@ -2047,8 +2047,8 @@ Use it for anything past a quick look. Two things make it not optional:
   `writeToDisk: false` opts out of that — an oversized result is then an error naming the size,
   never a payload cut off mid-JSON (a screen's outline still comes back, unless you asked for `format: "json"`).
 
-Every export result (written or inline) carries `sourceFile` (the Figma file it came from) and
-`durationMs {total, request, write}`. When an implicit spill replaces a file whose content differs (the stamps
+Every export result (written or inline) carries `durationMs {total, request, write}`. `sourceFile` (the Figma file
+it came from) is on an inline result and in the screen files written to disk. When an implicit spill replaces a file whose content differs (the stamps
 `exportedAt`/`generatedAt` aside), the previous one is kept one level as `<file>.prev` and the note names it. A screen
 spill (`figma_export_url`/`figma_export_selection`) keeps ONLY `<screen>.json.prev` (`wrote.prev`) — its `.vars.json`,
 `.assets.json`, `pages/index.json` and the merged `variables.json` are replaced with no copy, so a restored `.prev` is
