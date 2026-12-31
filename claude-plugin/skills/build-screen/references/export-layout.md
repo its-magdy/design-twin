@@ -66,7 +66,7 @@ space after the colon, and a hit prints that node's line (keys written after `ch
   union last); `theme-tokens.md` has the order and why. Add the flag your profile names to get ONE theme
   source file in the stack's own shape (`--native <profile>` on a native stack; the web profiles say which `--web`
   target and what the generated names look like). With that flag only that file is written; `--also-generic` writes
-  the DTCG set as well.
+  the generic set (`tokens.dtcg.json`, `tokens.css`, …) as well.
 - **`design/audit/<screen>.json|md`** — the pre-build audit, if run. Read its `crossFile` section
   first: it answers whether this screen even comes from the design system sitting beside it.
 - **`design/target.json`** — which stack to emit. `dtwin init` always writes it; `profile: null` means
