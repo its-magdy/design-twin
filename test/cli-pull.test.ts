@@ -17,6 +17,8 @@ import type { ScreenReply, ScreenshotReply, WhoamiReply } from "../bridge/src/co
 import type { ChangeRecord, ChangesReply } from "../bridge/src/change-feed.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { bridgeEnv, dtwin as runDtwin, startChild, DTWIN } from "./children.ts";
+import { BRIDGE_VERSION } from "../bridge/src/staleness.ts";
+import { PLUGIN_MENU } from "../bridge/src/hints.ts";
 
 const PORT = 8789;
 const TOKEN = "cli-pull-test-token";
@@ -24,9 +26,9 @@ const TOKEN = "cli-pull-test-token";
 // ---------------------------------------------------------------- the fake plugin
 
 /** Dials the bridge (retrying until it listens — the CLI is still starting), announces itself, answers commands. */
-function dialPlugin(hello: { instanceId: string; file: string; fileKey: string }, handlers: Handlers, opts: { startAfterMs?: number } = {}): FakePlugin {
+function dialPlugin(hello: { instanceId: string; file: string; fileKey: string }, handlers: Handlers, opts: { startAfterMs?: number; pluginVersion?: string } = {}): FakePlugin {
   return fakePlugin(PORT, {
-    token: TOKEN, hello: { ...hello, page: "Home", pluginVersion: "0.0.0" }, on: handlers,
+    token: TOKEN, hello: { ...hello, page: "Home", pluginVersion: opts.pluginVersion ?? "0.0.0" }, on: handlers,
     redial: { ...(opts.startAfterMs !== undefined ? { startAfterMs: opts.startAfterMs } : {}), everyMs: 100 },
   });
 }
@@ -69,6 +71,17 @@ try {
     check("the connect wait is real (the plugin dialled in ~0.4 s late) and total >= connect", m !== null && Number(m[2]) >= 0.3 && Number(m[1]) >= Number(m[2]));
     check("a short wait does not print the reconnect hint", !/plugin reconnecting/.test(r.stderr));
     check("the bare `done.` line is gone", !/\[dtwin\] done\.\s*$/m.test(r.stderr));
+    // The plugin that answered is older than this dtwin (0.0.0 here; a 0.3.1 one after an update that skipped the
+    // plugin): the pull works, and says so once.
+    const notes = r.stderr.split("\n").filter((l) => l.startsWith("[dtwin] note: plugin v"));
+    check(`a pull through a plugin older than this dtwin says so once, with the reload and \`dtwin plugin update\` (${JSON.stringify(notes)})`,
+      notes.length === 1 && notes[0] === `[dtwin] note: plugin v0.0.0 is older than this ${BRIDGE_VERSION} bridge — reload the plugin in Figma (${PLUGIN_MENU}) to pick up recent fixes. If it still says so afterwards, run \`dtwin plugin update\` first.`);
+    const dir2 = path.join(tmp, "current");
+    fs.mkdirSync(dir2);
+    const now = dialPlugin({ instanceId: "fig-a", file: "Sample App", fileKey: "KEYA" }, { exportNode: () => nodeReply() }, { pluginVersion: BRIDGE_VERSION ?? "0.0.0" });
+    const r2 = await dtwin(dir2, ["pull", "out", "--node", "1:2", "--timeout", "30"]);
+    now.stop();
+    check("…and nothing of the kind through a plugin of this dtwin's version", r2.code === 0 && typeof BRIDGE_VERSION === "string" && !/older than this/.test(r2.stderr));
   }
   // a `queued` frame (the plugin's run waits behind another in that file) is said once; `start` never is.
   console.log("\ncli pull — queued behind another run:");

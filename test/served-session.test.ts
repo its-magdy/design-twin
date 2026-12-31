@@ -9,6 +9,7 @@ import { fakeClock } from "./fake-clock.ts";
 import { malformed } from "./fixtures.ts";
 import { createServedSession } from "../bridge/src/served-session.ts";
 import type { DaemonBridge, SessionFrame } from "../bridge/src/served-session.ts";
+import { BRIDGE_VERSION } from "../bridge/src/staleness.ts";
 import type { Cmd, Commands } from "../bridge/src/commands.ts";
 import type { Sent, UpstreamRequest } from "../bridge/src/route.ts";
 import type { ClientRow, ProgressTick } from "../bridge/src/server-core.ts";
@@ -85,7 +86,7 @@ console.log("\nserved-session — __ping, __status, __shutdown:");
   const { clock, s, client, asked, events, order } = world(300);
   const a = client();
   a.send({ cmd: "__ping", id: "p1" });
-  ok("[control] __ping answers who this daemon is, with the id", JSON.stringify(last(a.out)) === JSON.stringify({ ok: true, id: "p1", result: { daemon: true, pid: 4242, port: 8787 } }));
+  ok("[control] __ping answers who this daemon is and which dtwin version, with the id", typeof BRIDGE_VERSION === "string" && JSON.stringify(last(a.out)) === JSON.stringify({ ok: true, id: "p1", result: { daemon: true, pid: 4242, port: 8787, version: BRIDGE_VERSION } }));
   clock.advance(120);
   const before = s.status();
   a.send({ cmd: "__status" });
@@ -93,12 +94,23 @@ console.log("\nserved-session — __ping, __status, __shutdown:");
   ok("[control] __status is the session's snapshot: the bridge's port, connection and clients, the idle window and how long it has been quiet",
     st.daemon === true && st.pid === 4242 && st.port === 8787 && st.pluginConnected === true && JSON.stringify(st.clients) === JSON.stringify([ROW]) &&
     st.connection === null && st.idleMs === 300 && before.idleForMs === 120 && st.idleForMs === 0);
+  ok("[control] …and the dtwin version that holds the bridge, which the asking side compares with its own", st.version === BRIDGE_VERSION && typeof st.version === "string");
   const mark = order.length;
   a.send({ cmd: "__shutdown", id: "s1" });
   ok("[control] __shutdown answers first, then shuts down (release, bridge close, the log line — in that order)",
     order.slice(mark).join("|") === `write ${JSON.stringify({ ok: true, id: "s1", result: { stopped: true } })}|released|bridge closed|log daemon stopped.` &&
     s.stopped && events.join("|") === "released|bridge closed");
   ok("[control] none of them was forwarded", asked.length === 0);
+}
+{
+  // What a dtwin older than 0.4.0 answers (asked of a real 0.3.1): the same frames, with no version in them.
+  const f = fakeBridge();
+  const s = createServedSession(f.b, { idleMs: 0, clock: fakeClock(), pid: 4242, version: null });
+  const out: SessionFrame[] = [];
+  const c = s.connect((fr) => { out.push(fr); });
+  c.line(JSON.stringify({ cmd: "__ping" }));
+  ok("[control] `version: null` stands in for a dtwin from before 0.4.0: __ping and __status carry no version",
+    JSON.stringify(last(out)) === JSON.stringify({ ok: true, result: { daemon: true, pid: 4242, port: 8787 } }) && !("version" in s.status()));
 }
 {
   const { s } = world(0);

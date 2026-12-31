@@ -52,8 +52,8 @@ or MCP once someone's pulling repeatedly or wants Claude to query Figma live.
 - When the owner ends, whoever needs the bridge next opens it, and reads that were running are sent again. A
   `figma_write` that was running is not: its error says to look at the file first.
 - Two bridges (a different `FIGMA_BRIDGE_PORT`, `8788` or `8789`) with the same token work as one: every command sees the
-  files of both. One with another token, or an older dtwin, is named in the listing and its files are not used. (On
-  Windows one with another token cannot be found, so it is not named; an older dtwin's files are used.)
+  files of both. One with another token, or another dtwin version, is named in the listing and its files are not
+  used. (On Windows one with another token cannot be found, so it is not named.)
 - "It is not certain which Figma file this is for" means that another file may be open where it cannot be seen. The
   message says why. Name the file with `--client` / `client` (its connId or fileKey always works); do not repeat the call
   without it.
@@ -128,8 +128,22 @@ manual version:
 its PATH. The plugin's SessionStart hook prints this when `bun` is missing or older than 1.4.2.
 
 **This Claude Code plugin** is installed if this skill loaded. On another machine: `claude plugin marketplace add
-its-magdy/design-twin`, then `claude plugin install designtwin@designtwin-marketplace`;
-`claude plugin update designtwin@designtwin-marketplace` (then restart) picks up a release.
+its-magdy/design-twin`, then `claude plugin install designtwin@designtwin-marketplace`.
+
+**Upgrading: all three parts together, in this order.** A `dtwin serve` daemon and Claude Code's MCP server keep
+running the version they started with, so they are stopped on the way:
+1. `bun add -g @design-twin/dtwin@latest` (or `brew upgrade dtwin`).
+2. `dtwin --stop`.
+3. Quit Claude Code.
+4. `dtwin plugin update`.
+5. In Figma, close the plugin and run it again, with Plugins → Development → Hot reload plugin on.
+6. `claude plugin marketplace update designtwin-marketplace`, then
+   `claude plugin update designtwin@designtwin-marketplace`.
+7. Start Claude Code again.
+
+From inside a session, tell the user that steps 3 and 7 end it, and let them run the steps. When steps 2 and 3 were
+skipped, the updated `dtwin` refuses to work through the earlier one: its error says "an older dtwin … is still
+running" and names `dtwin --stop`, and `dtwin doctor` shows the same on its Daemon line.
 
 1. **Install `dtwin`** — it also carries the Figma plugin, so even the manual export path wants it. `which dtwin`; if it
    isn't there: `bun add -g @design-twin/dtwin` (it needs Bun on PATH, even installed with npm; `dtwin` lands in
@@ -146,10 +160,10 @@ its-magdy/design-twin`, then `claude plugin install designtwin@designtwin-market
    (`dtwin plugin path` prints it again; `--open` shows it in Finder / Explorer). Figma desktop → **Plugins →
    Development → Import plugin from manifest…** → pick that file (the folder is hidden: ⌘⇧G in the macOS file
    picker, or paste the path into Windows' File name box). In a clone of the Design Twin repo, import its
-   `figma-plugin/manifest.json` instead. Later versions replace the files in place (every `dtwin` that starts a
-   bridge refreshes the copy; `dtwin plugin update` does it now) — with Plugins → Development → Hot reload plugin
-   on, reopening the plugin runs them (with it off, Figma keeps the old code); re-import only if a new permission
-   still does not work after that. Already imported from somewhere else (the package folder, an old clone)?
+   `figma-plugin/manifest.json` instead. Later versions replace the files in place (`dtwin plugin update`, step 4 of
+   Upgrading above; a `dtwin` that starts a bridge refreshes the copy too) — with Plugins → Development → Hot reload
+   plugin on, reopening the plugin runs them (with it off, Figma keeps the old code); re-import only if a new
+   permission still does not work after that. Already imported from somewhere else (the package folder, an old clone)?
    Remove that one in Plugins → Manage plugins; `dtwin plugin status` says which copy is current.
 3. **Pick an export path:**
    - **Just one screen, no bridge** → click the plugin's export buttons and save the downloads

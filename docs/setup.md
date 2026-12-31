@@ -209,15 +209,34 @@ Working on the Design Twin repo itself? The `designtwin` plugin isn't installed 
 
 ## Upgrading
 
+Update all three parts together (`dtwin`, the Figma plugin, the Claude Code plugin), and restart what is running: a
+`dtwin serve` daemon and Claude Code's MCP server keep running the version they started with.
+
 ```bash
-bun add -g @design-twin/dtwin@latest   # or: brew upgrade dtwin
-dtwin plugin status                    # confirms the plugin copy matches this dtwin
+bun add -g @design-twin/dtwin@latest                       # 1. update dtwin (or: brew upgrade dtwin)
+dtwin --stop                                               # 2. stop the dtwin that is still running
+                                                           # 3. quit Claude Code
+dtwin plugin update                                        # 4. update the Figma plugin's files
+                                                           # 5. in Figma: close the plugin and run it again
+claude plugin marketplace update designtwin-marketplace    # 6. update the Claude Code plugin
+claude plugin update designtwin@designtwin-marketplace
+                                                           # 7. start Claude Code again
 ```
 
-Then reopen the plugin in Figma, with hot reload on.
+`dtwin doctor` then confirms it; `dtwin --version` and `dtwin plugin status` name the versions.
 
-Upgrading the package updates the installed plugin copy in place the next time `dtwin` starts a bridge (or run
-`dtwin plugin update`): with **Plugins → Development → Hot reload plugin** on, reopen the plugin and it runs the new
-code — new manifest permissions included — with no re-import. (With hot reload off, Figma keeps running the code it
-already loaded.) Re-import only if a new permission still does not work after that. The same goes for a clone after
-`git pull`.
+- **Steps 2 and 3.** Until they are stopped, the earlier `dtwin serve` and the MCP server inside Claude Code hold the
+  bridge with the old code. The updated `dtwin` does not work through another version: a command says that an older
+  dtwin is still running and names `dtwin --stop`, and `dtwin doctor` shows it on its Daemon line. `dtwin --stop` says
+  `no daemon is running` when there was none. A bridge on another port (`FIGMA_BRIDGE_PORT`) is stopped with the same
+  variable set. Start `dtwin serve` again afterwards if you use it.
+- **Steps 4 and 5.** `dtwin plugin update` replaces the files of the installed plugin copy in place. In Figma, with
+  **Plugins → Development → Hot reload plugin** on, close the plugin and run it again: it runs the new code, new
+  manifest permissions included, with no re-import. (With hot reload off, Figma keeps running the code it already
+  loaded.) Re-import only if a new permission still does not work after that. Your bridge token stays as it is: there
+  is nothing to paste again. A plugin window that says `update dtwin` found a dtwin older than itself: do steps 1 to 3.
+- **Step 6** changes nothing in a session that is open: the new skills, hooks and MCP server load when Claude Code
+  starts (step 7).
+
+In a clone, `git pull` and `bun install` take the place of steps 1 and 4 (the plugin is imported from the checkout
+itself), and step 6 does not apply when Claude Code is started with `--plugin-dir`.

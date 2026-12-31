@@ -98,6 +98,8 @@ export interface ServeOptions {
   proofKey?: Buffer;
   /** What the session's idle clock runs on (clock.ts; systemClock when absent) — a suite's fake one steps it. */
   clock?: Clock;
+  /** the version it reports (served-session.ts): a suite's stand-in for another dtwin; null for one older than 0.4.0 */
+  version?: string | null;
 }
 
 /** What a request through the daemon takes beside its frame (the frame carries the command, its budget, target
@@ -120,6 +122,11 @@ export interface DaemonRequestOptions {
  *  reply, and the connected file the daemon's bridge used (null from an older daemon). */
 export interface DaemonConnection {
   sock: string;
+  /** the dtwin version of the process behind it, as its `__ping` said; null from one older than 0.4.0, which says none.
+   *  The bridge holder does not route through another version (staleness.ts holderVersionProblem). */
+  version: string | null;
+  /** that process, when its `__ping` said */
+  pid: number | null;
   request<C extends Cmd>(msg: DaemonCommandRequest<C>, o?: DaemonRequestOptions): Promise<Sent<C>>;
 }
 
@@ -584,7 +591,7 @@ export interface ServeHandle {
 // serve() is the socket adapter around the served session (served-session.ts): the net.Server, the listen race and
 // takeover of a stale socket file, the handshake, and the process's signals and crash hooks. What a frame is, what the
 // daemon answers, the idle decision and cancel-on-leave are the session's.
-export function serve(bridge: DaemonBridge, at: DaemonAddress, { log, idleMs: idleWindow, signals = true, crashHandlers = signals, clock, about, proofKey }: ServeOptions): Promise<ServeHandle> {
+export function serve(bridge: DaemonBridge, at: DaemonAddress, { log, idleMs: idleWindow, signals = true, crashHandlers = signals, clock, about, proofKey, version }: ServeOptions): Promise<ServeHandle> {
   return unclaimed(at).then(({ sock, pipe, auth }) => {
     // A pipe (win32) has no file: nothing stale to remove before listening, or after. `auth`: every client proves
     // the token before its first frame is read (null: the directory is the check).
@@ -600,6 +607,7 @@ export function serve(bridge: DaemonBridge, at: DaemonAddress, { log, idleMs: id
       ...ifDefined("log", log),
       ...ifDefined("about", about),
       ...ifDefined("proofKey", proofKey),
+      ...ifDefined("version", version),
       release: () => {
         try { server.close(); } catch { /* already closed */ }
         if (!pipe) { try { fs.unlinkSync(sock); } catch { /* already gone */ } }
@@ -732,12 +740,16 @@ async function askPatiently(sock: string, auth: IpcAuth | null, cmd: Asked, wait
 }
 
 async function probePatiently(sock: string, auth: IpcAuth | null, waitMs: number, look = false): Promise<ProbeResult> {
-  const { held } = await askPatiently(sock, auth, "__ping", waitMs, look);
-  if (held !== "foreign") return held;
+  return (await pingPatiently(sock, auth, waitMs, look)).held;
+}
+// The same, with what a live one answered.
+async function pingPatiently(sock: string, auth: IpcAuth | null, waitMs: number, look = false): Promise<{ held: ProbeResult; reply: DaemonReply | null }> {
+  const first = await askPatiently(sock, auth, "__ping", waitMs, look);
+  if (first.held !== "foreign") return first;
   // A daemon that ended while it was being waited for hung up just as a squatter does. A second look tells: its name
   // is free now.
-  const again = (await ask(sock, auth, "__ping", Math.min(waitMs, ANSWER_NOTICE_MS), look)).held;
-  return again === "silent" ? "foreign" : again;
+  const again = await ask(sock, auth, "__ping", Math.min(waitMs, ANSWER_NOTICE_MS), look);
+  return again.held === "silent" ? { held: "foreign", reply: null } : again;
 }
 
 /** Is a live daemon answering on `sock` right now, within `timeoutMs`? */
@@ -926,9 +938,13 @@ export async function connect(at: DaemonAddress, waitMs = ANSWER_WAIT_MS, look =
   const a = lookup(at);
   if (!a) return null;
   const { sock, auth } = a;
-  const held = await probePatiently(sock, auth, waitMs, look);
+  const { held, reply } = await pingPatiently(sock, auth, waitMs, look);
   if (held === "silent") holders.say("silent " + sock, new SilentHolderError(sock, waitMs, "Going on without a daemon.").message);
   if (held !== "live") return null;
+  // Who answered: foreign JSON, from another build, so read field by field.
+  const who = reply?.ok && isRecord(reply.result) ? reply.result : {};
+  const version = typeof who.version === "string" && who.version ? who.version : null;
+  const pid = typeof who.pid === "number" ? who.pid : null;
   // The daemon's reply to a forwarded command is the plugin's own reply. The daemon's bridge already
   // checked it against commands.ts on arrival, but that was another process (and possibly an older
   // build), so it is checked again here — which is what makes the typed reply below honest rather
@@ -939,7 +955,7 @@ export async function connect(at: DaemonAddress, waitMs = ANSWER_WAIT_MS, look =
     if (bad) throw new Error(`the daemon relayed an unexpected shape for ${msg.cmd}: ${bad}`);
     return { reply: r.result as Commands[C]["reply"], client: r.client };
   };
-  return { sock, request: send };
+  return { sock, version, pid, request: send };
 }
 
 // Stops what holds `sock` if it is a live daemon: it must answer a __ping before a __shutdown is sent, so nothing else

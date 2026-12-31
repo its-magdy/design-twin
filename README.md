@@ -87,8 +87,14 @@ asks that about the plugin. If the port is taken and it can't reach either, it s
 To check a web build against the design afterwards, `/designtwin:verify` needs your dev server running and Playwright
 in the project (it asks before installing anything).
 
-Other install routes (npm, a clone), what `dtwin init` writes, the steps an agent can run for you, and
-upgrading are in [`docs/setup.md`](docs/setup.md).
+Other install routes (npm, a clone), what `dtwin init` writes and the steps an agent can run for you are in
+[`docs/setup.md`](docs/setup.md).
+
+**Upgrading.** Update all three parts together and restart what is running:
+`bun add -g @design-twin/dtwin@latest` (or `brew upgrade dtwin`), `dtwin --stop`, quit Claude Code,
+`dtwin plugin update`, close the plugin in Figma and run it again,
+`claude plugin marketplace update designtwin-marketplace`, `claude plugin update designtwin@designtwin-marketplace`,
+start Claude Code again. [`docs/setup.md`](docs/setup.md#upgrading) says what each step is for.
 
 ---
 

@@ -154,14 +154,15 @@ What the plugin's window says when something answers but it does not connect:
 | Pill | What answered |
 |---|---|
 | `token rejected` | most likely dtwin with a different token (a plugin older than 0.2.0: any dtwin, see below) |
-| `update dtwin` | most likely a dtwin up to 0.3.1, which cannot prove itself — update it and restart it (`dtwin --stop`, and Claude Code) |
+| `update dtwin` | most likely a dtwin up to 0.3.1, which cannot prove itself — update it and restart it (`dtwin --stop`, and quit and reopen Claude Code) |
 | `not dtwin` | something that could not prove it is your dtwin |
 | `not answering` | something that took the connection but did not finish the handshake: a busy dtwin, or another program |
 
 It goes on trying the other ports meanwhile.
 
-**Older versions.** Update the plugin together with `dtwin`. A plugin from 0.2.0 to 0.3.1 sends the token itself as its
-first frame; the bridge accepts that until 0.5.0 and logs a line asking you to update.
+**Older versions.** Update the plugin together with `dtwin`, in the order under [Upgrading](#upgrading). A plugin from
+0.2.0 to 0.3.1 sends the token itself as its first frame; the bridge accepts that until 0.5.0 and logs a line asking you
+to update.
 
 A plugin older than 0.2.0 puts the token in the URL (`?token=…`) and is refused, whatever that token is. Its window says
 `token rejected`, but pasting the token again does not help: reopen the plugin with Plugins → Development →
@@ -176,6 +177,43 @@ bridge deliberately doesn't use one: `keytar` is archived, its live replacements
 with per-platform install friction, and that is disproportionate for a loopback token that grants no
 authority beyond driving a Figma plugin you already have open. If that trade doesn't suit your
 environment, keep the token in your own secret manager and pass `--token-file`.
+
+## Upgrading
+
+Update `dtwin`, the Figma plugin and the Claude Code plugin together, and restart what is running: a `dtwin serve`
+daemon and Claude Code's MCP server keep running the version they started with.
+
+```bash
+bun add -g @design-twin/dtwin@latest                       # 1. update dtwin (or: brew upgrade dtwin)
+dtwin --stop                                               # 2. stop the dtwin that is still running
+                                                           # 3. quit Claude Code
+dtwin plugin update                                        # 4. update the Figma plugin's files
+                                                           # 5. in Figma: close the plugin and run it again
+claude plugin marketplace update designtwin-marketplace    # 6. update the Claude Code plugin
+claude plugin update designtwin@designtwin-marketplace
+                                                           # 7. start Claude Code again
+```
+
+Step 5 needs Plugins → Development → **Hot reload plugin** on. [`docs/setup.md`](../docs/setup.md#upgrading) says what
+each step is for.
+
+**A dtwin does not work through another version.** Every process that holds the bridge says its version on the shared
+socket. A command or MCP session that finds the bridge held by another version (one from before 0.4.0 says none)
+sends nothing through it and stops nothing: a command exits 1, and an MCP tool call returns the same text as its error
+and tries again on the next call:
+
+```
+an older dtwin (from before 0.4.0, pid 4242) is still running and holds the bridge on port 8787; this one is v0.4.0
+and does not work through another version. Stop the older one: `dtwin --stop`, then run this again. A Claude Code that
+has been open since before dtwin was updated still runs the earlier one as its MCP server, and takes the bridge again:
+quit and reopen it too.
+```
+
+`dtwin doctor` shows it as a ✗ on its Daemon line, `dtwin status` prints it under the status, and `dtwin serve` exits 1
+with it instead of saying that a daemon is already running. `dtwin --stop` stops a daemon of any version. When the
+running one is newer, the message says to update the dtwin that asked. A bridge of another version on one of the other
+two ports is named in the listings with the same text, and its files are not used. A dtwin up to 0.3.1 has no such
+check: it uses a newer bridge that is running.
 
 ## Set a project up: `dtwin init`
 
@@ -311,10 +349,10 @@ A missing clipboard tool or Figma app is reported, never an error. `--print-only
 returns `{manifest, from, install, copied, figmaOpened, steps}`. The MCP server's `figma_status` returns the same
 steps as `setup` when nothing is connected, with no side effects.
 
-**Updates need no command.** Once a copy is installed, every `dtwin` that starts a bridge (a command, `dtwin serve`, the
-MCP server) first brings it up to its own package's files, so after `bun add -g @design-twin/dtwin@latest` (or
-`brew upgrade dtwin`) you only
-reopen the plugin — with Plugins → Development → **Hot reload plugin** on. With it on, reopening runs the replaced
+**Updates need no re-import.** `dtwin plugin update` brings an installed copy up to its own package's files, and so does
+every `dtwin` that starts a bridge (a command, `dtwin serve`, the MCP server) — but not one that only uses a bridge
+that is already running. So after updating the package, follow [Upgrading](#upgrading): stop what is running, run
+`dtwin plugin update`, and reopen the plugin — with Plugins → Development → **Hot reload plugin** on. With it on, reopening runs the replaced
 `code.js` / `ui.html` and picks up a changed manifest's permissions too (seen in Figma desktop 126); with it off, Figma
 kept running the code it had already loaded. An update whose manifest changed says so, with re-importing as the
 fallback if a new permission still does not work. A copy that a **newer** dtwin installed is left as it is, and dtwin
@@ -393,7 +431,8 @@ open file is seen), then each file's `hello` (so it is named).
 3. **Daemon** — running or not, and which files are connected to it (on Windows: a note that it is not
    supported there, and why).
 4. **Port** (`FIGMA_BRIDGE_PORT`, one of 8787/8788/8789) — free, held by the daemon, held by a bridge that
-   does not share (an older version), or held by something unrelated. A bridge on one of the other two ports counts
+   does not share (an older version), or held by something unrelated. A daemon of another dtwin version is a ✗ on the
+   Daemon line, with the command that stops it (see [Upgrading](#upgrading)). A bridge on one of the other two ports counts
    as the daemon, and the files of every bridge are listed.
 5. **Figma plugin** — can it actually connect? If a plugin is running with a *different* token, doctor
    says so with both fingerprints, instead of the "nothing connected" that case otherwise looks like.
@@ -779,9 +818,9 @@ missing file could have too, is refused in these cases:
   refuses the name for those 3 minutes 10 seconds; the connId works at once. One case
   cannot be told apart: while a file is missing, a different file with the same name whose plugin is opened then
   (or was, in those last seconds) is taken for it. With files that share a name, use the connId or fileKey.
-- Another bridge has files and is an older version that cannot show which token it uses (see "Two bridges" below). One that
+- Another bridge has files and is another dtwin version (see "Two bridges" below). One that
   is known to use a different token is listed in the notes and refuses nothing: its files can never be on this bridge.
-  On Windows neither is so: see "Two bridges" below.
+  On Windows a bridge with a different token cannot be found, so nothing lists it: see "Two bridges" below.
 
 The refusal names the reason, and so do `--list-clients` and `figma_list_clients` (`notes` in the JSON). A connId or
 fileKey that is listed always works.
@@ -2069,12 +2108,12 @@ lexically or by real path), so a refused path never costs a read; a server start
 > command or MCP session joins a bridge on another port when that one has files connected, instead of opening a second one.
 > This is only for bridges with the **same token**: the two prove it to each other with a random challenge, and neither the
 > token nor its fingerprint is sent, stored or logged. The files of a bridge with another token are not used and not
-> named. An older dtwin cannot give that proof, so its files are not used either: update it and restart that session, or
-> set `FIGMA_BRIDGE_PORT` to its port to use that one. Both are said in the listings, and by `dtwin doctor` and
-> `dtwin status`. **On Windows** both are different, because the shared socket is a named pipe that is named from the token
-> and proves it on every connection (see the `--serve` section). A bridge with another token cannot be found there, so
-> nothing names it; its files are not used, as elsewhere. An older dtwin with the same token has proved it, so its files
-> are used. Sharing otherwise works the same. `writeToDisk` is still the simplest way to get files from inside an MCP
+> named. A bridge of another dtwin version is not worked through, so its files are not used either: stop it with the
+> command the listing gives and restart that session with the updated dtwin (see [Upgrading](#upgrading)). Both are said
+> in the listings, and by `dtwin doctor` and `dtwin status`. **On Windows** the first is different, because the shared
+> socket is a named pipe that is named from the token and proves it on every connection (see the `--serve` section). A
+> bridge with another token cannot be found there, so nothing names it; its files are not used, as elsewhere. Sharing
+> otherwise works the same. `writeToDisk` is still the simplest way to get files from inside an MCP
 > session.
 
 **Look before you pull.** `figma_list_pages` (and `figma_list_children` to drill into one frame) return
