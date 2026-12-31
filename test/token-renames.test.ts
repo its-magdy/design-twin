@@ -20,18 +20,19 @@ type Collection = { name: string; modes: string[]; default: string };
 const ONE: Collection[] = [{ name: "Kit", modes: ["M"], default: "M" }];
 const colour = (name: string, hex: string, key: string): Var => ({ name, type: "COLOR", key, values: { M: hex } });
 /** A project of its own: a run writes the earlier files, a second one the new ones. `then`: the catalog of the second run. */
-function project(vars: Var[], flags: string[], more: { collections?: Collection[]; styles?: Styles; then?: Var[] } = {}) {
+function project(vars: Var[], flags: string[], more: { collections?: Collection[]; styles?: Styles; then?: Var[]; thenStyles?: Styles } = {}) {
   const dir = path.join(tmp, String(++n)), input = path.join(dir, "tokens.json"), out = path.join(dir, "out");
   fs.mkdirSync(dir);
   const put = (list: Var[]): void => fs.writeFileSync(input, JSON.stringify({ collections: more.collections ?? ONE, variables: list.map((v) => ({ type: "FLOAT", collection: "Kit", ...v })) }));
   put(vars);
-  if (more.styles?.text) fs.writeFileSync(path.join(dir, "styles.text.json"), JSON.stringify({ styles: more.styles.text }));
-  if (more.styles?.effect) fs.writeFileSync(path.join(dir, "styles.effect.json"), JSON.stringify({ styles: more.styles.effect }));
+  const style = (styles?: Styles): void => { for (const k of ["text", "effect"] as const) if (styles?.[k]) fs.writeFileSync(path.join(dir, `styles.${k}.json`), JSON.stringify({ styles: styles[k] })); };
+  style(more.styles);
   const run = (): { status: number; err: string } => { const r = runMainSync(tokensMain, [input, out, ...flags], {}); return { status: r.status ?? -1, err: r.err }; };
   const before = withNamesBefore(run);
   const read = (file: string): string => fs.readFileSync(path.join(out, file), "utf8");
   const files = Object.fromEntries(fs.readdirSync(out).filter((f) => fs.statSync(path.join(out, f)).isFile()).map((f) => [f, read(f)]));
   if (more.then) put(more.then);
+  style(more.thenStyles);
   const now = run(), again = run();
   return { before, files, now, again, read, out, input, put, run };
 }
@@ -240,6 +241,20 @@ console.log("a catalog that changed since the earlier file was written:");
       const longer = noteOn(project([colour(`é ${sep} ★`, "#222222", "aaaa0002x"), colour("é", "#555555", "aaaa0005x"), en], flags, { then: [colour("é", "#555555", "aaaa0005x"), en] }).now.err, file);
       check(`${platform}: a token whose name starts with another's and ' ${sep} ' is gone: its comment is not the other's (${longer.join(" | ")})`, same(longer, [`${t}.token_aaaa0005 -> ${t}.e  ('é')`]));
     }
+    // a type's name now can be the name another type had: each name of a token is read under the type of its own set
+    const rn = platform === "react-native", T = (type: string): string => (rn ? type.charAt(0).toLowerCase() + type.slice(1) : type);
+    for (const [first, second] of [["颜色 Color", "Color"], ["颜色", "Token"]] as const) {
+      const cols: Collection[] = [first, second].map((name) => ({ name, modes: ["M"], default: "M" })), now1 = T(`U989c8272${first === "颜色" ? "" : "Color"}Tokens`), t1 = T(`${second}Tokens`), t2 = T(`${second}Tokens2`);
+      const a: Var = { ...colour("主要", "#111111", "aaaa0001x"), collection: first }, gone2: Var = { ...colour("é", "#222222", "bbbb0001x"), collection: second }, b: Var = { ...colour("主要", "#333333", "bbbb0002x"), collection: second };
+      const taken = noteOn(project([a, gone2, b], flags, { collections: cols, then: [a, b] }).now.err, file);
+      check(`${platform}: collections '${first}' and '${second}', the second's type now named as the first's was, and the token before one is gone: the old name is the one under its own earlier type (${taken.join(" | ")})`,
+        same([...taken].sort(), [`${t1}.token -> ${now1}.u4e3b8981  ('主要')`, `${t1} -> ${now1}  ('${first}')`, `${t2}.token_bbbb0002 -> ${t1}.u4e3b8981  ('主要')`, `${t2} -> ${t1}  ('${second}')`].sort()));
+    }
+    const fxCol: Collection[] = [{ name: "Effect é", modes: ["M"], default: "M" }], inFx = (v: Var): Var => ({ ...v, collection: "Effect é" });
+    const shadows = ["é", "正文"].map((name, i) => ({ name, key: `e${i}`, effects: [{ type: "drop_shadow", radius: 2 + i, color: "#000000", offset: { x: 0, y: 1 } }] }));
+    const beside = noteOn(project([inFx(en), inFx(body)], flags, { collections: fxCol, styles: { effect: shadows }, thenStyles: { effect: shadows.slice(1) } }).now.err, file);
+    check(`${platform}: a collection whose type was named as the effect styles' type is now, and the style before one is gone: the collection's token of that name is not given as the style's (a style that takes the name of one before it is not listed) (${beside.join(" | ")})`,
+      same([...beside].sort(), [`${T("EffectTokens")}.token -> ${T("EffectETokens")}.u6b636587  ('正文')`, `${T("EffectTokens")} -> ${T("EffectETokens")}  ('Effect é')`].sort()));
   }
   const web = project([primary, de], ["--web", "tailwind"], { then: [primary, de, colour("primary", "#666666", "aaaa0006x")] });
   const lines = noteOn(web.now.err, "theme.css");

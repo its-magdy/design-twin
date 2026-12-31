@@ -67,12 +67,12 @@ export type Renames = Rename[][];
 const wordOf = (r: NameRow): string => r.word ?? r.name;
 /** What a comment has after the Figma name: nothing, what an effect style is, or the notes on a text style (tokens-native.ts). */
 const NOTED = /^(?:$| — (?:drop shadows|inner shadows|layer blur|background blur)$| · (?:"|Figma case: |Figma decoration: |not part of a text style: ))/;
-/** The types a row's member can be under in a file, each with its dot: its type before and now, and the type of that name
- *  when the code reads it through an object (React Native's `kitTokens` is declared in `interface KitTokens`). */
-const typesAround = (r: { b: NameRow; n: NameRow }): string[] => [...new Set([r.b, r.n].flatMap((x) => {
+/** The types a member can be under in a file by one of its names, each with its dot: the type of that name, and the type
+ *  of that name when the code reads it through an object (React Native's `kitTokens` is declared in `interface KitTokens`). */
+const typesAround = (x: NameRow): string[] => {
   const type = x.name.slice(0, x.name.length - wordOf(x).length);
   return [type, type.charAt(0).toUpperCase() + type.slice(1)];
-}))];
+};
 /** What `before` calls the things of the file `old` that `now` calls otherwise in `text`. `sameCatalog`: `old` was made from the
  *  catalog the rows are of, so it has the names of one set or of the other. */
 export function renamesOf(before: NameRows, now: NameRows, old: FileNames, text: FileNames, sameCatalog = false): Renames {
@@ -83,10 +83,12 @@ export function renamesOf(before: NameRows, now: NameRows, old: FileNames, text:
   const isOf = (r: Row, word: string): boolean => {
     if (!r.n.commented) { const said = old.get(word)?.[0]; return said !== undefined && said === text.get(wordOf(r.n))?.[0]; }
     const name = commentText(r.n.figma).trim();
-    // the comments on that member of its own type, under either name of the type; no other type's member of that name
-    return getOrInit(typesOf, r, () => typesAround(r)).some((type) => (old.get(type + word) ?? []).some((c) => c.startsWith(name) && NOTED.test(c.slice(name.length))));
+    // The comments on that member of its own type; no other type's member of that name. A type's name now can be the name
+    // another type had, so each name is read under the type of its own set: its name now under the type's name now, a
+    // name it had under the name the type had.
+    const types = [...(word === wordOf(r.n) ? typesAround(r.n) : []), ...(word !== wordOf(r.n) || word === wordOf(r.b) ? typesAround(r.b) : [])];
+    return types.some((type) => (old.get(type + word) ?? []).some((c) => c.startsWith(name) && NOTED.test(c.slice(name.length))));
   };
-  const typesOf = new Map<Row, string[]>();
   // (the catalog's hash is the same in any order, and a name with a comment can depend on the order: its comment has to be there)
   if (sameCatalog && changed.every((r) => old.has(wordOf(r.n)) && (!r.n.commented || isOf(r, wordOf(r.n))))) return [];
   // Another catalog: a name of the old file can be a thing's that was the only one there, and is now also what an added one
