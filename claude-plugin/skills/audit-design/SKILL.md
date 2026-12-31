@@ -165,8 +165,9 @@ report the pair once, not once per screen.
    whose every collection key belongs to a different library than the design system sitting beside
    it. With the flag, the report leads with **"Does this screen come from that design system?"** and
    the cross-file findings (`foreign-token-library`, `catalog-covers-nothing`, `catalog-rekeyed`, `token-name-collision`,
-   `text-style-near-miss`, `font-not-in-design-system`, `sentinel-token-value`, `single-mode-export`,
-   `derived-mode-contrast`, `mixed-mode-bindings`) are merged into the findings list. Without it the report says, in the
+   `token-absent-from-design-system`, `unresolvable-token`, `partial-catalog-coverage`, `ambiguous-component-name`,
+   `text-style-near-miss`, `text-style-absent`, `font-not-in-design-system`, `font-family-stray`, `sentinel-token-value`,
+   `single-mode-export`, `derived-mode-contrast`, `mixed-mode-bindings`) are merged into the findings list. Without it the report says, in the
    report, which checks it could not run — which is the honest outcome, not a clean one.
 
    Every finding in `<Screen>.json` (and the `.cross.json`) carries an `id`: its `code`, or `code@nodeId`
@@ -193,8 +194,9 @@ report the pair once, not once per screen.
    `.vars.json`); pass it only if your project keeps it somewhere unusual.
 
    `--out` writes `<out>.md` (the report) and `<out>.json`. The JSON's top level is
-   `{platform, platformAssumed, grid, screenStatesScope, screens, summary, tokenBinding, components,
-   screenStates, annotations, questions, findings}` — `questions` is an array of plain strings and
+   `{platform, platformAssumed, grid, gridAssumed, gridMismatch, screenStatesScope, screens, nodeIds, summary,
+   hiddenLayers, tokenBinding, components, screenStates, annotations, questions, findings, crossFile}` (plus
+   `overridesUnmatched` when an override was not applied) — `questions` is an array of plain strings and
    `findings` entries are `{severity, code, message, nodeId?, nodeName?, screen?, path?}` plus
    per-code extras. Note there is **no** `exportedAt`/`manifest`/`screen` at that level: those belong
    to the export document you passed in, not to the audit. The header comment of `audit.js` is the

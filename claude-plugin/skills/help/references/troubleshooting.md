@@ -36,7 +36,7 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
   Claude Code that was open since before the update, then run the command again. For "a newer dtwin", update the one
   that asked instead. The rest of the upgrade (the Figma plugin, this Claude Code plugin) is under Upgrading in the
   `help` skill.
-- **"plugin vX is older than this bridge" / a manifest change didn't take** → `dtwin plugin update` (any `dtwin`
+- **"plugin vX is older than this Y bridge" / a manifest change didn't take** → `dtwin plugin update` (any `dtwin`
   that starts a bridge does it too), turn on **Plugins → Development → Hot reload plugin**, then reopen the plugin —
   no re-import (with hot reload off, Figma keeps running the code it loaded). Still old? It was imported from
   somewhere else: `dtwin plugin status` names the folder to import from; remove the other one in Plugins → Manage
@@ -64,7 +64,8 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
   Linux, give an MCP server the terminal's `XDG_RUNTIME_DIR`. A port-in-use error names the socket it looked for and
   which variable is not set. The refusal means that directory is a symlink, someone else's, or not `0700`: commands
   still work, one-shot, but no daemon can run there. Remove the directory (its owner, or an admin, if it
-  is not yours), or point `XDG_RUNTIME_DIR` or `TMPDIR` at a directory only you can access.
+  is not yours), or point `XDG_RUNTIME_DIR` or `TMPDIR` at a directory only you can access. On macOS it can also
+  say the socket path is over 103 bytes: point one of the two at a shorter directory.
 - **The plugin isn't connecting** → open its **Connect to Claude Code (optional)** section (collapsed by
   default; the pill in its header always shows the state) and read which of these it says:
   - `not set up` — no token pasted. It won't dial until you paste one into **Bridge token** + Save.
@@ -125,7 +126,7 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
   Figma predates the manifest's `"permissions": ["teamlibrary"]` — **reopen it with hot reload on, else re-import it**; (2) no team
   library is enabled for the file (Figma UI → Assets → Libraries; no API can do this); (3) free plan.
   All three are normal, and the command's own output says which.
-- **"N Figma files are connected — say which one to use"** → pass `--client` (CLI) or `client` (MCP);
+- **"N Figma files are connected to the bridge — say which one to use"** → pass `--client` (CLI) or `client` (MCP);
   `--list-clients` shows the valid names. Refused rather than guessed on purpose: an export from the
   wrong file looks exactly like a correct one. Give each file its own output dir (`design/base`,
   `design/lib`) so exports don't collide.
@@ -187,7 +188,8 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
   remind them to untick it when they are done. Reads and exports work either way.
 - **`figma_write` returns `{pending: true, ticket}`** (or a dry run says `wouldWait: true`) → the write waits for the
   designer's review in the plugin window: **Review each change first** is on (the default), or it edits a variable,
-  style or main component, or it would take the layers changed since their last approval over 25 (`waitReason` says
+  style or main component, changes layers by a rule (`patchWhere`), changes a locked layer, deletes a layer this
+  plugin session did not create, or would take the layers changed since their last approval over 25 (`waitReason` says
   which). Call `figma_write {ticket}` again — not the ops — until it answers, and tell the user it waits for them; with
   no call for 2 min the card is withdrawn. `{ticket, cancel: true}` withdraws it.
 - **`figma_write` returns "The designer rejected this write …", "Nobody applied or rejected this write …" or "This

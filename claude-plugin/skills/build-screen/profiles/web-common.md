@@ -58,7 +58,7 @@ token (`tokens.strokes`), never a nearby grey and never the hex beside it.
   `maxLines:N`, the line-clamp idiom (`display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp: N`).
 - `font.textWrap` mirrors Figma's `textWrapStyle`, 1:1 with CSS `text-wrap`: `"balance"`, `"pretty"`. Absent is
   Figma's default (`AUTO`) — emit nothing.
-- `autoResize` says whether the text box hugs (`width_and_height`/`height`) or clips (`truncate`/`none`).
+- `autoResize` says whether the text box hugs (`width_and_height`/`height`) or clips (`truncate`; absent = a fixed box).
 - Figma's manual line breaks are **not authoritative** (a different text engine) — let text reflow; keep an explicit
   break only where it reads as clearly intentional (a heading) against the `.png`.
 
@@ -78,7 +78,7 @@ token (`tokens.strokes`), never a nearby grey and never the hex beside it.
 as %; `GRADIENT_RADIAL` → `radial-gradient`, `ANGULAR` → `conic-gradient`, `DIAMOND` → no CSS equivalent (asset).
 Image `scaleMode`: `fill` → `object-fit: cover`, `fit` → `contain`, `crop` → `object-position`/size from `transform`
 (or a wrapper), `tile` → `background-repeat` + `background-size` from `scale`. Paint `opacity` is in the colour;
-node `opacity` → `opacity`. Hex is 8-bit sRGB even when `colorProfile` is display-p3 → `color(display-p3 r g b)`
+node `opacity` → `opacity`. Hex is 8-bit sRGB even when `colorProfile` is `display_p3` → `color(display-p3 r g b)`
 with a hex fallback.
 
 **Images** — `intrinsicSize` (`{w,h}`) → `aspect-ratio: w / h` so layout doesn't jump before the image loads; always

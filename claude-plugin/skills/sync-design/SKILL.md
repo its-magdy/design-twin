@@ -228,7 +228,7 @@ writes the real path here, not there).
        `design/codeconnect.local.json` (then drift-lint) before touching any screen.
      - *token value changed* (token diff) — the screen code does not change; the token source does.
        Re-run `bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/tokens.js" <variables file> <outDir>` (add `--native <profile>` on a
-       native stack) or update the project's theme
+       native stack, `--web tailwind` for a Tailwind `theme.css`) or update the project's theme
        file, whichever the project uses. If `tokens.js` refuses a file that has no `designtwin-source:` line, it may be
        hand-written: ask the user before you move or delete it. A token that was *removed or renamed* leaves stale
        `tokens[]` rows in every plan that resolved to it — list those plans; don't fix only this one.

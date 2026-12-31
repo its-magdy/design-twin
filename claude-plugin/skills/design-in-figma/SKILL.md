@@ -163,14 +163,14 @@ bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/capture-page.js" -
 
 **Every batch that overwrites — `patch`, `patchWhere`, `setFill`, `setText`, `setVariableMode`, `clearVariableMode`, `setReactions`, `setFlowStart`,
 `clearFlowStart`, `setVariable`,
-`setStyle`, a `move`, a `delete`, a `replaceWithInstance`, a `createTree` re-sending a `key` whose result is already in the file, or a `createVariables` /
-`createStyles` table into a file that has a design system already — is sent once with `dryRun: true` first. Show the user the preview, and apply only after they agree.** A batch that has landed is undone only by the
+`setStyle`, a `move`, a `delete`, a `replaceWithInstance`, a `createTree` re-sending a `key` (or a component's name) whose result is already in the file, or a `createVariables` /
+`createStyles` / `seedTokens` table into a file that has a design system already — is sent once with `dryRun: true` first. Show the user the preview, and apply only after they agree.** A batch that has landed is undone only by the
 designer's Cmd-Z in Figma.
 
 A keyed re-send overwrites: it changes the existing screen's nodes in place (a designer's hand edit to a field the new
-spec changes is lost, any other stays) and removes every node the new spec drops. Its dry run does not read the file, so it cannot list
+spec changes is lost, any other stays) and removes every node the new spec drops. Its dry run does not list
 those: the step counts as a `creates`, its `change` describes the whole spec and says that an existing result of that
-key is updated in place instead. Tell the user plainly which screen it updates and what your spec adds, changes and
+key is updated in place instead, and with a plugin connected its `changedLayers` counts the file's layers it would change. Tell the user plainly which screen it updates and what your spec adds, changes and
 drops against the one you sent last time; the real reply then lists `changed`, `created` and `removed`.
 
 - The dry run changes nothing and works with no plugin connected, so it is also the free check of a large
@@ -196,7 +196,7 @@ drops against the one you sent last time; the real reply then lists `changed`, `
 2. **Check** with one outline read of the new root: `figma_export_url {url: "<root id>"}`. A screenshot
    (`figma_screenshot`) only when the user wants to see it. A captured page: after that look, read it once more with
    `writeToDisk: true` (the export on disk; the reply is its index, naming the file) and check it against the page with
-   `capture-page --verify` (Capture a page, below).
+   `capture-page --verify` (Capture a page, above).
 3. **Fix.** A keyed spec: change it, dry-run the re-send and show the user (above), then send it again. Otherwise
    `patch` the nodes the outline names, by id (dry-run first too).
 4. **Report** what was created or changed (ids), how many raw values stayed `unbound` where a variable or text style
@@ -211,7 +211,7 @@ item it named may already have been imported: an import only makes the item avai
   refusal came back as `Write failed at op N` with an `applied` list, the box was unticked while the batch ran: see
   the last case before retrying.
 - **Rejected on the review card** → the error carries the designer's reason. Act on it; never resend the same batch.
-  **Nobody applied it** (5 minutes, or the card was cancelled) → ask the designer before sending it again.
+  **Nobody applied it** (15 minutes, 2 minutes in which you did not ask with the ticket, or you withdrew it) → ask the designer before sending it again.
 - **A problem in the batch** — a name that matches nothing or several things, a font the file lacks, a field the node
   does not have, a read field a write cannot set — refuses the whole batch, every problem listed with its path and up
   to three candidates. Fix all of them and send once more. A name is never guessed: take one of the candidates or ask.

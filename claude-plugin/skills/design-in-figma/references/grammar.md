@@ -3,8 +3,8 @@
 The whole write surface as the MCP server and the plugin check it. Inside a tree spec node (and its `layout`, `font`,
 `strokes`, `box`, `radius`, `sizeLimits`, `renderBox`, paints, `tokens`, `styles`), a copy, a patch's `set`, a
 `setStyle`'s `set` (and its effects), a create table's rows and a variable value, a field not listed here is refused by name with the closest
-names, never dropped. The op object itself is looser: a field an op does not read (a typo beside `op`, `nodeId` on a
-`createTree`) is ignored, not refused — so check the op's own field names against [The ops](#the-ops). Keys you name
+names, never dropped. The op object itself is looser: a field no op has is refused by name (a `dryRun` inside an op
+too: it goes beside `ops`), but one that only another op reads (`nodeId` on a `createTree`) can be ignored — so check the op's own field names against [The ops](#the-ops). Keys you name
 yourself (`props` property names, `edits` layer names, `values` modes, `handle`s, `fragments`) are checked against the
 file or the spec instead. A hex colour is `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`, with the `#`.
 
@@ -22,15 +22,15 @@ file or the spec instead. A hex colour is `#rgb`, `#rgba`, `#rrggbb` or `#rrggbb
 the file; `client` names the file when several are connected (a connId, fileKey or part of the file name).
 
 A write may wait for the designer's review in the plugin window: always while **Review each change first** is on (the
-default), and even with it off for a source edit (`setVariable`, `setStyle`, any op that changes a main component or a layer inside one), a `patchWhere`, a change of a locked layer ([below](#locked-layers)), a
-`delete` that takes a layer this plugin session did not create, or when the layers changed since their last approval would pass 25. The dry run says so (`wouldWait`, `waitReason`). A call holds
+default), and even with it off for a source edit (`setVariable`, `setStyle`, a create table that changes a variable or style the file has, any op that changes a main component or a layer inside one), a `patchWhere`, a change of a locked layer ([below](#locked-layers)), a
+`delete` or a `replaceWithInstance` that takes a layer this plugin session did not create, or when the layers changed since their last approval would pass 25. The dry run says so (`wouldWait`, `waitReason`). A call holds
 at most 45 s; if they have not answered by then it returns `{pending: true, ticket, why, waited, note}`:
 
 - Call `figma_write {ticket}` again — not the ops — until it returns the write's result or a refusal. Tell the user
   the change waits for them in the Design Twin plugin window.
 - Keep asking: with no call for 2 min the card is withdrawn and nothing is applied (15 min at most in all).
 - `figma_write {ticket, cancel: true}` withdraws it. Nothing is applied.
-- One write waits at a time: a new batch meanwhile is refused (`refused: "waiting"`) naming the ticket to finish first.
+- One write waits at a time: a new batch meanwhile is refused, naming the ticket to finish first.
 - Lost track? `figma_status` reports `lastFigmaWrite`: the last outcome, or the ticket waiting now.
 
 ## The ops
@@ -63,14 +63,16 @@ calls and can bind variables. A create with no `parentId` lands on the current p
 
 ## Replies
 
-- A batch that landed: `{ok: true, applied: [...], warnings?, undoSteps?, undoNote?}`, one entry per op; `undoSteps`
-  and `undoNote` only when Figma split it into several undo steps ([Components](#components), Undo).
-  - `createTree`: `{id, created: {frames, texts, instances?, clones?}, handles?, unbound?, pageCreated?, sectionCreated?}`;
+- A batch that landed: `{ok: true, applied: [...], warnings?, undoSteps?, undoNote?, images?}`, one entry per op; `undoSteps`
+  and `undoNote` only when Figma split it into several undo steps ([Components](#components), Undo); `images`: each image
+  made from a file, `{file, hash, w, h}`.
+  - `createTree`: `{id, created: {frames, texts, instances?, svgs?, clones?}, handles?, unbound?, pageCreated?, sectionCreated?}`;
     `handles` maps each `handle` to its node's id, `unbound` counts raw colours, spacing, radii and stroke weights where
     a variable could stand, effects bound to no variable and under no effect style, and texts with no text style, and `pageCreated` / `sectionCreated` are the ids of a page or
     section this op made ([Pages and sections](#pages-and-sections)).
-  - a keyed re-send: `{id, key, changed?: [{id, handle?, fields}], created?, removed?, reordered?, handles?}`, or
-    `{id, key, unchanged: true}`.
+  - a keyed re-send: `{id, key, changed?: [{id, handle?, fields}], created?, removed?, notRemoved?, reordered?, handles?}`, or
+    `{id, key, unchanged: true}`. `notRemoved`: ids of layers your spec dropped that stay, as an earlier plugin made them
+    and they may be the designer's copies; only the designer removes them.
   - with `bind: true`, either one also carries `bind: {bound, instanced, unbound, ambiguous?, styles?}` (and no `unbound` of its
     own): the raw values bound, the instances the spec places, the raw values left, `ambiguous: {count, samples:
     [{path, field, value, candidates}]}` (at most 5 samples) for values several variables or styles matched, and
@@ -86,7 +88,7 @@ calls and can bind variables. A create with no `parentId` lands on the current p
     (`created` / `updated` list `[name, id]`, `unchanged` counts the rest; the styles table is `{styles: true, …}`).
   - `patch` `{id, unbound?}` · `patchWhere` `{matched, pages, unbound?, skippedLocked?}` (how many layers, on how many pages; no ids; the locked ones it left alone) · `setVariable` `{id, modes}` · `setStyle` `{id}` · a mode op names the `collection` and
     the mode `from` → `to` (`inherited` when none is set) · `setReactions` `{id, reactions, replaced, flowAdded?}` (how many it has
-    now, and had; `flowAdded`: the flow Figma started on its own, the page having none) · `setFlowStart` `{id, flow, from?}` · `clearFlowStart` `{id, from}` (`from`: the flow's old name) · `move` `{id, parentId}` · `delete` `{id, deleted: true}` · `replaceWithInstance` `{id, swapped, carried, lost}` (the instance, the layer it replaced, and how many values it carried over and lost).
+    now, and had; `flowAdded`: the flow Figma started on its own, the page having none) · `setFlowStart` `{id, flow, from?}` · `clearFlowStart` `{id, from}` (`from`: the flow's old name) · `move` `{id, parentId}` · `delete` `{id, deleted: true}` · `replaceWithInstance` `{id, swapped, carried, lost, flowAdded?}` (the instance, the layer it replaced, and how many values it carried over and lost).
 - Refused whole, nothing changed (bar a library item already imported for it, which stays): an error saying why (Allow
   edits off, rejected with the designer's reason, withdrawn or not reviewed in time, another write still waiting, Dev Mode, or every problem of the batch with its
   path and up to three candidates).
@@ -94,14 +96,20 @@ calls and can bind variables. A create with no `parentId` lands on the current p
   may come back: with Allow edits turned off mid-batch nothing is put back; a value that cannot be restored is named in
   the error; a node already deleted stays deleted; an imported library item stays, and is not listed in `applied`.
   Read `applied` before a retry, so nothing is made twice.
-- A dry run: `{dryRun: true, creates, overwrites, moves?, deletes?, invalid, refusedByFile?, locked?, steps, editsAllowed,
-  wouldWait?, waitReason?, waitingTicket?, note}` (`locked`: the locked layers it changes, in one line); each step has `effect`, `target`, a one-sentence `change`, `fields` (one row per field of a
+- A reply too long to return whole is cut: `shortened` comes first, counts what each list is missing and names a file with
+  all of it.
+- A dry run: `{dryRun: true, applied: false, creates, overwrites, moves?, deletes?, invalid, refusedByFile?, locked?, steps, editsAllowed,
+  wouldRefuse?, wouldWait?, waitReason?, waitingTicket?, note}` (`locked`: the locked layers it changes, in one line); each step has `effect`, `target`, a one-sentence `change`, `fields` (one row per field of a
   patch or a style), `warnings`, `invalid` (every problem), for a source edit `affects` and `refusedByFile`, for a `patchWhere` `match` ([below](#patch-by-rule)), for a `delete` `deletes: {layers, existing}`
   (what it takes, and how many of those layers this plugin session did not create), for a `replaceWithInstance`
   `swap: {component, variant?, carried, lost, resized?, existing}` ([below](#swap-a-copy-for-an-instance)), and for a
-  create table `plan: {create, update}` (the names it would make, and the ones the file has, updated in place). A
-  `createTree` dry run reads nothing from the file: a keyed one is a `creates` step whose `change` says an existing
-  result of that key would be updated in place, without listing what would change or be removed. A component spec
+  create table `plan: {create, update}` (the names it would make, and the ones the file has, updated in place). A keyed
+  `createTree` is a `creates` step whose `change` says an existing result of that key would be updated in place, without
+  listing what would change or be removed; with a plugin connected it has `changedLayers` (how many of the file's layers it
+  would change, this plugin session's own left out), and `refusedByFile` when it would remove a locked layer, add or reorder one
+  inside a locked layer, or lose a hand edit on a layer moved to another frame. `slotsLeft: {count, samples, unread?}`, when a plugin read the batch, counts the
+  instance-swap properties a `createTree`'s instances leave at their default. A `createTree` with no `key`, `bind` or
+  `section` reads nothing from the file by itself. `images` and `svgs` list the images and SVG files the step uses. A component spec
   asks the plugin: its step's `change` starts with "would create component 'X'" or "would update component 'X' in
   place (N instances follow)", with `plan` and `affects.instances` (or `refusedByFile`, for one made by hand). In a
   batch with a component spec, the component names every spec uses are resolved too, so one the same batch makes or
@@ -111,7 +119,7 @@ calls and can bind variables. A create with no `parentId` lands on the current p
 
 A spec is the root frame of a screen, written the way the read export writes a node: the same field names and values,
 defaults left out, no ids, no parent references. A read node can be fed back in. A node is an `INSTANCE` when it names
-a `component`, a `TEXT` when it has `text`, an `SVG` when it has `svg` or `svgFile` ([SVG drawings](#svg-drawings)),
+a `component`, a `TEXT` when it has `text` or `runs`, an `SVG` when it has `svg` or `svgFile` ([SVG drawings](#svg-drawings)),
 else a `FRAME`; the root is a frame (or a copy, below), or a [component](#components).
 
 | Field | Value |
@@ -121,7 +129,7 @@ else a `FRAME`; the root is a frame (or a copy, below), or a [component](#compon
 | `handle` | your own name for the node; the reply returns its id. Unique in the spec; not `__proto__` |
 | `key` | the root only: a stable name for the result (≤ 200 characters) — see [Keyed re-send](#keyed-re-send) |
 | `box` | `{w, h}`: the size (the read's `x`/`y` in it are accepted and set nothing) |
-| `renderBox`, `reference` | read-export compatibility only, so a read node can be fed back: `renderBox {x, y, w, h}` and `reference` (a string) are accepted and set nothing; leave them out of a spec you write |
+| `renderBox`, `reference`, `fallback`, `parent` | read-export compatibility only, so a read node can be fed back: `renderBox {x, y, w, h}`, `reference` and `fallback` (strings) and `parent` (an object, on a frame or a text) are accepted and set nothing; leave them out of a spec you write |
 | `layout` | `{display: "flex", flexDirection: "row" \| "column", gap, padding: [t, r, b, l], justifyContent, alignItems, flexWrap: "wrap", rowGap, columnGap, alignContent: "space-between", reverseZ: true}`, or `{mode: "absolute", width, height}` for no auto-layout. `justifyContent`: `flex-start` \| `center` \| `flex-end` \| `space-between` \| `space-evenly` \| `space-around`; `alignItems`: `flex-start` \| `center` \| `flex-end` \| `baseline` (a row only); `rowGap`/`columnGap`/`alignContent` need `flexWrap` |
 | `widthMode`, `heightMode` | `fill` (in an auto-layout parent) \| `hug` (a frame with auto-layout, or a text); fixed when absent |
 | `grow` (0 \| 1), `alignSelf` (`min` \| `center` \| `max` \| `stretch`), `absolute: true` | a child's role in its auto-layout parent; an `absolute` child is out of the flow, so it cannot `fill`, `grow: 1` or stretch. Figma aligns all children alike and ignores `min`, `center` and `max` here: to place one child otherwise, put it in a frame with `alignSelf: "stretch"` and its own `alignItems` |
@@ -204,7 +212,7 @@ held to it): there Figma refuses a fourth, and the batch is put back.
   token cannot sit beside `widthMode`/`heightMode`. A TEXT binds `width`, `height`, `opacity`, `strokeWeight`,
   `fills`, `strokes`; an INSTANCE `width`, `height`, `opacity`.
 - An INSTANCE takes only `component`, `props`, `name`, `handle`, `hidden`, `box`, `x`/`y`, `absolute`, `grow`,
-  `alignSelf`, `widthMode`/`heightMode`, `opacity`, `tokens` and (inside a component) `propRefs` (and the compatibility-only `renderBox`, `reference`): its content comes from its component.
+  `alignSelf`, `widthMode`/`heightMode`, `opacity`, `tokens` and (inside a component) `propRefs` (and the compatibility-only `renderBox`, `reference`, `fallback`): its content comes from its component.
 - A component another op of the same batch makes or updates is not there yet: every name resolves before the batch
   runs, so the spec is refused ("create it in an earlier call" / "use it in a later call"), a copy's swap values
   included. Make the kit in one call, use it in the next. A swap property's suggestions may name a set or component the
@@ -372,7 +380,9 @@ anything resolves, then builds the bound spec as if it had been written so:
   a plain (not progressive) blur with no variable on it is a candidate. An effect style whose shadow colour is authored
   in another colour space (Display P3, OKLCH, …) never is: Figma gives it projected into the document's profile, so
   what it equals could change with the profile (a paint style is matched on that projection). A node whose effects name a variable
-  (`tokens`) is left as written. Not bound: sizes, opacity, stroke weights, pictures, a paint with its own `opacity`, an
+  (`tokens`) is left as written. A text with `runs` in another family, size,
+  line height, spacing or case, or with a `paragraphIndent`, keeps its own font (when some runs differ only in spacing or
+  line height, the others get the style as `textStyle`). Not bound: sizes, opacity, stroke weights, pictures, a paint with its own `opacity`, an
   effect's own values (to variables), anything inside a copy or an instance — nor a variable or style a
   `setVariable` / `setStyle` of the batch changes (or a variable aliasing one; and while the batch changes a variable,
   no text style bound to one), nor a paint or effect style a `createStyles` of the batch makes or changes.
@@ -400,13 +410,14 @@ A TEXT's `runs` are the read's own: each run is `{text}` and what differs on tho
 
 - `font`: `family`, `weight`, `size`, `color`, `lineHeight`, `letterSpacing`, `case`, `decoration`, `variationSettings`
   over the node's `font` (a family or weight left out is the node's; a `letterSpacing`, `case` or `decoration` left out
-  of a run's `font` is the default, as the read leaves them out, and a run with no `font` keeps the node's). The node-wide fields (`align`, `valign`, paragraph
-  spacing, …) stay on the node's `font`.
+  of a run's `font` is the default, as the read leaves them out, and a run with no `font` keeps the node's). The node-wide fields (`align`, `valign`) stay
+  on the node's `font`; paragraph and list spacing cannot be written yet.
 - `href`: a link (a URL). A link to a layer (`linkNode`) cannot be written yet.
 - `list` (`ordered` | `unordered`) and `indent` (its nesting level) belong to a paragraph: every run with characters in
   one paragraph gives the same ones (the line break ending a paragraph is its own, and a blank line is a paragraph). A
   list item is at level 1 already; `indent: 2` nests it one level. A line break at the very end of a list text makes an
   empty last item.
+- `paragraphIndent` (px, 0 or more): how far a paragraph's first line starts in. A paragraph's too: its runs give the same one.
 - `textStyle`: a text style for the run (name, key or id). Over a text style (the run's, or the node's `styles.text`) a
   run sets `decoration`, `color` and `href` and keeps the style. A `weight` that differs from the style's is set too,
   but Figma then takes those characters out of the style (a warning says so): for a bold word in a styled text, give
@@ -473,7 +484,7 @@ another op just set matches nothing yet — send it in a later call).
 
 Dry-run it first. Its step carries `match: {total, pages: [{page, count}], samples: [{id, name, page}], token,
 needsToken}` — counts per page and three samples, never the full list. A real run that matches more than 25 layers must
-carry that `token`; one whose matches changed since the dry run is refused (dry-run again), and so is one that matches
+carry that `token`, which holds until the plugin is reloaded; one whose matches changed since the dry run is refused (dry-run again), and so is one that matches
 nothing, or more than 2000 layers. A locked layer the rule fits is skipped: `total` and `token` leave it out, and
 `match.locked: {count, layers: [{id, name, inside?}]}` names it. A rule that fits only locked layers is refused. A layer among the matches the patch does not fit refuses the batch, counted with a few
 named. A patchWhere always waits for the designer's review (whatever the box says), its card line reading "40 layers
@@ -527,7 +538,7 @@ local one is made beside it.
 - A row of `createVariables`: `[name, type, …values]`, `type` one of `color`, `number`, `string`, `boolean`, then one
   value per entry of `modes`, in order (one value and no `modes` for a one-mode collection). A value is as in
   `setVariable`; `{aliasOf}` names a row of the same table (before or after), a row of an earlier table of the batch, or
-  a variable the file has. Figma refuses a name with `.`, `{` or `}`, an empty part (`a//b`, `/a`) or a part that starts with `$`: group with `/`. Same type only; a loop is refused; a variable's type cannot change. A new variable takes
+  a variable the file has. A name with `.`, `{` or `}`, an empty part (`a//b`, `/a`) or a part that starts with `$` is refused before anything runs: group with `/`. Same type only; a loop is refused; a variable's type cannot change. A new variable takes
   its first value in an existing mode the table leaves out.
 - A row of `createStyles`: `{name, kind, set}`, `set` as in `setStyle` for that kind, without `name`. A paint bound to a
   variable is `{type: "solid", tokens: {color}}`. A new text style starts as Inter Regular.
@@ -705,8 +716,8 @@ layer this plugin session did not create **always waits for the designer's revie
 A batch with a swap holds only swaps, each layer once. Refused before anything runs: a layer that is not a frame or a
 group (an instance already is one), a locked layer or one inside an instance, a layer that holds a main component or
 lies inside the component it is swapped for, a layer inside another the batch swaps, a component the file does not
-have (a library component must be placed once first, by key, in a `createTree`), and a property or value the
-component lacks.
+have (a library component must be placed once first, by key, in a `createTree`), a property or value the
+component lacks, and an instance-swap property in `props` (set it on the instance with a later `patch`).
 
 ## SVG drawings
 
@@ -745,8 +756,8 @@ Refused by name, each with the reason: grid layout, a shadow's blend mode, a pro
 effect (noise, texture, glass), an image's crop, rotation or filters (an image is a fill, above),
 a text bound to a variable (`textTokens`), a property bound to a variable (`propTokens`), rotation, blend modes,
 masks, vector geometry, prototype reactions inside a spec or a patch (`setReactions` sets them), a frame's overlay
-settings (read-only to plugins), annotations, SLOT component properties, and a variable's scopes or code
-syntax. A frame's
+settings (read-only to plugins), annotations, SLOT component properties, a variable value that is a colour with a separate
+opacity (`composed`), and a variable's scopes or code syntax. A frame's
 mode inside a spec (`variableModes`) is a `setVariableMode` op after the tree lands.
 
 ## Limits
@@ -754,6 +765,7 @@ mode inside a spec (`variableModes`) is a `setVariableMode` op after the tree la
 - 50 ops per call; a larger job is several calls.
 - 500 nodes per spec once its rows and fragments are expanded, nested at most 40 deep; a bigger screen is several
   trees.
+- 500 `runs` per text.
 - `treeFile` at most 2 MB; `key` at most 200 characters.
 - An image file at most 8 MB and 4096 px a side (PNG, JPEG or GIF); a batch's images at most 32 MB together.
 - An SVG node's markup at most 262,144 characters, 5,000 elements as written and 5,000 drawn with every `<use>` expanded
