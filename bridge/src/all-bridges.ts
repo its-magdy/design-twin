@@ -34,6 +34,7 @@ import type { Cmd, Commands } from "./commands.ts";
 import { BridgeGoneError } from "./daemon.ts";
 import { errMsg } from "./errmsg.ts";
 import { oldPluginNote, pickClient, sentence } from "./hints.ts";
+import { holderVersionProblem } from "./staleness.ts";
 import { matchTarget, presence, refusal } from "./presence.ts";
 import { isConnId } from "./route.ts";
 import type { BridgeView, Listing, Sent, Upstream, UpstreamRequest } from "./route.ts";
@@ -51,9 +52,10 @@ export interface Beside { port: number; up: Upstream; view: BridgeView }
  *   silent  it takes a connection and does not answer (stopped, or very busy)
  *   token   it uses another bridge token
  *   older   it cannot show which token it uses
+ *   version it is another dtwin version than this one (`version`: what it said; staleness.ts holderVersionProblem)
  *   other   it is fine, but the asker is an older dtwin that only knows the bridge it asks (guardServed)
  *  `rows`: the files it had at the last answer; null when it never gave one. */
-export interface Hidden { port: number; pid: number | null; why: "silent" | "token" | "older" | "other"; rows: readonly ClientRow[] | null }
+export interface Hidden { port: number; pid: number | null; why: "silent" | "token" | "older" | "version" | "other"; rows: readonly ClientRow[] | null; version?: string | null }
 export interface Around { beside: Beside[]; hidden: Hidden[] }
 
 /** The bridge the requests start from, on `port`; `around` asked again for every look. */
@@ -72,6 +74,10 @@ export function hiddenNote(h: Hidden, names: boolean): string {
   }
   if (h.why === "token") {
     return `Another dtwin bridge, on ${at}${pid}, uses a different bridge token, so its files are not used from here. Give both the same token (FIGMA_BRIDGE_TOKEN, a token file or the saved one; \`dtwin token\` shows which is used), or close that session.`;
+  }
+  if (h.why === "version") {
+    const why = holderVersionProblem({ version: h.version, pid: h.pid, port: h.port, own: false }) ?? `the dtwin bridge on ${at}${pid} is another version than this one.`;
+    return `${why.charAt(0).toUpperCase()}${why.slice(1)} Until then its files are not used from here.`;
   }
   if (h.why === "older") {
     return `The dtwin bridge on ${at}${pid} is an older version that cannot show it has the same bridge token, so its files are not used from here. Update dtwin there and restart that session, or set FIGMA_BRIDGE_PORT=${h.port} here to use that one.`;

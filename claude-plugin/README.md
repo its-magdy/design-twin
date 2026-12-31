@@ -15,6 +15,11 @@ claude plugin install designtwin@designtwin-marketplace
 
 It needs [Bun](https://bun.sh/install) ≥ 1.4.2 on PATH; the bundled scripts under `scripts/` run with it.
 
+To upgrade, update it together with `dtwin` and the Figma plugin, in the order under
+[Upgrading](../docs/setup.md#upgrading); this plugin's own step is
+`claude plugin marketplace update designtwin-marketplace`, then
+`claude plugin update designtwin@designtwin-marketplace`, and a restart of Claude Code.
+
 ## Skills
 
 | Skill | What it does |

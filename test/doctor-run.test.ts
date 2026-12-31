@@ -34,7 +34,7 @@ const settings = (source: "file" | "ephemeral" = "file"): BridgeSettings => ({
 const tokS: TokenStatus = { path: TOKEN_FILE, stored: true, envSet: false, activeSource: "file", fingerprint: "abcd1234", loosePerms: false, shadowed: false };
 
 /** A fake observer that says `holding`, `own` when watched and `daemon` when a daemon is waited on — recording what it was asked. */
-function fake(holding: Holding, own: OwnView = { via: "own", clients: [], badToken: null, expected: "ffff0000" }, daemon: DaemonWait = { status: { daemon: true, pluginConnected: false, clients: [] } }) {
+function fake(holding: Holding, own: OwnView = { via: "own", clients: [], badToken: null, expected: "ffff0000" }, daemon: DaemonWait = { status: { daemon: true, pluginConnected: false, clients: [], ...(BRIDGE_VERSION ? { version: BRIDGE_VERSION } : {}) } }) {
   const calls = { factory: [] as BridgeSettings[], holder: 0, watch: [] as number[], awaitDaemon: [] as number[], onWait: [] as string[] };
   const observer = (s: BridgeSettings): BridgeObserver => {
     calls.factory.push(s);
@@ -57,7 +57,7 @@ async function runWith(o: { settings?: SettingsResult; holding?: Holding; own?: 
   return { r, calls: f.calls, plugin: byId("plugin"), byId };
 }
 
-const daemonAt = (over: Partial<DaemonStatusView>): Holding => ({ via: "daemon", status: { daemon: true, pid: 77, port: 8787, ...over }, port: { free: false, holder: "websocket" }, refused: null });
+const daemonAt = (over: Partial<DaemonStatusView>): Holding => ({ via: "daemon", status: { daemon: true, pid: 77, port: 8787, ...(BRIDGE_VERSION ? { version: BRIDGE_VERSION } : {}), ...over }, port: { free: false, holder: "websocket" }, refused: null });
 const current = (file: string, connId = "c1"): ClientRow => clientRow({ connId, file, identified: true, pluginVersion: BRIDGE_VERSION });
 
 console.log("\ndoctor.run — a port setting no plugin can reach:");
@@ -100,10 +100,26 @@ console.log("\ndoctor.run — a daemon holds the bridge:");
   check("a shadowed token through a daemon proves nothing: could not be checked", byId("token")?.status === "warn" && /could not be checked/.test(byId("token")?.detail ?? ""));
 }
 
+// The daemon (or MCP server) that was running when dtwin was updated: a 0.3.1 one answers its status with no version at all.
+console.log("\ndoctor.run — the bridge is held by a dtwin of another version:");
+{
+  const { version: _mine, ...unversioned } = (daemonAt({ pluginConnected: true, clients: [current("App")] }) as { status: DaemonStatusView }).status;
+  const old = await runWith({ holding: { via: "daemon", status: unversioned, port: { free: false, holder: "websocket" }, refused: null } });
+  const d = old.byId("daemon");
+  check(`one older than 0.4.0 (no version in its status): a ✗ on the Daemon line that names it and the stop command (${JSON.stringify(d)})`,
+    old.r.ok === false && d?.status === "fail" && d.detail.startsWith("an older dtwin (from before 0.4.0, pid 77) is still running and holds the bridge on port 8787")
+    && d.detail.includes(`this one is v${BRIDGE_VERSION}`) && (d.next ?? "").startsWith("Stop the older one: `dtwin --stop`, then run this again.") && /quit and reopen it too$/.test(d.next ?? ""));
+  const newer = await runWith({ holding: daemonAt({ pluginConnected: true, clients: [current("App")], version: "99.0.0" }) });
+  check("a newer one: a ✗ too, saying to update this dtwin",
+    newer.r.ok === false && newer.byId("daemon")?.status === "fail" && /^a newer dtwin \(v99\.0\.0, pid 77\)/.test(newer.byId("daemon")?.detail ?? "") && /^Update this one \(bun add -g @design-twin\/dtwin@latest, or brew upgrade dtwin\)/.test(newer.byId("daemon")?.next ?? ""));
+  const same = await runWith({ holding: daemonAt({ pluginConnected: true, clients: [current("App")] }) });
+  check("the same version: the Daemon line is ✓ as before", same.byId("daemon")?.status === "ok" && /^running \(pid 77, port 8787\)/.test(same.byId("daemon")?.detail ?? ""));
+}
+
 console.log("\ndoctor.run — --wait while a daemon holds the bridge (#404):");
 {
   const none = daemonAt({ pluginConnected: false, clients: [] });
-  const joined: DaemonWait = { status: { daemon: true, pid: 77, port: 8787, pluginConnected: true, clients: [current("App")] } };
+  const joined: DaemonWait = { status: { daemon: true, pid: 77, port: 8787, pluginConnected: true, clients: [current("App")], ...(BRIDGE_VERSION ? { version: BRIDGE_VERSION } : {}) } };
   const came = await runWith({ holding: none, daemon: joined });
   check("no plugin yet: waits --wait seconds on the daemon, never on a bridge of its own, saying so first",
     came.calls.awaitDaemon.join() === "7000" && came.calls.watch.length === 0 && came.calls.onWait.join() === "daemon 7");

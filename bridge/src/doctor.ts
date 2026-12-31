@@ -36,7 +36,7 @@ import { errMsg } from "./errmsg.ts";
 import { ifDefined } from "./json-util.ts";
 import * as LAYOUT from "./project-layout.ts";
 import { isOurMcpEntry, mcpEntryProblems, mcpEntryUnset, PROFILES, readMcpJson, unsetNote } from "./init.ts";
-import { daemonRowStalenessNote } from "./staleness.ts";
+import { daemonRowStalenessNote, holderVersion } from "./staleness.ts";
 import { describeState, pluginState } from "./plugin-install.ts";
 import type { PluginState } from "./plugin-install.ts";
 // The manifest's allowedDomains ports and the FIGMA_BRIDGE_PORT parse — ports.ts, the same list and
@@ -227,6 +227,10 @@ function daemonState(st: DaemonStatusView | null | undefined, port: number, refu
       "run `dtwin serve` in a background terminal before pulling — it keeps one bridge alive so plugins stay connected between commands"
     );
   }
+  // Another version than this dtwin (one left running across an update): commands refuse to run through it
+  // (bridge-holder.ts), so it is a problem to fix, not a daemon that is up.
+  const other = holderVersion({ version: st.version, pid: st.pid, port: st.port ?? port });
+  if (other) return fail("daemon", "Daemon", other.what, other.fix);
   if (st.holder === "one-shot") {
     return warn("daemon", "Daemon", `none running, but another dtwin command (pid ${st.pid ?? "?"}) holds the bridge on port ${st.port ?? "?"} while it runs, and this one shares it`,
       "run `dtwin serve` in a background terminal before pulling — it keeps one bridge alive so plugins stay connected between commands");
@@ -262,6 +266,8 @@ function checkPort(port: number, probe: PortProbe, st: DaemonStatusView | null |
     const via = envPort ? `FIGMA_BRIDGE_PORT=${envPort}` : `default; FIGMA_BRIDGE_PORT selects ${ALLOWED_PORTS.filter((p) => p !== port).join("/")}`;
     return ok("port", "Port", `${port} is free (${via})`);
   }
+  // One of another version is held to be in the way (daemonState): nothing routes through it.
+  if (st && holderVersion({ version: st.version, port })) return warn("port", "Port", `${port} is held by that dtwin (pid ${st.pid ?? "?"}) — nothing is routed through it`);
   if (st) return ok("port", "Port", `${port} is held by the dtwin daemon (pid ${st.pid ?? "?"}) — pulls route through it`);
   const others = ALLOWED_PORTS.filter((p) => p !== port).join(" or ");
   if (probe.holder === "websocket") {

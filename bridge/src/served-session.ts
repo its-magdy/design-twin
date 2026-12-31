@@ -28,6 +28,7 @@ import type { Clock } from "./clock.ts";
 import type { ClientRow, ConnectionInfo, ProgressTick } from "./server-core.ts";
 import type { BridgeView, Sent, UpstreamRequest } from "./route.ts";
 import { macEqual, peerProof } from "./daemon-auth.ts";
+import { BRIDGE_VERSION } from "./staleness.ts";
 
 // ---- the daemon socket protocol (newline-delimited JSON, one request -> one reply per connection)
 //
@@ -150,6 +151,9 @@ export interface DaemonStatus extends Partial<About> {
   run?: string;
   /** a plugin that is refused for its age is trying to connect, and nothing is connected (route.ts BridgeView) */
   oldPlugin?: boolean;
+  /** the dtwin version of the process that holds the bridge; absent from one older than 0.4.0. The asking side does not
+   *  work through another version (staleness.ts holderVersionProblem). `__ping` says it too. */
+  version?: string;
 }
 
 /** What a session serves: a bridge this process holds (route.ts servedBridge builds one from server-core's
@@ -201,6 +205,9 @@ export interface ServedSessionOptions {
   proofKey?: Buffer;
   /** the transport letting go, run FIRST by shutdown(): stop listening, remove the socket file, drop the process hooks */
   release?: () => void;
+  /** the version `__ping` / `__status` report (this package's when absent); null reports none, as a dtwin older than
+   *  0.4.0 does — a suite's stand-in for one */
+  version?: string | null;
 }
 
 // Requests are FORWARDED AS THEY ARRIVE, never ordered here. Which commands may run alongside which is a
@@ -214,6 +221,7 @@ export function createServedSession(bridge: DaemonBridge, o: ServedSessionOption
   const clock = o.clock ?? systemClock;
   const log = o.log;
   const pid = o.pid ?? process.pid;
+  const version = o.version === undefined ? BRIDGE_VERSION : o.version;
   let stopped = false;
   let idleMs = o.idleMs;
   let lastActivity = clock.now();
@@ -282,6 +290,7 @@ export function createServedSession(bridge: DaemonBridge, o: ServedSessionOption
       idleMs: idleMs || null,
       idleForMs: clock.now() - lastActivity,
       ...o.about,
+      ...ifDefined("version", version ?? undefined),
       ...(view ? { settleLeftMs: Math.ceil(view.settleLeftMs), backLeftMs: Math.ceil(view.backLeftMs ?? 0), ...ifDefined("run", view.run), ...ifDefined("oldPlugin", view.oldPlugin) } : {}),
     };
   }
@@ -297,7 +306,7 @@ export function createServedSession(bridge: DaemonBridge, o: ServedSessionOption
 
     // The daemon's own commands — answered here, never forwarded to the bridge.
     function control(msg: DaemonControlRequest): void {
-      if (msg.cmd === "__ping") return write({ ok: true, ...ifDefined("id", msg.id), result: { daemon: true, pid, port: bridge.port } });
+      if (msg.cmd === "__ping") return write({ ok: true, ...ifDefined("id", msg.id), result: { daemon: true, pid, port: bridge.port, ...ifDefined("version", version ?? undefined) } });
       if (msg.cmd === "__status") return write({ ok: true, ...ifDefined("id", msg.id), result: status() });
       // The asker proves the token first, so a wrong one is told nothing it could test guesses against.
       if (msg.cmd === "__prove") {
