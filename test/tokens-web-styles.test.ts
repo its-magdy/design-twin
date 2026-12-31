@@ -331,6 +331,13 @@ console.log("web styles — beside the variables' lines, and what reads them:");
   check("…a mode's value in single quotes is the same", single.includes("[data-theme='Dark']") && shadowUses(single) === "" && shadowUses(single.replace(/='Light'/g, '="Light"')) === "");
   check("…and in single quotes too, another value, another selector beside the mode's and a rule of someone's are uses", shadowUses(single + "[data-theme='Dark'] {\n  --shadow-E: 0 0 8px 0 #5b5fc7;\n}\n") === "#5b5fc7ff"
     && [".x, [data-theme='Dark']", "[data-theme='Dark'] .x", "[data-theme='Dark\"]"].every((sel) => shadowUses(single + sel + " { --shadow-E: 0 0 8px 0 #0000001a, inset 0 0 var(--Len) 0 #ffffff33; }\n") === "#0000001a,#ffffff33"));
+  // a mode's name is the designer's: what it holds between its quotes is no block and no end of one
+  for (const mode of ["{x", "x}", "{x}", "a;b", "a, b", "Don't {x}; y"]) {
+    const named = T.replaceAll('="Dark"', `="${mode}"`), COPY = "--shadow-E: 0 0 8px 0 #0000001a, inset 0 0 var(--Len) 0 #ffffff33;";
+    check(`…a mode named ${mode} is a mode like any other`, named.includes(`[data-theme="${mode}"]`) && shadowUses(named) === "" && (mode.includes("'") || shadowUses(named.replaceAll(`"${mode}"`, `'${mode}'`)) === ""));
+    check("…and a rule of someone's that names it is none", [`.x[title="${mode}"]`, `.x[title="${mode}"], [data-theme="${mode}"]`, `[data-theme="${mode}"] .x`].every((sel) => shadowUses(`${named}${sel} { ${COPY} }\n`) === "#0000001a,#ffffff33")
+      && shadowUses(`${named}[data-theme="${mode}"] { --shadow-E: 0 0 8px 0 #5b5fc7; }\n`) === "#5b5fc7ff");
+  }
   const unknown = written.filter((l) => { const m = /^--([^:]+): (.*);$/.exec(l); return !m || !isCssStyleLine(m[1] ?? "", m[2] ?? ""); });
   check(`every one of the ${written.length} style lines written above is one the readers know as a style's${unknown.length ? ": " + unknown.join(" ") : ""}`, written.length > 100 && unknown.length === 0);
 }

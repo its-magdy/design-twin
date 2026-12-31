@@ -336,7 +336,9 @@ function styleShadowsOf(f: FileText, code: string): Array<readonly [number, numb
   if (part === undefined || more !== undefined || part.lines === null) return [];
   const all = blocksOf(code).filter((b) => code.charAt(b.open) === "{");
   const top = all.filter((b) => !all.some((o) => o.open < b.open && b.open < o.close));
-  const prelude = (b: Block): string => code.slice(Math.max(...["{", "}", ";"].map((c) => code.lastIndexOf(c, b.open - 1))) + 1, b.open).trim();
+  // (a brace or a semicolon in a quoted mode name ends nothing)
+  const bare = withoutStrings(code);
+  const prelude = (b: Block): string => code.slice(Math.max(...["{", "}", ";"].map((c) => bare.lastIndexOf(c, b.open - 1))) + 1, b.open).trim();
   const root = top.find((b) => b.open < part.start && part.end < b.close);
   if (!root || !/^(?::root|@theme)$/.test(prelude(root))) return [];
   interface Line { name: string; value: string; range: readonly [number, number] }
