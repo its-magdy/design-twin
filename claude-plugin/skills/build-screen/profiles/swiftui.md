@@ -166,7 +166,7 @@ with `.padding(-w/2)`. The colour is the stroke's own bound token (`tokens.strok
 **Fills & images** — gradients → `LinearGradient`/`RadialGradient`/`AngularGradient` (points from
 `transform`); diamond → asset. Image `scaleMode` `fill` → `.scaledToFill()` + `.clipped()`, `fit` →
 `.scaledToFit()`, `tile` → `Image("name").resizable(resizingMode: .tile)` (it's a modifier on `Image`,
-not an `Image` initializer). Hex is 8-bit sRGB; display-p3 files →
+not an `Image` initializer). Hex is 8-bit sRGB; `colorProfile` `display_p3` files →
 `Color(.displayP3, red:green:blue:opacity:)`.
 
 **Safe area & insets** — never build a fake status bar/home-indicator frame; SwiftUI respects the safe
