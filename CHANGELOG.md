@@ -21,11 +21,14 @@ list of merged PRs.
     tiled or fixed gradient, one that fills only the letters or is blended, a colour that cannot be read, a shadow on a
     box that paints nothing or on an instance, and an inset shadow under a picture.
   - What Figma draws a little otherwise is written and counted as approximated: `shadow-spread`, `shadow-inset` (an
-    inset shadow in an uneven or see-through border), `shadow-ring` (beside a see-through ring), `shadow-over` (an
+    inset shadow in an uneven or see-through border, or under an outline centred on the edge), `shadow-ring` (beside a see-through ring), `shadow-over` (an
     inset shadow over what is in its box), `shadow-children` (a box that something sticks out of), `shadow-picture` and
     `shadow-picture-unread` (a picture with see-through parts, or one that may have them), `gradient-hint`,
     `gradient-space` (a gradient mixed in another colour space than sRGB, as Tailwind 4 does), `gradient-alpha` and
     `gradient-edge`.
+  - A shadow in an even border or beside a solid ring is written with another spread than the page's CSS, so that
+    Figma draws exactly the page. It then no longer has the numbers of an effect style made from that CSS, so
+    `figma_write` binds it to none and counts it as `unbound`. The report's `notes` say on how many layers.
   - A page without shadows and gradients is captured as before.
 - `figma_write` takes gradient fills (#298): linear, radial, angular and diamond, in the fields the export gives them
   (`{type: "gradient", kind, stops, transform, opacity?}`), so an exported gradient can be written back unchanged.

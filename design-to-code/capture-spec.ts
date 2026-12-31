@@ -902,6 +902,8 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
     const hides = edge !== undefined && b?.from === "border" && solid && !el.drawn && !el.approximated?.includes("border-colors") && b.widths.every((w, i) => near(w, edge[i] ?? 0, 0.02));
     // (a stroke inside the frame that is no border: the page has it over its inset shadows or under them, Figma over them when the frame clips)
     const line = inner && b !== null && b.from !== "border" && b.align === "inside", ring = outer && room.outside > 0;
+    // (one centred on the edge, an outline drawn half inside: which of the two Figma has on top there is not measured, so it is said)
+    const astride = inner && b !== null && b.from !== "border" && b.align === "center";
     if (!hides) room.inside = 0;
     if (!ring) room.outside = 0;
     const parts = partsIn(el), sticking = reaches(parts, el), held = el.clip || top;
@@ -910,7 +912,7 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
     if (wants && clips && !held) { n.clip = true; SPREAD_CLIP.add(n); }
     if (clips && room.inside + room.outside > 0) fits.push(at);
     if (spread && !clips) approx("shadow-spread", at);
-    if (edge ? !(hides && clips && edge.every((w) => near(w, edge[0] ?? 0, 0.02))) : line && clips === (el.overRing === true)) approx("shadow-inset", at);
+    if (edge ? !(hides && clips && edge.every((w) => near(w, edge[0] ?? 0, 0.02))) : astride || (line && clips === (el.overRing === true))) approx("shadow-inset", at);
     if (ring && !(clips && solid && !el.overRing)) approx("shadow-ring", at);
     if (outer && !clips && sticking) approx("shadow-children", at);
     if (outer && el.seeThrough) approx(el.seeThrough === "yes" ? "shadow-picture" : "shadow-picture-unread", at);

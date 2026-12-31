@@ -159,9 +159,10 @@ bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/capture-page.js" -
   the shadow of a box that paints nothing (`notes` says how many and why). What was mapped to the nearest thing is under
   `approximated`: among others a gradient mixed in another colour space (`gradient-space`: every Tailwind 4 gradient of two hues)
   and the shadows Figma draws otherwise: a spread on a layer something sticks out of (`shadow-spread`), and that layer's shadow, which follows
-  what sticks out (`shadow-children`); an inset one over what is in its box (`shadow-over`), or beside an uneven or see-through border (`shadow-inset`); one beside
+  what sticks out (`shadow-children`); an inset one over what is in its box (`shadow-over`), or beside an uneven or see-through border or an outline centred on the edge (`shadow-inset`); one beside
   a see-through ring (`shadow-ring`); one of a picture with see-through parts (`shadow-picture`, or `shadow-picture-unread` when that could not be read). Tell the user of them. (A shadow
-  in a border or ring has another `spread` than the page's CSS on purpose: Figma then draws the page's.) A
+  in a border or ring has another `spread` than the page's CSS on purpose: Figma then draws the page's. It then matches no effect
+  style made from that CSS, so the write leaves it `unbound`; `notes` says on how many layers. Tell the user that too.) A
   paragraph that runs on below a float lands as one text per width (a Figma text has one), in a frame of its own. So
   does one with a hanging indent. The room around padded words (`<code>`, a link) is spacing on the letters beside them, or on a
   character without width (U+2060) where a line starts with them; their

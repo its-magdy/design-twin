@@ -1502,7 +1502,8 @@ writes a spec per width (and its images) under `design/capture/`, printing the `
 `bind: true` (`--no-bind`: without). It scrolls through the page once first, and its summary line counts what was skipped,
 dropped and approximated at each width. Shadows become effects and gradients gradient fills; one Figma cannot draw (a
 repeating or tiled gradient, the shadow of a box that paints nothing) is counted, with why in the report's `notes`; one it draws a
-little otherwise (another colour space, an inset shadow over what is in its box, the shadow of a picture with see-through parts) is counted as approximated. Text is written in the font the browser drew it with, and a font the file
+little otherwise (another colour space, an inset shadow over what is in its box, the shadow of a picture with see-through parts) is counted as approximated; a shadow whose spread is fitted to its border or ring, and so
+is bound to no effect style, is in `notes` by how many layers. Text is written in the font the browser drew it with, and a font the file
 lacks refuses the write; the one exception is text that asks for the generic `monospace` family alone, which a Mac draws
 in Courier, a font Figma does not offer: it is written in Courier New (the same letter widths) and counted as
 approximated (`generic-font`), while a page that names Courier itself is not changed, and the report's `notes` say that

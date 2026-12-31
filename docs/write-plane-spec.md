@@ -217,9 +217,10 @@ which the check uses too. The rules:
 - An inset shadow beside a border, and an outer one beside a ring or outline outside, are written with another spread than the page's,
   on a frame that clips (measured live: pixel for pixel the page's). CSS starts the first inside the border, Figma at the frame's edge, under the
   stroke: its spread is bigger by the border. CSS shadows the box, Figma the box with its outside stroke: that spread is smaller by the
-  ring (`spreadBy`). So a `shadow-md` in a `ring-1` has not the spread of its effect style and is not bound to it. Written near, and counted,
+  ring (`spreadBy`). So a `shadow-md` in a `ring-1` has not the spread of its effect style and is not bound to it: the
+  report's `notes` say on how many layers a shadow was fitted so, and the write counts each under `unbound`. Written near, and counted,
   where that does not hold: a border whose sides differ (by the thinnest), that one sees through or that is not written, a frame that cannot
-  clip, a shadow the page paints over an inside ring on a frame that clips (`shadow-inset`); a ring one sees through or that a shadow is painted over, a
+  clip, a shadow the page paints over an inside ring on a frame that clips, one under an outline centred on the edge (not measured: always counted) (`shadow-inset`); a ring one sees through or that a shadow is painted over, a
   frame that cannot clip (`shadow-ring`).
 - What Figma draws otherwise whatever is written is counted where it can show: an inset shadow over something in the box, which the
   page paints under it (`shadow-over`: only when what is captured inside lies where the shadow is, its blur included); the shadow of a frame that does not clip follows

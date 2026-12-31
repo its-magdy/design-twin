@@ -51,7 +51,7 @@ console.log("the converter:");
   const card = convert(el({ rect: CARD, background: WHITE, effects: [shade(), shade({ radius: 2 })], children: [txt("Words", { x: 36, y: 36, w: 60, h: 24 })] }));
   is("a card's shadows are its effects; without a spread nothing else changes", [card.n.effects, card.n.clip, said(card.r)], [[shade(), shade({ radius: 2 })], undefined, [{}, {}]]);
   const ring = convert(el({ rect: CARD, background: WHITE, border: { widths: [1, 1, 1, 1], color: "rgb(203, 213, 225)", from: "box-shadow", align: "outside" }, effects: [shade()] }));
-  is("a ring stays the stroke, beside the shadow", [ring.n.strokes, ring.n.effects?.length], [{ colors: ["#cbd5e1"], align: "outside", weight: 1 }, 1]);
+  is("a ring stays the stroke, beside the shadow", [ring.n.strokes, ring.n.effects], [{ colors: ["#cbd5e1"], align: "outside", weight: 1 }, [shade({ spread: -1 })]]);
   const spread = (o: Partial<CapEl> = {}): unknown => { const { n, r } = convert(el({ rect: CARD, background: WHITE, effects: [shade({ spread: -1 })], ...o })); return [n.effects?.length, n.clip ?? false, counts(r.stats.approximated)]; };
   const chip = (x: number, y: number, o: Partial<CapEl> = {}): CapEl => el({ rect: { x, y, w: 40, h: 20 }, background: "rgb(1, 2, 3)", ...o });
   is("a spread shows on a frame that clips: one that nothing sticks out of does", spread({ children: [chip(40, 40)] }), [1, true, {}]);
@@ -98,6 +98,9 @@ console.log("the converter:");
   is("an inset shadow under a ring inside: a frame that clips draws the ring over it; one over it: a frame that does not; else said",
     [got({ ...round("box-shadow", "inside", 1), effects: [IN] }), got({ ...round("box-shadow", "inside", 1), overRing: true, effects: [IN] }), got({ ...round("box-shadow", "inside", 1), overRing: true, clip: true, effects: [IN] }), got({ ...round("box-shadow", "inside", 1), effects: [IN], children: [chip(200, 60)] })],
     [[[0], true, {}, 0], [[0], false, {}, 0], [[0], true, { "shadow-inset": 1 }, 0], [[0], false, { "shadow-inset": 1, "shadow-over": 1 }, 0]]);
+  is("…under an outline centred on the edge, half of it inside: said, clipped or not; an outline inside is as a ring inside, one outside changes nothing",
+    [got({ ...round("outline", "center", 4), effects: [IN] }), got({ ...round("outline", "center", 4), clip: true, effects: [IN] }), got({ ...round("outline", "inside", 4), effects: [IN] }), got({ ...round("outline", "outside", 4), effects: [IN] })],
+    [[[0], false, { "shadow-inset": 1 }, 0], [[0], true, { "shadow-inset": 1 }, 0], [[0], true, {}, 0], [[0], false, {}, 0]]);
   // (4 px down, blurred 6: it is gone 10 px under the top edge, 2 px over the bottom one, 6 px from the sides)
   const over = (o: Partial<CapEl>): unknown => (got({ effects: [IN], ...o }) as unknown[])[2], AT = { "shadow-over": 1 };
   is("an inset shadow over what is in the box is said, where that lies under it", [over({ children: [chip(20, 20)] }), over({ children: [chip(40, 29)] }), over({ children: [chip(24, 60)] }), over({ children: [txt("Words", { x: 40, y: 24, w: 60, h: 18 })] }), over({ text: txt("Words", { x: 40, y: 24, w: 60, h: 18 }) })], [AT, AT, AT, AT, AT]);
@@ -244,6 +247,7 @@ async function pages(browser: Browser): Promise<void> {
     is("…and why, in the notes", r.notes.filter((n) => /not written/.test(n)), [
       "shadow not written on 1 element(s): on a box that paints nothing itself, whose contents Figma would shadow (1)",
       "gradient not written on 3 element(s): a repeating gradient (1); one that is tiled, or does not fill its box once (background-size, -position, -repeat) (1); one in the letters of a text (background-clip: text) (1)"]);
+    is("…a shadow whose spread is fitted to its ring is said too (it is bound to no effect style), by how many layers", [r.notes.filter((n) => /another spread/.test(n)).map((n) => n.slice(0, 10)), r.fits.length > 0, (await capture(`<div style="height:40px;background:#fff;box-shadow:0 1px 2px #000"></div>`)).notes.filter((n) => /another spread/.test(n))], [[`${r.fits.length} layer(s)`], true, []]);
     const again = await capture(body, css);
     check("captured again, the page is the same bytes: a re-send has nothing to write", JSON.stringify(again.spec) === JSON.stringify(r.spec));
 

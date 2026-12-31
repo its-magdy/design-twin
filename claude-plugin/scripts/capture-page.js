@@ -9302,6 +9302,7 @@ function specOf(doc, extras) {
     const solid = b !== null && parseCssColor(b.color)?.a === 1, edge = inner ? el.insetBorder : void 0, room = strokeRoom(b, edge);
     const hides = edge !== void 0 && b?.from === "border" && solid && !el.drawn && !el.approximated?.includes("border-colors") && b.widths.every((w, i) => near(w, edge[i] ?? 0, 0.02));
     const line = inner && b !== null && b.from !== "border" && b.align === "inside", ring = outer && room.outside > 0;
+    const astride = inner && b !== null && b.from !== "border" && b.align === "center";
     if (!hides) room.inside = 0;
     if (!ring) room.outside = 0;
     const parts = partsIn(el), sticking = reaches(parts, el), held = el.clip || top;
@@ -9313,7 +9314,7 @@ function specOf(doc, extras) {
     }
     if (clips && room.inside + room.outside > 0) fits.push(at2);
     if (spread && !clips) approx("shadow-spread", at2);
-    if (edge ? !(hides && clips && edge.every((w) => near(w, edge[0] ?? 0, 0.02))) : line && clips === (el.overRing === true)) approx("shadow-inset", at2);
+    if (edge ? !(hides && clips && edge.every((w) => near(w, edge[0] ?? 0, 0.02))) : astride || line && clips === (el.overRing === true)) approx("shadow-inset", at2);
     if (ring && !(clips && solid && !el.overRing)) approx("shadow-ring", at2);
     if (outer && !clips && sticking) approx("shadow-children", at2);
     if (outer && el.seeThrough) approx(el.seeThrough === "yes" ? "shadow-picture" : "shadow-picture-unread", at2);
@@ -11989,6 +11990,7 @@ async function captureWidth(browser, width, o) {
       const n = r.stats.dropped[kind]?.count ?? 0;
       notes.push(`${kind.replace("-", " ")} not written on ${n} element(s): ${Object.entries(by).map(([w, c]) => `${w} (${c})`).join("; ")}`);
     }
+    if (r.fits.length) notes.push(`${r.fits.length} layer(s) have a shadow beside a border or ring written with another spread than the page's CSS, so that Figma draws the page's: such a shadow no longer has the numbers of an effect style of the file made from that CSS, so figma_write binds it to none and counts it under unbound`);
     const ids = new Map([...images.kept.values()].map((k) => [images.fileOf(k), k.sha]));
     const problems = checkCaptured(r.spec, (f) => ids.get(f) ?? null);
     if (problems.length) throw new Error(`the spec for ${width} px fails the tree spec's own check \u2014 a bug in the capture, nothing written:
