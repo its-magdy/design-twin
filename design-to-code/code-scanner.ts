@@ -327,7 +327,8 @@ export function isDefinitionAt(file: FileText, index: number, codeToken: string)
 // Still not seen: such a line whose value was edited by hand into another shadow list, or one put in the place of another; the
 // line of a file whose comments were copied. Nothing in the file tells those from the command's own.
 const SOURCE_LINE = /^\uFEFF?\/\* designtwin-source: [^\n]*? · \d+ variables · sha256 [0-9a-f]{12} · [1-9]\d* styles · sha256 [0-9a-f]{12} \*\/\r?\n/;
-const MODES_PRELUDE = /^\[data-[\w-]+="(?:[^"\\]|\\.)*"\](?:,\s*\[data-[\w-]+="(?:[^"\\]|\\.)*"\])*$/;
+/** A block of modes: attribute selectors alone, their values in the command's double quotes or a formatter's single ones. */
+const MODE = /\[data-[\w-]+=(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\]/.source, MODES_PRELUDE = new RegExp(`^${MODE}(?:,\\s*${MODE})*$`);
 /** `f` as it is on disk (its comments are what is looked for), `code` its scanText, which has every character at the same place. */
 function styleShadowsOf(f: FileText, code: string): Array<readonly [number, number]> {
   if (extOf(f.rel) !== "css" || code.length !== f.text.length || !SOURCE_LINE.test(f.text)) return [];
