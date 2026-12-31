@@ -39,6 +39,7 @@ import { byPath } from "./page-runtime.ts";
 import { contextOptions } from "./probe-session.ts";
 import { STYLE_KEYS } from "./verify-shared.ts";
 import { backgroundsOf, isGradientLayer, onCanvas, ringOf, shadowsOf, textShadowsOf } from "./css-paint.ts";
+import { seeThrough, type SeeThrough } from "./picture-alpha.ts";
 import { drawnLooks, type DrawnLook } from "./capture-button.ts";
 import { arrowPng, arrowSize, readArrow, type ArrowShape } from "./capture-control.ts";
 import { fadedColor } from "./color.ts";
@@ -368,7 +369,7 @@ function bgFitOf(size: string, repeat: string, img: Kept, box: { w: number; h: n
 /** What one width's instances say: how many by component, and what their props could not say (the first few). */
 export interface InstanceReport { count: number; byComponent: Record<string, number>; warnings: string[]; moreWarnings: number }
 export interface WidthResult {
-  doc: CaptureDoc; spec: TreeNodeSpec; paths: Array<string | null>; stats: CaptureStats; textOf: Array<TextOf | null>; shots: string[]; walk: WalkCount & { components: string[] | null }; images: Kept[]; skipped: Record<string, number>; notes: string[]; outRel: string;
+  doc: CaptureDoc; spec: TreeNodeSpec; paths: Array<string | null>; stats: CaptureStats; textOf: Array<TextOf | null>; shots: string[]; fits: string[]; walk: WalkCount & { components: string[] | null }; images: Kept[]; skipped: Record<string, number>; notes: string[]; outRel: string;
   instances: InstanceReport; namedUnmapped: Record<string, number>; candidates: Candidate[];
 }
 export interface CaptureOptions {
@@ -624,6 +625,18 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
     const namedUnmapped = nullProto<number>();
     const noteInstance = (msg: string): void => { if (instances.warnings.length < MAX_INSTANCE_WARNINGS) instances.warnings.push(msg); else instances.moreWarnings++; };
 
+    /** Whether one sees through what the element paints, where its layer has no colour of its own (one, a see-through one too, is the whole
+     *  box to Figma's shadow: measured live). */
+    const holesOf = (el: CapEl): SeeThrough => {
+      if (el.background !== null && el.image?.from !== "screenshot" && el.backgroundImage?.from !== "screenshot") return null;
+      const layers = [...(el.image ? [el.image] : []), ...(el.layers ?? [...(el.backgroundImage ? [el.backgroundImage] : []), ...(el.moreBackgroundImages ?? [])])];
+      const said = layers.map((l): SeeThrough => {
+        if ("type" in l) return l.stops.some((s) => /^#[0-9a-f]{6}00$/i.test(s.color)) ? "yes" : null;
+        const k = images.kept.get(l.sha256), r = el.radius;
+        return k ? seeThrough(k, l.scaleMode, el.rect, Array.isArray(r) ? r : [r ?? 0, r ?? 0, r ?? 0, r ?? 0]) : "unread";
+      });
+      return said.includes(null) || !said.length ? null : said.includes("yes") ? "yes" : "unread";
+    };
     const convert = async (e: WalkEl, isRoot: boolean): Promise<CapEl> => {
       const s = styleOf(e);
       const radius = s.borderRadius;
@@ -725,9 +738,12 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
       if ((shot || el.backgroundImage?.from === "screenshot") && (e.backgrounds || e.boxShadow !== undefined)) el.pictured = true;
       if (e.boxShadow !== undefined) {
         // (a ring outside an element that is a picture is no stroke of it)
-        const { effects, lost } = shadowsOf(e.boxShadow, el.image?.from === "screenshot" || el.backgroundImage?.from === "screenshot" ? null : ringOf(border));
+        const { effects, lost, overRing } = shadowsOf(e.boxShadow, el.image?.from === "screenshot" || el.backgroundImage?.from === "screenshot" ? null : ringOf(border));
         if (effects.length) el.effects = effects;
-        if (e.insetBorder) el.insetBorder = true;
+        if (overRing) el.overRing = true;
+        if (e.insetBorder) el.insetBorder = e.insetBorder;
+        const holes = effects.some((s) => s.type === "drop_shadow") ? holesOf(el) : null;
+        if (holes) el.seeThrough = holes;
         if (lost.length) el.unwritten = [...(el.unwritten ?? []), ...lost.map((why) => ({ kind: "shadow" as const, why }))];
       }
       // (a picture made of the element has it)
@@ -780,7 +796,7 @@ export async function captureWidth(browser: Browser, width: number, o: CaptureOp
     // the whole document's root is the document: <html>, at the page's origin and (the verify probe measures it so) the
     // canvas, at least the viewport — not the <body> it was walked from
     const paths = o.root === null ? [walked.htmlPath, ...r.paths.slice(1)] : r.paths;
-    return { doc, spec: r.spec, paths, textOf: r.textOf, shots: r.shots, walk, stats: r.stats, images: [...images.kept.values()], skipped: walked.skipped, notes, outRel: o.outRel, instances, namedUnmapped, candidates: r.candidates };
+    return { doc, spec: r.spec, paths, textOf: r.textOf, shots: r.shots, fits: r.fits, walk, stats: r.stats, images: [...images.kept.values()], skipped: walked.skipped, notes, outRel: o.outRel, instances, namedUnmapped, candidates: r.candidates };
   } finally {
     // bounded too: a page stuck in a script must not keep the capture from returning
     await within(context.close(), Date.now() + CLOSE_MS, "closing the page").catch(() => undefined);
@@ -932,7 +948,7 @@ export async function main(argv: string[]): Promise<number> {
   const readySel = f.ready === undefined || f.ready === "none" ? null : f.ready;
   results.forEach((r, i) => {
     const pm: PageMap = { schema: PAGE_MAP_SCHEMA, name, width: r.doc.width, spec: ops[i]?.treeFile ?? "", url, root: f.root ?? null, ready: readySel,
-      viewport: { w: r.doc.width, h: height }, paints: true, ...(Object.keys(lostOf(r.stats)).length ? { lost: lostOf(r.stats) } : {}), walk: r.walk, tree: pageMapTree(r.spec, r.paths, drawnButtons(r.doc.root), r.textOf, r.shots) };
+      viewport: { w: r.doc.width, h: height }, paints: true, ...(Object.keys(lostOf(r.stats)).length ? { lost: lostOf(r.stats) } : {}), walk: r.walk, tree: pageMapTree(r.spec, r.paths, drawnButtons(r.doc.root), r.textOf, r.shots, r.fits) };
     writeFileAtomic(fileOf(pageMapRel(r.doc.width)), JSON.stringify(pm) + "\n");
   });
   // each width's candidate components, in a directory of their own: one an earlier capture wrote is not left beside them

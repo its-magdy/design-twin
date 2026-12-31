@@ -5491,7 +5491,7 @@ function walkCapture(input) {
       ...drawsShadow(boxShadow) ? { boxShadow } : {},
       .../^(none|)$/.test(textShadow) ? {} : { textShadow },
       ...backgrounds ? { backgrounds } : {},
-      ...listOf(boxShadow).some((v) => /\binset\b/.test(v) && drawsShadow(v)) && ["top", "right", "bottom", "left"].some((s) => parseFloat(get(`border-${s}-width`)) > 0) ? { insetBorder: true } : {},
+      ...listOf(boxShadow).some((v) => /\binset\b/.test(v) && drawsShadow(v)) && ["top", "right", "bottom", "left"].some((s) => parseFloat(get(`border-${s}-width`)) > 0) ? { insetBorder: ["top", "right", "bottom", "left"].map((s) => px(cs, `border-${s}-width`)) } : {},
       ...oddPicture(bgImage) ? { oddPicture: true } : {},
       fontStyle: get("font-style"),
       textAlign: get("text-align"),
@@ -7577,20 +7577,30 @@ function isRing(e, ring) {
 }
 function shadowsOf(value, ring = null) {
   const effects = [];
-  let unread = false;
+  let unread = false, ringed = false, over = false;
   const entries = entriesOf(value ?? ""), named = ring !== null && entries.some((e) => e.color && isRing(e, ring));
   for (const e of entries) {
     if (!e.color) {
       if (!ring || named || !isRing(e, ring)) unread = true;
       continue;
     }
-    if (e.color.a <= 0 || ring && isRing(e, ring)) continue;
+    if (ring && isRing(e, ring)) {
+      ringed = true;
+      continue;
+    }
+    if (e.color.a <= 0) continue;
     if (e.x === 0 && e.y === 0 && e.blur === 0 && e.spread <= 0) continue;
+    if (ring && !ringed && e.inset === ring.inset) over = true;
     const spread = r22(e.spread);
     effects.unshift({ type: e.inset ? "inner_shadow" : "drop_shadow", color: formatHex(e.color), offset: { x: r22(e.x), y: r22(e.y) }, radius: r22(e.blur), ...spread ? { spread } : {} });
   }
-  return { effects, lost: unread ? ["color"] : [] };
+  return { effects, lost: unread ? ["color"] : [], ...over ? { overRing: true } : {} };
 }
+var strokeRoom = (b, inset) => ({ inside: inset?.length ? Math.min(...inset) : 0, outside: b && b.from !== "border" && b.align !== "inside" ? Math.max(0, ...b.widths) / (b.align === "center" ? 2 : 1) : 0 });
+var spreadBy = (effects, room) => effects.map(({ spread = 0, ...e }) => {
+  const s = r22(spread + (e.type === "inner_shadow" ? room.inside : -room.outside));
+  return { ...e, ...s ? { spread: s } : {} };
+});
 var textShadowsOf = (value, fade = 1) => {
   const kept = entriesOf(value ?? "").filter((e) => !e.color || e.color.a > 0);
   return { effects: kept.flatMap((e) => e.color ? [{ type: "drop_shadow", color: formatHex({ ...e.color, a: e.color.a * fade }), offset: { x: r22(e.x), y: r22(e.y) }, radius: r22(e.blur) }] : []).reverse(), lost: kept.some((e) => !e.color) ? ["color"] : [] };
@@ -7931,7 +7941,7 @@ var controlShade = (e) => {
   const hint = e?.control?.hint;
   return hint ? { value: hint.textShadow, fade: hint.opacity } : { value: e?.textShadow, fade: 1 };
 };
-function putPaints(node, w, path18, e, shot) {
+function putPaints(node, w, path18, e, { shot, fit }) {
   const styles = node.styles;
   if (!styles) return;
   const c = w.canvas, page = path18 === w.htmlPath, body = path18 === w.bodyPath && w.root?.path === path18;
@@ -7952,7 +7962,8 @@ function putPaints(node, w, path18, e, shot) {
   }
   const widths = (styles.borderWidths ?? []).map((v) => v ?? 0), border = typeof styles.borderColor === "string" && widths.length === 4 ? { widths, color: styles.borderColor, from: styles.strokeFrom ?? "", align: styles.strokeAlign ?? "outside" } : null;
   const filled = shot || e.media !== null || layers.length > 0 || e.backgroundImages.length > 0 || (parseCssColor(styles.backgroundColor)?.a ?? 0) > 0;
-  styles.shadows = filled ? shadowsOf(e.boxShadow, shot ? null : ringOf(border)).effects.filter((s) => s.type === "drop_shadow" || !(shot || e.media)) : [];
+  const shadows = filled ? shadowsOf(e.boxShadow, shot ? null : ringOf(border)).effects.filter((s) => s.type === "drop_shadow" || !(shot || e.media)) : [];
+  styles.shadows = fit ? spreadBy(shadows, strokeRoom(border, e.insetBorder)) : shadows;
 }
 function walkCount(w) {
   const draws = {}, add = (k) => {
@@ -14933,12 +14944,12 @@ async function pass(page, log, o) {
       if (node && whole && isMatch(m)) asDrawnText(node, whole, m.path, frameRectOf(spec), ownParts.get(spec.nodeId));
     }
     if (walked && o.tags?.paints) {
-      const elements = elsByPath(walked.root), shots = new Set((o.tags?.list ?? []).flatMap((t) => t.shot ? [t.nodeId] : [])), own = new Set((o.tags?.list ?? []).map((t) => t.nodeId));
+      const elements = elsByPath(walked.root), tagged = new Map((o.tags?.list ?? []).map((t) => [t.nodeId, t])), own = new Set((o.tags?.list ?? []).map((t) => t.nodeId));
       for (const { spec, m } of matches) {
         const node = nodes.get(spec.nodeId);
         if (!node?.styles || !isMatch(m)) continue;
         if (spec.type === "TEXT") putShade(node.styles, runOf.get(spec.nodeId), elements.get(m.path));
-        else if (own.has(spec.nodeId) && !boxOf.has(spec.nodeId) && !runOf.has(spec.nodeId)) putPaints(node, walked, m.path, elements.get(m.path), shots.has(spec.nodeId));
+        else if (own.has(spec.nodeId) && !boxOf.has(spec.nodeId) && !runOf.has(spec.nodeId)) putPaints(node, walked, m.path, elements.get(m.path), { shot: tagged.get(spec.nodeId)?.shot === true, fit: tagged.get(spec.nodeId)?.fit === true });
       }
     }
     const edges = runParts.map((r) => edgeLetters(r.run, r.parts)), bearings = edges.length ? await page.evaluate(sideBearings, edges.flatMap((e) => e ?? [])) : [];
@@ -15607,7 +15618,7 @@ ${USAGE}`);
       return 2;
     }
     tags = {
-      list: list.map((t) => isJsonObject(t) ? { nodeId: String(t.nodeId), path: String(t.path), ...Array.isArray(t.ends) && typeof t.ends[0] === "number" && typeof t.ends[1] === "number" ? { ends: [t.ends[0], t.ends[1]] } : {}, ...t.shot === true ? { shot: true } : {} } : { nodeId: "", path: "" }),
+      list: list.map((t) => isJsonObject(t) ? { nodeId: String(t.nodeId), path: String(t.path), ...Array.isArray(t.ends) && typeof t.ends[0] === "number" && typeof t.ends[1] === "number" ? { ends: [t.ends[0], t.ends[1]] } : {}, ...t.shot === true ? { shot: true } : {}, ...t.fit === true ? { fit: true } : {} } : { nodeId: "", path: "" }),
       document: isJsonObject(r3.doc) && r3.doc.document === true,
       paints: isJsonObject(r3.doc) && r3.doc.paints === true,
       root: isJsonObject(r3.doc) && typeof r3.doc.root === "string" ? r3.doc.root : null,

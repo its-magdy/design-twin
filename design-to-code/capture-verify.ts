@@ -43,6 +43,8 @@ export interface PageMapNode {
   aligns?: { x?: number; y?: number };
   /** it paints a picture of its element, which has the element's gradients or inset shadows in it (absent: it has none) */
   shot?: true;
+  /** its shadows' spread is fitted to its border or its ring (css-paint.ts spreadBy) */
+  fit?: true;
   children?: PageMapNode[];
 }
 /** What a button is drawn with (capture-button.ts), and `computed`, what its style says instead: the border's four sides, px,
@@ -88,7 +90,7 @@ export type Lost = Record<string, { count: number; samples: string[] }>;
 /** What of a capture's stats the check of the written screen cannot see is missing. (An approximated layout, `flex` or `grid`,
  *  is no loss: the places of what is in it are compared.) */
 export const lostOf = (s: { dropped: Lost; approximated: Lost }): Lost => ({ ...s.dropped, ...Object.fromEntries(Object.entries(s.approximated).filter(([k]) => KEPT_APPROX.has(k))) });
-const KEPT_APPROX = new Set(["image-fit", "mixed-inline", "justified-line", "border-style", "border-colors", "fieldset-legend", "text-indent", "writing-mode", "control-overflow", "inline-gap", "word-spacing", "tight-text", "text-direction", "align-self", "generic-font", "shadow-spread", "shadow-inset", "gradient-hint", "gradient-space", "gradient-alpha", "gradient-edge"]);
+const KEPT_APPROX = new Set(["image-fit", "mixed-inline", "justified-line", "border-style", "border-colors", "fieldset-legend", "text-indent", "writing-mode", "control-overflow", "inline-gap", "word-spacing", "tight-text", "text-direction", "align-self", "generic-font", "shadow-spread", "shadow-inset", "shadow-over", "shadow-ring", "shadow-children", "shadow-picture", "shadow-picture-unread", "gradient-hint", "gradient-space", "gradient-alpha", "gradient-edge"]);
 const LOST_WORDS: Record<string, string> = {
   shadow: "shadow", gradient: "gradient", "pseudo-element": "::before/::after content", transform: "transform (turned, moved or scaled by CSS)", filter: "filter", "list-marker": "list marker",
   "text-shadow": "text shadow", "clip-path": "clip path or mask", "blend-mode": "blend mode", "text-stroke": "text outline", "border-image": "border image", overline: "overline", "background-picture": "background picture",
@@ -96,7 +98,9 @@ const LOST_WORDS: Record<string, string> = {
   "resize-handle": "text area's resize handle", "border-style": "border's style (dashed, dotted, double or shaded)", "border-colors": "border sides in several colours", "fieldset-legend": "gap in a fieldset's border for its legend",
   "inline-box": "box behind words inside a text", "tight-text": "room for text that just fills its box or row", "text-direction": "reading direction of a text whose first word runs the other way",
   "align-self": "place of an item aligned otherwise than those beside it", "text-indent": "first line's indent", "writing-mode": "vertical writing", "inline-gap": "room beside words that do not show", "word-spacing": "word spacing of a text with too many words", "control-overflow": "where a field cuts off its long words",
-  "shadow-spread": "shadow's spread on a layer that something sticks out of (Figma draws it only on one that clips)", "shadow-inset": "place of an inset shadow beside a border (the page starts it inside the border, Figma at the layer's edge)", "gradient-hint": "gradient's midpoint", "gradient-space": "gradient's colour space", "gradient-alpha": "gradient between see-through colours", "gradient-edge": "gradient under a see-through border",
+  "shadow-spread": "shadow's spread on a layer that something sticks out of, or lies over the border of (Figma draws it only on one that clips)", "shadow-inset": "place of an inset shadow beside a border or ring (the page starts it inside the border, Figma at the layer's edge)",
+  "shadow-over": "inset shadow over what is in its box (the page draws it under that, Figma over it)", "shadow-ring": "shadow beside a ring (Figma shadows the ring too)", "shadow-children": "shadow of a box that something sticks out of (Figma shadows that too)",
+  "shadow-picture": "shadow of a picture or gradient with see-through parts (the page shadows its box, Figma what shows of it)", "shadow-picture-unread": "shadow of a picture that may have see-through parts, which could not be read (the page shadows its box, Figma what shows of it)", "gradient-hint": "gradient's midpoint", "gradient-space": "gradient's colour space", "gradient-alpha": "gradient between see-through colours", "gradient-edge": "gradient under a see-through border",
   "generic-font": "look of a generic font family's text (written in a stand-in for the font the browser drew, which Figma does not offer)",
 };
 /** What a check that ran did not compare, a line's worth each: what the capture could not write, then what the report of the
@@ -109,10 +113,10 @@ export function notCompared(lost: Lost | undefined, rows: ReadonlyArray<{ nodeId
 
 /** The page map's tree for a spec and its pre-order paths (capture-spec.ts CaptureResult.paths); `drawn`: the buttons the
  *  browser draws itself, by path; `textOf`: its texts that are part of what an element says (CaptureResult.textOf); `shots`: the
- *  elements whose picture has a gradient or shadow of theirs in it (CaptureResult.shots). */
-export function pageMapTree(spec: TreeNodeSpec, paths: ReadonlyArray<string | null>, drawn?: ReadonlyMap<string, DrawnButton>, textOf?: ReadonlyArray<TextOf | null>, shots: readonly string[] = []): PageMapNode {
+ *  elements whose picture has a gradient or shadow of theirs in it (CaptureResult.shots); `fits`: those whose shadows are fitted (CaptureResult.fits). */
+export function pageMapTree(spec: TreeNodeSpec, paths: ReadonlyArray<string | null>, drawn?: ReadonlyMap<string, DrawnButton>, textOf?: ReadonlyArray<TextOf | null>, shots: readonly string[] = [], fits: readonly string[] = []): PageMapNode {
   let i = 0;
-  const shot = new Set(shots);
+  const shot = new Set(shots), fit = new Set(fits);
   const node = (n: TreeNodeSpec): PageMapNode => {
     const k = nodeKind(n);
     const out: PageMapNode = { kind: k === "TEXT" ? "text" : k === "INSTANCE" ? "instance" : "frame", path: paths[i] ?? null };
@@ -127,6 +131,7 @@ export function pageMapTree(spec: TreeNodeSpec, paths: ReadonlyArray<string | nu
     const aligns = alignedAt(n);
     if (aligns) out.aligns = aligns;
     if (out.path !== null && out.kind === "frame" && shot.has(out.path)) out.shot = true;
+    if (out.path !== null && out.kind === "frame" && fit.has(out.path)) out.fit = true;
     if (n.children && n.children.length) out.children = n.children.map(node);
     return out;
   };
@@ -206,7 +211,7 @@ export function captureOfRoot(name: string): { name: string; width: number } | n
   return m && m[1] !== undefined ? { name: m[1], width: Number(m[2]) } : null;
 }
 
-export interface Tag { nodeId: string; path: string; ends?: [number, number]; shot?: true }
+export interface Tag { nodeId: string; path: string; ends?: [number, number]; shot?: true; fit?: true }
 /** A layer that its own frame aligns, in an auto-layout: where across it stands in the layer `of` that holds that frame, as the file has it, px (an
  *  export states no place in an auto-layout). */
 export interface PlacedRow { nodeId: string; of: string; x?: number; y?: number }
@@ -282,7 +287,7 @@ export function tagsFor(root: IrNode, tree: PageMapNode): Tagging {
     if (!isRoot && s.kind !== "text" && s.name !== undefined && e.name !== s.name) return away(`the spec's '${s.name}' is '${e.name}' in the file`);
     if (s.path !== null && typeof e.id === "string" && !seen.has(s.path)) {
       seen.add(s.path);
-      out.tags.push({ nodeId: e.id, path: s.path, ...(s.ends ? { ends: s.ends } : {}), ...(s.shot ? { shot: true as const } : {}) });
+      out.tags.push({ nodeId: e.id, path: s.path, ...(s.ends ? { ends: s.ends } : {}), ...(s.shot ? { shot: true as const } : {}), ...(s.fit ? { fit: true as const } : {}) });
       out.tagged++;
     } else if (s.text && typeof e.id === "string") out.texts.push({ nodeId: e.id, ...s.text });
     else if (s.kind !== "frame" || (s.name !== ARROW && s.name !== HANDLE && s.name !== WORDS && s.name !== ALIGNED)) out.noElement++; // (a select's arrow, a textarea's handle, is asked of its control; the frame round a text is not the page's)
@@ -323,7 +328,7 @@ function isPageMapNode(v: unknown): v is PageMapNode {
   if (v.drawn !== undefined && !isDrawnButton(v.drawn)) return false;
   if (v.ends !== undefined && !(Array.isArray(v.ends) && v.ends.length === 2 && v.ends.every((n) => typeof n === "number"))) return false;
   if (v.aligns !== undefined && !(isJsonObject(v.aligns) && Object.values(v.aligns).every((n) => typeof n === "number"))) return false;
-  if (v.shot !== undefined && v.shot !== true) return false;
+  if ((v.shot !== undefined && v.shot !== true) || (v.fit !== undefined && v.fit !== true)) return false;
   if (v.text !== undefined && !(isJsonObject(v.text) && typeof v.text.path === "string" && (v.text.run === undefined || typeof v.text.run === "number") && (v.text.box === undefined || typeof v.text.box === "number"))) return false;
   return v.children === undefined || (Array.isArray(v.children) && v.children.every(isPageMapNode));
 }

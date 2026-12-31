@@ -193,8 +193,9 @@ export interface WalkEl {
   boxShadow?: string;
   textShadow?: string;
   backgrounds?: PaintStrings;
-  /** a shadow of it is an inset one, and it has a border (one that does not show too): the page starts that shadow inside it */
-  insetBorder?: true;
+  /** a shadow of it is an inset one, and it has a border (one that does not show too), inside of which the page starts that shadow: its
+   *  widths, [top, right, bottom, left] */
+  insetBorder?: number[];
   /** a layer of background-image is neither a url() nor a gradient (image-set(), cross-fade()): not read */
   oddPicture?: true;
   fontStyle: string;
@@ -1401,7 +1402,7 @@ export function walkCapture(input: WalkInput): WalkOutput {
       clip: /hidden|clip|auto|scroll/.test(ov) && tag !== "html" && tag !== "body",
       objectFit: get("object-fit"), backgroundImages: backgroundsOf(bgImage, get("background-size"), get("background-repeat")),
       ...(drawsShadow(boxShadow) ? { boxShadow } : {}), ...(/^(none|)$/.test(textShadow) ? {} : { textShadow }), ...(backgrounds ? { backgrounds } : {}),
-      ...(listOf(boxShadow).some((v) => /\binset\b/.test(v) && drawsShadow(v)) && ["top", "right", "bottom", "left"].some((s) => parseFloat(get(`border-${s}-width`)) > 0) ? { insetBorder: true as const } : {}), ...(oddPicture(bgImage) ? { oddPicture: true as const } : {}),
+      ...(listOf(boxShadow).some((v) => /\binset\b/.test(v) && drawsShadow(v)) && ["top", "right", "bottom", "left"].some((s) => parseFloat(get(`border-${s}-width`)) > 0) ? { insetBorder: ["top", "right", "bottom", "left"].map((s) => px(cs, `border-${s}-width`)) } : {}), ...(oddPicture(bgImage) ? { oddPicture: true as const } : {}),
       fontStyle: get("font-style"), textAlign: get("text-align"), textDecoration: get("text-decoration-line"), direction: get("direction"),
       text: null, control, ...(ownLabel ? { ownLabel: true as const } : {}), ...(arrow ? { arrow } : {}), media,
       src: tag === "img" ? (e.currentSrc || e.src || null) : tag === "video" ? e.getAttribute("poster") : null,

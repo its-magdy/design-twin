@@ -2062,7 +2062,7 @@ function walkCapture(input) {
       ...drawsShadow(boxShadow) ? { boxShadow } : {},
       .../^(none|)$/.test(textShadow) ? {} : { textShadow },
       ...backgrounds ? { backgrounds } : {},
-      ...listOf(boxShadow).some((v) => /\binset\b/.test(v) && drawsShadow(v)) && ["top", "right", "bottom", "left"].some((s) => parseFloat(get(`border-${s}-width`)) > 0) ? { insetBorder: true } : {},
+      ...listOf(boxShadow).some((v) => /\binset\b/.test(v) && drawsShadow(v)) && ["top", "right", "bottom", "left"].some((s) => parseFloat(get(`border-${s}-width`)) > 0) ? { insetBorder: ["top", "right", "bottom", "left"].map((s) => px(cs, `border-${s}-width`)) } : {},
       ...oddPicture(bgImage) ? { oddPicture: true } : {},
       fontStyle: get("font-style"),
       textAlign: get("text-align"),
@@ -4067,20 +4067,30 @@ function isRing(e, ring) {
 }
 function shadowsOf(value, ring = null) {
   const effects = [];
-  let unread = false;
+  let unread = false, ringed = false, over = false;
   const entries = entriesOf(value ?? ""), named = ring !== null && entries.some((e) => e.color && isRing(e, ring));
   for (const e of entries) {
     if (!e.color) {
       if (!ring || named || !isRing(e, ring)) unread = true;
       continue;
     }
-    if (e.color.a <= 0 || ring && isRing(e, ring)) continue;
+    if (ring && isRing(e, ring)) {
+      ringed = true;
+      continue;
+    }
+    if (e.color.a <= 0) continue;
     if (e.x === 0 && e.y === 0 && e.blur === 0 && e.spread <= 0) continue;
+    if (ring && !ringed && e.inset === ring.inset) over = true;
     const spread = r22(e.spread);
     effects.unshift({ type: e.inset ? "inner_shadow" : "drop_shadow", color: formatHex(e.color), offset: { x: r22(e.x), y: r22(e.y) }, radius: r22(e.blur), ...spread ? { spread } : {} });
   }
-  return { effects, lost: unread ? ["color"] : [] };
+  return { effects, lost: unread ? ["color"] : [], ...over ? { overRing: true } : {} };
 }
+var strokeRoom = (b, inset) => ({ inside: inset?.length ? Math.min(...inset) : 0, outside: b && b.from !== "border" && b.align !== "inside" ? Math.max(0, ...b.widths) / (b.align === "center" ? 2 : 1) : 0 });
+var spreadBy = (effects, room) => effects.map(({ spread = 0, ...e }) => {
+  const s = r22(spread + (e.type === "inner_shadow" ? room.inside : -room.outside));
+  return { ...e, ...s ? { spread: s } : {} };
+});
 var textShadowsOf = (value, fade = 1) => {
   const kept = entriesOf(value ?? "").filter((e) => !e.color || e.color.a > 0);
   return { effects: kept.flatMap((e) => e.color ? [{ type: "drop_shadow", color: formatHex({ ...e.color, a: e.color.a * fade }), offset: { x: r22(e.x), y: r22(e.y) }, radius: r22(e.blur) }] : []).reverse(), lost: kept.some((e) => !e.color) ? ["color"] : [] };
@@ -5956,6 +5966,55 @@ function encodePng(img, alpha = false) {
     }
   }
   return Buffer.concat([SIGNATURE, chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw, { level: 1 })), chunk("IEND", Buffer.alloc(0))]);
+}
+
+// design-to-code/picture-alpha.ts
+var OPAQUE = 250;
+function pngAlpha(b) {
+  if (b.length < 26 || b[25] === 4 || b[25] === 6) return true;
+  for (let o = 8; o + 12 <= b.length; o += 12 + b.readUInt32BE(o)) {
+    const type = b.toString("latin1", o + 4, o + 8);
+    if (type === "tRNS") return true;
+    if (type === "IDAT") return false;
+  }
+  return true;
+}
+function gifAlpha(b) {
+  if (b.length < 13) return true;
+  const table = (flags) => flags & 128 ? 3 * 2 ** ((flags & 7) + 1) : 0;
+  let o = 13 + table(b[10] ?? 0);
+  while (o + 9 < b.length) {
+    if (b[o] === 44) return b.readUInt16LE(o + 1) !== 0 || b.readUInt16LE(o + 3) !== 0 || b.readUInt16LE(o + 5) < b.readUInt16LE(6) || b.readUInt16LE(o + 7) < b.readUInt16LE(8);
+    if (b[o] !== 33) return true;
+    if (b[o + 1] === 249 && ((b[o + 3] ?? 0) & 1) === 1) return true;
+    for (o += 2; (b[o] ?? 0) > 0; o += (b[o] ?? 0) + 1) ;
+    o++;
+  }
+  return true;
+}
+function seeThrough(k, mode, box, corners) {
+  const sx = box.w / k.w, sy = box.h / k.h, scale = mode === "fill" ? Math.max(sx, sy) : Math.min(sx, sy);
+  if (mode === "fit" && (box.w - k.w * scale > 1 || box.h - k.h * scale > 1)) return "yes";
+  if (k.ext === "jpg" || !(k.ext === "png" ? pngAlpha(k.bytes) : gifAlpha(k.bytes))) return null;
+  if (k.ext === "gif") return "unread";
+  let img;
+  try {
+    img = decodePng(k.bytes);
+  } catch {
+    return "unread";
+  }
+  if (k.bytes[25] !== 6) return "unread";
+  const [left, top] = [(box.w - k.w * scale) / 2, (box.h - k.h * scale) / 2], most = Math.min(box.w, box.h) / 2;
+  const shows = (x, y) => {
+    if (x < 1 || y < 1 || x > box.w - 1 || y > box.h - 1) return false;
+    const r = Math.min(most, corners[y < box.h / 2 ? x < box.w / 2 ? 0 : 1 : x < box.w / 2 ? 3 : 2] ?? 0), cx = Math.min(x, box.w - x), cy = Math.min(y, box.h - y);
+    return !(cx < r && cy < r && Math.hypot(r - cx, r - cy) > r - 1);
+  };
+  for (let i = 0; i < k.w * k.h; i++) {
+    if ((img.data[i * 4 + 3] ?? 255) >= OPAQUE) continue;
+    if (mode === "tile" || shows(left + (i % k.w + 0.5) * scale, top + (Math.floor(i / k.w) + 0.5) * scale)) return "yes";
+  }
+  return null;
 }
 
 // design-to-code/capture-button.ts
@@ -8738,7 +8797,7 @@ function specOf(doc, extras) {
   };
   const drop = (kind, at2) => tally(stats.dropped, kind, at2);
   const approx = (kind, at2) => tally(stats.approximated, kind, at2);
-  const why = {}, shots = [];
+  const why = {}, shots = [], fits = [];
   const unwritten = (list, at2) => {
     for (const kind of new Set(list.map((u) => u.kind))) {
       drop(kind, at2);
@@ -9181,33 +9240,84 @@ function specOf(doc, extras) {
     if (img.scaleMode === "tile" && img.scale !== void 0 && img.scale > 0) p.scale = r23(img.scale);
     return p;
   };
-  const sticksOut = (el) => {
-    const box = el.rect, most = Math.min(box.w, box.h) / 2, of = (r) => Array.isArray(r) ? r : [r ?? 0, r ?? 0, r ?? 0, r ?? 0];
-    const round = of(el.drawn?.radius ?? el.radius).map((v) => Math.min(v, most));
-    const off = (x, y, r) => x < -0.5 || y < -0.5 || x < r && y < r && Math.hypot(r - x, r - y) > r + 0.5;
-    const outside = (r, corners) => {
-      const [l, t, rt, b] = [r.x - box.x, r.y - box.y, box.x + box.w - r.x - r.w, box.y + box.h - r.y - r.h];
-      return [[l, t], [rt, t], [rt, b], [l, b]].some(([x, y], i) => {
-        const own2 = Math.min(corners[i] ?? 0, Math.min(r.w, r.h) / 2);
-        return [0, 15, 30, 45, 60, 75, 90].some((d) => {
-          const a = d * Math.PI / 180;
-          return off(x + own2 * (1 - Math.cos(a)), y + own2 * (1 - Math.sin(a)), round[i] ?? 0);
-        });
+  const cornersOf = (r) => Array.isArray(r) ? r : [r ?? 0, r ?? 0, r ?? 0, r ?? 0];
+  const beyond = (box, corners, r, own2) => {
+    const most = Math.max(0, Math.min(box.w, box.h) / 2), [l, t, rt, b] = [r.x - box.x, r.y - box.y, box.x + box.w - r.x - r.w, box.y + box.h - r.y - r.h];
+    const off = (x, y, c) => x < -0.5 || y < -0.5 || x < c && y < c && Math.hypot(c - x, c - y) > c + 0.5;
+    return [[l, t], [rt, t], [rt, b], [l, b]].some(([x, y], i) => {
+      const c = Math.min(own2[i] ?? 0, Math.min(r.w, r.h) / 2);
+      return [0, 15, 30, 45, 60, 75, 90].some((d) => {
+        const a = d * Math.PI / 180;
+        return off(x + c * (1 - Math.cos(a)), y + c * (1 - Math.sin(a)), Math.min(corners[i] ?? 0, most));
       });
-    };
-    const shaded = (r, corners, effects) => outside(r, corners) || (effects ?? []).some((e) => {
-      const by = e.radius + (e.spread ?? 0);
-      return e.type === "drop_shadow" && outside({ x: r.x + e.offset.x - by, y: r.y + e.offset.y - by, w: r.w + 2 * by, h: r.h + 2 * by }, corners.map((c) => Math.max(0, c + by)));
     });
-    const text = (t) => shaded(t.space?.outer ? { ...t.rect, ...t.space.outer } : t.rect, [], t.effects) || (t.paints ?? []).some((p) => outside(p.rect, p.radius)) || t.letter !== void 0 && outside(t.letter.rect, of(t.letter.radius));
-    const inside = (c) => {
-      const own2 = of(c.drawn?.radius ?? c.radius), ring = c.border && c.border.from !== "border" && c.border.align !== "inside" ? Math.max(...c.border.widths) / (c.border.align === "center" ? 2 : 1) : 0;
-      if ((c.background !== null || c.border !== null || c.image !== null || c.backgroundImage !== null || c.layers !== void 0 || c.media !== null || c.instance !== void 0 || c.clip && c.children.length > 0) && shaded({ x: c.rect.x - ring, y: c.rect.y - ring, w: c.rect.w + 2 * ring, h: c.rect.h + 2 * ring }, own2.map((v) => v ? v + ring : 0), c.effects)) return true;
-      if (c.instance) return (c.sticking ?? []).some((r) => outside(r, []));
-      return !c.clip && holds(c);
+  };
+  const cutTo = (p, by) => {
+    const x = Math.max(p.rect.x, by.rect.x), y = Math.max(p.rect.y, by.rect.y), rect = { x, y, w: Math.min(p.rect.x + p.rect.w, by.rect.x + by.rect.w) - x, h: Math.min(p.rect.y + p.rect.h, by.rect.y + by.rect.h) - y };
+    if (!(rect.w > 0) || !(rect.h > 0)) return null;
+    const ends = (r) => [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]], [was, now, box] = [ends(p.rect), ends(rect), ends(by.rect)];
+    const corner = (i) => {
+      const [a = 0, b = 0] = now[i] ?? [], [c = 0, d = 0] = was[i] ?? [], [e = 0, f = 0] = box[i] ?? [], round = by.corners[i] ?? 0;
+      return Math.max(a === c && b === d ? p.corners[i] ?? 0 : 0, Math.abs(a - e) < round && Math.abs(b - f) < round ? round : 0);
     };
-    const holds = (c) => c.text !== null && c.text.cut === void 0 && !c.text.control && text(c.text) || c.children.some((k) => isEl(k) ? inside(k) : text(k));
-    return holds(el);
+    return { rect, corners: [corner(0), corner(1), corner(2), corner(3)] };
+  };
+  const partsIn = (el) => {
+    const shaded = (rect, corners, effects) => [{ rect, corners }, ...(effects ?? []).flatMap((e) => {
+      const by = e.radius + (e.spread ?? 0), grown = (c) => Math.max(0, c + by);
+      return e.type === "drop_shadow" ? [{ rect: { x: rect.x + e.offset.x - by, y: rect.y + e.offset.y - by, w: rect.w + 2 * by, h: rect.h + 2 * by }, corners: [grown(corners[0]), grown(corners[1]), grown(corners[2]), grown(corners[3])] }] : [];
+    })];
+    const text = (t) => [...shaded(t.space?.outer ? { ...t.rect, ...t.space.outer } : t.rect, [0, 0, 0, 0], t.effects), ...(t.paints ?? []).map((p) => ({ rect: p.rect, corners: cornersOf(p.radius) })), ...t.letter ? [{ rect: t.letter.rect, corners: cornersOf(t.letter.radius) }] : []];
+    const said = (c) => {
+      const t = c.text;
+      if (!t) return [];
+      if (!t.control && t.cut === void 0) return text(t);
+      return text(t.control ? { ...t, rect: t.words ? { x: t.words.x, y: t.words.y, w: t.words.w, h: t.words.h } : contentBox(c) } : t).flatMap((p) => cutTo(p, { rect: c.rect, corners: [0, 0, 0, 0] }) ?? []);
+    };
+    const inside = (c) => {
+      const own2 = cornersOf(c.drawn?.radius ?? c.radius), ring = c.border ? strokeRoom(c.border, void 0).outside : 0, out = [], round = (v) => v ? v + ring : 0;
+      const painted = c.background !== null || c.border !== null || c.image !== null || c.backgroundImage !== null || c.layers !== void 0 || c.media !== null || c.instance !== void 0;
+      if (painted) out.push(...shaded({ x: c.rect.x - ring, y: c.rect.y - ring, w: c.rect.w + 2 * ring, h: c.rect.h + 2 * ring }, [round(own2[0]), round(own2[1]), round(own2[2]), round(own2[3])], c.effects));
+      if (c.instance) return [...out, ...(c.sticking ?? []).map((rect) => ({ rect, corners: [0, 0, 0, 0] }))];
+      if (!c.clip) return [...out, ...partsIn(c)];
+      return painted ? out : partsIn(c).flatMap((p) => cutTo(p, { rect: c.rect, corners: own2 }) ?? []);
+    };
+    return [...said(el), ...el.arrow ? [{ rect: el.arrow.rect, corners: cornersOf(null) }] : [], ...el.children.flatMap((k) => isEl(k) ? inside(k) : text(k))];
+  };
+  const reaches = (parts, el, edge = []) => {
+    const [t = 0, r = 0, b = 0, l = 0] = edge, own2 = cornersOf(el.drawn?.radius ?? el.radius), in_ = (i, p, q) => Math.max(0, (own2[i] ?? 0) - Math.min(p, q));
+    const box = { x: el.rect.x + l, y: el.rect.y + t, w: el.rect.w - l - r, h: el.rect.h - t - b }, corners = [in_(0, t, l), in_(1, t, r), in_(2, b, r), in_(3, b, l)];
+    return parts.some((p) => beyond(box, corners, p.rect, p.corners));
+  };
+  const covers = (e, el, clips, parts) => {
+    const by = (clips ? e.spread ?? 0 : 0) + e.radius, box = el.rect, own2 = cornersOf(el.drawn?.radius ?? el.radius), in_ = (i) => Math.max(0, (own2[i] ?? 0) - by);
+    const free = { x: box.x + by + e.offset.x, y: box.y + by + e.offset.y, w: box.w - 2 * by, h: box.h - 2 * by };
+    return parts.some((p) => {
+      const q = cutTo(p, { rect: box, corners: own2 });
+      return q !== null && q.rect.w > 0.5 && q.rect.h > 0.5 && beyond(free, [in_(0), in_(1), in_(2), in_(3)], q.rect, q.corners);
+    });
+  };
+  const shadow = (n, el, at2, drawn, top) => {
+    const inner = drawn.some((e) => e.type === "inner_shadow"), outer = drawn.some((e) => e.type === "drop_shadow"), spread = drawn.some((e) => e.spread), b = n.strokes ? el.border : null;
+    const solid = b !== null && parseCssColor(b.color)?.a === 1, edge = inner ? el.insetBorder : void 0, room = strokeRoom(b, edge);
+    const hides = edge !== void 0 && b?.from === "border" && solid && !el.drawn && !el.approximated?.includes("border-colors") && b.widths.every((w, i) => near(w, edge[i] ?? 0, 0.02));
+    const line = inner && b !== null && b.from !== "border" && b.align === "inside", ring = outer && room.outside > 0;
+    if (!hides) room.inside = 0;
+    if (!ring) room.outside = 0;
+    const parts = partsIn(el), sticking = reaches(parts, el), held = el.clip || top;
+    const wants = spread || hides || ring || line && !el.overRing, clips = held || wants && !reaches(parts, el, b?.align === "outside" || b?.align === "center" ? [] : b?.widths);
+    n.effects = clips ? spreadBy(drawn, room) : drawn;
+    if (wants && clips && !held) {
+      n.clip = true;
+      SPREAD_CLIP.add(n);
+    }
+    if (clips && room.inside + room.outside > 0) fits.push(at2);
+    if (spread && !clips) approx("shadow-spread", at2);
+    if (edge ? !(hides && clips && edge.every((w) => near(w, edge[0] ?? 0, 0.02))) : line && clips === (el.overRing === true)) approx("shadow-inset", at2);
+    if (ring && !(clips && solid && !el.overRing)) approx("shadow-ring", at2);
+    if (outer && !clips && sticking) approx("shadow-children", at2);
+    if (outer && el.seeThrough) approx(el.seeThrough === "yes" ? "shadow-picture" : "shadow-picture-unread", at2);
+    if (n.effects.some((e) => e.type === "inner_shadow" && covers(e, el, clips, parts))) approx("shadow-over", at2);
   };
   const look = (n, el, at2, top) => {
     const shot = el.image && el.image.from === "screenshot" || el.backgroundImage && el.backgroundImage.from === "screenshot";
@@ -9248,15 +9358,7 @@ function specOf(doc, extras) {
       if (drawn.length < el.effects.length && !shot) lost.push({ kind: "shadow", why: "under-picture" });
       if (drawn.length && (!fills2.length || top === "document")) lost.push({ kind: "shadow", why: "no-fill" });
       else if (drawn.length) {
-        n.effects = drawn;
-        if (el.insetBorder && drawn.some((e) => e.type === "inner_shadow")) approx("shadow-inset", at2);
-        if (drawn.some((e) => e.spread) && !el.clip && top === null) {
-          if (sticksOut(el)) approx("shadow-spread", at2);
-          else {
-            n.clip = true;
-            SPREAD_CLIP.add(n);
-          }
-        }
+        shadow(n, el, at2, drawn, top !== null);
       }
     }
     unwritten(lost, at2);
@@ -9821,7 +9923,7 @@ function specOf(doc, extras) {
     for (const c of n.children || []) pre(c, pagePaths.get(c));
   };
   pre(root, doc.root.path);
-  return { ok: true, spec: root, stats, candidates: candidatesOf(root, doc.name, (n) => pagePaths.get(n)), paths, textOf, why, shots };
+  return { ok: true, spec: root, stats, candidates: candidatesOf(root, doc.name, (n) => pagePaths.get(n)), paths, textOf, why, shots, fits };
 }
 var MAX_CANDIDATES2 = 20;
 var ENDS = /* @__PURE__ */ new WeakMap();
@@ -10811,7 +10913,7 @@ function drawnSince(then, now) {
 }
 var isWalkCount = (v) => isJsonObject(v) && typeof v.elements === "number" && isJsonObject(v.draws) && Object.values(v.draws).every((n) => typeof n === "number");
 var lostOf = (s) => ({ ...s.dropped, ...Object.fromEntries(Object.entries(s.approximated).filter(([k]) => KEPT_APPROX.has(k))) });
-var KEPT_APPROX = /* @__PURE__ */ new Set(["image-fit", "mixed-inline", "justified-line", "border-style", "border-colors", "fieldset-legend", "text-indent", "writing-mode", "control-overflow", "inline-gap", "word-spacing", "tight-text", "text-direction", "align-self", "generic-font", "shadow-spread", "shadow-inset", "gradient-hint", "gradient-space", "gradient-alpha", "gradient-edge"]);
+var KEPT_APPROX = /* @__PURE__ */ new Set(["image-fit", "mixed-inline", "justified-line", "border-style", "border-colors", "fieldset-legend", "text-indent", "writing-mode", "control-overflow", "inline-gap", "word-spacing", "tight-text", "text-direction", "align-self", "generic-font", "shadow-spread", "shadow-inset", "shadow-over", "shadow-ring", "shadow-children", "shadow-picture", "shadow-picture-unread", "gradient-hint", "gradient-space", "gradient-alpha", "gradient-edge"]);
 var LOST_WORDS = {
   shadow: "shadow",
   gradient: "gradient",
@@ -10847,8 +10949,13 @@ var LOST_WORDS = {
   "inline-gap": "room beside words that do not show",
   "word-spacing": "word spacing of a text with too many words",
   "control-overflow": "where a field cuts off its long words",
-  "shadow-spread": "shadow's spread on a layer that something sticks out of (Figma draws it only on one that clips)",
-  "shadow-inset": "place of an inset shadow beside a border (the page starts it inside the border, Figma at the layer's edge)",
+  "shadow-spread": "shadow's spread on a layer that something sticks out of, or lies over the border of (Figma draws it only on one that clips)",
+  "shadow-inset": "place of an inset shadow beside a border or ring (the page starts it inside the border, Figma at the layer's edge)",
+  "shadow-over": "inset shadow over what is in its box (the page draws it under that, Figma over it)",
+  "shadow-ring": "shadow beside a ring (Figma shadows the ring too)",
+  "shadow-children": "shadow of a box that something sticks out of (Figma shadows that too)",
+  "shadow-picture": "shadow of a picture or gradient with see-through parts (the page shadows its box, Figma what shows of it)",
+  "shadow-picture-unread": "shadow of a picture that may have see-through parts, which could not be read (the page shadows its box, Figma what shows of it)",
   "gradient-hint": "gradient's midpoint",
   "gradient-space": "gradient's colour space",
   "gradient-alpha": "gradient between see-through colours",
@@ -10860,9 +10967,9 @@ function notCompared(lost, rows) {
   for (const r of rows) if (/by eye/.test(r.why ?? "")) seen.set(r.field, (seen.get(r.field) ?? /* @__PURE__ */ new Set()).add(r.nodeId));
   return [...Object.entries(lost ?? {}).map(([k, t]) => `${LOST_WORDS[k] ?? k} \xD7${t.count} (on the page, not in the capture)`), ...[...seen].map(([field2, ids]) => `${field2} \xD7${ids.size}`)];
 }
-function pageMapTree(spec, paths, drawn, textOf, shots = []) {
+function pageMapTree(spec, paths, drawn, textOf, shots = [], fits = []) {
   let i = 0;
-  const shot = new Set(shots);
+  const shot = new Set(shots), fit = new Set(fits);
   const node = (n) => {
     const k = nodeKind(n);
     const out = { kind: k === "TEXT" ? "text" : k === "INSTANCE" ? "instance" : "frame", path: paths[i] ?? null };
@@ -10877,6 +10984,7 @@ function pageMapTree(spec, paths, drawn, textOf, shots = []) {
     const aligns = alignedAt(n);
     if (aligns) out.aligns = aligns;
     if (out.path !== null && out.kind === "frame" && shot.has(out.path)) out.shot = true;
+    if (out.path !== null && out.kind === "frame" && fit.has(out.path)) out.fit = true;
     if (n.children && n.children.length) out.children = n.children.map(node);
     return out;
   };
@@ -10960,7 +11068,7 @@ function tagsFor(root, tree) {
     if (!isRoot && s.kind !== "text" && s.name !== void 0 && e.name !== s.name) return away(`the spec's '${s.name}' is '${e.name}' in the file`);
     if (s.path !== null && typeof e.id === "string" && !seen.has(s.path)) {
       seen.add(s.path);
-      out.tags.push({ nodeId: e.id, path: s.path, ...s.ends ? { ends: s.ends } : {}, ...s.shot ? { shot: true } : {} });
+      out.tags.push({ nodeId: e.id, path: s.path, ...s.ends ? { ends: s.ends } : {}, ...s.shot ? { shot: true } : {}, ...s.fit ? { fit: true } : {} });
       out.tagged++;
     } else if (s.text && typeof e.id === "string") out.texts.push({ nodeId: e.id, ...s.text });
     else if (s.kind !== "frame" || s.name !== ARROW && s.name !== HANDLE && s.name !== WORDS && s.name !== ALIGNED) out.noElement++;
@@ -10996,7 +11104,7 @@ function isPageMapNode(v) {
   if (v.drawn !== void 0 && !isDrawnButton(v.drawn)) return false;
   if (v.ends !== void 0 && !(Array.isArray(v.ends) && v.ends.length === 2 && v.ends.every((n) => typeof n === "number"))) return false;
   if (v.aligns !== void 0 && !(isJsonObject(v.aligns) && Object.values(v.aligns).every((n) => typeof n === "number"))) return false;
-  if (v.shot !== void 0 && v.shot !== true) return false;
+  if (v.shot !== void 0 && v.shot !== true || v.fit !== void 0 && v.fit !== true) return false;
   if (v.text !== void 0 && !(isJsonObject(v.text) && typeof v.text.path === "string" && (v.text.run === void 0 || typeof v.text.run === "number") && (v.text.box === void 0 || typeof v.text.box === "number"))) return false;
   return v.children === void 0 || Array.isArray(v.children) && v.children.every(isPageMapNode);
 }
@@ -11688,6 +11796,16 @@ async function captureWidth(browser, width, o) {
       if (instances.warnings.length < MAX_INSTANCE_WARNINGS) instances.warnings.push(msg);
       else instances.moreWarnings++;
     };
+    const holesOf = (el) => {
+      if (el.background !== null && el.image?.from !== "screenshot" && el.backgroundImage?.from !== "screenshot") return null;
+      const layers2 = [...el.image ? [el.image] : [], ...el.layers ?? [...el.backgroundImage ? [el.backgroundImage] : [], ...el.moreBackgroundImages ?? []]];
+      const said = layers2.map((l) => {
+        if ("type" in l) return l.stops.some((s) => /^#[0-9a-f]{6}00$/i.test(s.color)) ? "yes" : null;
+        const k = images.kept.get(l.sha256), r3 = el.radius;
+        return k ? seeThrough(k, l.scaleMode, el.rect, Array.isArray(r3) ? r3 : [r3 ?? 0, r3 ?? 0, r3 ?? 0, r3 ?? 0]) : "unread";
+      });
+      return said.includes(null) || !said.length ? null : said.includes("yes") ? "yes" : "unread";
+    };
     const convert = async (e, isRoot) => {
       const s = styleOf(e);
       const radius = s.borderRadius;
@@ -11816,9 +11934,12 @@ async function captureWidth(browser, width, o) {
       }
       if ((shot || el.backgroundImage?.from === "screenshot") && (e.backgrounds || e.boxShadow !== void 0)) el.pictured = true;
       if (e.boxShadow !== void 0) {
-        const { effects, lost } = shadowsOf(e.boxShadow, el.image?.from === "screenshot" || el.backgroundImage?.from === "screenshot" ? null : ringOf(border));
+        const { effects, lost, overRing } = shadowsOf(e.boxShadow, el.image?.from === "screenshot" || el.backgroundImage?.from === "screenshot" ? null : ringOf(border));
         if (effects.length) el.effects = effects;
-        if (e.insetBorder) el.insetBorder = true;
+        if (overRing) el.overRing = true;
+        if (e.insetBorder) el.insetBorder = e.insetBorder;
+        const holes = effects.some((s2) => s2.type === "drop_shadow") ? holesOf(el) : null;
+        if (holes) el.seeThrough = holes;
         if (lost.length) el.unwritten = [...el.unwritten ?? [], ...lost.map((why) => ({ kind: "shadow", why }))];
       }
       if (e.oddPicture && !e.media && el.backgroundImage?.from !== "screenshot" && !el.dropped.includes("image")) el.dropped.push("image");
@@ -11878,7 +11999,7 @@ ${problems.slice(0, 10).join("\n")}`);
 ${bad.slice(0, 10).join("\n")}`);
     }
     const paths = o.root === null ? [walked.htmlPath, ...r.paths.slice(1)] : r.paths;
-    return { doc, spec: r.spec, paths, textOf: r.textOf, shots: r.shots, walk, stats: r.stats, images: [...images.kept.values()], skipped: walked.skipped, notes, outRel: o.outRel, instances, namedUnmapped, candidates: r.candidates };
+    return { doc, spec: r.spec, paths, textOf: r.textOf, shots: r.shots, fits: r.fits, walk, stats: r.stats, images: [...images.kept.values()], skipped: walked.skipped, notes, outRel: o.outRel, instances, namedUnmapped, candidates: r.candidates };
   } finally {
     await within(context.close(), Date.now() + CLOSE_MS, "closing the page").catch(() => void 0);
   }
@@ -12071,7 +12192,7 @@ ${USAGE}`);
       paints: true,
       ...Object.keys(lostOf(r.stats)).length ? { lost: lostOf(r.stats) } : {},
       walk: r.walk,
-      tree: pageMapTree(r.spec, r.paths, drawnButtons(r.doc.root), r.textOf, r.shots)
+      tree: pageMapTree(r.spec, r.paths, drawnButtons(r.doc.root), r.textOf, r.shots, r.fits)
     };
     writeFileAtomic(fileOf(pageMapRel(r.doc.width)), JSON.stringify(pm) + "\n");
   });

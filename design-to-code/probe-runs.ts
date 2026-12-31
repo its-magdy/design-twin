@@ -9,7 +9,7 @@
 import { fadedColor, parseCssColor } from "./color.ts";
 import { normText } from "./probe-match.ts";
 import { spacedParts, spacesOf, withHyphen } from "./text-spacing.ts";
-import { backgroundsOf, isGradientLayer, onCanvas, placedGradient, ringOf, shadowsOf, textShadowsOf } from "./css-paint.ts";
+import { backgroundsOf, isGradientLayer, onCanvas, placedGradient, ringOf, shadowsOf, spreadBy, strokeRoom, textShadowsOf } from "./css-paint.ts";
 import type { InlineBox, WalkEl, WalkOutput, WalkRun } from "./probe-capture.ts";
 import type { PageDocument, PageWindow } from "./page-dom.ts";
 import type { MeasuredNode, TextPart, WalkCount } from "./types.ts";
@@ -80,8 +80,9 @@ export const shadeOf = (t: { textShadow?: string | null; textFade?: number }): {
 /** …of the words a control shows: its placeholder's are that rule's. */
 export const controlShade = (e: WalkEl | undefined): { value: string | null | undefined; fade: number } => { const hint = e?.control?.hint; return hint ? { value: hint.textShadow, fade: hint.opacity } : { value: e?.textShadow, fade: 1 }; };
 /** The shadows and gradients of the element at `path` (`e`), as the capture writes them on its layer (capture-page.ts convert,
- *  capture-spec.ts look). `shot`: its layer is a picture of it, which has its gradients and inset shadows in it. */
-export function putPaints(node: MeasuredNode, w: WalkOutput, path: string, e: WalkEl | undefined, shot: boolean): void {
+ *  capture-spec.ts look). `shot`: its layer is a picture of it, which has its gradients and inset shadows in it. `fit`: its shadows
+ *  were written with their spread fitted to its border or ring (css-paint.ts spreadBy). */
+export function putPaints(node: MeasuredNode, w: WalkOutput, path: string, e: WalkEl | undefined, { shot, fit }: { shot: boolean; fit: boolean }): void {
   const styles = node.styles;
   if (!styles) return;
   const c = w.canvas, page = path === w.htmlPath, body = path === w.bodyPath && w.root?.path === path;
@@ -99,7 +100,8 @@ export function putPaints(node: MeasuredNode, w: WalkOutput, path: string, e: Wa
   const widths = (styles.borderWidths ?? []).map((v) => v ?? 0), border = typeof styles.borderColor === "string" && widths.length === 4 ? { widths, color: styles.borderColor, from: styles.strokeFrom ?? "", align: styles.strokeAlign ?? "outside" } : null;
   // (the shadow of a box that paints nothing is not written)
   const filled = shot || e.media !== null || layers.length > 0 || e.backgroundImages.length > 0 || (parseCssColor(styles.backgroundColor)?.a ?? 0) > 0;
-  styles.shadows = filled ? shadowsOf(e.boxShadow, shot ? null : ringOf(border)).effects.filter((s) => s.type === "drop_shadow" || !(shot || e.media)) : [];
+  const shadows = filled ? shadowsOf(e.boxShadow, shot ? null : ringOf(border)).effects.filter((s) => s.type === "drop_shadow" || !(shot || e.media)) : [];
+  styles.shadows = fit ? spreadBy(shadows, strokeRoom(border, e.insetBorder)) : shadows;
 }
 /** What a walk counted (the capture's page map keeps it, and its check counts again). */
 export function walkCount(w: WalkOutput): WalkCount {

@@ -394,7 +394,7 @@ export interface ProbeOptions {
   /** --tags: the element each path names carries that id in the collect pass (capture-verify.ts) — nothing is set on the
    *  page; `paints`: the capture has the page's shadows and gradients (a page map from before says none); `document`: the capture was the whole page, whose root is the canvas (MeasureInput.canvas); `result` what the
    *  measured pass found */
-  tags?: { list: Array<{ nodeId: string; path: string; ends?: [number, number]; shot?: true }>; document: boolean; paints?: boolean; texts?: TextTag[]; root?: string | null; components?: string[] | null; result?: { found: number; missing: Array<{ nodeId: string; path: string }> } };
+  tags?: { list: Array<{ nodeId: string; path: string; ends?: [number, number]; shot?: true; fit?: true }>; document: boolean; paints?: boolean; texts?: TextTag[]; root?: string | null; components?: string[] | null; result?: { found: number; missing: Array<{ nodeId: string; path: string }> } };
 }
 
 // ---------------------------------------------------------------- reaching the screen (goto, --steps, --ready)
@@ -933,12 +933,12 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
     }
     // (--tags: the shadows and gradients of each layer's element, by the same reading as the capture's)
     if (walked && o.tags?.paints) {
-      const elements = elsByPath(walked.root), shots = new Set((o.tags?.list ?? []).flatMap((t) => (t.shot ? [t.nodeId] : []))), own = new Set((o.tags?.list ?? []).map((t) => t.nodeId));
+      const elements = elsByPath(walked.root), tagged = new Map((o.tags?.list ?? []).map((t) => [t.nodeId, t])), own = new Set((o.tags?.list ?? []).map((t) => t.nodeId));
       for (const { spec, m } of matches) {
         const node = nodes.get(spec.nodeId);
         if (!node?.styles || !isMatch(m)) continue;
         if (spec.type === "TEXT") putShade(node.styles, runOf.get(spec.nodeId), elements.get(m.path));
-        else if (own.has(spec.nodeId) && !boxOf.has(spec.nodeId) && !runOf.has(spec.nodeId)) putPaints(node, walked, m.path, elements.get(m.path), shots.has(spec.nodeId));
+        else if (own.has(spec.nodeId) && !boxOf.has(spec.nodeId) && !runOf.has(spec.nodeId)) putPaints(node, walked, m.path, elements.get(m.path), { shot: tagged.get(spec.nodeId)?.shot === true, fit: tagged.get(spec.nodeId)?.fit === true });
       }
     }
     // the runs of text, as the page draws each (the letters at its edges in the fonts the page asks for)
@@ -1561,7 +1561,7 @@ async function probeMain(argv: string[], own: OwnRunGuard, seam?: ProbeTestSeam)
     }
   }
   // --tags: the elements a captured screen was made from, by its layers' ids (capture-page --verify writes it)
-  let tags: { list: Array<{ nodeId: string; path: string; ends?: [number, number]; shot?: true }>; document: boolean; paints: boolean; texts: TextTag[]; root: string | null; components: string[] | null } | null = null;
+  let tags: { list: Array<{ nodeId: string; path: string; ends?: [number, number]; shot?: true; fit?: true }>; document: boolean; paints: boolean; texts: TextTag[]; root: string | null; components: string[] | null } | null = null;
   if (f.tags !== undefined) {
     if (f.check) { console.error(`verify-probe: --tags does not apply to --check\n${USAGE}`); return 2; }
     const r = readJson(f.tags, anyJson);
@@ -1569,7 +1569,7 @@ async function probeMain(argv: string[], own: OwnRunGuard, seam?: ProbeTestSeam)
     const list = isJsonObject(r.doc) && Array.isArray(r.doc.tags) ? r.doc.tags : null;
     const ok = list !== null && list.every((t: unknown) => isJsonObject(t) && typeof t.nodeId === "string" && t.nodeId !== "" && typeof t.path === "string" && t.path !== "");
     if (!ok || list === null) { console.error(`verify-probe: --tags '${f.tags}' is not {"tags": [{"nodeId", "path"}, …]}\n${USAGE}`); return 2; }
-    tags = { list: list.map((t: unknown) => (isJsonObject(t) ? { nodeId: String(t.nodeId), path: String(t.path), ...(Array.isArray(t.ends) && typeof t.ends[0] === "number" && typeof t.ends[1] === "number" ? { ends: [t.ends[0], t.ends[1]] as [number, number] } : {}), ...(t.shot === true ? { shot: true as const } : {}) } : { nodeId: "", path: "" })),
+    tags = { list: list.map((t: unknown) => (isJsonObject(t) ? { nodeId: String(t.nodeId), path: String(t.path), ...(Array.isArray(t.ends) && typeof t.ends[0] === "number" && typeof t.ends[1] === "number" ? { ends: [t.ends[0], t.ends[1]] as [number, number] } : {}), ...(t.shot === true ? { shot: true as const } : {}), ...(t.fit === true ? { fit: true as const } : {}) } : { nodeId: "", path: "" })),
       document: isJsonObject(r.doc) && r.doc.document === true, paints: isJsonObject(r.doc) && r.doc.paints === true, root: isJsonObject(r.doc) && typeof r.doc.root === "string" ? r.doc.root : null,
       components: isJsonObject(r.doc) && Array.isArray(r.doc.components) ? r.doc.components.filter((c): c is string => typeof c === "string") : null,
       texts: isJsonObject(r.doc) && Array.isArray(r.doc.texts) ? r.doc.texts.flatMap((t: unknown) => (isTextTag(t) ? [t] : [])) : [] };
