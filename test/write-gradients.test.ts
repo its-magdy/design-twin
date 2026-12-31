@@ -1,11 +1,20 @@
 // Gradient fills in a write (#298): `{type: "gradient", kind, stops, transform}`, the read's own fields. The pure halves
 // (the transform's geometry, the spec checks, a keyed re-send's diff) and the plugin's real code on a fake file: the paint
 // built on a frame, a text, by a patch and in a paint style, a re-send that changes nothing, and the designer's own
-// gradients and shadows kept, or named when they are lost. The card's words are in test/review-policy.test.ts, a plugin
-// too old for a gradient in test/mcp-replies.test.ts.
+// gradients and shadows kept, or named when they are lost; and figma_write through the MCP server with a plugin too old for
+// a gradient. The card's words are in test/review-policy.test.ts.
 //   bun test/write-gradients.test.ts
+//
+// Port rule: nothing here binds 8787–8789 (server-core's DT_TEST_EPHEMERAL_PORT seam; HOME and TMPDIR are a temp dir).
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { check, report } from "./assert.ts";
 import type { FakeNode, PostedMessage } from "./fake-figma.ts";
+import { fail, fakePlugin, type FakePlugin } from "./fake-plugin.ts";
 import { treeWorld } from "./harness/writes.ts";
 import { GRADIENT_KINDS, handlesOf, transformOf, type GradientHandles, type GradientKind, type GradientTransform, type Pt } from "../bridge/src/gradient-spec.ts";
 import { argsShapeError, writeOpError, type WriteOp, type WriteResult } from "../bridge/src/commands.ts";
@@ -13,6 +22,7 @@ import { checkPatch } from "../bridge/src/patch-spec.ts";
 import { lineText } from "../bridge/src/review-card.ts";
 import { checkTree } from "../bridge/src/tree-check.ts";
 import { ownSpec, planUpdate, type OldNode } from "../bridge/src/tree-diff.ts";
+import { BRIDGE_VERSION } from "../bridge/src/staleness.ts";
 import type { TreeNodeSpec } from "../bridge/src/tree-spec.ts";
 
 type Spec = Record<string, unknown>;
@@ -211,5 +221,73 @@ async function pluginCases(): Promise<void> {
     check("the wire takes what the dry run takes", kinds.every((kind) => argsShapeError("write", { ops: [tree({ name: "A", fills: [grad({ kind })] })] }) === null));
   }
 }
+
+// ---- figma_write with a plugin of another age: it refuses a shape this server's own copy of the check takes
+async function otherAgeCases(): Promise<void> {
+  console.log("\na plugin of another age, through figma_write:");
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "dt-gradients-")));
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
+  for (const k of ["FIGMA_DAEMON_IDLE_MIN", "FIGMA_EXPORT_DIR", "FIGMA_BRIDGE_TOKEN_FILE", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR"]) delete env[k];
+  const token = "write-gradients-token";
+  Object.assign(env, {
+    HOME: dir, USERPROFILE: dir, APPDATA: path.join(dir, "AppData"), TMPDIR: dir, TEMP: dir, TMP: dir,
+    FIGMA_BRIDGE_PORT: "8789", FIGMA_BRIDGE_TOKEN: token, MAX_MCP_OUTPUT_TOKENS: "", DT_TEST_EPHEMERAL_PORT: "1",
+  });
+  const transport = new StdioClientTransport({ command: process.execPath, args: [path.join(import.meta.dirname, "..", "bridge", "src", "figma-mcp.ts")], env, cwd: dir, stderr: "pipe" });
+  let stderr = "";
+  transport.stderr?.on("data", (d: Buffer) => { stderr += String(d); });
+  const client = new Client({ name: "write-gradients", version: "0.0.0" });
+  const plugins: FakePlugin[] = [];
+  try {
+    await client.connect(transport);
+    let port = 0;
+    for (let i = 0; i < 400 && !port; i++) {
+      const m = /\[bridge\] DT_TEST_EPHEMERAL_PORT: 8789 -> (\d+)/.exec(stderr);
+      if (m) port = Number(m[1]); else await sleep(25);
+    }
+    check("the MCP server is up and its bridge is listening", port > 0);
+    if (!port) { console.log(stderr); return; }
+    // What the plugins answer: a write's shape refused in the words of a release from before gradients (0.3.1's).
+    let refusal = "";
+    const old = "ops[0].tree.fills[0].type: 'gradient' cannot be written yet (solid and image can). Nothing was changed.";
+    for (const [file, pluginVersion] of [["Old", "0.3.1"], ["Unsaid", null], ["Same", BRIDGE_VERSION], ["Newer", "99.0.0"]] as const) {
+      const p = fakePlugin(port, { token, hello: { instanceId: "fig-" + file, file, fileKey: null, page: "Page 1", pluginVersion },
+        on: { write: () => fail("bad write args: " + refusal), writeImpact: () => fail("bad writeImpact args: " + refusal) } });
+      plugins.push(p);
+      await p.opened;
+    }
+    const call = async (file: string, answer: string, args: Spec): Promise<{ text: string; isError: boolean }> => {
+      refusal = answer;
+      const r = await client.callTool({ name: "figma_write", arguments: { client: file, ...args } });
+      return { text: (r.content as Array<{ text?: string }>).map((c) => c.text ?? "").join("\n"), isError: r.isError === true };
+    };
+    const ops = (fill: Spec, more: Spec = {}): WriteOp[] => [tree({ name: "Hero", fills: [fill], ...more })];
+    const update = /older than this dtwin .*`dtwin plugin update`/;
+    const older = await call("Old", old, { ops: ops(grad()) });
+    check(`an older plugin's refusal keeps its own words and says to update the plugin (${older.text})`, older.isError && older.text.includes(old) && update.test(older.text) && older.text.split("Nothing was changed").length === 2);
+    check("…so does one that reports no version, and one that reports this one's (code from before the change)", update.test((await call("Unsaid", old, { ops: ops(grad()) })).text) && update.test((await call("Same", old, { ops: ops(grad()) })).text));
+    const newer = await call("Newer", old, { ops: ops(grad()) });
+    check(`…one newer than this dtwin: dtwin is what to update (${newer.text})`, newer.isError && /newer than this dtwin/.test(newer.text) && !update.test(newer.text));
+    const dry = await call("Old", old, { ops: ops(grad(), { key: "hero" }), dryRun: true });
+    const said = JSON.parse(dry.text) as { invalid: number; note: string };
+    check("…a dry run whose counts the plugin refused says so in its note", !dry.isError && said.invalid === 0 && update.test(said.note));
+    const one = grad({ stops: [{ pos: 0, color: "#6366f1" }] });
+    const wrong = String(writeOpError(ops(one)[0], 0));
+    const real = await call("Old", wrong, { ops: ops(one) });
+    check(`a real mistake in the spec gets no such sentence, whatever the plugin's version (${real.text})`, real.isError && real.text.includes(wrong) && !/dtwin plugin update|newer than/.test(real.text));
+    plugins[0]?.close();
+    const off = fakePlugin(port, { token, hello: { instanceId: "fig-off", file: "Other error", fileKey: null, page: "Page 1", pluginVersion: "0.3.1" }, on: { write: () => fail("the page could not be loaded") } });
+    plugins.push(off);
+    await off.opened;
+    const other = await call("Other error", "", { ops: ops(grad()) });
+    check(`…nor does an error that is not about the batch's shape (${other.text})`, other.isError && other.text.includes("could not be loaded") && !/dtwin plugin update/.test(other.text));
+  } finally {
+    for (const p of plugins) p.close();
+    await client.close().catch(() => {});
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
 await pluginCases();
+await otherAgeCases();
 report();

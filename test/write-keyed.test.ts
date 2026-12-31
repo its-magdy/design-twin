@@ -87,7 +87,7 @@ console.log("\nwrites stay on the MCP server:");
   const words = [...VERBS, ...COMMAND_ROWS.map((r) => r.flag ?? "")];
   check("the CLI has no verb or flag that writes (write, patch, create, apply, tree, spec)", !words.some((w) => /write|patch|create|apply|tree|spec/i.test(w)));
   const src = path.join(import.meta.dirname, "..", "bridge", "src");
-  const senders = fs.readdirSync(src).filter((f) => f.endsWith(".ts") && /\bask\(\s*"write"/.test(fs.readFileSync(path.join(src, f), "utf8")));
+  const senders = fs.readdirSync(src).filter((f) => f.endsWith(".ts") && /\bask(?:Write)?\(\s*"write"/.test(fs.readFileSync(path.join(src, f), "utf8")));
   check("the bridge's `write` command is sent from figma_write alone (figma-mcp.ts)", senders.join() === "figma-mcp.ts");
 }
 

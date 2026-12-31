@@ -54,6 +54,19 @@ export function pluginStalenessNote(pluginVersion: unknown): string | null {
   return `plugin v${pluginVersion} is older than this ${BRIDGE_VERSION} bridge — reload the plugin in Figma (${PLUGIN_MENU}) to pick up recent fixes`;
 }
 
+/** What to add to a plugin's refusal of a batch's SHAPE that this package's own copy of the same check takes. Both run
+ *  one module (commands.ts argsShapeError), so the two are of different ages: nearly always a plugin from before a field
+ *  the batch uses, whose own words ("'gradient' cannot be written yet") read as if nothing could write it. One known to
+ *  be newer than this package is not told to update. No version is named as the first that takes a field, so it serves
+ *  the next field too. */
+export function otherAgeNote(pluginVersion: unknown): string {
+  if (newerThanBridge(pluginVersion)) {
+    return `The plugin running in Figma (v${String(pluginVersion)}) is newer than this dtwin (v${BRIDGE_VERSION ?? "?"}), and the two do not agree on what a batch may hold: update dtwin (bun add -g @design-twin/dtwin), restart this server, then send the batch again.`;
+  }
+  return "The plugin running in Figma is older than this dtwin and does not know something this batch uses (a gradient fill is one such thing): " +
+    `run \`dtwin plugin update\`, reopen the plugin in Figma (${PLUGIN_MENU}) with Plugins → Development → Hot reload plugin on, then send the batch again.`;
+}
+
 // Distinct from the above: this fires when the CLIENT ROW ITSELF has no `pluginVersion` KEY at all
 // (`"pluginVersion" in row` is false), which is not the same as the key being present and `null`.
 // `describe()` in server-core.ts always sets the key — to a string or explicitly to `null` — for any bridge
