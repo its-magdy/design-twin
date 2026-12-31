@@ -24,16 +24,20 @@ list of merged PRs.
   - **To migrate:** run `tokens` again into the folder that holds the earlier files. For each file it replaces, it lists
     every renamed token, old name and new. Change those in your code, in `codeToken` in the plans and in
     `code-map.json`, in the order given. Do not lose the list: the next run does not print it. An old name that stood
-    for several tokens cannot be found and replaced; the list gives each one's Figma name.
+    for several tokens cannot be found and replaced; the list gives each one's Figma name. Migrate before you change the
+    design's tokens: with the same catalog the list is exact, with another one it has only what the earlier file shows.
   - A script other than Latin and Cyrillic is spelled as `u` and its code points where only ASCII goes. The comment at
     the top of `theme.css`, and the one on each native token, gives the Figma name. A name with no letter or digit
     (`★/◆`) is its code points in every file.
   - Text and effect styles, modes and collections in the native files, `data-theme-<collection>` and the file names in
     `tokens/` change the same way. The earlier files in `tokens/` are not removed. The paths in `tokens.dtcg.json` do not
     change.
-  - A name in English letters does not change, also with an emoji beside them, with one exception: one that had a key at
-    its end (`primary-1a2b3c4d`) only because a name that lost its letters met it loses the key. The list has it.
-  - `tokens --check` compares the catalog only, so it calls the earlier files current.
+  - A name in English letters does not change, also with an emoji beside them, except for the key at its end
+    (`primary-1a2b3c4d`), which tells apart two names that meet. It loses the key when only a name that lost its letters met
+    it, and gets one when a name meets it now: `Größe/M` is `grosse-m` in `theme.css`, and so is `Grosse (M)`. The list has
+    both.
+  - `tokens --check` compares the catalog only, so it calls the earlier files current. A note says how many names a new
+    run would change; the exit code is the same.
 - `tokens` ends with exit 2 and writes nothing when a style file beside the catalog is there but cannot be read. Before,
   only a run with `--native` read those files (#299).
 
@@ -58,7 +62,8 @@ list of merged PRs.
 
 - The Stop hook no longer blocks a build for a colour in the generated `tokens.css` whose token has a Chinese, Arabic or
   other non-Latin name, and no longer reports such a token as declared nowhere. The plan skeleton joins those tokens to the
-  project's code, and Sass and Less names in other scripts are read (#299).
+  project's code. Custom properties and Sass variables (`$größe`) in other scripts are read, and the line that defines a
+  Sass or Less variable (`@größe`) is no hard-coded colour, as with an English name (#299).
 - `tokens` no longer calls letters outside English "illegal in a CSS custom property" (#299).
 - Cross-check took any two Chinese (or other non-Latin) token or text style names for one name spelled two ways, and
   could block a build for it (#299).

@@ -148,14 +148,17 @@ from bound token names: hand-writing is the per-screen re-mapping this step exis
   top of `theme.css`, and the one on each native token, gives the Figma name: read it there, never guess.
 - A name with no letter or digit is its code points everywhere.
 - Two names that meet once they are in ASCII (`Größe` and `Grosse`) are both written, and said, as any two are (below).
-- A name in English letters is what it always was, an emoji beside the letters included. One exception, below.
+- A name in English letters is what it always was, an emoji beside the letters included, except for a key at its end (below).
 
 Up to 0.4.0 all these letters were folded away: `Größe/klein` was `--Gr--e-klein`, `颜色/主要` was `token`. A run that
 replaces such a file prints `N name(s) in '<file>' changed` with every old name and its new one. Do what it says before
 you build: change them in the app's code, in `codeToken` in the plans (`design/plan/`) and in `code-map.json`, whole names
-only and in the order given. It also lists an English name that had a key at its end only because such a name met it. An
-old name that stood for several tokens (`token`) cannot be replaced by a search: the note gives each one's Figma name, so
-look at each place. The note is printed once: after that run the file has the new names.
+only and in the order given (names that take each other's place are said to be: change those in one step). It also lists an
+English name whose key at its end goes, because only a name that lost its letters met it, or comes, because a name meets it
+now (`Grosse (M)` beside `Größe/M`). An old name that stood for several tokens (`token`) cannot be replaced by a search: the
+note gives each one's Figma name, so look at each place. The note is printed once: after that run the file has the new names.
+Run it before the catalog changes: with another catalog it lists only what the earlier file shows. `--check` on such a file
+says `current`, with a note that a new run changes N names; for the list, that run has to write over the file.
 
 ## Read the warnings
 

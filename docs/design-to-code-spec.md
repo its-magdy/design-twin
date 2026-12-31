@@ -72,8 +72,9 @@ Figma ──▶ extractor ─────┤                        ──▶ pe
   asset-catalog colours first planned here were not built.
 - **Names** (`token-naming.ts`): a segment-joined name in each target's spelling. `tokens.css` keeps the letters, marks and digits of every
   script that CSS allows in a name (css-syntax "non-ASCII ident code point"). Tailwind names, native identifiers (Dart's are ASCII), attributes and
-  file names are ASCII: Latin without marks, Cyrillic in Latin letters, any other script as `u` + code points. An ASCII name never depends on this, except that it no longer
-  takes a key for a clash with a name that lost its letters. A run over a file with the earlier names lists each rename (`token-renames.ts`).
+  file names are ASCII: Latin without marks, Cyrillic in Latin letters, any other script as `u` + code points. An ASCII name never depends on this, except for its key: it no longer
+  takes one for a clash with a name that lost its letters, and takes one for a clash with a name that is now spelled like it (`Grosse (M)`, `Größe/M`).
+  A run over a file with the earlier names lists each rename (`token-renames.ts`).
 - **Color**: carry `display-p3` components when `documentColorProfile` is P3 (always with a `hex`
   sRGB fallback — do not downgrade at extraction). Keep alpha. (DTCG 2025.10 structured color.)
   Note: Style Dictionary v4 does not yet fully support 2025.10 structured `$value`; the `hex` fallback covers it.
