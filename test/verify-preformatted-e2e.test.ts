@@ -489,7 +489,7 @@ const judge = async (v: string): Promise<Judged | number> => {
   const dir = path.join(verifyDir, v), exp = path.join(dir, path.basename(expected));
   fs.mkdirSync(dir, { recursive: true });
   fs.copyFileSync(expected, exp);
-  const run = await runNode(tmp, PROBE, ["--expected", exp, "--url", `http://127.0.0.1:${port}/?v=${v}`, "--out", dir + path.sep, "--project", ROOT], 0, { ...process.env, [BEHAVIOUR_OFF_ENV]: "1" });
+  const run = await runNode(tmp, PROBE, ["--expected", exp, "--url", `http://127.0.0.1:${port}/?v=${v}`, "--out", dir + path.sep, "--project", ROOT, "--behaviour", "off"], 0, { ...process.env, [BEHAVIOUR_OFF_ENV]: "1" });
   if (run.status !== 0) { console.log(run.stderr); return run.status ?? 1; }
   runSync(process.execPath, [VS, "--compare", exp, exp.replace(".expected.", ".measured."), "--out", dir], { cwd: tmp });
   const r = readJsonOrNull(exp.replace(".expected.", ".report."), isJsonObject), m = readJsonOrNull(exp.replace(".expected.", ".measured."), isJsonObject);

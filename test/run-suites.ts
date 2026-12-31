@@ -33,6 +33,8 @@
 // While two suites run, the one that started first is forwarded live; the other's output is held and printed as one
 // block when the first ends (then it goes live itself), so two suites' lines never interleave.
 //
+// DT_SUITE_ARGS=<arguments> adds arguments from the environment (split on spaces); CI's workflow passes a job's that way.
+//
 // --shard=k/n runs the k-th of n parts of the picked suites (after the name filters and --fast). The parts are fixed by
 // the suite list and WEIGHTS alone (each lane's suites dealt heaviest-first to the lightest part), so the n runs of
 // --shard=1/n … n/n cover every picked suite exactly once on any machine. The summary lists only the part's suites.
@@ -107,6 +109,7 @@ export const bunOptions = (have: string | undefined): string => {
   return [...own, ...BUN_FLAGS.filter((f) => !own.includes(f))].join(" ");
 };
 const SUITE_ENV: NodeJS.ProcessEnv = { ...process.env, BUN_OPTIONS: bunOptions(process.env.BUN_OPTIONS) };
+delete SUITE_ENV.DT_SUITE_ARGS; // this run's own arguments (see main): not a suite's, and not a runner's that a suite starts
 
 // The exact order the old `npm test` chain ran in (the lints first, then the plugin extractor, the bridge, the rest).
 const SUITE_FILES: readonly string[] = [
@@ -170,10 +173,10 @@ const BROWSER_LANE: readonly string[] = ["verify-probe", "verify-own-pixels", "v
 // Seconds a suite takes on CI's Linux runner, for --shard's split only (rounded; anything not listed counts as 2). A stale
 // figure makes the parts uneven, nothing else: the split still covers every suite exactly once.
 const WEIGHTS: Readonly<Record<string, number>> = {
-  "verify-correct-e2e": 142, "capture-verify": 131, "capture-verify-pages": 130, "verify-text-parts-e2e": 93, "verify-missed-e2e": 81, "capture-content": 78, "harness": 72, "verify-faded-e2e": 65,
-  "capture-verify-controls": 57, "cli-pull": 52, "daemon-busy": 35, "bridge": 34, "capture-page": 30, "capture-text": 28, "bridge-sessions": 27, "capture-floats": 26, "capture-text-corpus": 26, "verify-probe": 26,
+  "capture-verify-pages": 130, "capture-content": 78, "harness": 72, "verify-correct-e2e": 70, "capture-verify-controls": 57, "cli-pull": 52, "capture-verify": 50, "verify-text-parts-e2e": 45,
+  "verify-missed-e2e": 40, "verify-faded-e2e": 40, "daemon-busy": 35, "bridge": 34, "capture-page": 30, "capture-text": 28, "bridge-sessions": 27, "capture-floats": 26, "capture-text-corpus": 26, "verify-probe": 26,
   "verify-own-pixels": 24, "verify-probe-visual-e2e": 23, "mcp-share": 23, "bridge-files": 23, "mcp-smoke": 20, "run-suites": 18, "verify-run": 18, "await-client": 18, "outline": 16, "mcp-lifecycle": 16,
-  "capture-controls": 15, "bridge-route": 13, "mcp-replies": 13, "file-lock": 11, "design-to-code": 9, "verify-build": 8, "verify-preformatted-e2e": 8, "real-names": 6, "lint:types": 6, "probe-session": 5,
+  "capture-controls": 15, "bridge-route": 13, "mcp-replies": 13, "file-lock": 11, "design-to-code": 9, "verify-build": 8, "verify-preformatted-e2e": 4, "real-names": 6, "lint:types": 6, "probe-session": 5,
   "write-cost": 5, "cli-exit": 5, "write-images": 4, "write-seed": 4, "write-svg": 4,
   "verify-probe-behaviour-e2e": 330, "verify-probe-drive-e2e": 270, "verify-probe-drive-tail-e2e": 200, "verify-probe-e2e": 90,
 };
@@ -396,7 +399,8 @@ function summary(results: readonly Result[], t0: number, fast: boolean, shard: s
 
 // ---- main
 async function main(): Promise<number> {
-  const argv = process.argv.slice(2);
+  // DT_SUITE_ARGS: more arguments, split on spaces — how CI's workflow passes a job's (`--fast --shard=2/4`, or suite names)
+  const argv = [...process.argv.slice(2), ...(process.env.DT_SUITE_ARGS ?? "").split(/\s+/).filter(Boolean)];
   const list = argv.includes("--list");
   const filters = argv.filter((a) => !a.startsWith("-"));
   const fast = argv.includes("--fast");

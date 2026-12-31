@@ -22,6 +22,8 @@ import { runAsync, type ProcResult } from "../design-to-code/proc.ts";
 import { buildExpectation } from "../design-to-code/verify-expect.ts";
 
 const ROOT = path.join(import.meta.dirname, "..");
+// (what the page does is other suites': no check here reads the behaviour checks, and each --verify takes a third of the time without)
+process.env.DESIGNTWIN_TEST_BEHAVIOUR_OFF = "1";
 const SCRIPTS = path.join(ROOT, "claude-plugin", "scripts");
 const CI = process.env.CI === "true";
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);

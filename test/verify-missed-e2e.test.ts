@@ -122,13 +122,14 @@ const expected = path.join(verifyDir, "Tide_Card__60_1.expected.json");
 interface Row { nodeId: string; field: string; severity: string; actual: unknown; why: string }
 interface Judged { verdict: string; deltas: Row[]; notMeasured: Row[]; unverifiable: Row[]; ms: number }
 const rowsOf = (v: unknown): Row[] => (Array.isArray(v) ? v.filter(isJsonObject).map((r) => ({ nodeId: String(r.nodeId), field: String(r.field), severity: String(r.severity), actual: r.actual, why: String(r.why) })) : []);
+// (the env var only allows the flag: without `--behaviour off` the behaviour checks still run, two more page loads a probe)
 const env = { ...process.env, [BEHAVIOUR_OFF_ENV]: "1" };
 const judge = async (v: string): Promise<Judged | number> => {
   const dir = path.join(verifyDir, v), exp = path.join(dir, path.basename(expected));
   fs.mkdirSync(dir, { recursive: true });
   fs.copyFileSync(expected, exp);
   const t0 = Date.now();
-  const run = await runNode(tmp, PROBE, ["--expected", exp, "--url", `http://127.0.0.1:${port}/?v=${v}`, "--out", dir + path.sep, "--project", ROOT, "--ready", "none", ...(BUILDS[v]?.view !== undefined ? ["--viewport", BUILDS[v].view] : [])], 0, env);
+  const run = await runNode(tmp, PROBE, ["--expected", exp, "--url", `http://127.0.0.1:${port}/?v=${v}`, "--out", dir + path.sep, "--project", ROOT, "--ready", "none", "--behaviour", "off", ...(BUILDS[v]?.view !== undefined ? ["--viewport", BUILDS[v].view] : [])], 0, env);
   if (run.status !== 0) { console.log(run.stderr); return run.status ?? 1; }
   runSync(process.execPath, [VS, "--compare", exp, exp.replace(".expected.", ".measured."), "--out", dir], { cwd: tmp });
   const r = readJsonOrNull(exp.replace(".expected.", ".report."), isJsonObject) ?? {};

@@ -30,6 +30,14 @@ A bare `bun test` is not the suite run: it is Bun's own test runner, which `bunf
 only (the spawn-stress workflow's bun:test files). The type and lint gates (`lint:any`, `lint:types`) run as the first two suites. Run `bun run test` before opening a pull
 request; CI runs the same suites, split across several runners.
 
+What CI runs on a pull request (`test/ci-plan.ts` decides, and says why in the `plan` job's log):
+
+- Every suite on Linux, and the quick suites again on Windows.
+- macOS and the oldest supported Bun run on `main` after the merge. A pull request runs them too when it changes
+  process, daemon or OS-dependent code, the test runner, the workflows or the dependency pins, or when it has the
+  `ci:full` label (add the label, then push or re-run: a label alone starts no run).
+- A pull request that changes only Markdown outside `claude-plugin/` runs the quick suites on Linux alone.
+
 - `bun run test` runs every suite in order and ends with a summary: one row per suite, exit 1 if any failed, and no
   suite is skipped after a failure. On a machine with 8 or more cores one browser suite runs beside one other suite;
   `--jobs=1` runs them strictly one at a time (see [TESTING.md](TESTING.md)).
