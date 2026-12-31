@@ -845,6 +845,7 @@ function listPlans(dir) {
 
 // design-to-code/map-util.ts
 var alnumKey = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+var nameKey = (s) => String(s || "").normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, "").normalize("NFC");
 function getOrInit(m, k, init) {
   const have = m.get(k);
   if (have !== void 0) return have;
@@ -2289,6 +2290,82 @@ function isCssStyleLine(name, value) {
 // design-to-code/token-naming.ts
 var KEY_TAG_LEN = 8;
 var SUFFIX_SEP = { css: "-", native: "_" };
+var CSS_IDENT = "\\u{c0}-\\u{d6}\\u{d8}-\\u{f6}\\u{f8}-\\u{37d}\\u{37f}-\\u{1fff}\\u{2070}-\\u{218f}\\u{2c00}-\\u{2fef}\\u{3001}-\\u{d7ff}\\u{f900}-\\u{fdcf}\\u{fdf0}-\\u{fffd}\\u{10000}-\\u{10ffff}";
+var LETTER = `(?![\\p{Extended_Pictographic}\\p{Default_Ignorable_Code_Point}])(?=[${CSS_IDENT}])[\\p{L}\\p{N}]`;
+var MARK = `(?!\\p{Default_Ignorable_Code_Point})(?=[${CSS_IDENT}])[\\p{Mn}\\p{Mc}]`;
+var UNITS = new RegExp(`((?:[A-Za-z0-9]|${LETTER})(?:${MARK})*(?:[\\u200c\\u200d](?=${LETTER}))?)|[\\s\\S]`, "gu");
+var HAS_LETTER = new RegExp(`[A-Za-z0-9]|${LETTER}`, "u");
+var LATIN = new Map(Object.entries({
+  \u00DF: "ss",
+  \u00E6: "ae",
+  \u0153: "oe",
+  \u00F8: "o",
+  \u0142: "l",
+  \u0111: "d",
+  \u00F0: "d",
+  \u00FE: "th",
+  \u0131: "i",
+  \u014B: "ng",
+  \u0127: "h",
+  \u0167: "t",
+  \u0259: "e",
+  "\u02BB": "",
+  "\u02BC": "",
+  "\xB7": "",
+  \u0430: "a",
+  \u0431: "b",
+  \u0432: "v",
+  \u0433: "g",
+  \u0434: "d",
+  \u0435: "e",
+  \u0451: "yo",
+  \u0436: "zh",
+  \u0437: "z",
+  \u0438: "i",
+  \u0439: "y",
+  \u043A: "k",
+  \u043B: "l",
+  \u043C: "m",
+  \u043D: "n",
+  \u043E: "o",
+  \u043F: "p",
+  \u0440: "r",
+  \u0441: "s",
+  \u0442: "t",
+  \u0443: "u",
+  \u0444: "f",
+  \u0445: "kh",
+  \u0446: "ts",
+  \u0447: "ch",
+  \u0448: "sh",
+  \u0449: "shch",
+  \u044A: "",
+  \u044B: "y",
+  \u044C: "",
+  \u044D: "e",
+  \u044E: "yu",
+  \u044F: "ya",
+  \u0456: "i",
+  \u0457: "yi",
+  \u0454: "ye",
+  \u0491: "g",
+  \u045E: "u",
+  \u0452: "dj",
+  \u0458: "j",
+  \u0459: "lj",
+  \u045A: "nj",
+  \u045B: "c",
+  \u045F: "dz",
+  \u0455: "dz",
+  \u04D9: "a",
+  \u0493: "g",
+  \u049B: "q",
+  \u04A3: "ng",
+  \u04E9: "o",
+  \u04B1: "u",
+  \u04AF: "u",
+  \u04BB: "h"
+}));
 var TW_NAMESPACE = { color: "color", dimension: "spacing", radius: "radius", fontSize: "text", fontFamily: "font" };
 var TW_PREFIX = "figma-";
 var RESERVED = new Set("default,class,object,in,is,as,do,if,else,for,while,return,var,val,let,func,fun,import,package,switch,case,break,continue,true,false,null,nil,self,super,this,new,static,final,const,enum,struct,extension,protocol,init,internal,public,private,open,operator,typealias,interface,when,try,catch,throw,void,with,get,set,dynamic,external,factory,mixin,part,required,show,hide,on,type,function,delete,export,yield,await,async,inout,repeat,guard,defer,where,any,some,lerp,copyWith,hashCode,toString,description,typeof,assert,extends,finally,rethrow,runtimeType,noSuchMethod,double,bool,lerpDouble,associatedtype,deinit,fallthrough,fileprivate,precedencegroup,rethrows,subscript,throws".split(","));
@@ -2336,21 +2413,25 @@ var CATEGORY_PREFIXES = [.../* @__PURE__ */ new Set([
 ])].sort((a, b) => b.length - a.length);
 var CATEGORY = new RegExp(`^(${CATEGORY_PREFIXES.join("|")})-`);
 var KEY_TAG = new RegExp(`[${Object.values(SUFFIX_SEP).join("")}][0-9a-f]{${KEY_TAG_LEN}}$`);
+var CUSTOM_PROPERTY = String.raw`--(?:[\w-]|[^\x00-\x7f])+`;
+var VAR_WITH_FALLBACK = new RegExp(String.raw`var\(\s*(${CUSTOM_PROPERTY})\s*,[^)]*\)`, "g");
+var VAR_CALL = new RegExp(String.raw`^var\((${CUSTOM_PROPERTY})\)$`);
+var V4_PROPERTY = new RegExp(String.raw`^[a-z-]+-\((${CUSTOM_PROPERTY})\)$`);
 function tokenCore(x) {
   let s = String(x || "").toLowerCase().replace(/^--/, "").replace(/^var\(--|\)$/g, "");
   s = s.replace(CATEGORY, "");
   s = s.replace(new RegExp(`^${TW_PREFIX}`), "").replace(KEY_TAG, "");
-  return alnumKey(s);
+  return nameKey(s);
 }
 var COLOUR_UTILITY = /^(bg|text|border|ring|fill|stroke|outline|divide|placeholder|decoration|accent|caret|from|via|to|shadow)-(.+)$/;
 var TW_PALETTE = /^(slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3}$/;
 var TW_KEYWORD = /* @__PURE__ */ new Set(["white", "black", "transparent", "current", "inherit"]);
 function tokenParts(codeToken) {
   const out = [];
-  for (const raw of codeToken.replace(/var\(\s*(--[\w-]+)\s*,[^)]*\)/g, "var($1)").split(/[\s,]+/)) {
+  for (const raw of codeToken.replace(VAR_WITH_FALLBACK, "var($1)").split(/[\s,]+/)) {
     let t = raw.trim().toLowerCase().replace(/!$/, "");
     if (!t || t === "/") continue;
-    const v = /^var\((--[\w-]+)\)$/.exec(t);
+    const v = VAR_CALL.exec(t);
     if (v && v[1]) {
       out.push({ text: v[1], prop: v[1], builtin: false });
       continue;
@@ -2361,7 +2442,7 @@ function tokenParts(codeToken) {
       continue;
     }
     t = t.slice(t.lastIndexOf(":") + 1).replace(/^!/, "").replace(/\/[\w.[\]%]+$/, "");
-    const v4 = /^[a-z-]+-\((--[\w-]+)\)$/.exec(t);
+    const v4 = V4_PROPERTY.exec(t);
     if (v4 && v4[1]) {
       out.push({ text: t, prop: v4[1], builtin: false });
       continue;
@@ -2384,7 +2465,7 @@ function memberRefs(codeToken) {
     const dot = part.lastIndexOf(".");
     const member = part.slice(dot + 1);
     if (dot <= 0 || !IDENT.test(member) || /(^|[^\w])\d+\.\w+$/.test(part)) continue;
-    if (STYLE_PROPERTY.test(alnumKey(member.toLowerCase().replace(KEY_TAG, "")))) continue;
+    if (STYLE_PROPERTY.test(nameKey(member.toLowerCase().replace(KEY_TAG, "")))) continue;
     const path21 = part.slice(0, dot).replace(/\([^()]*\)/g, "()");
     const containers = [...path21.matchAll(/[A-Za-z_$][\w$]*/g)].map((m) => m[0]).filter((n) => n.length >= 3 && /[A-Z]/.test(n));
     if (containers.length) out.push({ member, containers });
@@ -2411,9 +2492,9 @@ function tokenCandidates(codeToken) {
 }
 function namesToken(declared, codeToken, opts) {
   if (opts.stylesheet && !declared.startsWith("--")) return false;
-  const exact = alnumKey(declared), core = tokenCore(declared);
+  const exact = nameKey(declared), core = tokenCore(declared);
   if (!exact) return false;
-  const same = (c) => exact === alnumKey(c) || !!core && core === tokenCore(c);
+  const same = (c) => exact === nameKey(c) || !!core && core === tokenCore(c);
   if (tokenCandidates(codeToken).some(same)) return true;
   const refs = opts.enclosing ? memberRefs(codeToken).filter((m) => same(m.member)) : [];
   if (!refs.length || !opts.enclosing) return false;
@@ -2533,7 +2614,7 @@ function inArbitraryValue(text, index) {
     if (/\s/.test(c)) return false;
     if (c === "]") closed++;
     else if (c === "[" && closed > 0) closed--;
-    else if (c === "[") return text.charAt(i - 1) === "-" || /["'`]/.test(text.charAt(i - 1)) && !text.slice(i, index).includes("=") || !/[\w$)\]]/.test(text.charAt(i - 1)) && /^\[[\w-]+:/.test(text.slice(i, index));
+    else if (c === "[") return text.charAt(i - 1) === "-" || /["'`]/.test(text.charAt(i - 1)) && !text.slice(i, index).includes("=") || !/[\w$)\]]/.test(text.charAt(i - 1)) && /^\[(?:[\w-]|[^\x00-\x7f])+:/.test(text.slice(i, index));
   }
   return false;
 }
@@ -2627,10 +2708,10 @@ function arbitraryPx(source) {
   }
   return found;
 }
-var DECLARATION = /(^|[\s;{,(])(--[\w-]+|[\w$][\w$-]*)\s*[:=]\s*[^;,}\n]*$/;
+var DECLARATION = new RegExp(String.raw`(^|[\s;{,(])(${CUSTOM_PROPERTY}|[\w$][\w$-]*)\s*[:=]\s*[^;,}\n]*$`);
 var QUOTED_KEY = /^\s*(["'])([\w$-]+)\1\s*:\s*["'`]?[^;,}\n"'`[\]]*$/;
 var SASS_VARIABLE = /^[$@]([\w-]+)\s*:[^;,}\n]*$/;
-var INLINE_PROPERTY = /(?:^|[\s;{,("'`[])(--[\w-]+)(?:["'`]\s*:\s*["'`]?|\s*:\s*)(?:[^;,}\n"'`\]]*|light-dark\((?:[^();}\n"'`]|\([^()\n]*\))*)$/;
+var INLINE_PROPERTY = new RegExp(String.raw`(?:^|[\s;{,("'\x60[])(${CUSTOM_PROPERTY})(?:["'\x60]\s*:\s*["'\x60]?|\s*:\s*)(?:[^;,}\n"'\x60\]]*|light-dark\((?:[^();}\n"'\x60]|\([^()\n]*\))*)$`);
 var CLOSER = { "(": ")", "[": "]", "{": "}" };
 var blockCache = /* @__PURE__ */ new Map();
 function blocksOf(text) {
@@ -2748,8 +2829,8 @@ function colorUses(code, codeTokensOf, exempt = []) {
   }
   return uses;
 }
-var CUSTOM_PROP = /(--[\w-]+)\s*:/g;
-var PREPROCESSED_PROP = /(?<![\w$@&-]|[#@]\{[^{}]*\})(--[\w-]+)\s*:/g;
+var CUSTOM_PROP = new RegExp(String.raw`(${CUSTOM_PROPERTY})\s*:`, "g");
+var PREPROCESSED_PROP = new RegExp(String.raw`(?<![\w$@&-]|[^\x00-\x7f]|[#@]\{[^{}]*\})(${CUSTOM_PROPERTY})\s*:`, "g");
 function declaredCustomProps(files) {
   const out = /* @__PURE__ */ new Set();
   for (const f of files) {
@@ -2947,7 +3028,7 @@ function projectScan(cwd, limit = 2e3) {
 // design-to-code/built-names.ts
 var isPreprocessed2 = (rel) => ["scss", "sass", "less"].includes(extOf(rel));
 var HOLE = /(#\{[^{}]*\}|@\{[^{}]*\})/;
-var PROPERTY = /^\s*(--(?:[\w-]|[#@]\{[^{}]*\})+)\s*:/;
+var PROPERTY = /^\s*(--(?:[\w-]|[^\x00-\x7f]|[#@]\{[^{}]*\})+)\s*:/;
 var varName = (v) => (v.startsWith("$") ? v.replace(/_/g, "-") : v.replace(/[{}]/g, "")).toLowerCase();
 var VARIABLE = /(?<!\w)(?:\$[\w-]+|@\{[\w-]+\}|@[\w-]+)/g;
 var variablesIn = (text) => (text.match(VARIABLE) ?? []).map(varName);
@@ -3009,7 +3090,7 @@ function readValue(whole2, level) {
   const all = [], keys = [], variables = [];
   const stack = [];
   let depth = 0, keyed = false;
-  for (const m of text.matchAll(/""|''|(?<![\w$@.#!-])[\w-]{1,200}(?![\w(.-])|(?<!\w)(?:\$[\w-]+|@\{[\w-]+\}|@[\w-]+)|[#@]\{|[(){}[\],]/g)) {
+  for (const m of text.matchAll(/""|''|(?<![\w$@.#!-]|[^\x00-\x7f])(?:[\w-]|[^\x00-\x7f]){1,200}(?![\w(.-]|[^\x00-\x7f])|(?<!\w)(?:\$[\w-]+|@\{[\w-]+\}|@[\w-]+)|[#@]\{|[(){}[\],]/g)) {
     const t = m[0], end = m.index + t.length;
     if (t === ",") {
       const top = stack.at(-1);
@@ -3077,7 +3158,7 @@ function statementsOf(text, visit) {
 function builtCustomProps(files) {
   const built = [], values = /* @__PURE__ */ new Map(), calls = /* @__PURE__ */ new Map();
   const sources = [...new Map(files.filter((f) => isPreprocessed2(f.rel) && isSourceFile(f.rel)).map((f) => [f.rel, f])).values()];
-  if (!sources.some((f) => /(?<![\w-])--[\w-]*[#@]\{/.test(f.text))) return { makes: () => false, like: () => void 0 };
+  if (!sources.some((f) => /(?<![\w-])--(?:[\w-]|[^\x00-\x7f])*[#@]\{/.test(f.text))) return { makes: () => false, like: () => void 0 };
   for (const f of sources) {
     const code = scanText(f.rel, f.text), less = extOf(f.rel) === "less";
     statementsOf(extOf(f.rel) === "sass" ? braced(code) : code, (statement, heads, body) => {
