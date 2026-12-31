@@ -360,6 +360,15 @@ var STYLE_KEY_SHAPE = {
   display: "getComputedStyle(el).display"
 };
 var pctText = (n) => n > 0 && n < 0.05 ? "<0.1" : (Math.round(n * 10) / 10).toFixed(1);
+function emulationOf(flags, recorded = {}) {
+  const dark = flags["color-scheme"] === void 0 ? recorded.colorScheme === "dark" : flags["color-scheme"] === "dark";
+  const mobile = flags.mobile ? true : flags["no-mobile"] ? false : recorded.mobile === true;
+  return { ...dark ? { colorScheme: "dark" } : {}, ...mobile ? { mobile: true } : {} };
+}
+var schemeProblem = (v) => v === void 0 || v === "light" || v === "dark" ? null : `--color-scheme must be light or dark, got '${v}'`;
+var sameEmulation = (a, b) => a?.colorScheme === b?.colorScheme && a?.mobile === b?.mobile;
+var isEmulated = (e) => !sameEmulation(e, {});
+var emulationText = (e) => [...e?.colorScheme === "dark" ? ["dark mode"] : [], ...e?.mobile ? ["touch"] : []].join(", ") || "light mode, mouse";
 
 // design-to-code/probe-fonts.ts
 async function renderedFamilies(context, page, paths) {
@@ -2049,6 +2058,9 @@ function measureElements(input) {
     }
     return res;
   });
+}
+function layoutViewport() {
+  return window.__dt.viewport();
 }
 function readFades(input) {
   const dt = window.__dt;
@@ -14754,7 +14766,10 @@ async function pass(page, log, o) {
     const navsAtReach = log.docLoads;
     const reachedUrl = page.url();
     const texts = [...new Set(specs.map(specText).filter((t) => t !== null).map((t) => t.text))];
-    const collect = () => page.evaluate(collectCandidates, { frames: frameIn, texts, positions: [], ...o.tags ? { pathTags: o.tags.list } : {} });
+    const collect = async () => {
+      const c = await page.evaluate(collectCandidates, { frames: frameIn, texts, positions: [], ...o.tags ? { pathTags: o.tags.list } : {} });
+      return o.emulate.mobile ? { ...c, viewport: { ...c.viewport, ...await page.evaluate(layoutViewport) } } : c;
+    };
     let collected = await collect();
     const waited = [...specs, ...bare.map((w) => ({ nodeId: w.nodeId, type: "GROUP" }))];
     const unshown = notShowing(waited, collected.tagged).length;
@@ -14983,6 +14998,10 @@ async function pass(page, log, o) {
       const node = nodes.get(spec.nodeId);
       const state = spec.drawnState;
       if (!node || !isMatch(m) || state !== "hover" && state !== "focus") continue;
+      if (state === "hover" && o.emulate.mobile) {
+        node.note = `${node.note ? `${node.note}; ` : ""}hover state not measured: a touch device has no hover`;
+        continue;
+      }
       const own = m.hoverVia ?? hoverTarget(m.cand, pool.byTag) ?? m.path;
       let focusPath = null;
       try {
@@ -15117,7 +15136,7 @@ async function pass(page, log, o) {
     await identifyAssets(nodes.values(), (url) => paintedBytes(page, url));
     const png = await page.screenshot({ animations: "disabled", caret: "hide" });
     const { compatMode, ...overflow } = await page.evaluate(readPageOverflow, null);
-    const pageOverflow = { ...overflow, compatMode };
+    const pageOverflow = { ...overflow, ...o.emulate.mobile ? { viewport: await page.evaluate(layoutViewport) } : {}, compatMode };
     const hidden = await page.evaluate(hiddenValues);
     const tokenNow = await docToken(page);
     if (tokenNow !== token || token === "" && log.docLoads !== navsAtReach) throw new NavigatedError("the page loaded a new document during measurement");
@@ -15380,6 +15399,7 @@ var USAGE = `usage:
   ${scriptCmd("verify-probe")} --expected design/verify/<Layer>__<id>.expected.json --url <url> [--out design/verify]
       [--ready <selector> | none] [--viewport WxH] [--project <dir>] [--position] [--timeout <ms>] [--run <id>] [--max-time <ms>]
       [--steps <steps.json | plan.json>] [--behaviour on|off] [--browser-path <executable>] [--tags <tags.json>]
+      [--color-scheme light|dark] [--mobile]
       renders <url> in the PROJECT's Playwright (chromium), matches every expectation row (tag \u2192 shared path \u2192 alias \u2192
       text \u2192 text-ordinal \u2192 --position), and writes <out>.measured.json + <out>.png for verify-screen --compare.
       --out is the directory the files go to (default: the expectation's; a new one ends in "/"): <out> is <dir>/<the
@@ -15440,6 +15460,10 @@ var USAGE = `usage:
       from the capture's page map). document: the capture was the whole page \u2014 a frame root on <html> is measured as the
       canvas (the document's scroll extent, at least the viewport; <body>'s background where CSS propagates it). With
       --tags, --ready defaults to none. measured.notes says how many paths named an element and which named none.
+      Dark mode and touch are the expectation's (verify-screen --expect --color-scheme dark / --mobile): every page the probe
+      opens has them, and measured.emulate records them. --color-scheme / --mobile here only confirm what it records; one
+      that differs is refused (exit 2) before a run or a browser starts. As a touch device nothing is hovered: a layer drawn
+      hovered is measured at rest only, with a note.
       --browser-path: launch this Chromium executable instead of the one Playwright installed (a cached browser) \u2014 only
       guaranteed with the bundled Chromium; on macOS the binary inside the .app (\u2026/Contents/MacOS/\u2026). Not an executable
       file \u2192 exit 3. measured.probe.browser.executable says "custom"; the path is printed, never written to a file.
@@ -15519,7 +15543,9 @@ async function probeMain(argv, own, seam) {
     steps: { type: "string" },
     behaviour: { type: "string" },
     "browser-path": { type: "string" },
-    tags: { type: "string" }
+    tags: { type: "string" },
+    "color-scheme": { type: "string" },
+    mobile: { type: "boolean" }
   };
   const { values: f } = cliParse("verify-probe", argv, OPTIONS, USAGE, 2, (args) => parseArgs2({ args, options: OPTIONS, allowPositionals: false }));
   const project = path17.resolve(f.project ?? ".");
@@ -15547,6 +15573,18 @@ ${USAGE}`);
   }
   if (f.behaviour === "off" && process.env[BEHAVIOUR_OFF_ENV] !== "1") {
     console.error(`verify-probe: --behaviour off is for the probe's own tests only \u2014 a run without the behaviour checks is not a verification
+${USAGE}`);
+    return 2;
+  }
+  const emulationFlag = f["color-scheme"] !== void 0 ? "--color-scheme" : f.mobile !== void 0 ? "--mobile" : null;
+  if (emulationFlag !== null && f.check) {
+    console.error(`verify-probe: ${emulationFlag} does not apply to --check
+${USAGE}`);
+    return 2;
+  }
+  const schemeWhy = schemeProblem(f["color-scheme"]);
+  if (schemeWhy !== null) {
+    console.error(`verify-probe: ${schemeWhy}
 ${USAGE}`);
     return 2;
   }
@@ -15629,6 +15667,7 @@ ${USAGE}`);
   }
   let expectation = null, expBytes = null;
   let viewport = { w: 1280, h: 800 };
+  let emulate = {};
   const notes = [];
   if (!f.check && f.expected) {
     const r3 = readJson(f.expected, isVerifyExpectation);
@@ -15638,6 +15677,13 @@ ${USAGE}`);
     }
     expectation = r3.doc;
     expBytes = fs15.readFileSync(f.expected);
+    const recorded = expectation.emulate ?? {};
+    if (!sameEmulation(emulationOf(f, recorded), recorded)) {
+      const said = [...f["color-scheme"] !== void 0 ? [`--color-scheme ${f["color-scheme"]}`] : [], ...f.mobile ? ["--mobile"] : []].join(" ");
+      console.error(`verify-probe: ${said}, but ${f.expected} is to be measured in ${emulationText(recorded)}. The expectation says how the page is measured, so that every run uses the same: ${scriptCmd("verify-screen")} --expect <export> ${said} (add --variant <slug> to keep both)`);
+      return 2;
+    }
+    emulate = recorded;
     const fr = expectation.frame || {};
     if (f.viewport !== void 0) {
       const m = /^(\d+)x(\d+)$/i.exec(f.viewport.trim());
@@ -15685,6 +15731,7 @@ ${USAGE}`);
   if (participant?.own) console.error(`run    ${participant.runId} \u2014 this probe's own (no --run): it ends it, done with the files or failed on an exit 3/4`);
   if (participant?.measuringRecorded) console.error(`status ${shellArg(liveStatusFile(statusBase))}`);
   if (gate) console.error(gate.startNote);
+  if (!f.check && isEmulated(emulate)) console.error(`emulate ${emulationText(emulate)} (from the expectation)`);
   const before = expectation && f.expected ? codeBefore(f.expected, expectation, f.steps !== void 0 ? path17.resolve(f.steps) : void 0) : null;
   const held = {};
   let timer;
@@ -15717,7 +15764,7 @@ ${USAGE}`);
       url: f.url,
       ...gate !== null ? { gate } : {},
       viewport,
-      emulate: {},
+      emulate,
       position: !!f.position,
       timeout,
       ...steps.length ? { steps } : {},
@@ -15752,7 +15799,7 @@ ${USAGE}`);
     if (planAhead > 0) notes.push(`${PLAN_AHEAD_NOTE}: the drive, the visual capture and the behaviour checks planned their time as if ${planAhead} ms more of --max-time were spent (a switch for the probe's own tests)`);
     const session = openSession(browser, {
       viewport,
-      emulate: probeOpts.emulate,
+      emulate,
       timeout,
       initScript: INIT_SCRIPT,
       deadline: runDeadline,
@@ -15882,11 +15929,17 @@ ${USAGE}`);
   if (prep.ok) ({ visual, diffPng } = finishVisual({ expectation, prep, capture: visualCap, diffPath: diffPath.split(path17.sep).join("/"), captureMs }));
   const code = before ? measuredCode(before) : void 0;
   if (code?.changed) notes.push(`the code changed while the screen was being measured: ${code.changed.join(", ")} \u2014 the page may show either version; --compare asks for another measurement when the plan it uses lists it`);
+  if (emulate.colorScheme === "dark") notes.push("measured with prefers-color-scheme: dark. A page that turns dark by a class, an attribute or a saved setting does not react to it: reach that state with --steps or the URL");
+  if (emulate.mobile) {
+    if (Math.abs(r.page.clientWidth - viewport.w) > 1) notes.push(`as a phone the page is laid out ${r.page.clientWidth} px wide, not ${viewport.w}: usually it has no <meta name="viewport" content="width=device-width">`);
+    notes.push("measured as a touch device, but the user agent is still a desktop one: a page chosen by user agent is the desktop page");
+  }
   const allNotes = [...notes, ...r.notes, ...driveNote !== null ? [driveNote] : []];
   const measuredBase = {
     measuredAt: (/* @__PURE__ */ new Date()).toISOString(),
     renderer: "playwright-chromium",
     viewport: `${viewport.w}x${viewport.h}`,
+    ...isEmulated(emulate) ? { emulate } : {},
     artifacts: [png.split(path17.sep).join("/")],
     expectationSha256: sha256Hex(expBytes),
     probe: identity,

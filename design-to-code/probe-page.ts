@@ -1323,6 +1323,10 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
  *  layer whose element a text is written straight into. */
 export interface FadeItem { nodeId: string; path: string; inner?: true; sharesWith?: string }
 export interface FadesRead { tag: string; opacity: number; fades: Fades }
+/** In the page: the layout viewport (window.__dt.viewport). On a touch device innerWidth is what the zoomed-out page shows: it
+ *  grows with content wider than the screen, so it cannot say how wide the page was laid out. SELF-CONTAINED. */
+export function layoutViewport(): { w: number; h: number } { return window.__dt.viewport(); }
+
 /** In the page: how see-through each of `items` is, and every see-through element around it up to the nearest element of
  *  `marks` (the measured layers), in the flat tree; what the top layer paints (a modal dialog, an open popover) is faded by
  *  nothing around it, and `display: contents` fades nothing. null: the element is gone. SELF-CONTAINED — see the file header. */

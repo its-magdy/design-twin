@@ -92,6 +92,10 @@ changes nothing. The share's arithmetic is tested on a fake clock in `test/probe
 long each run of that suite took. The cases of `verify-probe-drive-tail-e2e` test a few seconds of real time on purpose
 (a cut in the middle of a drive), which is why they run one at a time.
 
+`verify-probe-emulate-e2e` checks dark mode and touch: its page tells the test's server what every document load was shown
+(`prefers-color-scheme`, `pointer`, `hover`, touch events), so a new phase of the probe that opens a context without the
+options fails there, whatever its results are.
+
 ### `design-to-code/` — design-to-code layer (agent-runnable, no Figma)
 
 The `design-to-code/` scripts (DTCG token emitter, map validator, drift-lint, bootstrap — see
