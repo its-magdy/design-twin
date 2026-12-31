@@ -9,6 +9,40 @@ list of merged PRs.
 
 ## [Unreleased]
 
+### Added
+
+- `capture-page` carries a page's shadows and gradients into Figma (#298). Before, both were left out and only counted,
+  so cards, dialogs and hero sections came out flat. This needs the new Figma plugin: run `dtwin plugin update` and
+  reopen the plugin.
+  - Box shadows become effects: outer and inset ones, several on one box, and one beside a ring. Text shadows are
+    written on the text. A shadow that is read as a ring stays a border, as before.
+  - Linear, radial and conic gradients that fill their box become gradient fills, the page's own background included.
+  - What Figma cannot draw is not written and is counted as dropped, with why in the report's `notes`: a repeating,
+    tiled or fixed gradient, one that fills only the letters or is blended, a colour that cannot be read, a shadow on a
+    box that paints nothing or on an instance, and an inset shadow under a picture.
+  - What Figma draws a little otherwise is written and counted as approximated: `shadow-spread`, `shadow-inset` (an
+    inset shadow in an uneven or see-through border), `shadow-ring` (beside a see-through ring), `shadow-over` (an
+    inset shadow over what is in its box), `shadow-children` (a box that something sticks out of), `shadow-picture` and
+    `shadow-picture-unread` (a picture with see-through parts, or one that may have them), `gradient-hint`,
+    `gradient-space` (a gradient mixed in another colour space than sRGB, as Tailwind 4 does), `gradient-alpha` and
+    `gradient-edge`.
+  - A page without shadows and gradients is captured as before.
+- `figma_write` takes gradient fills (#298): linear, radial, angular and diamond, in the fields the export gives them
+  (`{type: "gradient", kind, stops, transform, opacity?}`), so an exported gradient can be written back unchanged.
+  - They go wherever paints go: a `createTree` frame or text, a patch's `set.fills` and a paint style's `paints`.
+  - Refused by path: a stop bound to a variable, a blend mode, and a gradient on a stroke or on part of a text.
+  - The review card describes gradients and shadows. A gradient nobody touched is not reported as edited by hand when
+    the screen is sent again.
+- `capture-page --verify` compares shadows and gradients by value (#298). A page map from an earlier capture compares
+  neither, so a capture that passed still passes; capture the page again to have them compared.
+- When the Figma plugin refuses a batch that this dtwin accepts, `figma_write` says that the plugin is older than dtwin
+  and to run `dtwin plugin update` (#298). Before, the plugin's own words ("'gradient' cannot be written yet") read as
+  if nothing could write it. For a plugin newer than dtwin it says to update dtwin.
+
+### Fixed
+
+- `capture-page` no longer loses a shadow beside a ring without saying so (#298). It was neither written nor counted.
+
 ## [0.4.0] - 2026-12-30
 
 ### Changed
