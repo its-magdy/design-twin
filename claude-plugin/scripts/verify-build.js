@@ -2697,14 +2697,16 @@ function isDefinitionAt(file, index, codeToken) {
   return sass !== void 0 ? names("--" + sass, 0) && !inParens(file.text, lineStart) : !stylesheet && !inTernary(lineStart) && names(QUOTED_KEY.exec(before)?.[2], before.search(/\S/));
 }
 var SOURCE_LINE = /^\uFEFF?\/\* designtwin-source: [^\n]*? · \d+ variables · sha256 [0-9a-f]{12} · [1-9]\d* styles · sha256 [0-9a-f]{12} \*\/\r?\n/;
-var MODES_PRELUDE = /^\[data-[\w-]+="(?:[^"\\]|\\.)*"\](?:,\s*\[data-[\w-]+="(?:[^"\\]|\\.)*"\])*$/;
+var MODE = /\[data-[\w-]+=(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\]/.source;
+var MODES_PRELUDE = new RegExp(`^${MODE}(?:,\\s*${MODE})*$`);
 function styleShadowsOf(f, code) {
   if (extOf(f.rel) !== "css" || code.length !== f.text.length || !SOURCE_LINE.test(f.text)) return [];
   const [part, more] = cssStylesParts(f.text);
   if (part === void 0 || more !== void 0 || part.lines === null) return [];
   const all = blocksOf(code).filter((b) => code.charAt(b.open) === "{");
   const top = all.filter((b) => !all.some((o) => o.open < b.open && b.open < o.close));
-  const prelude = (b) => code.slice(Math.max(...["{", "}", ";"].map((c) => code.lastIndexOf(c, b.open - 1))) + 1, b.open).trim();
+  const bare = withoutStrings(code);
+  const prelude = (b) => code.slice(Math.max(...["{", "}", ";"].map((c) => bare.lastIndexOf(c, b.open - 1))) + 1, b.open).trim();
   const root = top.find((b) => b.open < part.start && part.end < b.close);
   if (!root || !/^(?::root|@theme)$/.test(prelude(root))) return [];
   const linesIn = (start, end) => [...code.slice(start, end).matchAll(/(?<=^|;)\s*--([^\s:;{}]+)\s*:([^;{}]*)(?=;|$)/g)].map((m) => {
