@@ -107,22 +107,36 @@ function isRing(e: Entry, ring: Ring): boolean {
   return e.inset && e.spread === 0 && (e.x === 0) !== (e.y === 0) && at(Math.max(0, e.y), 0) && at(Math.max(0, -e.x), 1) && at(Math.max(0, -e.y), 2) && at(Math.max(0, e.x), 3);
 }
 /** The shadows of a computed `box-shadow` (or `text-shadow`), bottom to top as Figma lists them, without the ring that is written
- *  as a stroke. `lost`: one has a colour that is not read. */
-export function shadowsOf(value: string | undefined, ring: Ring | null = null): { effects: CssShadow[]; lost: Unwritten[] } {
+ *  as a stroke. `lost`: one has a colour that is not read. `overRing`: the page paints one of them over the ring (it is listed before it). */
+export function shadowsOf(value: string | undefined, ring: Ring | null = null): { effects: CssShadow[]; lost: Unwritten[]; overRing?: true } {
   const effects: CssShadow[] = [];
-  let unread = false;
+  let unread = false, ringed = false, over = false;
   const entries = entriesOf(value ?? ""), named = ring !== null && entries.some((e) => e.color && isRing(e, ring));
   for (const e of entries) {
     if (!e.color) { if (!ring || named || !isRing(e, ring)) unread = true; continue; }
     // (what draws nothing: a framework's unused entries, `rgba(0, 0, 0, 0) 0px 0px 0px 0px`)
-    if (e.color.a <= 0 || (ring && isRing(e, ring))) continue;
+    if (ring && isRing(e, ring)) { ringed = true; continue; }
+    if (e.color.a <= 0) continue;
     // (…and one that is no bigger than the box it is under)
     if (e.x === 0 && e.y === 0 && e.blur === 0 && e.spread <= 0) continue;
+    if (ring && !ringed && e.inset === ring.inset) over = true;
     const spread = r2(e.spread);
     effects.unshift({ type: e.inset ? "inner_shadow" : "drop_shadow", color: formatHex(e.color), offset: { x: r2(e.x), y: r2(e.y) }, radius: r2(e.blur), ...(spread ? { spread } : {}) });
   }
-  return { effects, lost: unread ? ["color"] : [] };
+  return { effects, lost: unread ? ["color"] : [], ...(over ? { overRing: true as const } : {}) };
 }
+/** How far a layer's stroke reaches in from its edge and out of it, px: of the border its inset shadows start inside of (`inset`: its
+ *  widths, the least where they differ), and of a ring or outline round it. */
+export interface StrokeRoom { inside: number; outside: number }
+export const strokeRoom = (b: { widths: readonly number[]; from: string; align: string } | null, inset: readonly number[] | undefined): StrokeRoom =>
+  ({ inside: inset?.length ? Math.min(...inset) : 0, outside: b && b.from !== "border" && b.align !== "inside" ? Math.max(0, ...b.widths) / (b.align === "center" ? 2 : 1) : 0 });
+/** The shadows of a layer that clips, as Figma needs them to draw the page's (measured live): it starts an inner one at the layer's edge
+ *  and paints the stroke over it, where the page starts it inside the border; it shadows a layer with its outside stroke, the page the
+ *  box alone. A spread that much bigger, or smaller, makes them equal. */
+export const spreadBy = (effects: readonly CssShadow[], room: StrokeRoom): CssShadow[] => effects.map(({ spread = 0, ...e }) => {
+  const s = r2(spread + (e.type === "inner_shadow" ? room.inside : -room.outside));
+  return { ...e, ...(s ? { spread: s } : {}) };
+});
 /** The shadows of a text (`text-shadow` has no spread and no inset). `fade`: how much of its words shows, by the opacity of the
  *  inline elements they are in: their colour is written so, and an opacity fades a shadow with its words. */
 export const textShadowsOf = (value: string | undefined, fade = 1): { effects: CssShadow[]; lost: Unwritten[] } => {

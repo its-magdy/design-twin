@@ -211,10 +211,21 @@ which the check uses too. The rules:
   first of a list on top, Figma the last). A ring that was read as the stroke is not a shadow as well; what is beside it is.
   A text's shadow is on its TEXT, wherever the page sets it; a text whose words have several, or are
   not all as see-through, gets none (`mixed-inline`); an opacity round all of its words, or a placeholder's, fades it with them.
-- An inset shadow beside a border is written, but near only: CSS starts it inside the border (also a transparent one), Figma at the
-  frame's own edge, where the border is. Counted as approximated (`shadow-inset`), and the check names it.
 - Figma draws a spread only on a frame that clips and has a fill. A frame nothing sticks out of (no child, text, shadow or
-  ring, nor a square corner over a round one) gets `clip: true`; any other keeps the number and is counted (`shadow-spread`).
+  ring, nor a square corner over a round one), and with nothing over the stroke inside it, which a frame that clips draws over its
+  content, gets `clip: true`; any other keeps the number and is counted (`shadow-spread`).
+- An inset shadow beside a border, and an outer one beside a ring or outline outside, are written with another spread than the page's,
+  on a frame that clips (measured live: pixel for pixel the page's). CSS starts the first inside the border, Figma at the frame's edge, under the
+  stroke: its spread is bigger by the border. CSS shadows the box, Figma the box with its outside stroke: that spread is smaller by the
+  ring (`spreadBy`). So a `shadow-md` in a `ring-1` has not the spread of its effect style and is not bound to it. Written near, and counted,
+  where that does not hold: a border whose sides differ (by the thinnest), that one sees through or that is not written, a frame that cannot
+  clip, a shadow the page paints over an inside ring on a frame that clips (`shadow-inset`); a ring one sees through or that a shadow is painted over, a
+  frame that cannot clip (`shadow-ring`).
+- What Figma draws otherwise whatever is written is counted where it can show: an inset shadow over something in the box, which the
+  page paints under it (`shadow-over`: only when what is captured inside lies where the shadow is, its blur included); the shadow of a frame that does not clip follows
+  what sticks out of it (`shadow-children`); the shadow of a box filled only by pictures or gradients one sees through follows what shows
+  of them (`shadow-picture`). A picture's bytes are read for that (`picture-alpha.ts`; what the box or its round corners cut off does not count); one
+  that may be see-through but is not read (a palette or 16-bit PNG with alpha, a GIF with a see-through colour) is counted as `shadow-picture-unread`.
 - `linear-gradient`, `radial-gradient` and `conic-gradient` that fill their box once become gradient fills in their place among the
   images: angle, corners, sizes, places in % and px, hard stops, stops outside the box, `background-origin` and a bigger
   `background-size` are worked out as CSS does (each held against the browser's own pixels in `test/capture-paint.test.ts`).
@@ -1094,8 +1105,10 @@ screens.
       box, a hundredth of its own length or half a px (not of the layer's size: on a low, wide one that would hide a wrong one),
       and what a layer of another size than its element makes of it, which its size row says; a turn 1 degree, its centre 1 px or a
       hundredth of the box each way. A page map from before shadows and gradients were captured (without `paints`) has none
-      compared: those in the file are named to check by eye. So is a text whose words have several shadows now. Limits: what the capture did not write is not compared and is named; which picture a gradient
-      lies over is not compared; Figma's ink of a text with a shadow has the shadow in it, so the width of one that hugs, and
+      compared: those in the file are named to check by eye. A shadow whose spread
+      was fitted to a border or ring is marked in the page map (`fit`), and the page's is fitted the same way before the two are compared, so the row states the fitted spread. So is a text whose words have several shadows now. Limits: what the capture did not write is not compared and is named; which picture a gradient
+      lies over is not compared; letters filled by a gradient (`background-clip: text`) are see-through on the page and have a plain colour in the
+      file, which is a `color` difference and no pass; Figma's ink of a text with a shadow has the shadow in it, so the width of one that hugs, and
       where the letters of one that is centred or set at the right start, are listed to check by eye. A design→code check
       still lists every shadow and gradient to check by eye.
     - **What Figma computed for itself is not graded as designed** (found live): `--verify` runs `--expect` with

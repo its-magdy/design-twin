@@ -5,7 +5,7 @@
 import { check, report } from "./assert.ts";
 import { handlesOf } from "../bridge/src/gradient-spec.ts";
 import { checkTree } from "../bridge/src/tree-check.ts";
-import { backgroundsOf, gradientsDiffer, isGradientLayer, onCanvas, placedGradient, ringOf, shadowsDiffer, shadowsOf, textShadowsOf, type CssGradient, type CssShadow, type PaintRect, type PaintStrings, type PlacedGradient } from "../design-to-code/css-paint.ts";
+import { backgroundsOf, gradientsDiffer, isGradientLayer, onCanvas, placedGradient, ringOf, shadowsDiffer, shadowsOf, spreadBy, strokeRoom, textShadowsOf, type CssGradient, type CssShadow, type PaintRect, type PaintStrings, type PlacedGradient } from "../design-to-code/css-paint.ts";
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 const is = (what: string, got: unknown, want: unknown): void => { check(`${what}${same(got, want) ? "" : ` (got ${JSON.stringify(got)}, want ${JSON.stringify(want)})`}`, same(got, want)); };
@@ -26,6 +26,13 @@ console.log("shadows:");
   is("a border that is a border is no ring", ringOf({ widths: [1, 1, 1, 1], color: "rgb(203, 213, 225)", from: "border", align: "inside" }), null);
   const under = ringOf({ widths: [0, 0, 1, 0], color: "rgb(0, 0, 0)", from: "box-shadow", align: "inside" });
   is("a line along one side, read as a stroke of that side, is not one either; along another it is", [shadowsOf("rgb(0, 0, 0) 0px -1px 0px 0px inset", under).effects.length, shadowsOf("rgb(0, 0, 0) 0px 1px 0px 0px inset", under).effects.length], [0, 1]);
+  is("a shadow listed before the ring is over it, one after it under it; one of the other kind is neither", ["rgb(0, 0, 0) 0px 4px 6px 0px, rgb(203, 213, 225) 0px 0px 0px 1px", "rgb(203, 213, 225) 0px 0px 0px 1px, rgb(0, 0, 0) 0px 4px 6px 0px", "rgb(0, 0, 0) 0px 4px 6px 0px inset, rgb(203, 213, 225) 0px 0px 0px 1px", "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgb(203, 213, 225) 0px 0px 0px 1px"].map((v) => shadowsOf(v, ring).overRing ?? false), [true, false, false, false]);
+  const both = shadowsOf("rgb(0, 0, 0) 0px 16px 0px 0px, rgb(0, 0, 0) 0px 0px 4px 3px, rgb(0, 0, 0) 0px 6px 0px 0px inset, rgb(0, 0, 0) 0px 0px 2px 1px inset").effects, spreads = (l: readonly CssShadow[]): unknown => l.map((e) => e.spread ?? "none");
+  is("the spread that makes up for a stroke: an inner one bigger by the border, an outer one smaller by the ring; 0 is left out",
+    [spreads(spreadBy(both, { inside: 6, outside: 0 })), spreads(spreadBy(both, { inside: 0, outside: 3 })), same(spreadBy(both, { inside: 0, outside: 0 }), both)], [[7, 6, 3, "none"], [1, "none", "none", -3], true]);
+  is("how far a stroke reaches: an inset shadow's border (its thinnest side), a ring or outline outside, half of one across the edge, none for one inside",
+    [strokeRoom({ widths: [6, 6, 6, 6], from: "border", align: "inside" }, [6, 6, 6, 6]), strokeRoom(null, [0, 0, 1, 0]), strokeRoom({ widths: [2, 2, 2, 2], from: "outline", align: "outside" }, undefined), strokeRoom({ widths: [2, 2, 2, 2], from: "outline", align: "center" }, undefined), strokeRoom({ widths: [2, 2, 2, 2], from: "box-shadow", align: "inside" }, undefined), strokeRoom(null, undefined)],
+    [{ inside: 6, outside: 0 }, { inside: 0, outside: 0 }, { inside: 0, outside: 2 }, { inside: 0, outside: 1 }, { inside: 0, outside: 0 }, { inside: 0, outside: 0 }]);
   is("a colour that is not read: that one is said, the other written", shadowsOf("color(display-p3 1 0 0) 0px 1px 2px 0px, rgb(0, 0, 0) 0px 1px 2px 0px"), { effects: [{ type: "drop_shadow", color: "#000000", offset: { x: 0, y: 1 }, radius: 2 }], lost: ["color"] });
   is("a ring in a colour that is not read is the stroke, by its size: not said as lost; one beside it, or of another size, is",
     [shadowsOf("lab(50 20 20) 0px 0px 0px 1px", ring), shadowsOf("rgb(203, 213, 225) 0px 0px 0px 1px, lab(50 20 20) 0px 0px 0px 1px", ring).lost, shadowsOf("lab(50 20 20) 0px 0px 0px 2px", ring).lost, shadowsOf("lab(50 20 20) 0px 0px 0px 1px").lost], [{ effects: [], lost: [] }, ["color"], ["color"], ["color"]]);

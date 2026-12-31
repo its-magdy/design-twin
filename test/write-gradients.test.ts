@@ -190,6 +190,17 @@ async function pluginCases(): Promise<void> {
     const anew = await send(w, [tree(asText)]);
     check(`${what} changed by hand: kept when the page changed elsewhere, named (${said}) when its layer is built anew (${lost(anew) || other.error || anew.error || "nothing said"})`, kept && anew.ok && lost(anew).includes("(" + said + ")"));
   }
+  // The page changed the very field the designer changed: the new spec's is written, and the reply names the layer and field; their edit
+  // to the other field of that layer stays (as for a plain colour: references/grammar.md, Keyed re-send).
+  for (const [field, more, theirs] of [["fills", { fills: [grad({ kind: "GRADIENT_RADIAL" })] }, "effects"], ["effects", { effects: [{ ...lifted, radius: 9 }] }, "fills"]] as const) {
+    const w = await world(), hero = named(w, "Hero");
+    stopEdit(hero, 0, (s) => ({ ...s, color: { r: 1, g: 0, b: 0, a: 1 } }));
+    hero.effects = [{ ...((hero.effects as Spec[])[0] ?? {}), radius: 20 }];
+    const mine = JSON.stringify(hero[theirs]);
+    const r = await send(w, [tree(card(more))]), said = r.applied[0]?.changed;
+    const landed = field === "fills" ? paint(hero).type === "GRADIENT_RADIAL" : JSON.stringify(hero.effects).includes(`"radius":9`);
+    check(`both changed by hand, the page changed its ${field} too: that lands and is named, their ${theirs} stay (${r.error ?? JSON.stringify(said)})`, r.ok && named(w, "Hero") === hero && landed && JSON.stringify(hero[theirs]) === mine && same(said, [{ id: hero.id, handle: "h", fields: [field] }]));
+  }
   {
     // A text's own: carried over to the text built in its place, as a plain colour of theirs is.
     const w = await world();

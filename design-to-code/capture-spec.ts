@@ -36,8 +36,11 @@
 //     (a button the browser draws itself: the border and corners it draws);
 //     opacity; overflow hidden → clip; images → image paints by file;
 //   - shadows → effects, but for the one read as a ring (its stroke); a spread is drawn by Figma only on a frame that clips, so
-//     one that nothing in it sticks out of clips its content (sticksOut), any other is counted (`shadow-spread`); an inset one beside
-//     a border starts at the frame's edge, not inside the border, and is counted (`shadow-inset`); gradients that
+//     one that nothing in it sticks out of, or lies over the border of, clips its content (reaches), any other is counted (`shadow-spread`).
+//     Figma starts an inset one at the frame's edge, not inside its border, and shadows a frame with its ring: the spread makes up for
+//     both on a frame that clips (css-paint.ts spreadBy), else they are counted (`shadow-inset`, `shadow-ring`). Counted too, where it
+//     shows: an inset one over what is in the box (`shadow-over`), an outer one that follows what sticks out of a frame that does not
+//     clip (`shadow-children`) or what shows of a picture (`shadow-picture`, `shadow-picture-unread`); gradients that
 //     fill their box once → gradient paints, in their place among the images (css-paint.ts makes both);
 //   - an element with no paint, stroke, clip or padding and exactly one child of the same box is that child; an empty
 //     unpainted leaf is left out (in an auto-layout parent it is kept: it takes space).
@@ -52,7 +55,7 @@ import type { DrawnLook } from "./capture-button.ts";
 import type { ControlWords } from "./probe-control.ts";
 import type { TreeFill, TreeFont, TreeLayout, TreeNodeSpec, TreeRun, TreeRunFont, TreeStrokes } from "../bridge/src/tree-spec.ts";
 import { MAX_TEXT_RUNS, MAX_TREE_DEPTH, MAX_TREE_NODES } from "../bridge/src/tree-spec.ts";
-import { UNWRITTEN_WORDS, type CssGradient, type CssShadow, type Unwritten } from "./css-paint.ts";
+import { UNWRITTEN_WORDS, spreadBy, strokeRoom, type CssGradient, type CssShadow, type Unwritten } from "./css-paint.ts";
 import { checkTree } from "../bridge/src/tree-check.ts";
 import { mapImagePaints } from "../bridge/src/image-spec.ts";
 import { formatHex } from "../bridge/src/hex-color.ts";
@@ -206,8 +209,12 @@ export interface CapEl {
   layers?: Array<CapImage | CssGradient>;
   /** its shadows, bottom to top, but for the one that is its border */
   effects?: CssShadow[];
-  /** it has a border, which the page starts its inset shadows inside of (one that does not show has none in `border`) */
-  insetBorder?: true;
+  /** the widths of the border the page starts its inset shadows inside of, when it has both (one that does not show has none in `border`) */
+  insetBorder?: number[];
+  /** the page paints a shadow of it over the ring that is its `border` */
+  overRing?: true;
+  /** one sees through the pictures and gradients that are all its layer is filled with, or it could not be read whether one does */
+  seeThrough?: "yes" | "unread";
   /** a gradient or a shadow of it is in the picture made of it */
   pictured?: true;
   /** the shadows and gradients it has that are not in `effects` and `layers`, and why */
@@ -266,6 +273,8 @@ export type CaptureResult = { ok: true; spec: TreeNodeSpec; stats: CaptureStats;
   why: Record<string, Record<string, number>>;
   /** the elements whose picture has a gradient or shadow of theirs in it */
   shots: string[];
+  /** …and those whose shadows' spread makes up for their border or ring */
+  fits: string[];
   /** …and for a TEXT that is part of what an element says, which part (as `paths`, one for every node) */
   textOf: Array<TextOf | null> } | { ok: false; error: string; stats: CaptureStats };
 
@@ -358,7 +367,7 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
   };
   const drop = (kind: string, at: string): void => tally(stats.dropped, kind, at);
   const approx = (kind: string, at: string): void => tally(stats.approximated, kind, at);
-  const why: Record<string, Record<string, number>> = {}, shots: string[] = [];
+  const why: Record<string, Record<string, number>> = {}, shots: string[] = [], fits: string[] = [];
   /** A shadow or gradient of an element that is not written: counted once for each kind, with every reason. */
   const unwritten = (list: NonNullable<CapEl["unwritten"]>, at: string): void => {
     for (const kind of new Set(list.map((u) => u.kind))) {
@@ -819,34 +828,93 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
     if (img.scaleMode === "tile" && img.scale !== undefined && img.scale > 0) p.scale = r2(img.scale);
     return p;
   };
-  /** Whether something in `el` is painted outside its box, or over its round corners: a frame that clips would cut it off. */
-  const sticksOut = (el: CapEl): boolean => {
-    const box = el.rect, most = Math.min(box.w, box.h) / 2, of = (r: CapEl["radius"]): [number, number, number, number] => (Array.isArray(r) ? r : [r ?? 0, r ?? 0, r ?? 0, r ?? 0]);
-    const round = of(el.drawn?.radius ?? el.radius).map((v) => Math.min(v, most));
-    /** a point (from a corner of the box, into it) that is not in the box, by more than half a px */
-    const off = (x: number, y: number, r: number): boolean => x < -0.5 || y < -0.5 || (x < r && y < r && Math.hypot(r - x, r - y) > r + 0.5);
-    const outside = (r: CapRect, corners: readonly number[]): boolean => {
-      const [l, t, rt, b] = [r.x - box.x, r.y - box.y, box.x + box.w - r.x - r.w, box.y + box.h - r.y - r.h];
-      return ([[l, t], [rt, t], [rt, b], [l, b]] as const).some(([x, y], i) => {
-        const own = Math.min(corners[i] ?? 0, Math.min(r.w, r.h) / 2);
-        // (along the arc of its own corner)
-        return [0, 15, 30, 45, 60, 75, 90].some((d) => { const a = (d * Math.PI) / 180; return off(x + own * (1 - Math.cos(a)), y + own * (1 - Math.sin(a)), round[i] ?? 0); });
-      });
-    };
-    const shaded = (r: CapRect, corners: readonly number[], effects: readonly CssShadow[] | undefined): boolean => outside(r, corners) || (effects ?? []).some((e) => {
-      const by = e.radius + (e.spread ?? 0);
-      return e.type === "drop_shadow" && outside({ x: r.x + e.offset.x - by, y: r.y + e.offset.y - by, w: r.w + 2 * by, h: r.h + 2 * by }, corners.map((c) => Math.max(0, c + by)));
+  type Corners = [number, number, number, number];
+  const cornersOf = (r: CapEl["radius"]): Corners => (Array.isArray(r) ? r : [r ?? 0, r ?? 0, r ?? 0, r ?? 0]);
+  /** Whether `r`, with these corners of its own, is not all in `box`, by more than half a px: over a side of it, or over a round corner. */
+  const beyond = (box: CapRect, corners: Corners, r: CapRect, own: Corners): boolean => {
+    const most = Math.max(0, Math.min(box.w, box.h) / 2), [l, t, rt, b] = [r.x - box.x, r.y - box.y, box.x + box.w - r.x - r.w, box.y + box.h - r.y - r.h];
+    /** a point (from a corner of the box, into it) that is not in the box */
+    const off = (x: number, y: number, c: number): boolean => x < -0.5 || y < -0.5 || (x < c && y < c && Math.hypot(c - x, c - y) > c + 0.5);
+    return ([[l, t], [rt, t], [rt, b], [l, b]] as const).some(([x, y], i) => {
+      const c = Math.min(own[i] ?? 0, Math.min(r.w, r.h) / 2);
+      // (along the arc of its own corner)
+      return [0, 15, 30, 45, 60, 75, 90].some((d) => { const a = (d * Math.PI) / 180; return off(x + c * (1 - Math.cos(a)), y + c * (1 - Math.sin(a)), Math.min(corners[i] ?? 0, most)); });
     });
-    const text = (t: CapText): boolean => shaded(t.space?.outer ? { ...t.rect, ...t.space.outer } : t.rect, [], t.effects) || (t.paints ?? []).some((p) => outside(p.rect, p.radius)) || (t.letter !== undefined && outside(t.letter.rect, of(t.letter.radius)));
-    const inside = (c: CapEl): boolean => {
-      const own = of(c.drawn?.radius ?? c.radius), ring = c.border && c.border.from !== "border" && c.border.align !== "inside" ? Math.max(...c.border.widths) / (c.border.align === "center" ? 2 : 1) : 0;
-      if ((c.background !== null || c.border !== null || c.image !== null || c.backgroundImage !== null || c.layers !== undefined || c.media !== null || c.instance !== undefined || (c.clip && c.children.length > 0)) &&
-        shaded({ x: c.rect.x - ring, y: c.rect.y - ring, w: c.rect.w + 2 * ring, h: c.rect.h + 2 * ring }, own.map((v) => (v ? v + ring : 0)), c.effects)) return true;
-      if (c.instance) return (c.sticking ?? []).some((r) => outside(r, []));
-      return !c.clip && holds(c);
+  };
+  /** A box something is painted on, and its corners. */
+  interface Part { rect: CapRect; corners: Corners }
+  /** What of a part shows in a box that cuts it off (null: nothing). */
+  const cutTo = (p: Part, by: Part): Part | null => {
+    const x = Math.max(p.rect.x, by.rect.x), y = Math.max(p.rect.y, by.rect.y), rect = { x, y, w: Math.min(p.rect.x + p.rect.w, by.rect.x + by.rect.w) - x, h: Math.min(p.rect.y + p.rect.h, by.rect.y + by.rect.h) - y };
+    if (!(rect.w > 0) || !(rect.h > 0)) return null;
+    const ends = (r: CapRect): Array<[number, number]> => [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]], [was, now, box] = [ends(p.rect), ends(rect), ends(by.rect)];
+    // (each corner: its own where it is not cut off, and the box's where it is in that)
+    const corner = (i: number): number => {
+      const [a = 0, b = 0] = now[i] ?? [], [c = 0, d = 0] = was[i] ?? [], [e = 0, f = 0] = box[i] ?? [], round = by.corners[i] ?? 0;
+      return Math.max(a === c && b === d ? p.corners[i] ?? 0 : 0, Math.abs(a - e) < round && Math.abs(b - f) < round ? round : 0);
     };
-    const holds = (c: CapEl): boolean => (c.text !== null && c.text.cut === undefined && !c.text.control && text(c.text)) || c.children.some((k) => (isEl(k) ? inside(k) : text(k)));
-    return holds(el);
+    return { rect, corners: [corner(0), corner(1), corner(2), corner(3)] };
+  };
+  /** Everything painted in `el`, but for its own look. */
+  const partsIn = (el: CapEl): Part[] => {
+    const shaded = (rect: CapRect, corners: Corners, effects: readonly CssShadow[] | undefined): Part[] => [{ rect, corners }, ...(effects ?? []).flatMap((e): Part[] => {
+      const by = e.radius + (e.spread ?? 0), grown = (c: number): number => Math.max(0, c + by);
+      return e.type === "drop_shadow" ? [{ rect: { x: rect.x + e.offset.x - by, y: rect.y + e.offset.y - by, w: rect.w + 2 * by, h: rect.h + 2 * by }, corners: [grown(corners[0]), grown(corners[1]), grown(corners[2]), grown(corners[3])] }] : [];
+    })];
+    const text = (t: CapText): Part[] => [...shaded(t.space?.outer ? { ...t.rect, ...t.space.outer } : t.rect, [0, 0, 0, 0], t.effects), ...(t.paints ?? []).map((p): Part => ({ rect: p.rect, corners: cornersOf(p.radius) })), ...(t.letter ? [{ rect: t.letter.rect, corners: cornersOf(t.letter.radius) }] : [])];
+    /** (a field's words, and those an ellipsis ends, are cut off by their element) */
+    const said = (c: CapEl): Part[] => {
+      const t = c.text;
+      if (!t) return [];
+      if (!t.control && t.cut === undefined) return text(t);
+      return text(t.control ? { ...t, rect: t.words ? { x: t.words.x, y: t.words.y, w: t.words.w, h: t.words.h } : contentBox(c) } : t).flatMap((p) => cutTo(p, { rect: c.rect, corners: [0, 0, 0, 0] }) ?? []);
+    };
+    const inside = (c: CapEl): Part[] => {
+      const own = cornersOf(c.drawn?.radius ?? c.radius), ring = c.border ? strokeRoom(c.border, undefined).outside : 0, out: Part[] = [], round = (v: number): number => (v ? v + ring : 0);
+      const painted = c.background !== null || c.border !== null || c.image !== null || c.backgroundImage !== null || c.layers !== undefined || c.media !== null || c.instance !== undefined;
+      if (painted) out.push(...shaded({ x: c.rect.x - ring, y: c.rect.y - ring, w: c.rect.w + 2 * ring, h: c.rect.h + 2 * ring }, [round(own[0]), round(own[1]), round(own[2]), round(own[3])], c.effects));
+      if (c.instance) return [...out, ...(c.sticking ?? []).map((rect): Part => ({ rect, corners: [0, 0, 0, 0] }))];
+      // (what one that clips holds is on its own paint, when it has some)
+      if (!c.clip) return [...out, ...partsIn(c)];
+      return painted ? out : partsIn(c).flatMap((p) => cutTo(p, { rect: c.rect, corners: own }) ?? []);
+    };
+    return [...said(el), ...(el.arrow ? [{ rect: el.arrow.rect, corners: cornersOf(null) }] : []), ...el.children.flatMap((k) => (isEl(k) ? inside(k) : text(k)))];
+  };
+  /** Whether some of `parts` is painted outside the box of `el`, or over its round corners: a frame that clips would cut it off. `edge`: or
+   *  over the stroke inside it that is this wide ([top, right, bottom, left]), which a frame that clips draws over what is in it. */
+  const reaches = (parts: readonly Part[], el: CapEl, edge: readonly number[] = []): boolean => {
+    const [t = 0, r = 0, b = 0, l = 0] = edge, own = cornersOf(el.drawn?.radius ?? el.radius), in_ = (i: number, p: number, q: number): number => Math.max(0, (own[i] ?? 0) - Math.min(p, q));
+    const box = { x: el.rect.x + l, y: el.rect.y + t, w: el.rect.w - l - r, h: el.rect.h - t - b }, corners: Corners = [in_(0, t, l), in_(1, t, r), in_(2, b, r), in_(3, b, l)];
+    return parts.some((p) => beyond(box, corners, p.rect, p.corners));
+  };
+  /** Whether Figma paints the inner shadow `e`, as it is written on `el` (its spread drawn only when that clips), over some of `parts`. */
+  const covers = (e: CssShadow, el: CapEl, clips: boolean, parts: readonly Part[]): boolean => {
+    // (what is left free of it: it ends its blur in from where it starts)
+    const by = (clips ? e.spread ?? 0 : 0) + e.radius, box = el.rect, own = cornersOf(el.drawn?.radius ?? el.radius), in_ = (i: number): number => Math.max(0, (own[i] ?? 0) - by);
+    const free = { x: box.x + by + e.offset.x, y: box.y + by + e.offset.y, w: box.w - 2 * by, h: box.h - 2 * by };
+    return parts.some((p) => { const q = cutTo(p, { rect: box, corners: own }); return q !== null && q.rect.w > 0.5 && q.rect.h > 0.5 && beyond(free, [in_(0), in_(1), in_(2), in_(3)], q.rect, q.corners); });
+  };
+  /** The shadows `drawn` of a filled frame: written so that Figma draws the page's where it can, and what it still draws otherwise. */
+  const shadow = (n: TreeNodeSpec, el: CapEl, at: string, drawn: CssShadow[], top: boolean): void => {
+    const inner = drawn.some((e) => e.type === "inner_shadow"), outer = drawn.some((e) => e.type === "drop_shadow"), spread = drawn.some((e) => e.spread), b = n.strokes ? el.border : null;
+    const solid = b !== null && parseCssColor(b.color)?.a === 1, edge = inner ? el.insetBorder : undefined, room = strokeRoom(b, edge);
+    // a border hides the part of an inset shadow that is under it, when it is written as it is, all round
+    const hides = edge !== undefined && b?.from === "border" && solid && !el.drawn && !el.approximated?.includes("border-colors") && b.widths.every((w, i) => near(w, edge[i] ?? 0, 0.02));
+    // (a stroke inside the frame that is no border: the page has it over its inset shadows or under them, Figma over them when the frame clips)
+    const line = inner && b !== null && b.from !== "border" && b.align === "inside", ring = outer && room.outside > 0;
+    if (!hides) room.inside = 0;
+    if (!ring) room.outside = 0;
+    const parts = partsIn(el), sticking = reaches(parts, el), held = el.clip || top;
+    const wants = spread || hides || ring || (line && !el.overRing), clips = held || (wants && !reaches(parts, el, b?.align === "outside" || b?.align === "center" ? [] : b?.widths));
+    n.effects = clips ? spreadBy(drawn, room) : drawn;
+    if (wants && clips && !held) { n.clip = true; SPREAD_CLIP.add(n); }
+    if (clips && room.inside + room.outside > 0) fits.push(at);
+    if (spread && !clips) approx("shadow-spread", at);
+    if (edge ? !(hides && clips && edge.every((w) => near(w, edge[0] ?? 0, 0.02))) : line && clips === (el.overRing === true)) approx("shadow-inset", at);
+    if (ring && !(clips && solid && !el.overRing)) approx("shadow-ring", at);
+    if (outer && !clips && sticking) approx("shadow-children", at);
+    if (outer && el.seeThrough) approx(el.seeThrough === "yes" ? "shadow-picture" : "shadow-picture-unread", at);
+    if (n.effects.some((e) => e.type === "inner_shadow" && covers(e, el, clips, parts))) approx("shadow-over", at);
   };
   /** The frame's own look: fills (its colour, then its images and gradients on top), strokes, radius, opacity, clip, effects.
    *  `top`: it is the root, which clips; of the whole document, where the page's box is not the element's. */
@@ -891,10 +959,7 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
       if (drawn.length < el.effects.length && !shot) lost.push({ kind: "shadow", why: "under-picture" });
       if (drawn.length && (!fills.length || top === "document")) lost.push({ kind: "shadow", why: "no-fill" });
       else if (drawn.length) {
-        n.effects = drawn;
-        // (Figma starts one at the frame's own edge, where the border is)
-        if (el.insetBorder && drawn.some((e) => e.type === "inner_shadow")) approx("shadow-inset", at);
-        if (drawn.some((e) => e.spread) && !el.clip && top === null) { if (sticksOut(el)) approx("shadow-spread", at); else { n.clip = true; SPREAD_CLIP.add(n); } }
+        shadow(n, el, at, drawn, top !== null);
       }
     }
     unwritten(lost, at);
@@ -1491,7 +1556,7 @@ function specOf(doc: CaptureDoc, extras: Extras): CaptureResult {
     for (const c of n.children || []) pre(c, pagePaths.get(c));
   };
   pre(root, doc.root.path);
-  return { ok: true, spec: root, stats, candidates: candidatesOf(root, doc.name, (n) => pagePaths.get(n)), paths, textOf, why, shots };
+  return { ok: true, spec: root, stats, candidates: candidatesOf(root, doc.name, (n) => pagePaths.get(n)), paths, textOf, why, shots, fits };
 }
 
 // ---------------------------------------------------------------- candidate components

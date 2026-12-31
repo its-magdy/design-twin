@@ -12,6 +12,7 @@ import type { TreeFill, TreeNodeSpec } from "../bridge/src/tree-spec.ts";
 import { ImageBudget, captureWidth, type WidthResult } from "../design-to-code/capture-page.ts";
 import { captureSpec, checkCaptured, type CapEl, type CapFont, type CapText, type CaptureResult } from "../design-to-code/capture-spec.ts";
 import type { CssGradient, CssShadow } from "../design-to-code/css-paint.ts";
+import { seeThrough } from "../design-to-code/picture-alpha.ts";
 import { treeWorld } from "./harness/writes.ts";
 import type { FakeNode } from "./fake-figma.ts";
 import { mapEntriesByCode } from "../design-to-code/code-usage.ts";
@@ -50,16 +51,16 @@ console.log("the converter:");
   const card = convert(el({ rect: CARD, background: WHITE, effects: [shade(), shade({ radius: 2 })], children: [txt("Words", { x: 36, y: 36, w: 60, h: 24 })] }));
   is("a card's shadows are its effects; without a spread nothing else changes", [card.n.effects, card.n.clip, said(card.r)], [[shade(), shade({ radius: 2 })], undefined, [{}, {}]]);
   const ring = convert(el({ rect: CARD, background: WHITE, border: { widths: [1, 1, 1, 1], color: "rgb(203, 213, 225)", from: "box-shadow", align: "outside" }, effects: [shade()] }));
-  is("a ring stays the stroke, beside the shadow", [ring.n.strokes, ring.n.effects], [{ colors: ["#cbd5e1"], align: "outside", weight: 1 }, [shade()]]);
+  is("a ring stays the stroke, beside the shadow", [ring.n.strokes, ring.n.effects?.length], [{ colors: ["#cbd5e1"], align: "outside", weight: 1 }, 1]);
   const spread = (o: Partial<CapEl> = {}): unknown => { const { n, r } = convert(el({ rect: CARD, background: WHITE, effects: [shade({ spread: -1 })], ...o })); return [n.effects?.length, n.clip ?? false, counts(r.stats.approximated)]; };
   const chip = (x: number, y: number, o: Partial<CapEl> = {}): CapEl => el({ rect: { x, y, w: 40, h: 20 }, background: "rgb(1, 2, 3)", ...o });
   is("a spread shows on a frame that clips: one that nothing sticks out of does", spread({ children: [chip(40, 40)] }), [1, true, {}]);
-  is("…one that something sticks out of does not, and it is said", spread({ children: [chip(200, 10)] }), [1, false, { "shadow-spread": 1 }]);
+  is("…one that something sticks out of does not, and it is said", spread({ children: [chip(200, 10)] }), [1, false, { "shadow-spread": 1, "shadow-children": 1 }]);
   is("…nor where only a shadow, a ring or a deeper box does; what a box inside cuts off does not count", [
     spread({ children: [chip(40, 98, { effects: [shade()] })] }), spread({ children: [chip(20, 40, { border: { widths: [2, 2, 2, 2], color: "rgb(0, 0, 0)", from: "outline", align: "outside" } })] }),
     spread({ children: [el({ rect: { x: 30, y: 30, w: 100, h: 50 }, children: [chip(200, 40)] })] }), spread({ children: [el({ rect: { x: 30, y: 30, w: 100, h: 50 }, clip: true, children: [chip(200, 40)] })] })],
-  [[1, false, { "shadow-spread": 1 }], [1, false, { "shadow-spread": 1 }], [1, false, { "shadow-spread": 1 }], [1, true, {}]]);
-  is("…nor where a square corner would be cut round; a round one is not", [spread({ radius: 16, children: [chip(20, 20)] }), spread({ radius: 16, children: [chip(20, 20, { rect: { x: 20, y: 20, w: 40, h: 40 }, radius: [16, 0, 0, 0] })] }), spread({ radius: 16, children: [chip(30, 30)] })], [[1, false, { "shadow-spread": 1 }], [1, true, {}], [1, true, {}]]);
+  [[1, false, { "shadow-spread": 1, "shadow-children": 1 }], [1, false, { "shadow-spread": 1, "shadow-children": 1 }], [1, false, { "shadow-spread": 1, "shadow-children": 1 }], [1, true, {}]]);
+  is("…nor where a square corner would be cut round; a round one is not", [spread({ radius: 16, children: [chip(20, 20)] }), spread({ radius: 16, children: [chip(20, 20, { rect: { x: 20, y: 20, w: 40, h: 40 }, radius: [16, 0, 0, 0] })] }), spread({ radius: 16, children: [chip(30, 30)] })], [[1, false, { "shadow-spread": 1, "shadow-children": 1 }], [1, true, {}], [1, true, {}]]);
   is("…a frame that clips anyway needs nothing", spread({ clip: true, children: [chip(200, 10)] }), [1, true, {}]);
   const bare = convert(el({ rect: CARD, border: { widths: [1, 1, 1, 1], color: "rgb(0, 0, 0)", from: "border", align: "inside" }, effects: [shade()] })), words = convert(el({ rect: { ...CARD, h: 24 }, text: txt("Words", { ...CARD, w: 60, h: 24 }), effects: [shade()] }));
   is("a box that paints nothing has none (Figma would shadow what is in it): dropped, with why", [bare.n.effects, words.n.effects, said(bare.r), said(words.r), Object.keys(words.r.why.shadow ?? {}).length], [undefined, undefined, [{ shadow: 1 }, {}], [{ shadow: 1 }, {}], 1]);
@@ -74,9 +75,39 @@ console.log("the converter:");
   is("a text's shadow is the TEXT's; several in one text, or one in a colour that is not read, are said once", [text.n.text, text.n.effects, said(mixed.r), said(odd.r)], ["Words", [shade({ radius: 2 })], [{}, { "mixed-inline": 1 }], [{ "text-shadow": 1 }, {}]]);
   const inst = convert(el({ rect: CARD, instance: { component: "Card", props: {}, name: "Card" }, unwritten: [{ kind: "shadow", why: "instance" }] }));
   is("an instance's are its component's: counted, not written", [inst.n.effects, said(inst.r)], [undefined, [{ shadow: 1 }, {}]]);
-  const inner = (o: Partial<CapEl>): unknown => { const { n, r } = convert(el({ rect: CARD, background: WHITE, insetBorder: true, effects: [shade({ type: "inner_shadow" })], ...o })); return [n.effects?.length ?? 0, said(r)]; };
-  is("an inset shadow beside a border is written from the frame's edge, and said; not one in a picture, or that is dropped, nor an outer one",
+  const inner = (o: Partial<CapEl>): unknown => { const { n, r } = convert(el({ rect: CARD, background: WHITE, insetBorder: [2, 2, 2, 2], effects: [shade({ type: "inner_shadow" })], ...o })); return [n.effects?.length ?? 0, said(r)]; };
+  is("an inset shadow beside a border that is not written is said; not one in a picture, or that is dropped, nor an outer one",
     [inner({}), inner({ image: { ...pic, from: "screenshot" }, media: "svg" }), inner({ background: null }), inner({ effects: [shade()] })], [[1, [{}, { "shadow-inset": 1 }]], [0, [{}, {}]], [0, [{ shadow: 1 }, {}]], [1, [{}, {}]]]);
+
+  // what Figma draws otherwise than the page (measured live): written so that it comes out the same, or said
+  const got = (o: Partial<CapEl>): unknown => { const { n, r } = convert(el({ rect: CARD, background: WHITE, ...o })); return [(n.effects ?? []).map((e) => ("spread" in e ? e.spread : 0) ?? 0), n.clip ?? false, counts(r.stats.approximated), r.fits.length]; };
+  const IN = shade({ type: "inner_shadow" }), border = (widths: [number, number, number, number], color = "rgb(147, 197, 253)"): Partial<CapEl> => ({ border: { widths, color, from: "border", align: "inside" }, insetBorder: widths }), SIX = border([6, 6, 6, 6]);
+  const round = (from: "box-shadow" | "outline", align: "outside" | "center" | "inside", w = 8, color = "rgb(251, 191, 36)"): Partial<CapEl> => ({ border: { widths: [w, w, w, w], color, from, align } });
+  is("an inset shadow inside a border: a spread bigger by the border on a frame that clips is the page's, nothing is said", [got({ ...SIX, effects: [IN] }), got({ ...SIX, effects: [{ ...IN, spread: 2 }, IN], clip: true })], [[[6], true, {}, 1], [[8, 6], true, {}, 1]]);
+  is("…with an outer one beside it, only the inset one's is", got({ ...SIX, effects: [shade({ spread: -1 }), IN] }), [[-1, 6], true, {}, 1]);
+  is("…a border whose sides differ: by the thinnest, and said", [got({ ...border([1, 1, 3, 1]), effects: [IN] }), got({ ...border([0, 0, 1, 0]), effects: [IN] })], [[[1], true, { "shadow-inset": 1 }, 1], [[0], true, { "shadow-inset": 1 }, 0]]);
+  is("…a border one sees through, of several colours, or that is not written, hides none of it: as the page has it, and said",
+    [got({ ...border([6, 6, 6, 6], "rgba(0, 0, 0, 0.2)"), effects: [IN] }), got({ ...SIX, approximated: ["border-colors"], effects: [IN] }), got({ insetBorder: [6, 6, 6, 6], effects: [IN] })], [[[0], false, { "shadow-inset": 1 }, 0], [[0], false, { "shadow-inset": 1, "border-colors": 1 }, 0], [[0], false, { "shadow-inset": 1 }, 0]]);
+  is("…where something sticks out, or lies over the border (a frame that clips draws its stroke over that), the frame does not clip: said",
+    [got({ ...SIX, effects: [IN], children: [chip(200, 60)] }), got({ ...SIX, effects: [IN], children: [chip(22, 60)] }), got({ ...SIX, effects: [IN], children: [chip(40, 60)] })], [[[0], false, { "shadow-inset": 1, "shadow-over": 1 }, 0], [[0], false, { "shadow-inset": 1, "shadow-over": 1 }, 0], [[6], true, {}, 1]]);
+  is("a shadow beside a ring outside: a spread smaller by the ring on a frame that clips is the page's", [got({ ...round("box-shadow", "outside"), effects: [shade()] }), got({ ...round("box-shadow", "outside", 1), effects: [shade({ spread: 1 })] }), got({ ...round("outline", "outside", 2), effects: [shade()] }), got({ ...round("outline", "center", 2), effects: [shade()] })],
+    [[[-8], true, {}, 1], [[0], true, {}, 1], [[-2], true, {}, 1], [[-1], true, {}, 1]]);
+  is("…one that something sticks out of, a ring one sees through, or that a shadow is over: said", [got({ ...round("box-shadow", "outside"), effects: [shade()], children: [chip(200, 60)] }), got({ ...round("box-shadow", "outside", 1, "rgba(0, 0, 0, 0.05)"), effects: [shade()] }), got({ ...round("box-shadow", "outside"), overRing: true, effects: [shade()] })],
+    [[[0], false, { "shadow-ring": 1, "shadow-children": 1 }, 0], [[-1], true, { "shadow-ring": 1 }, 1], [[-8], true, { "shadow-ring": 1 }, 1]]);
+  is("…a ring alone, one inside, and an inset shadow beside a ring outside change nothing", [got(round("box-shadow", "outside")), got({ ...round("box-shadow", "inside", 1), effects: [shade()] }), got({ ...round("box-shadow", "outside"), effects: [IN] })], [[[], false, {}, 0], [[0], false, {}, 0], [[0], false, {}, 0]]);
+  is("an inset shadow under a ring inside: a frame that clips draws the ring over it; one over it: a frame that does not; else said",
+    [got({ ...round("box-shadow", "inside", 1), effects: [IN] }), got({ ...round("box-shadow", "inside", 1), overRing: true, effects: [IN] }), got({ ...round("box-shadow", "inside", 1), overRing: true, clip: true, effects: [IN] }), got({ ...round("box-shadow", "inside", 1), effects: [IN], children: [chip(200, 60)] })],
+    [[[0], true, {}, 0], [[0], false, {}, 0], [[0], true, { "shadow-inset": 1 }, 0], [[0], false, { "shadow-inset": 1, "shadow-over": 1 }, 0]]);
+  // (4 px down, blurred 6: it is gone 10 px under the top edge, 2 px over the bottom one, 6 px from the sides)
+  const over = (o: Partial<CapEl>): unknown => (got({ effects: [IN], ...o }) as unknown[])[2], AT = { "shadow-over": 1 };
+  is("an inset shadow over what is in the box is said, where that lies under it", [over({ children: [chip(20, 20)] }), over({ children: [chip(40, 29)] }), over({ children: [chip(24, 60)] }), over({ children: [txt("Words", { x: 40, y: 24, w: 60, h: 18 })] }), over({ text: txt("Words", { x: 40, y: 24, w: 60, h: 18 }) })], [AT, AT, AT, AT, AT]);
+  is("…not over what is clear of it, an empty box, or a box in it that paints nothing", [over({}), over({ children: [chip(40, 31)] }), over({ children: [chip(27, 97)] }), over({ children: [el({ rect: CARD, children: [chip(60, 60)] })] }), over({ children: [el({ rect: CARD, clip: true, children: [chip(60, 60)] })] }), over({ children: [chip(300, 20)] })], [{}, {}, {}, {}, {}, {}]);
+  is("…a field's words where the browser draws them, not its whole box", [over({ text: txt("Typed", CARD, { control: true, words: { x: 36, y: 60, w: 40, h: 18, lines: 1 } }) }), over({ text: txt("Typed", CARD, { control: true, words: { x: 36, y: 24, w: 40, h: 18, lines: 1 } }) })], [{}, AT]);
+  is("…with a spread, or a border, from where that puts it", [over({ effects: [{ ...IN, spread: 20 }], children: [chip(60, 40)] }), over({ ...SIX, children: [chip(40, 31)] }), over({ ...SIX, children: [chip(40, 37)] })], [AT, AT, {}]);
+  is("an outer shadow follows what sticks out of a frame that does not clip: said, without a spread too; where nothing does, or the page cuts it off, it does not",
+    [got({ effects: [shade()], children: [chip(200, 10)] }), got({ effects: [shade()], children: [chip(40, 40), txt("Words", { x: 36, y: 70, w: 60, h: 24 })] }), got({ effects: [shade()], clip: true, children: [chip(200, 10)] }), got({ effects: [IN], children: [chip(200, 60)] })],
+    [[[0], false, { "shadow-children": 1 }, 0], [[0], false, {}, 0], [[0], true, {}, 0], [[0], false, { "shadow-over": 1 }, 0]]);
+  is("a picture one sees through, or that could not be read for it: an outer shadow is said, an inset one is under it", [got({ seeThrough: "yes", effects: [shade()] }), got({ seeThrough: "unread", effects: [shade()] }), got({ effects: [shade()] })], [[[0], false, { "shadow-picture": 1 }, 0], [[0], false, { "shadow-picture-unread": 1 }, 0], [[0], false, {}, 0]]);
   const same3 = (o: Array<Partial<CapEl>>): number[] => convert(el({ rect: { x: 0, y: 0, w: 400, h: 700 }, children: o.map((p, i) => el({ rect: { x: 20, y: 20 + i * 120, w: 200, h: 100 }, background: WHITE, children: [txt("Words", { x: 36, y: 36 + i * 120, w: 60, h: 24 }), chip(p.zIndex ?? 40, 80 + i * 120)], ...p, zIndex: 0 })) })).r.candidates.map((c) => c.count);
   const low = { effects: [shade({ spread: -1 })] };
   is("cards alike but for something that sticks out of one are still one candidate; one without the shadow is not among them", [same3([low, { ...low, zIndex: 200 }, low]), same3([low, low, {}])], [[3], [2]]);
@@ -85,6 +116,24 @@ console.log("the converter:");
   is("a page without either: the very spec it had", JSON.stringify(plain.r.spec), JSON.stringify({ name: "t @400", box: { w: 400, h: 800 }, children: [{ name: "div", box: { w: 200, h: 100 }, fills: [{ type: "solid", color: "#ffffff" }], radius: 8, children: [{ name: "div", box: { w: 40, h: 20 }, fills: [{ type: "solid", color: "#010203" }], x: 20, y: 20 },
     { text: "Words", font: { family: "Inter", weight: "Regular", size: 16, color: "#18181b", lineHeight: { unit: "px", value: 24 } }, box: { w: 60, h: 24 }, autoResize: "width_and_height", x: 16, y: 50 }], x: 20, y: 20 }], key: "capture:t@400", fills: [{ type: "solid", color: "#ffffff" }], clip: true }));
   is("…and nothing said of them", [said(plain.r), plain.r.why, plain.r.shots], [[{}, {}], {}, []]);
+}
+
+console.log("a picture one sees through:");
+const DISC = { w: 20, h: 20, data: new Uint8Array(Array.from({ length: 400 }, (_, i) => [16, 185, 129, Math.hypot((i % 20) - 9.5, Math.floor(i / 20) - 9.5) <= 10 ? 255 : 0]).flat()) };
+const disc = encodePng(DISC, true);
+{
+  const pic = (bytes: Buffer, ext: "png" | "jpg" | "gif" = "png", w = 20, h = 20) => ({ bytes, ext, w, h }), sq = { w: 40, h: 40 }, none = [0, 0, 0, 0];
+  const full = encodePng({ ...DISC, data: DISC.data.map((v, i) => (i % 4 === 3 ? 255 : v)) }, true), edge = encodePng({ ...DISC, data: DISC.data.map((v, i) => (i % 4 === 3 ? ((i >> 2) % 20 < 4 ? 0 : 255) : v)) }, true);
+  is("a disc on nothing is; one with no hole in it, and one without an alpha channel, are not", [seeThrough(pic(disc), "fill", sq, none), seeThrough(pic(full), "fill", sq, none), seeThrough(pic(encodePng(DISC)), "fill", sq, none)], ["yes", null, null]);
+  is("…nor is a disc on a round box, whose corners are cut off", [seeThrough(pic(disc), "fill", sq, [20, 20, 20, 20]), seeThrough(pic(disc), "fill", sq, [4, 4, 4, 4]), seeThrough(pic(disc), "fill", sq, [20, 20, 20, 0])], [null, "yes", "yes"]);
+  is("…nor what is cut off at the sides of a picture that fills a narrower box", [seeThrough(pic(edge), "fill", { w: 20, h: 40 }, none), seeThrough(pic(edge), "fill", sq, none), seeThrough(pic(edge), "tile", { w: 20, h: 40 }, none)], [null, "yes", "yes"]);
+  const jpg = pic(Buffer.from([0xff, 0xd8]), "jpg");
+  is("a photo is not, but where it leaves some of its box free", [seeThrough(jpg, "fill", { w: 20, h: 40 }, none), seeThrough(jpg, "fit", sq, none), seeThrough(jpg, "fit", { w: 20, h: 40 }, none)], [null, null, "yes"]);
+  // (a palette with see-through colours, 16-bit samples: png.ts reads neither)
+  const chunk = (type: string, n: number): Buffer => { const b = Buffer.alloc(12 + n); b.writeUInt32BE(n, 0); b.write(type, 4, "latin1"); return b; }, head = (type: number, depth = 8): Buffer => { const b = Buffer.concat([disc.subarray(0, 33)]); b[24] = depth; b[25] = type; return b; };
+  is("a PNG that says it can be and is not read is said to be so; one that says it cannot is not", [seeThrough(pic(Buffer.concat([head(3), chunk("PLTE", 3), chunk("tRNS", 1), chunk("IDAT", 1)])), "fill", sq, none), seeThrough(pic(Buffer.concat([head(6, 16), chunk("IDAT", 1)])), "fill", sq, none), seeThrough(pic(Buffer.concat([head(3), chunk("PLTE", 3), chunk("IDAT", 1)])), "fill", sq, none)], ["unread", "unread", null]);
+  const gif = (clear: number, w = 20): Buffer => Buffer.from([...Buffer.from("GIF89a"), 20, 0, 20, 0, 0x80, 0, 0, 0, 0, 0, 255, 255, 255, 0x21, 0xfe, 1, 65, 0, 0x21, 0xf9, 4, clear, 0, 0, 0, 0, 0x2c, 0, 0, 0, 0, w, 0, 20, 0, 0, 2, 2, 0x4c, 1, 0, 0x3b]);
+  is("…a GIF by its see-through colour, or a first picture smaller than it is", [seeThrough(pic(gif(1), "gif"), "fill", sq, none), seeThrough(pic(gif(0), "gif"), "fill", sq, none), seeThrough(pic(gif(0, 10), "gif"), "fill", sq, none)], ["unread", null, "unread"]);
 }
 
 // ---------------------------------------------------------------- in the browser
@@ -162,7 +211,7 @@ async function pages(browser: Browser): Promise<void> {
     is("one with a badge that sticks out does not clip", [shapes("raised"), layer(r, "raised")?.clip], [[["drop_shadow", "#0000001a", 0, 4, 6, -4], ["drop_shadow", "#0000001a", 0, 10, 15, -3]], undefined]);
     is("a dialog, a button, a field", [shapes("dialog"), shapes("button"), layer(r, "button")?.clip, shapes("field")], [[["drop_shadow", "#00000040", 0, 25, 50, -12]], [["drop_shadow", "#0000000d", 0, 1, 2, 0]], undefined, [["inner_shadow", "#0000000f", 0, 2, 4, 0]]]);
     is("a ring alone is the stroke it was, with no effect", [layer(r, "ring")?.strokes, layer(r, "ring")?.effects, layer(r, "ring")?.clip], [{ colors: ["#cbd5e1"], align: "outside", weight: 1 }, undefined, undefined]);
-    is("a ring and a shadow are both there", [layer(r, "ringed")?.strokes?.weight, shapes("ringed")], [1, [["drop_shadow", "#0000001a", 0, 4, 6, -1]]]);
+    is("a ring and a shadow are both there, the shadow's spread less by the ring", [layer(r, "ringed")?.strokes?.weight, shapes("ringed"), layer(r, "ringed")?.clip], [1, [["drop_shadow", "#0000001a", 0, 4, 6, -2]], true]);
     is("two rings are two shadows", [layer(r, "focus")?.strokes, shapes("focus")], [undefined, [["drop_shadow", "#3b82f6", 0, 0, 0, 4], ["drop_shadow", "#ffffff", 0, 0, 0, 2]]]);
     is("a framework's five entries are the one that draws; a box that paints nothing has none", [shapes("filler"), layer(r, "nofill")?.effects], [[["drop_shadow", "#0000001a", 0, 1, 3, 0]], undefined]);
     const heading = all(r.spec).find((n) => n.text === "Heading");
@@ -191,7 +240,7 @@ async function pages(browser: Browser): Promise<void> {
     } finally { await pg.close(); }
 
     console.log("what is not written is said:");
-    is("dropped and approximated, by kind", [counts(r.stats.dropped), counts(r.stats.approximated)], [{ shadow: 1, gradient: 3 }, { "gradient-hint": 1, "shadow-spread": 1 }]);
+    is("dropped and approximated, by kind", [counts(r.stats.dropped), counts(r.stats.approximated)], [{ shadow: 1, gradient: 3 }, { "gradient-hint": 1, "shadow-spread": 1, "shadow-children": 1 }]);
     is("…and why, in the notes", r.notes.filter((n) => /not written/.test(n)), [
       "shadow not written on 1 element(s): on a box that paints nothing itself, whose contents Figma would shadow (1)",
       "gradient not written on 3 element(s): a repeating gradient (1); one that is tiled, or does not fill its box once (background-size, -position, -repeat) (1); one in the letters of a text (background-clip: text) (1)"]);
@@ -226,8 +275,34 @@ async function pages(browser: Browser): Promise<void> {
     const svg = await capture(`<svg id="s" width="40" height="40" style="display:block;background:${G};box-shadow:0 0 0 2px #f00, inset 0 0 4px #000"><circle r="9"/></svg>`);
     is("a picture made of its element has its gradient and inset shadow in it; the ring round it is a shadow", [layer(svg, "s")?.fills?.map((f) => f.type), layer(svg, "s")?.effects, counts(svg.stats.dropped), svg.shots.length], [["image"], [{ type: "drop_shadow", color: "#ff0000", offset: { x: 0, y: 0 }, radius: 0, spread: 2 }], {}, 1]);
     const bd = "height:40px;background:#fff;box-shadow:inset 0 1px 0 #f00", kinds2 = (q: WidthResult): unknown => [counts(q.stats.dropped), counts(q.stats.approximated)];
-    is("an inset shadow in a border, one that does not show too, is said to start elsewhere; without a border, or with a ring for one, it does not",
-      [kinds2(await capture(`<div style="${bd};border:1px solid #ccc"></div><div style="${bd};border:8px solid transparent"></div>`)), kinds2(await capture(`<div style="${bd}, 0 0 0 1px #ccc"></div><div style="height:40px;background:#fff;border:1px solid #ccc;box-shadow:0 1px 2px #000"></div>`))], [[{}, { "shadow-inset": 2 }], [{}, {}]]);
+    is("an inset shadow in a border that does not show is said to start elsewhere; in one that does, without a border, or with a ring for one, it does not",
+      [kinds2(await capture(`<div style="${bd};border:1px solid #ccc"></div><div style="${bd};border:8px solid transparent"></div>`)), kinds2(await capture(`<div style="${bd}, 0 0 0 1px #ccc"></div><div style="height:40px;background:#fff;border:1px solid #ccc;box-shadow:0 1px 2px #000"></div>`))], [[{}, { "shadow-inset": 1 }], [{}, {}]]);
+    // A layer drawn here as Figma draws it (its shadow round it and its outside stroke, its inner one from its own edge, the stroke over
+    // that: measured live) against the browser's own pixels.
+    const figma = (n: TreeNodeSpec | undefined, w: number, h: number): string => {
+      const s = n?.strokes, wide = s?.weight ?? 0, out = s?.align === "outside" ? wide : 0, rad = typeof n?.radius === "number" ? n.radius : 0, color = s?.colors?.[0] ?? "", fill = n?.fills?.[0];
+      const list = (type: string): string => (n?.effects ?? []).flatMap((e) => (e.type === type && "offset" in e ? [`${type === "inner_shadow" ? "inset " : ""}${e.offset?.x}px ${e.offset?.y}px ${e.radius}px ${(n?.clip && e.spread) || 0}px ${e.color}`] : [])).reverse().join(",") || "none";
+      return `<div style="position:absolute;left:${40 - out}px;top:${40 - out}px;width:${w + 2 * out}px;height:${h + 2 * out}px;border-radius:${rad ? rad + out : 0}px;box-shadow:${list("drop_shadow")}"></div><div style="position:absolute;left:40px;top:40px;width:${w}px;height:${h}px;border-radius:${rad}px;background:${fill?.type === "solid" ? fill.color : ""};box-shadow:${list("inner_shadow")}"></div>` +
+        `<div style="position:absolute;left:${40 - out}px;top:${40 - out}px;width:${w + 2 * out}px;height:${h + 2 * out}px;border-radius:${rad ? rad + out : 0}px;border:${wide}px solid ${color || "transparent"}"></div>`;
+    };
+    for (const [what, css2] of [["an inset shadow in a border", "border:6px solid #93c5fd;box-shadow:inset 0 6px 0 #dc2626"], ["…blurred, spread, in a round one", "border:3px solid #93c5fd;border-radius:14px;box-shadow:inset 2px 3px 8px 2px rgb(0 0 0 / .6)"], ["two, and one outside", "border:4px solid #93c5fd;box-shadow:inset 0 4px 4px #dc2626,inset -3px 0 0 1px #059669,0 6px 6px -2px rgb(0 0 0 / .6)"],
+      ["a shadow under a thick ring", "box-shadow:0 0 0 8px #fbbf24,0 16px 0 #1f2937"], ["…blurred, spread, round a round one", "border-radius:12px;box-shadow:0 0 0 2px #fbbf24,0 6px 12px 3px rgb(0 0 0 / .6)"], ["…smaller than its box", "box-shadow:0 0 0 1px #cbd5e1,0 10px 15px -3px rgb(0 0 0 / .6)"], ["one under an outline", "outline:4px solid #fbbf24;box-shadow:0 12px 0 #1f2937"], ["an inset one under a ring inside", "box-shadow:inset 0 0 0 3px #fbbf24,inset 0 8px 4px #1f2937"]] as const) {
+      const q = await capture(`<div id="x" style="position:absolute;left:40px;top:40px;width:200px;height:100px;background:#ffffff;${css2}"></div>`), pg = await browser.newPage({ viewport: { width: 280, height: 200 } });
+      try {
+        const a = await (async () => { await pg.goto(url); return decodePng(await pg.screenshot()); })();
+        await pg.setContent(`<style>*{box-sizing:border-box}body{margin:0;background:#fff}</style>${figma(layer(q, "x"), 200, 100)}`);
+        const b = decodePng(await pg.screenshot()), n = layer(q, "x"), rad = typeof n?.radius === "number" ? n.radius : 0, wide = n?.strokes?.weight ?? 0;
+        // (along a round corner the three layers here mix their edges, one drawing does not)
+        const arc = (i: number): boolean => { const x = (i >> 2) % 280, y = Math.floor((i >> 2) / 280), cx = x < 140 ? 40 + rad - x : x - 239 + rad, cy = y < 90 ? 40 + rad - y : y - 139 + rad; return rad > 0 && cx > 0 && cy > 0 && [-wide, 0, wide].some((o) => Math.abs(Math.hypot(cx, cy) - rad - o) < 2); };
+        const worst = Math.max(...a.data.map((v, i) => (arc(i) ? 0 : Math.abs(v - (b.data[i] ?? 0)))));
+        check(`${what}: drawn as Figma draws the layer, it is the page's (at most ${worst} of 255 off), and nothing is said (${JSON.stringify(counts(q.stats.approximated))})`, worst <= 12 && same(q.stats.approximated, {}));
+      } finally { await pg.close(); }
+    }
+    const DISC64 = `data:image/png;base64,${disc.toString("base64")}`, img = (css2: string, src = DISC64): string => `<img src="${src}" style="display:block;width:60px;height:60px;box-shadow:0 4px 6px #000;${css2}">`;
+    const pics = async (...h: string[]): Promise<unknown> => { const out: unknown[] = []; for (const x of h) out.push(counts((await capture(x)).stats.approximated)); return out; };
+    is("a picture with holes and a shadow is said; not one on a colour, cut round, without holes, or without a shadow", await pics(img(""), img("background:#fff"), img("border-radius:50%"), img("", PNG), img("box-shadow:none")), [{ "shadow-picture": 1 }, {}, {}, {}, {}]);
+    is("…a background, a drawing, and a gradient that ends in nothing, too; not one over another that hides all", await pics(...[`url('${DISC64}') 0 0/cover`, "linear-gradient(#f00, transparent)", "linear-gradient(#f00, rgb(255 0 0 / .4))", `url('${DISC64}') 0 0/cover, url('${PNG}') 0 0/cover`].map((b) => `<div style="width:60px;height:60px;box-shadow:0 4px 6px #000;background:${b.replace(/"/g, "'")}"></div>`), `<svg width="40" height="40" style="display:block;box-shadow:0 4px 6px #000"><circle cx="20" cy="20" r="9"/></svg>`, `<svg width="40" height="40" style="display:block;background:#fff;border-radius:9px;box-shadow:0 4px 6px #000"><circle cx="20" cy="20" r="9"/></svg>`),
+      [{ "shadow-picture": 1 }, { "shadow-picture": 1 }, {}, {}, { "shadow-picture": 1 }, {}]);
     const SET = `image-set(url('${PNG}') 1x)`;
     is("a picture that is no url(), beside a gradient or alone, is said", [kinds2(await capture(`<div style="height:40px;background-image:${SET}, ${G}"></div>`)), kinds2(await capture(`<div style="height:40px;background-image:${SET}"></div>`)), kinds2(await capture(`<div style="height:40px;background-image:url('${PNG}'), ${G}"></div>`)), kinds2(await capture(tall, `html{background-image:${SET}, ${G}}`))],
       [[{ image: 1 }, {}], [{ image: 1 }, {}], [{}, {}], [{ image: 1 }, {}]]);
