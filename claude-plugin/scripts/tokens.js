@@ -2723,10 +2723,11 @@ function effectModel2(s, env, warnings) {
 function effectDecls(m, stem, name) {
   const out = [];
   if (m.shadows.length) {
-    const parts = m.shadows.map((sh) => [sh.x, sh.y, sh.blur, sh.spread, sh.color]);
+    const shadows = [...m.shadows].reverse();
+    const parts = shadows.map((sh) => [sh.x, sh.y, sh.blur, sh.spread, sh.color]);
     out.push({
       prop: name("shadow", stem),
-      css: m.shadows.map((sh, i) => (sh.inset ? "inset " : "") + (parts[i] ?? []).map((v) => v.css).join(" ")).join(", "),
+      css: shadows.map((sh, i) => (sh.inset ? "inset " : "") + (parts[i] ?? []).map((v) => v.css).join(" ")).join(", "),
       deps: [...new Set(parts.flat().flatMap((v) => v.deps))]
     });
   }
