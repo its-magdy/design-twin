@@ -1,7 +1,7 @@
 // End-to-end tests for dark mode and touch (#332): the BUILT verify-probe.js in a real chromium between the real
 // `verify-screen --expect --color-scheme dark --mobile` and `--compare`, on one invented phone screen. The page tells the
 // server, once per document, what it was shown (prefers-color-scheme, pointer, hover, touch events), so a context the probe
-// opens without the options shows up however well the rest goes.
+// opens without the options shows up however well the rest goes; and, per press of a control, what pressed it.
 //
 // needs the repo's devDependency playwright (+ chromium). Locally an unavailable renderer prints SKIPPED; in CI (CI=true) that
 // is a failure.  Run with:  bun test/verify-probe-emulate-e2e.test.ts
@@ -49,12 +49,17 @@ fs.writeFileSync(screen, JSON.stringify({ exportedAt: "2026-12-30T00:00:00Z", sc
     layer("6", "Field", 390, 40, "#2a3c50", [], { props: { State: "Focus" } }),
     layer("7", "Row", 390, 40, "#1c2a38", [], { props: { State: "Hover" } }),
   ], { box: { w: 390, h: 844, x: 0, y: 0 }, reference: "assets/70_1_ref.png" })] }));
+// the dialog the bar opens: centred, closed by a press beside it
+fs.writeFileSync(path.join(pageDir, "Rooms__70_20.json"), JSON.stringify({ exportedAt: "2026-12-30T00:00:00Z", screen: "Rooms", page: "Lodge", pageId: "9:0", nodeId: "70:20", sourceFile: "Lodge", nodes: [
+  layer("20", "Rooms", 200, 100, "#1c2a38", [], { box: { w: 200, h: 100, x: 0, y: 0 }, overlay: { position: "center", closeOnClickOutside: true, background: "#00000080" } })] }));
+fs.writeFileSync(path.join(exportDir, "pages", "index.json"), JSON.stringify({ pageDirs: [{ dir: "Lodge", index: "pages/Lodge/index.json" }], layers: [
+  { id: "70:1", name: "Lodge Stay", file: `pages/Lodge/${SET}.json`, sourceFile: "Lodge" }, { id: "70:20", name: "Rooms", file: "pages/Lodge/Rooms__70_20.json", sourceFile: "Lodge" }] }));
 const pixels = new Uint8Array(780 * 1688 * 4);
 for (let i = 0; i < pixels.length; i += 4) pixels.set([0x10, 0x18, 0x20, 255], i);
 fs.writeFileSync(path.join(exportDir, "assets", "70_1_ref.png"), encodePng({ w: 780, h: 1688, data: pixels }));
 
 // ---- the builds
-interface Build { meta?: false; byClass?: true; wide?: true }
+interface Build { meta?: false; byClass?: true; wide?: true; reveal?: true }
 const DARK = "--bg:#101820;--ink:#f0f4f8;--panel:#1c2a38;--lit:#2a3c50";
 const page = (b: Build): string => `<!doctype html><html lang="en"><meta charset="utf-8"><title>Lodge</title>${b.meta === false ? "" : '<meta name="viewport" content="width=device-width">'}
 <style>@font-face{font-family:"${FAMILY}";src:url(/otter.ttf)}
@@ -62,18 +67,22 @@ const page = (b: Build): string => `<!doctype html><html lang="en"><meta charset
 body{margin:0;background:var(--bg)}p{margin:0;font:400 16px/20px "${FAMILY}";color:var(--ink)}main{background:var(--bg);height:844px}
 .bar{height:32px;background:var(--panel)}@media (pointer:coarse){.bar{height:48px}}
 button{all:unset;display:block;width:200px;height:44px;background:var(--panel)}.field,.row{height:40px;background:var(--panel)}.field:focus{background:var(--lit)}
-.far{width:700px;height:20px}</style>
-<script>const m=(q)=>matchMedia(q).matches?1:0;fetch("/seen"+location.search+"&dark="+m("(prefers-color-scheme:dark)")+"&coarse="+m("(pointer:coarse)")+"&hover="+m("(hover:hover)")+"&touch="+("ontouchstart" in window?1:0))</script>
+.far{width:700px;height:20px}dialog::backdrop{background:#00000080}${b.reveal ? "button[data-dt-node]{visibility:hidden}main:hover button[data-dt-node]{visibility:visible}" : ""}</style>
+<script>const m=(q)=>matchMedia(q).matches?1:0;fetch("/seen"+location.search+"&dark="+m("(prefers-color-scheme:dark)")+"&coarse="+m("(pointer:coarse)")+"&hover="+m("(hover:hover)")+"&touch="+("ontouchstart" in window?1:0))
+const dlg=()=>document.querySelector("dialog"),pressed=(e,what)=>fetch("/pressed"+location.search+"&by="+what+" "+e.pointerType)</script>
 <main data-dt-node="70:1"><p data-dt-node="70:2">Check in</p><div class="bar" data-dt-node="70:3"></div>
-<button data-dt-node="70:4" onclick="document.querySelector('dialog').showModal()"><p data-dt-node="70:5">Choose a room</p></button>
+<button data-dt-node="70:4" onclick="pressed(event,'open');dlg().showModal()"><p data-dt-node="70:5">Choose a room</p></button>
 <div class="field" data-dt-node="70:6" tabindex="0" role="textbox" aria-label="Name"></div><div class="row" data-dt-node="70:7"></div>
-${b.wide ? '<div class="far">far</div>' : ""}<dialog data-dt-node="70:20" aria-label="Rooms"><button>Close</button></dialog></main></html>`;
-const BUILDS: Record<string, Build> = { right: {}, wide: { wide: true }, bare: { meta: false }, byClass: { byClass: true } };
+${b.wide ? '<div class="far">far</div>' : ""}<dialog data-dt-node="70:20" aria-label="Rooms" onclick="if(event.target===this){pressed(event,'outside');this.close()}"><button onclick="pressed(event,'close');dlg().close()">Close</button></dialog></main></html>`;
+const BUILDS: Record<string, Build> = { right: {}, wide: { wide: true }, bare: { meta: false }, byClass: { byClass: true }, reveal: { reveal: true } };
 /** what each document load of a run (?r=) was shown: "dark coarse hover touch" as 0/1 */
 const seen = new Map<string, string[]>();
+/** what pressed the page's controls in a run: "open touch", "outside mouse", … */
+const pressed = new Map<string, string[]>();
 const server = http.createServer((req, res) => {
   const u = new URL(req.url || "/", "http://x"), q = (k: string): string => u.searchParams.get(k) ?? "";
   if (u.pathname === "/seen") { seen.set(q("r"), [...(seen.get(q("r")) ?? []), ["dark", "coarse", "hover", "touch"].map(q).join("")]); res.writeHead(204); res.end(); return; }
+  if (u.pathname === "/pressed") { pressed.set(q("r"), [...(pressed.get(q("r")) ?? []), q("by")]); res.writeHead(204); res.end(); return; }
   if (u.pathname === "/otter.ttf") { res.writeHead(200, { "content-type": "font/ttf" }); res.end(boxFont(FAMILY)); return; }
   const b = u.pathname === "/" ? BUILDS[q("v")] : undefined;
   if (!b) { res.writeHead(404); res.end(); return; }
@@ -105,9 +114,11 @@ const q = limit(poolSize()), OFF = ["--behaviour", "off"];
 const P = {
   all: q(() => go("all", "right", asked.both, ["--color-scheme", "dark", "--mobile"])),
   plain: q(() => go("plain", "right", asked.neither)),
-  wide: q(() => go("wide", "wide", asked.both, OFF)),
-  bare: q(() => go("bare", "bare", asked.both, OFF)),
+  wide: q(() => go("wide", "wide", asked.both)),
+  bare: q(() => go("bare", "bare", asked.both)),
   byClass: q(() => go("byClass", "byClass", asked.both, OFF)),
+  reveal: q(() => go("reveal", "reveal", asked.both, OFF)),
+  hovers: q(() => go("hovers", "reveal", asked.neither, OFF)),
 };
 const all = await P.all;
 if (all.run.status === 3) {
@@ -118,6 +129,9 @@ if (all.run.status === 3) {
 const loads = (name: string): string[] => seen.get(name) ?? [];
 const node = (d: Done, id: string): MeasuredNode | undefined => d.measured?.nodes?.find((n) => n.nodeId === `70:${id}`);
 const found = (d: Done): string => (d.report?.deltas ?? []).map((x) => `${x.nodeId.slice(3)} ${x.field}`).sort().join(", ");
+/** the rows of a behaviour check, "status variant: detail" */
+const rows = (d: Done, id: string): string => (d.measured?.behaviour?.ran === true ? d.measured.behaviour.checks : []).filter((c) => c.id === id).map((c) => `${c.status} ${c.variant ?? ""}: ${c.detail}`).join("\n");
+const presses = (name: string): string[] => [...new Set(pressed.get(name) ?? [])].sort();
 const notes = (d: Done): string => (d.measured?.notes ?? []).join("\n");
 
 // ---- both options, everything the probe runs
@@ -132,7 +146,12 @@ const notes = (d: Done): string => (d.measured?.notes ?? []).join("\n");
   check("the measured file records both, and says so on stderr", JSON.stringify(all.measured?.emulate) === '{"colorScheme":"dark","mobile":true}' && /^emulate dark mode, touch \(from the expectation\)$/m.test(all.run.stderr));
   check("its notes say what neither reaches: a class or a saved setting, a page chosen by user agent", /measured with prefers-color-scheme: dark\. A page that turns dark by a class/.test(notes(all)) && /the user agent is still a desktop one/.test(notes(all)) && !/as a phone the page is laid out/.test(notes(all)));
   check(`a layer drawn focused is measured focused, by keyboard (saw ${JSON.stringify(node(all, "6")?.states)?.slice(0, 80)})`, node(all, "6")?.focusVia === "keyboard" && node(all, "6")?.states?.focus !== undefined);
+  const ix = all.measured?.interactions?.[0];
+  check(`the opener is tapped, not clicked (saw ${JSON.stringify([ix?.activation, ix?.detail])})`, ix?.ok === true && ix.activation === "tap" && /^tapped: /.test(ix.detail ?? "") && ix.revealedBy === undefined);
+  check(`…and so is every control the behaviour checks press: the opener, Close, the page beside the dialog (saw ${presses("all").join(", ")})`, ["open touch", "close touch", "outside touch"].every((p) => presses("all").includes(p)) && !presses("all").some((p) => p.endsWith("mouse"))
+    && /^pass : a tap on the backdrop .* closed it/.test(rows(all, "dialog.click-outside")) && /^pass .* by a tap at its on-screen point/.test(rows(all, "dialog.scroll-open")));
   check("a layer drawn hovered is not: no state, and a note why", node(all, "7") !== undefined && node(all, "7")?.states === undefined && node(all, "7")?.note === "hover state not measured: a touch device has no hover");
+  check("…so the report has it as a gap, by name, and does not pass", all.report?.verdict === "incomplete" && all.report.fieldsNotMeasured?.map((g) => `${g.nodeId} ${g.field}`).join() === "70:7 hover state" && / · dark mode, touch$/.test(all.report.headline ?? ""));
 }
 
 // ---- neither: today's run
@@ -141,6 +160,8 @@ const notes = (d: Done): string => (d.measured?.notes ?? []).join("\n");
   check(`without them every context is light, fine, with hover and no touch events (saw ${loads("plain").join(" ")})`, loads("plain").length === loads("all").length && loads("plain").every((l) => l === "0010"));
   check("…neither the expectation, the measured file nor the report names it, and nothing is said", d.report !== null && [d.at.expected, d.at.base + ".measured.json", d.at.base + ".report.json"].every((f) => !/"emulate"|prefers-color-scheme|touch device/.test(fs.readFileSync(f, "utf8"))) && !/^emulate /m.test(d.run.stderr));
   check(`…the same page fails on its colours and its bar (saw ${found(d)})`, ["1 background", "2 color", "3 background"].every((x) => found(d).includes(x)) && /3 height/.test(found(d)));
+  check(`…the opener is clicked with the mouse, everywhere (saw ${presses("plain").join(", ")})`, d.measured?.interactions?.[0]?.activation === "mouse" && presses("plain").includes("open mouse") && !presses("plain").some((p) => p.endsWith("touch"))
+    && /^pass : a click on the backdrop/.test(rows(d, "dialog.click-outside")));
   check("…and the hovered layer is measured hovered", node(d, "7")?.states?.hover !== undefined);
 }
 
@@ -150,11 +171,21 @@ const notes = (d: Done): string => (d.measured?.notes ?? []).join("\n");
   const over = d.report?.deltas?.find((x) => x.field === "overflowX");
   check(`content wider than the phone is a HIGH overflowX, though the zoomed-out window is as wide as it (saw ${JSON.stringify([d.measured?.page?.viewport, over?.severity, over?.expected, over?.actual])})`,
     over?.severity === "high" && over.expected === 390 && over.actual === 700 && d.measured?.page?.viewport.w === 390);
+  check(`…and a dialog centred in that window is centred (saw ${rows(d, "dialog.scroll-open")})`, /^pass .* the dialog is centred/m.test(rows(d, "dialog.scroll-open")) && !/^fail/m.test(rows(d, "dialog.scroll-open")));
 }
 {
   const d = await P.bare;
   check(`a page without a viewport meta tag is laid out 980 px wide, and the note says why (saw ${d.measured?.page?.clientWidth})`, d.measured?.page?.clientWidth === 980 && /as a phone the page is laid out 980 px wide, not 390: usually it has no <meta name="viewport"/.test(notes(d))
     && /1 width/.test(found(d)));
+  check(`…at 320 px too: its reflow was not tested, never a pass (saw ${rows(d, "overflow.narrow")})`, rows(d, "overflow.narrow") === "not-run 320x844: not-run: at 320 px the page is laid out 980 px wide (no viewport meta): its reflow was not tested"
+    && /^not-run 320x844: /m.test(rows(d, "layout.subpixel")) && /^pass 320x844: no sideways scroll/.test(rows(all, "overflow.narrow")));
+}
+{
+  const [touch, mouse] = await Promise.all([P.reveal, P.hovers]);
+  const t = touch.measured?.interactions?.[0], m = mouse.measured?.interactions?.[0];
+  check(`an opener only a hover shows is out of a finger's reach: not driven, and not passed (saw ${JSON.stringify([t?.ok, t?.detail])})`, t?.ok === null && t.activation === undefined && t.detail === "opener not visible, and a touch device has no hover to show it — not driven" && presses("reveal").length === 0
+    && touch.report?.interactions?.find((i) => i.nodeId === "70:4")?.result === "not-probed");
+  check(`…with a mouse the same page's opener is revealed and opened (saw ${JSON.stringify([m?.ok, m?.revealedBy])})`, m?.ok === true && m.activation === "mouse" && m.revealedBy === '[data-dt-node="70:1"]');
 }
 {
   const d = await P.byClass;

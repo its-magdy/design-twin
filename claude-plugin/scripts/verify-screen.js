@@ -8502,7 +8502,7 @@ function deltaChanges(prev, cur, now) {
       out.lostCoverage.push({ nodeId: d.nodeId, field: d.field, was: was(d), why: "how see-through it is was not read this round (is its data-dt-node still there?)" });
       continue;
     }
-    const gapRow = now.fieldsNotMeasured.find((g) => sameField(g, d));
+    const gapRow = now.fieldsNotMeasured.find((g) => sameField(g, d) || g.nodeId === d.nodeId && g.field === HOVER_STATE);
     const absent = gapRow ? now.absent.has(`${gapRow.nodeId}\0${gapRow.field}`) : now.absent.has(k) || [...now.absent].some((a) => a.startsWith(`${d.nodeId}\0`) && fieldBase(a.slice(d.nodeId.length + 1)) === fieldBase(d.field));
     if (absent) {
       out.lostCoverage.push({ nodeId: d.nodeId, field: d.field, was: was(d), why: `not measured this round: ${gapRow ? gapRow.why : "the probe did not report this property"}` });
@@ -8644,6 +8644,7 @@ function compare(expectation, measured, opts) {
   controlRows(cx);
   fontsNotDrawnRows(cx);
   fadedRows(cx);
+  hoveredWrappers(cx);
   const { pageNotes, rootF, pageOverflow } = pageOverflowOf(cx);
   typographyNotes(cx);
   const { measuredIdsNotInExpectation } = idsNotInExpectation(cx);
@@ -8940,9 +8941,23 @@ function unmeasuredFrames({ expectation, specs, byId, multiFrame, frameMeasured 
   const first = expectation.frame?.nodeId;
   return (expectation.frames || []).flatMap(({ nodeId: id, name }) => typeof id !== "string" || frameMeasured(id) || byId.has(id) || specs.some((s) => (s.frameId ?? first) === id && byId.has(String(s.nodeId))) ? [] : [name ? `${name} (${id})` : id]);
 }
+var HOVER_STATE = "hover state";
+var NOT_ON_TOUCH = "a touch device has no hover: not checked. Check it in a set without --mobile (--variant <slug>)";
+var HOVER_TRIGGERS = /* @__PURE__ */ new Set(["on_hover", "mouse_enter", "mouse_leave"]);
+var undrawnOnTouch = (cx, l) => cx.expectation.emulate?.mobile === true && l.drawnState === "hover";
+var hoverGap = (cx, l) => {
+  cx.gap(l, HOVER_STATE, `the designer drew this layer hovered${l.drawnStateWhy ? ` (${l.drawnStateWhy})` : ""}, and ${NOT_ON_TOUCH}`, true);
+};
+function hoveredWrappers(cx) {
+  for (const w of cx.wrappers.values()) if (undrawnOnTouch(cx, w) && !cx.hiddenSet.has(w.nodeId)) hoverGap(cx, w);
+}
 function compareSpec(cx, spec) {
+  const listed4 = cx.notMeasured.length;
   const hit = matchSpec(cx, spec);
-  if (!hit) return;
+  if (!hit) {
+    if (undrawnOnTouch(cx, spec) && cx.notMeasured.length === listed4) hoverGap(cx, spec);
+    return;
+  }
   const n = readNode(cx, spec, hit.m, hit.matchedBy);
   if (!n) return;
   checkProperties(cx, n);
@@ -9011,13 +9026,19 @@ function readNode(cx, spec, m, matchedBy) {
   const bucket = matchedBy && matchedBy.startsWith("shared-component-path") ? "sharedComponentPath" : rawMatch === "" ? "unstated" : MATCH_BUCKET[rawMatch] ?? "other";
   matchedByCensus[bucket] = (matchedByCensus[bucket] ?? 0) + 1;
   const base = m.styles || m;
-  let got = base, measuredIn = "rest";
+  if (undrawnOnTouch(cx, spec)) {
+    hoverGap(cx, spec);
+    if (spec.assetIdentity) cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: ASSET_IDENTITY, expected: spec.assetIdentity.files[0] ?? null, why: NOT_ON_TOUCH });
+    if (isFades(base.fades)) seenThrough(cx, base.fades);
+    return null;
+  }
+  let got = base, measuredIn2 = "rest";
   const state = spec.drawnState;
   if (!state && m.states && isJsonObject(m.states)) for (const s of Object.keys(m.states)) undrawnStates.push({ spec, state: s });
   const st = state && m.states && m.states[state];
   if (st) {
     got = Object.assign({}, base, st.styles || st);
-    measuredIn = state;
+    measuredIn2 = state;
   }
   const stUm = st ? st.unmeasured : void 0;
   const um = {
@@ -9037,7 +9058,7 @@ function readNode(cx, spec, m, matchedBy) {
   };
   const zeroAtRest = num(base.width) && num(base.height) && base.width === 0 && base.height === 0;
   const stateWhy = state ? `the designer drew this ${spec.drawnStateOwn ? "layer" : "layer's container"} in its ${state} state (${spec.drawnStateWhy}) \u2014 measure it ${state === "hover" ? "hovered" : state} and report the values under states.${state}` : "";
-  if (state && measuredIn === "rest" && zeroAtRest) {
+  if (state && measuredIn2 === "rest" && zeroAtRest) {
     for (const { s, want } of statedShapes(spec, spec.type === "TEXT")) {
       tally(s.census, false);
       if (s.spec === "assetIdentity") cx.unverifiable.push({ nodeId: spec.nodeId, name: spec.name, field: s.label, expected: want, why: `renders 0\xD70 at rest: ${stateWhy}` });
@@ -9061,7 +9082,7 @@ function readNode(cx, spec, m, matchedBy) {
   const textDiffers = isText && spec.text !== void 0 && typeof got.text === "string" && !renderedText(spec.text, spec.textCase, got.text, got.textTransform, cx.expectation.capture === true ? normText : (t) => normText(dropNoWidth(t))).same;
   const firstDelta = deltas.length;
   const letters = isText && cx.expectation.capture !== true && spec.text !== void 0 ? lettersOf(spec, designBreaks(String(spec.text)), isTextLines(got.textLines) ? got.textLines : void 0, tb) : spec, wideInk = letters === "unread";
-  return { spec: letters === "unread" ? spec : letters, wideInk, looks: isText ? readLooks(cx, spec, got, state !== void 0 && measuredIn === "rest") : null, m, matchedBy, rawMatch, base, got, measuredIn, state, st, um, gapNull, zeroAtRest, stateWhy, isText, container, tb, tagLc, table, onLeaf, assetLeaf, leafWhy, rowTag, inline, textDiffers, firstDelta };
+  return { spec: letters === "unread" ? spec : letters, wideInk, looks: isText ? readLooks(cx, spec, got, state !== void 0 && measuredIn2 === "rest") : null, m, matchedBy, rawMatch, base, got, measuredIn: measuredIn2, state, st, um, gapNull, zeroAtRest, stateWhy, isText, container, tb, tagLc, table, onLeaf, assetLeaf, leafWhy, rowTag, inline, textDiffers, firstDelta };
 }
 var SHAPES_OF = /* @__PURE__ */ new Map();
 for (const p of PROPERTIES) for (const s of p.shapes) getOrInit(SHAPES_OF, s.spec, () => []).push({ p, s });
@@ -9479,7 +9500,7 @@ function fontsNotDrawnRows(cx) {
 var COMPARE = {
   /** one value against one (the stroke and radius as CSS draws them, a background through its painter) */
   field: ({ cx, n, p, s }, want0, { v, four }) => {
-    const { spec, got, base, st, measuredIn } = n;
+    const { spec, got, base, st, measuredIn: measuredIn2 } = n;
     cx.fieldsChecked++;
     let want = want0, have = v;
     let strokeNote;
@@ -9571,7 +9592,7 @@ var COMPARE = {
     cx.push(spec, s.label, oneStep ? "low" : p.high ? "high" : "medium", bad, {
       ...ifDefined("unit", p.unit),
       ...ifDefined("token", tokenFor(spec, s.spec)),
-      ...measuredIn !== "rest" ? { measuredIn } : {},
+      ...measuredIn2 !== "rest" ? { measuredIn: measuredIn2 } : {},
       ...matchedByOf(n),
       ...s.spec === "borderRadius" && spec.borderRadius !== want ? { note: `design radius ${spec.borderRadius} on a ${spec.width}\xD7${spec.height} box draws ${String(want)}` } : {},
       ...over ? { cause: "nominal-overflow" } : {},
@@ -10648,6 +10669,8 @@ function runIntegrity(cx) {
   let otherMeasured;
   if (otherExp) integrity.push(`${measuredText(otherExp)} \u2014 re-measure`);
   if (noExp) integrity.push(`${measuredText(noExp)} \u2014 nothing ties these numbers to this design; re-measure with the shipped probe`);
+  if (measured.mode !== "static-only" && !sameEmulation(cx.expectation.emulate, measured.emulate))
+    integrity.push(`the page was measured in ${emulationText(measured.emulate)}, but the expectation asks for ${emulationText(cx.expectation.emulate)}: re-measure`);
   for (const r of opts.codeReasons ?? []) integrity.push(codeText(r));
   const measuredRun = typeof measured.runId === "string" && measured.runId ? measured.runId : void 0;
   const screen = opts.status?.screen;
@@ -10740,16 +10763,18 @@ function gradeInteractions(cx, g) {
       ...ifDefined("overridden", overridden)
     } : {};
     const saidBy = fromProbe ? "probe said" : "agent evidence said";
+    const noHover = expectation.emulate?.mobile === true && HOVER_TRIGGERS.has(String(i.trigger).toLowerCase());
     const scoped = scopes.descopeOf(i);
     if (scoped) return Object.assign(row, {
       result: "descoped",
       detail: `descoped by ${scoped.decidedBy} (${scoped.decidedAt}): ${scoped.reason}`,
-      ...worked ? { note: "descoped but works \u2014 the probe drove it successfully; drop the descope?" } : {}
+      ...worked && !noHover ? { note: "descoped but works \u2014 the probe drove it successfully; drop the descope?" } : {}
     });
-    if (i.destinationExported === false && !worked) return Object.assign(
+    if (i.destinationExported === false && (!worked || noHover)) return Object.assign(
       row,
       { result: "undesigned", detail: `destination ${i.destinationId} is not in this Figma file's export \u2014 nothing designed to check it against${hit && hit.detail ? `; ${saidBy}: ${hit.detail}` : ""}` }
     );
+    if (noHover) return Object.assign(row, { result: "not-probed", detail: `${NOT_ON_TOUCH}${hit && hit.detail ? `; ${saidBy}: ${hit.detail}` : ""}` });
     if (!hit) return Object.assign(row, { result: "not-probed", detail: "no probe result for this node and trigger" });
     const count2 = Number(hit.selectorCount);
     if (hit.result === "not-probed" || hit.ok === null || hit.ok === void 0) return Object.assign(row, { result: "not-probed", ...ifDefined("detail", hit.detail), ...probeBound ? said : {} });
@@ -10979,6 +11004,7 @@ function evidenceInputs(cx, g) {
     // the build the probe was served — "unknown" when it records none (a hand-written probe, an older one)
     build: buildNow ?? "unknown",
     ...ifDefined("runId", runId),
+    ...isEmulated(measured.emulate) ? { emulate: measured.emulate } : {},
     ...ifDefined("reach", reachInput)
   };
   const staticOnly = measured.mode === "static-only";
@@ -11025,7 +11051,8 @@ function verdictOf(cx, g) {
   if (componentsAbsent.length) reasons.push(`${componentsAbsent.length} component set(s) reported ABSENT from the build by the probe`);
   if (interactionsFailed.length) reasons.push(`${interactionsFailed.length} designed interaction(s) failed`);
   if (interactionsNotProbed.length) reasons.push(`${interactionsNotProbed.length} designed interaction(s) were not probed`);
-  const fieldGapsOther = fieldsNotMeasured.length;
+  const hovered = fieldsNotMeasured.filter((f) => f.field === HOVER_STATE).length, fieldGapsOther = fieldsNotMeasured.length - hovered;
+  if (hovered) reasons.push(`${hovered} layer(s) drawn hovered were not checked: a touch device has no hover`);
   if (fieldGapsOther) reasons.push(`${fieldGapsOther} value(s) on measured nodes were not reported by the probe${fieldsReportedNull ? ` (${fieldsReportedNull} reported null \u2014 the probe could not read them)` : ""}`);
   const verdict = reasons.length === 0 ? accepted || interactionsDescoped.length ? "pass-with-deviations" : "pass" : integrityFailed ? "incomplete" : high || componentsAbsent.length || interactionsFailed.length ? "fail" : "incomplete";
   return { nodesExpected, reasons, lowConfidence, verdict };
@@ -11158,7 +11185,8 @@ function headlineOf(cx, g) {
   const systemic = fieldsNeverMeasured.filter((f) => f.expectedOn >= NEVER_MEASURED_HEADLINE_MIN || f.probeSent || !keysSeen.has(f.field));
   const headline = `${mark} \u2014 ` + (systemic.length ? `NEVER MEASURED: ${systemic.map((f) => `'${f.field}' present on 0 of ${f.expectedOn} nodes that state it${f.probeSent ? ` (probe sent '${f.probeSent.join("', '")}')` : ""}`).join("; ")} \xB7 ` : "") + `nodes measured ${nodesMeasured}/${nodesExpected}${folded.length ? ` (${folded.length} folded)` : ""}${sharedShell ? ` (shared shell ${sharedShell.measured}/${sharedShell.expected})` : ""} \xB7 ${fieldsChecked} values compared \xB7 ${high} high${highCauses < high ? ` (${highCauses} cause${highCauses === 1 ? "" : "s"})` : ""}, ${medium} medium` + (lowConfidence ? ` (+${lowConfidence} capped on low-confidence matches)` : "") + (accepted ? ` \xB7 ${accepted} accepted` : "") + (reopened.length ? ` \xB7 ${reopened.length} waiver(s) REOPENED` : "") + " \xB7 " + // (not a verdict reason, like ::placeholder colour — but never silent: an <img> icon's fill is not a pass)
   (unverifiable.length ? `${unverifiable.length} value(s) unverifiable by method \xB7 ` : "") + `interactions ${interactionsPassed.length} pass, ${interactionsFailed.length} fail, ${interactionsNotProbed.length} not-probed` + (interactionsUndesigned.length ? `, ${interactionsUndesigned.length} undesigned` : "") + (interactionsDescoped.length ? `, ${interactionsDescoped.length} descoped` : "") + ` of ${interactions.length} \xB7 data-dt-node/component evidence ${coverage.instanceSetsWithEvidence}/${bySet.size} instance sets (tag coverage, not presence)` + (against && fell ? ` \xB7 COVERAGE FELL ${against.nodesMeasured.before}\u2192${against.nodesMeasured.after} vs ${against.report}` : "") + (against && against.probeChanged === true ? " \xB7 probe changed" : "") + // unmatched probe results — informational, never the verdict
-  (unmatchedCount ? ` \xB7 ${unmatchedCount} probe result(s) matched no designed interaction` : "") + (inferredHead ? ` \xB7 ${inferredHead} inferred (not designed${inferredUndesigned ? `; the ${inferredUndesigned} undesigned interaction(s) are counted above` : ""})` : "") + (lost ? ` \xB7 LOST COVERAGE on ${lost} earlier delta(s)` : "") + (foreignTags ? ` \xB7 ${foreignTags.total} foreign tag(s) (${foreignTags.prefixDrift} prefix drift, ${foreignTags.alias} alias, ${foreignTags.unknown} unknown)` : "") + (sameBuildServed && against ? ` \xB7 SAME BUILD SERVED as ${against.report} although the code changed (stale preview/dist?)` : "");
+  (unmatchedCount ? ` \xB7 ${unmatchedCount} probe result(s) matched no designed interaction` : "") + (inferredHead ? ` \xB7 ${inferredHead} inferred (not designed${inferredUndesigned ? `; the ${inferredUndesigned} undesigned interaction(s) are counted above` : ""})` : "") + (lost ? ` \xB7 LOST COVERAGE on ${lost} earlier delta(s)` : "") + (foreignTags ? ` \xB7 ${foreignTags.total} foreign tag(s) (${foreignTags.prefixDrift} prefix drift, ${foreignTags.alias} alias, ${foreignTags.unknown} unknown)` : "") + (sameBuildServed && against ? ` \xB7 SAME BUILD SERVED as ${against.report} although the code changed (stale preview/dist?)` : "") + // (light with a mouse is not said: it is what every other report is)
+  (isEmulated(cx.measured.emulate) ? ` \xB7 ${emulationText(cx.measured.emulate)}` : "");
   return { headline };
 }
 function visualOf(cx, g) {
@@ -11419,14 +11447,16 @@ function probeLine(r) {
   const who = p && p !== "unknown" ? `probe ${p.name} ${p.version ?? "(no version)"} (sha ${p.sha256.slice(0, 12)}\u2026) \xB7 ${p.playwright.package} ${p.playwright.version} \xB7 ${p.browser.name} ${p.browser.version}` : "probe unknown (hand-written \u2014 not comparable round to round)";
   return `${who} \xB7 matched: ${matchedLine(r.coverage && r.coverage.matchedBy)}`;
 }
+var measuredIn = (e) => isEmulated(e) ? [`Measured in ${emulationText(e)}.`, ""] : [];
 var VISUAL_MD_ROWS = 10;
-function visualMarkdown(v) {
+function visualMarkdown(v, emulate) {
   const L = ["## Visual diff \u2014 informational, not part of the verdict", ""];
   L.push("*The pixel diff never changes the fidelity verdict above. Font rasterisation alone differs 1\u20133% on text-heavy screens (Figma's renderer vs Chromium), so read the regions, not the percentage.*", "");
   if (!v.ran) {
     L.push(v.why === VISUAL_NOT_APPLICABLE ? "Not applicable (no web probe)." : `Not run (${mdText(v.why) || "no reason recorded"}).`, "");
     return L;
   }
+  L.push(...measuredIn(emulate));
   L.push(`${pctText(v.shiftTolerantPct ?? 0)}% of the compared pixels differ after the shift tolerance (${pctText(v.differingPct ?? 0)}% before it; anti-aliased edge pixels excluded) \xB7 ${v.regionsTotal ?? v.regions.length} hot region(s).`, "");
   if (v.reference) L.push(`Reference: ${mdText(v.reference.path)} at ${v.scale !== void 0 ? scaleText(v.scale) : "?x"} (geometry from the ${v.reference.from === "index" ? "export index" : "export root, recomputed"}).`, "");
   if (v.grid === "1x") L.push("Grid: **resampled to 1x** \u2014 the capture and the reference crop differ by more than 2 px, so both were resampled to the design size (up or down); resampling can hide a difference.", "");
@@ -11450,13 +11480,14 @@ function visualMarkdown(v) {
 var mdText = (x) => (x ?? "").replace(/\r?\n|\r/g, " ").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/`/g, "\\`");
 var behaviourWhere = (c) => [c.nodeId ? mdText(c.nodeId) : "", c.trigger ? `(${mdText(c.trigger)})` : "", c.target ? mdText(c.target) : ""].filter(Boolean).join(" ");
 var BEHAVIOUR_MD_ROWS = 80;
-function behaviourMarkdown(b) {
+function behaviourMarkdown(b, emulate) {
   const L = ["## Behaviour and accessibility \u2014 not part of the verdict", ""];
   L.push("*These checks never change the fidelity verdict above. A failed check is still a measurable accessibility failure: fix it or raise a designer question.*", "");
   if (!b.ran) {
     L.push(`Not run (${mdText(b.why) || "no reason recorded"}).`, "");
     return L;
   }
+  L.push(...measuredIn(emulate));
   const s = b.summary;
   L.push(`${s.fail} fail \xB7 ${s.warn} warn \xB7 ${s.pass} pass \xB7 ${s.notRun} not run${s.unsupported ? ` \xB7 ${s.unsupported} unsupported` : ""}`, "");
   const fails = b.checks.filter((c) => c.status === "fail");
@@ -11482,8 +11513,8 @@ function reportToMarkdown(r) {
   const L = [];
   L.push(...headMarkdown(r));
   L.push(...coverageMarkdown(r));
-  L.push(...behaviourMarkdown(r.behaviour));
-  L.push(...visualMarkdown(r.visual));
+  L.push(...behaviourMarkdown(r.behaviour, r.inputs?.emulate));
+  L.push(...visualMarkdown(r.visual, r.inputs?.emulate));
   if (r.against) L.push(...againstMarkdown(r, r.against));
   L.push(...matchedMarkdown(r));
   if (r.deltas.length) L.push(...deltasMarkdown(r.deltas));
@@ -11509,7 +11540,7 @@ function headMarkdown(r) {
   L.push(`**${r.headline || r.verdict.toUpperCase()}**`, "");
   L.push(`**${mdText(r.behaviour.headline)}**`, "");
   L.push(mdText(r.visual.headline), "");
-  L.push(`renderer ${r.renderer}${r.viewport ? ` at ${typeof r.viewport === "object" ? JSON.stringify(r.viewport) : r.viewport}` : ""} \xB7 measured ${r.measuredAt}` + (r.inputs && r.inputs.expectationSha256 ? ` \xB7 against expectation ${r.inputs.expectationSha256.slice(0, 12)}\u2026` : "") + (r.inputs && r.inputs.runId ? ` \xB7 run ${r.inputs.runId}` : ""), "");
+  L.push(`renderer ${r.renderer}${r.viewport ? ` at ${typeof r.viewport === "object" ? JSON.stringify(r.viewport) : r.viewport}` : ""}${isEmulated(r.inputs?.emulate) ? ` in ${emulationText(r.inputs.emulate)}` : ""} \xB7 measured ${r.measuredAt}` + (r.inputs && r.inputs.expectationSha256 ? ` \xB7 against expectation ${r.inputs.expectationSha256.slice(0, 12)}\u2026` : "") + (r.inputs && r.inputs.runId ? ` \xB7 run ${r.inputs.runId}` : ""), "");
   const rc = r.inputs && r.inputs.reach;
   if (rc) L.push(`Reached by ${rc.steps} step(s) (sha ${rc.sha256.slice(0, 12)}\u2026, ${rc.source})${rc.matchesPlan === true ? " \u2014 the plan's navigate" : rc.matchesPlan === false ? " \u2014 **not the plan's navigate**" : ""}.`, "");
   const b = r.inputs && r.inputs.build;

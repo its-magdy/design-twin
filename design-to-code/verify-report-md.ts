@@ -2,9 +2,9 @@
 // headlines, what was checked, the behaviour and visual sections, the previous round, the grouped causes and every list),
 // and probeLine() is the stderr line naming the probe and how the nodes were matched. Rendering only: every number comes
 // from the report compare() built (verify-compare.ts). A library: the CLI is verify-screen.ts.
-import type { BehaviourCheck, ReportBehaviour, ReportVisual, VerifyDelta, VerifyReport, VerifyReportV2 } from "./types.ts";
+import type { BehaviourCheck, Emulation, ReportBehaviour, ReportVisual, VerifyDelta, VerifyReport, VerifyReportV2 } from "./types.ts";
 import { getOrInit } from "./map-util.ts";
-import { fmt, pctText, scaleText } from "./verify-shared.ts";
+import { emulationText, fmt, isEmulated, pctText, scaleText } from "./verify-shared.ts";
 import { MATCH_BUCKETS, MATCH_LABEL, NAMES_LABEL, VISUAL_NOT_APPLICABLE } from "./verify-compare.ts";
 
 /** The census as "tag 3 · text 1 · ordinal 0 · position 0" (the four the probe always reports, then any other non-zero bucket). */
@@ -26,15 +26,19 @@ export function probeLine(r: Pick<VerifyReport, "inputs" | "coverage">): string 
   return `${who} · matched: ${matchedLine(r.coverage && r.coverage.matchedBy)}`;
 }
 
+/** the line saying the page was in dark mode or on a touch device; none for light with a mouse */
+const measuredIn = (e: Emulation | undefined): string[] => (isEmulated(e) ? [`Measured in ${emulationText(e)}.`, ""] : []);
+
 const VISUAL_MD_ROWS = 10;
 /** The md section "Visual diff — informational, not part of the verdict". */
-function visualMarkdown(v: ReportVisual): string[] {
+function visualMarkdown(v: ReportVisual, emulate: Emulation | undefined): string[] {
   const L: string[] = ["## Visual diff — informational, not part of the verdict", ""];
   L.push("*The pixel diff never changes the fidelity verdict above. Font rasterisation alone differs 1–3% on text-heavy screens (Figma's renderer vs Chromium), so read the regions, not the percentage.*", "");
   if (!v.ran) {
     L.push(v.why === VISUAL_NOT_APPLICABLE ? "Not applicable (no web probe)." : `Not run (${mdText(v.why) || "no reason recorded"}).`, "");
     return L;
   }
+  L.push(...measuredIn(emulate));
   L.push(`${pctText(v.shiftTolerantPct ?? 0)}% of the compared pixels differ after the shift tolerance (${pctText(v.differingPct ?? 0)}% before it; anti-aliased edge pixels excluded) · ` +
     `${v.regionsTotal ?? v.regions.length} hot region(s).`, "");
   if (v.reference) L.push(`Reference: ${mdText(v.reference.path)} at ${v.scale !== undefined ? scaleText(v.scale) : "?x"} (geometry from the ` +
@@ -68,13 +72,14 @@ export const mdText = (x: string | undefined): string => (x ?? "").replace(/\r?\
 const behaviourWhere = (c: BehaviourCheck): string => [c.nodeId ? mdText(c.nodeId) : "", c.trigger ? `(${mdText(c.trigger)})` : "", c.target ? mdText(c.target) : ""].filter(Boolean).join(" ");
 const BEHAVIOUR_MD_ROWS = 80;
 /** The md section "Behaviour and accessibility — not part of the verdict". */
-function behaviourMarkdown(b: ReportBehaviour): string[] {
+function behaviourMarkdown(b: ReportBehaviour, emulate: Emulation | undefined): string[] {
   const L: string[] = ["## Behaviour and accessibility — not part of the verdict", ""];
   L.push("*These checks never change the fidelity verdict above. A failed check is still a measurable accessibility failure: fix it or raise a designer question.*", "");
   if (!b.ran) {
     L.push(`Not run (${mdText(b.why) || "no reason recorded"}).`, "");
     return L;
   }
+  L.push(...measuredIn(emulate));
   const s = b.summary;
   L.push(`${s.fail} fail · ${s.warn} warn · ${s.pass} pass · ${s.notRun} not run${s.unsupported ? ` · ${s.unsupported} unsupported` : ""}`, "");
   const fails = b.checks.filter((c) => c.status === "fail");
@@ -102,8 +107,8 @@ export function reportToMarkdown(r: VerifyReportV2): string {
   const L: string[] = [];
   L.push(...headMarkdown(r));
   L.push(...coverageMarkdown(r));
-  L.push(...behaviourMarkdown(r.behaviour));
-  L.push(...visualMarkdown(r.visual));
+  L.push(...behaviourMarkdown(r.behaviour, r.inputs?.emulate));
+  L.push(...visualMarkdown(r.visual, r.inputs?.emulate));
   if (r.against) L.push(...againstMarkdown(r, r.against));
   L.push(...matchedMarkdown(r));
   if (r.deltas.length) L.push(...deltasMarkdown(r.deltas));
@@ -133,7 +138,7 @@ function headMarkdown(r: VerifyReportV2): string[] {
   L.push(`**${r.headline || r.verdict.toUpperCase()}**`, "");
   L.push(`**${mdText(r.behaviour.headline)}**`, "");
   L.push(mdText(r.visual.headline), "");
-  L.push(`renderer ${r.renderer}${r.viewport ? ` at ${typeof r.viewport === "object" ? JSON.stringify(r.viewport) : r.viewport}` : ""} · measured ${r.measuredAt}` +
+  L.push(`renderer ${r.renderer}${r.viewport ? ` at ${typeof r.viewport === "object" ? JSON.stringify(r.viewport) : r.viewport}` : ""}${isEmulated(r.inputs?.emulate) ? ` in ${emulationText(r.inputs.emulate)}` : ""} · measured ${r.measuredAt}` +
     (r.inputs && r.inputs.expectationSha256 ? ` · against expectation ${r.inputs.expectationSha256.slice(0, 12)}…` : "") + (r.inputs && r.inputs.runId ? ` · run ${r.inputs.runId}` : ""), "");
   // how the probe reached the screen (never the verdict)
   const rc = r.inputs && r.inputs.reach;
