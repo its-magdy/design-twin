@@ -2,7 +2,8 @@
 //
 // FORWARD: the name each emitter writes — the CSS custom property (tokens.css), the Tailwind v4 theme variable
 // (theme.css: a namespace + the `figma-` prefix), the native identifier (SwiftUI / Compose / Flutter / React Native),
-// and the key tag a colliding variable carries. tokens.ts and tokens-native.ts name variables only through these.
+// and the key tag a colliding variable carries. tokens.ts and tokens-native.ts name variables only through these. A name
+// in another script keeps its letters in tokens.css and is spelled in ASCII elsewhere (below).
 //
 // REVERSE: whether a name declared in code (`--color-figma-brand-600:`, `brand600 =`) is the definition of the token a
 // plan's free-text codeToken names (`bg-figma-brand-600`, `var(--x)`, `ColorsTokens.brand600`) — the Stop hook's
@@ -110,7 +111,7 @@ export function respelledNote(file: string, names: ReadonlyArray<{ name: string;
   return `${file} spells ${names.length} token name(s) in ASCII, ${why}: ${names.slice(0, 4).map((n) => `'${n.name}' is ${n.id}`).join(", ")}${names.length > 4 ? `, … +${names.length - 4} more` : ""}`;
 }
 
-// Until 0.4.0 every non-ASCII character was folded away (`Größe/klein` → `--Gr--e-klein`, `颜色/主要` → `token`). `run` under
+// Up to 0.4.0 every non-ASCII character was folded away (`Größe/klein` → `--Gr--e-klein`, `颜色/主要` → `token`). `run` under
 // those names: the tokens command asks for them only to say what a token of an earlier run is called now (token-renames.ts).
 let asciiNamesOnly = false;
 export function withNamesBefore<T>(run: () => T): T {

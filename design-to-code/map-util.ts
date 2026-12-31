@@ -1,5 +1,5 @@
 // map-util.ts — small Map / name helpers shared by the checkers: the "get, or insert a fresh value and get it" idiom,
-// typed, so callers never need `m.get(k)!`, and the loose name key.
+// typed, so callers never need `m.get(k)!`, and the loose name keys.
 
 /** A name folded for near-miss comparison: lower-cased, every run of non-alphanumerics dropped ("Primary / Fill" and
  *  "primary-fill" share a key). Only ASCII letters and digits survive. */

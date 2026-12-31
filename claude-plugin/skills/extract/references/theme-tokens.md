@@ -131,6 +131,32 @@ Modules or vanilla CSS; `--web tailwind` writes a Tailwind v4 `theme.css`; `--na
 writes one native token file. Import the result as the app's theme. Generate it rather than hand-writing a theme
 from bound token names: hand-writing is the per-screen re-mapping this step exists to stop.
 
+## Names that are not in English
+
+| In Figma | `tokens.css` | `theme.css` | native |
+|---|---|---|---|
+| `Größe/klein` | `--Größe-klein` | `--spacing-figma-grosse-klein` | `grosseKlein` |
+| `Цвет/Основной` | `--Цвет-Основной` | `--color-figma-tsvet-osnovnoy` | `tsvetOsnovnoy` |
+| `颜色/主要` | `--颜色-主要` | `--color-figma-u989c8272-u4e3b8981` | `u989c8272U4e3b8981` |
+| `主要100` | `--主要100` | `--color-figma-u4e3b8981-100` | `u4e3b8981_100` |
+| `★/◆` | `--u2605-u25c6` | `--color-figma-u2605-u25c6` | `u2605U25c6` |
+
+- `tokens.css` keeps the letters and digits of every script. Copy the name; do not retype or translate it, and serve the
+  file as UTF-8. Signs CSS does not allow in a name (`²`, `º`, `①`) and emoji become `-`.
+- `theme.css`, the native files, `data-theme-<collection>` and the files in `tokens/` are ASCII. Latin letters lose their marks
+  and Cyrillic is spelled in Latin letters. Any other script (Arabic, Chinese, Greek, …) is `u` and the code points in hex. The comment at the
+  top of `theme.css`, and the one on each native token, gives the Figma name: read it there, never guess.
+- A name with no letter or digit is its code points everywhere.
+- Two names that meet once they are in ASCII (`Größe` and `Grosse`) are both written, and said, as any two are (below).
+- A name in English letters is what it always was, an emoji beside the letters included. One exception, below.
+
+Up to 0.4.0 all these letters were folded away: `Größe/klein` was `--Gr--e-klein`, `颜色/主要` was `token`. A run that
+replaces such a file prints `N name(s) in '<file>' changed` with every old name and its new one. Do what it says before
+you build: change them in the app's code, in `codeToken` in the plans (`design/plan/`) and in `code-map.json`, whole names
+only and in the order given. It also lists an English name that had a key at its end only because such a name met it. An
+old name that stood for several tokens (`token`) cannot be replaced by a search: the note gives each one's Figma name, so
+look at each place. The note is printed once: after that run the file has the new names.
+
 ## Read the warnings
 
 Nothing is dropped, but one warning changes names: `N
@@ -138,7 +164,7 @@ different Figma variables share the name 'X' … resolve DIFFERENTLY` means both
 suffixed with the first 8 characters of its key, and the warning lists each key's values and the
 screens it came from. Pick the one the screen binds (by key, via the screen's `.vars.json`) — or
 regenerate from that screen's own `.vars.json`, where the plain name usually survives. `… resolve
-identically in every mode — emitted ONCE` and the rest — a name sanitised for CSS, a resolver file
+identically in every mode — emitted ONCE` and the rest — a name sanitised for CSS or spelled in ASCII, a resolver file
 renamed to avoid a collision — are informational. `contains CSS-structural characters; escaped for safety` means a
 text token's value was rewritten with CSS escapes so that it cannot end its declaration. A font family that was only
 put in quotes (`"Inter Display 2", sans-serif`) is not rewritten and gets no such warning.

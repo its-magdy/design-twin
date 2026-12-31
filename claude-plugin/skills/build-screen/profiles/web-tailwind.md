@@ -102,6 +102,8 @@ and are written there in plain CSS. This file gives the Tailwind form and what i
   `--color-figma-primary-primary` → `bg-figma-primary-primary`, a font size is `text-figma-…`.
   Use those for design values and leave the bare utilities (`rounded-xl`, `p-4`) with their framework
   meaning. When you add a design token by hand, follow the same rule.
+- A name that is not in English is ASCII here: `Größe/klein` → `p-figma-grosse-klein`, `颜色/主要` →
+  `bg-figma-u989c8272-u4e3b8981`. The comment at the top of `theme.css` gives the Figma name of each `u…` name.
 - A generated name ending in `-<8 hex>` (`--spacing-figma-space-4-1a2b3c4d`) means two Figma variables
   share that name with different values; the suffix is the variable's key. Use the one whose key the
   screen's own `.vars.json` carries — never the other because it looks shorter. A shell shared by several

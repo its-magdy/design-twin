@@ -1026,6 +1026,8 @@ style and each effect style its shadows and blurs; in `tokens.css` / `theme.css`
 `--backdrop-blur-…`), and the JSON files hold none. The file's line adds ` · <n> styles · sha256 <12>` for them (a CSS file's only when there are some; `--check` on one
 made without them says so). In a Display P3 file the colours stay hex, which code reads as sRGB: a warning and a comment in the file say it.
 A missing style file is fine; one that is there but cannot be read ends the run with exit 2 and nothing written.
+Names that are not in English keep their letters in `tokens.css` (`--颜色-主要`) and are ASCII in `theme.css` and the native files (`grosse-klein`, `u989c8272-u4e3b8981`).
+A run that replaces files with the names of 0.4.0 and earlier, where those letters were lost, lists every renamed token, old name and new, for you to change in the code.
 The files of a run are put in place together once all are written: a run that cannot write one of them, or that finds a
 file where a folder goes or a folder where a file goes, says which in one line, exits 1 and leaves the output folder as it was.
 A file that is replaced keeps its permissions and its group (its owner too, as root), not its access-control list or

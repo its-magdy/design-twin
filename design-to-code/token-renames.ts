@@ -1,4 +1,4 @@
-// token-renames.ts — what the tokens command says when a run replaces a file whose tokens had another name. Until 0.4.0 a
+// token-renames.ts — what the tokens command says when a run replaces a file whose tokens had another name. Up to 0.4.0 a
 // character outside ASCII was folded away in every name (`Größe/klein` was `--Gr--e-klein`, `颜色/主要` was `token`); a run
 // over such a file renames what the project's code uses, so every old name is given with its new one.
 //

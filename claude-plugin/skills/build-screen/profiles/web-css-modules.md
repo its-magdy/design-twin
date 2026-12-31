@@ -70,7 +70,8 @@ Use it inside the module CSS (`color: var(--color-text)`), not inline literals.
   overrides, so set no `data-theme` beside it, and change theme inside a brand's section with the brand's other mode: a `data-theme` set inside
   it puts the brand aside, as in Figma, and shows the parent's own values without the brand's overrides). Its names keep
   the Figma name's case and turn `/` and spaces into `-`: `Primary/Primary` → `--Primary-Primary`,
-  `Space 4` → `--Space-4`. CSS has no built-in scale for them to shadow, so there is no prefix.
+  `Space 4` → `--Space-4`. Letters of any script stay: `颜色/主要` → `--颜色-主要`, so write it that way in the CSS (as UTF-8).
+  CSS has no built-in scale for them to shadow, so there is no prefix.
 - Figma's text and effect styles are in `tokens.css` too, when it was made from a design system's or library's
   `tokens.json`: `Heading/Large` → `font: var(--text-Heading-Large)`, then the values `font` does not hold, each when the
   file has it (`letter-spacing: var(--text-Heading-Large-letter-spacing)`, `-text-transform`, `-font-variant-caps`,

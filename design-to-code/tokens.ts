@@ -26,6 +26,8 @@
 //                             alone gives the parent mode it belongs to in Figma (see themeBlocks).
 //                             opts.textStyles / effectStyles: the Figma styles after them, in theme.css too
 //                             (tokens-web-styles.ts has the properties each one becomes).
+//                             Names: token-naming.ts. tokens.css keeps the letters of every script, theme.css is ASCII.
+//                             main() lists what a run over files with earlier names renames (token-renames.ts).
 //   lintTokens(ds[, opts]) -> string[] of problems (never-silent guarantee): group/leaf collisions,
 //                             duplicate names, malformed/missing color, missing default-mode value,
 //                             dangling aliases, CSS var-name collisions, empty names.
@@ -385,7 +387,7 @@ function collisionMessages(notes: readonly CollisionNote[], opts?: EmitOpts): st
         (names.length === 1
           ? `Pick by key, never by name. A screen's own .vars.json usually carries only one of them under the plain name — ` +
             `generate that screen's theme from it (or from design-system/tokens.json), not from the merged variables.json.`
-          : `The name spelled exactly as the identifier keeps it; a name that only reached it by folding punctuation carries its key.`));
+          : `The name spelled exactly as the identifier keeps it; a name that only reached it once its other characters were changed carries its key.`));
     } else {
       out.push(`${subject} but resolve identically in every mode — emitted ONCE: ${members.map(who).join(" and ")} → ${where}.`);
     }
@@ -2383,6 +2385,8 @@ export function main(args: string[]): number {
     "       one that is there but cannot be read ends the run with exit 2 and nothing written.\n" +
     "       Every CSS / native file it writes starts with a `designtwin-source:` line (input as <parent dir>/<name>, variable count, hash of its content;\n" +
     "       a native file's also counts and hashes those style files, and so does a CSS file's when there are styles).\n" +
+    "       Names that are not in English keep their letters in tokens.css and are spelled in ASCII in the other files. When a file this run replaces has names\n" +
+    "       made before that, every renamed token is listed, old name and new: change them in your code.\n" +
     "       A Display P3 file's colours are written as their P3 hex, unconverted: a warning, and a comment under that line, say so.\n" +
     `       ${scriptCmd("tokens")} <catalog> --check <generated file>   writes nothing: exit 0 when the file is current, 1 when the catalog has changed since, 2 when it has no source line or was generated from a different file or the command line is wrong\n` +
     `       ${scriptCmd("tokens")} <catalog> --lookup <hex> [--lookup <hex> …]   writes nothing (ffbc1c, or quote '#ffbc1c': an unquoted # is a shell comment): every COLOR variable that resolves to that hex, per mode, directly or through an alias (exit 1 when none, 2 on a usage error)`;
