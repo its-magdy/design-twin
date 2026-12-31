@@ -150,7 +150,7 @@ to your tokens; build-screen reads both, and drift-lint checks the component map
   or one inside an instance, and it never deletes a main component you made), and a delete of a layer it did not
   create always waits for your review.
 - **Build checks vary by stack.** Web builds are measured node by node in Chromium. Native builds are rendered with
-  the stack's own tools and compared as images. CI compiles the generated Kotlin and Dart token files, not the Swift one.
+  the stack's own tools and compared as images. When the emitter changes, CI compiles the generated Kotlin token file and type-checks the Dart one; the Swift one is not checked in CI.
 
 | OS | Status |
 |---|---|
@@ -279,7 +279,7 @@ work the same way on those files.
   `FIGMA_TOKEN`.
 - **Native stacks.** `verify` has no node-by-node probe there: the agent renders the screen with the stack's own tools
   (simulator, emulator, Flutter golden tests, which you set up) and compares images. Swift token output was
-  type-checked with `swiftc` when the emitter was written; CI compiles the Kotlin and Dart files.
+  type-checked with `swiftc` when the emitter was written; CI compiles the Kotlin file and type-checks the Dart one.
 
 ---
 

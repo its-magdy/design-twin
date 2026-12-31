@@ -258,7 +258,7 @@ carries that key at all.
 
 The verdict is one of four values:
 
-- **pass** — nothing open: no high or medium mismatch (low ones stay listed and do not block), every designed
+- **pass** — nothing open: no high or medium mismatch (low ones stay listed and do not block, unless a cap lowered them: see incomplete), every designed
   interaction driven and working, everything measured.
 - **pass-with-deviations** — nothing open, and at least one delta the user accepted (a plan waiver) or
   one interaction the user descoped. The accepted deltas stay listed in the report, marked `accepted`

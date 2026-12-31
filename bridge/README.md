@@ -1224,7 +1224,7 @@ catalog it builds is exactly what that flag enriches.
 
 **Parameters.** An argument a tool does not take is refused by name before anything runs, never dropped: `dry_run` for
 `dryRun` cannot turn a preview into a write. Every `figma_*` tool also takes an optional `client` (a connId, fileKey or part of the file name;
-needed only when several files are connected, and not for a pasted link, which names its file), except `figma_list_clients`, which takes nothing. Every export tool
+needed only when several files are connected, and not then for a pasted link that one of them matches, by its `fileKey`, else as the only connected file with the link's file name), except `figma_list_clients`, which takes nothing. Every export tool
 and `figma_screenshot` also take the optional `writeToDisk` and `outDir` (see `writeToDisk` below). "Walk options" are the optional
 booleans `css`, `measurements`, `pluginData`, `motion`, `sharedData`, `variantVisuals`, `fallbacks` and `skipAssets` (the
 `dtwin pull` flags of the same meaning).
@@ -2047,8 +2047,9 @@ Use it for anything past a quick look. Two things make it not optional:
   `writeToDisk: false` opts out of that — an oversized result is then an error naming the size,
   never a payload cut off mid-JSON (a screen's outline still comes back, unless you asked for `format: "json"`).
 
-Every export result (written or inline) carries `durationMs {total, request, write}`. `sourceFile` (the Figma file
-it came from) is on an inline result and in the screen files written to disk. When an implicit spill replaces a file whose content differs (the stamps
+Every export result returned as JSON (written or inline) carries `durationMs {total, request, write}`; a screen's
+outline carries the total in its first line (`durationMs=…`). `sourceFile` (the Figma file it came from) is on an
+inline JSON result (`file="…"` in an outline's first line) and in the screen files written to disk. When an implicit spill replaces a file whose content differs (the stamps
 `exportedAt`/`generatedAt` aside), the previous one is kept one level as `<file>.prev` and the note names it. A screen
 spill (`figma_export_url`/`figma_export_selection`) keeps ONLY `<screen>.json.prev` (`wrote.prev`) — its `.vars.json`,
 `.assets.json`, `pages/index.json` and the merged `variables.json` are replaced with no copy, so a restored `.prev` is

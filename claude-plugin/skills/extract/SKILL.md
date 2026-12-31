@@ -191,7 +191,8 @@ short one isn't found; under another registration the prefix differs.
   and the result's `note` says so, but asking for it up front is cheaper than discovering it — and asset bytes are
   never returned inline at all, so it's the only way to get `assets/`. The inline cap is also never above 48,000
   characters.
-- Every export result carries `durationMs`. `sourceFile` — the Figma file it came from — is on an inline result and in
+- Every export result carries `durationMs`. `sourceFile` — the Figma file it came from — is on an inline JSON result
+  (`file="…"` in an outline's first line) and in
   the screen files written to disk.
 - When an implicit spill replaces a file whose content differs (the `exportedAt`/`generatedAt` stamps aside), the
   old one is kept one level and the `note` names it:
@@ -299,7 +300,7 @@ not unique across the union: two different variables (two keys) can both be call
 different values. Such a pair, and a variable two pulls resolve differently, is recorded under
 `_conflicts` and as a `CONFLICT` line in `hygiene` — read those before generating a theme. Brands (a variable's
 `extensions`) merge one by one: a brand this pull did not read keeps the values last read, so pull a screen that uses it to refresh them.
-Of a library, `variables.json` holds only variables bound by pulled nodes (and what they alias) — look up library
+Of a library, `variables.json` holds only variables bound by pulled nodes, those this file's own variables point at, and what either aliases — look up library
 colours with `--lookup` on the library catalog (see below).
 
 **Read the `warn` lines of a pull** (MCP: `wrote.warnings`). They carry the plugin's own warnings and what the write
