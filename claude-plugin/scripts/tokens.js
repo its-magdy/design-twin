@@ -3075,21 +3075,30 @@ function namesIn(text, kind) {
     }
   } else {
     let code = false, declared = null, above = null;
+    let top = false, around = [];
+    const say = (name, c) => {
+      for (const key of [name, ...around.map((a) => `${a}.${name}`)]) of(key).push(c);
+    };
     for (const { 0: t, index } of text.matchAll(NATIVE_WORDS)) {
       if (t.startsWith("/")) {
         const c = t.replace(/^\/[/*]+|\*\/$/g, "").trim();
         if (!code) above = c;
-        else if (declared !== null) of(declared).push(c);
+        else if (declared !== null) say(declared, c);
       } else if (t === "\n") {
         if (code) above = null;
-        code = false;
+        code = top = false;
         declared = null;
       } else if (!t.startsWith('"')) {
         of(t);
+        if (!code && (index === 0 || text[index - 1] === "\n")) {
+          top = true;
+          around = [];
+        }
+        if (top) around.push(t);
         code = true;
         if (declared === null && /^ ?[:=;]/.test(text.slice(index + t.length, index + t.length + 2))) {
           declared = t;
-          if (above !== null) of(t).push(above);
+          if (above !== null) say(t, above);
         }
       }
     }
@@ -3097,6 +3106,11 @@ function namesIn(text, kind) {
   return out;
 }
 var wordOf = (r) => r.word ?? r.name;
+var NOTED = /^(?:$| — (?:drop shadows|inner shadows|layer blur|background blur)$| · (?:"|Figma case: |Figma decoration: |not part of a text style: ))/;
+var typesAround = (r) => [...new Set([r.b, r.n].flatMap((x) => {
+  const type = x.name.slice(0, x.name.length - wordOf(x).length);
+  return [type, type.charAt(0).toUpperCase() + type.slice(1)];
+}))];
 function renamesOf(before, now, old, text, sameCatalog = false) {
   const rows = now.flatMap((n, i) => {
     const b = before[i];
@@ -3104,9 +3118,14 @@ function renamesOf(before, now, old, text, sameCatalog = false) {
   });
   const changed = rows.filter((r) => r.changed);
   const isOf = (r, word) => {
-    const said = old.get(word) ?? [], name = commentText(r.n.figma).trim();
-    return r.n.commented ? said.some((c) => c === name || c.startsWith(name + " \u2014 ") || c.startsWith(name + " \xB7 ")) : said[0] !== void 0 && said[0] === text.get(wordOf(r.n))?.[0];
+    if (!r.n.commented) {
+      const said = old.get(word)?.[0];
+      return said !== void 0 && said === text.get(wordOf(r.n))?.[0];
+    }
+    const name = commentText(r.n.figma).trim();
+    return getOrInit(typesOf, r, () => typesAround(r)).some((type) => (old.get(type + word) ?? []).some((c) => c.startsWith(name) && NOTED.test(c.slice(name.length))));
   };
+  const typesOf = /* @__PURE__ */ new Map();
   if (sameCatalog && changed.every((r) => old.has(wordOf(r.n)) && (!r.n.commented || isOf(r, wordOf(r.n))))) return [];
   const spellings = (r) => [wordOf(r.b), ...sameCatalog && !r.n.commented ? [] : r.b.also ?? []];
   const owners = /* @__PURE__ */ new Map(), called = /* @__PURE__ */ new Map(), together = /* @__PURE__ */ new Map();
