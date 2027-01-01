@@ -1859,9 +1859,9 @@ export const cases: Case[] = [{
     ok("[PATCH-REFUSE] the library variable a refused batch names is not imported", w.imports.length === 0 && !/ops\[7\]/.test(err));
 
     // The shape: checked the same by the dry run, the wire and the plugin.
-    const shape = checkPatch({ font: { size: 3 }, fills: "red", box: { w: 10 }, widthMode: "fill", colour: "#fff", x: 4 });
+    const shape = checkPatch({ type: "FRAME", fills: "red", box: { w: 10 }, widthMode: "fill", colour: "#fff", x: 4 });
     ok("[PATCH-SHAPE] read fields refused by name, bad values and unknown keys with the nearest names",
-      shape.problems.some((m) => /^set\.font: a patch cannot set it — a text's font cannot be patched yet/.test(m))
+      shape.problems.some((m) => /^set\.type: a patch cannot set it — a node's type cannot change/.test(m))
       && shape.problems.some((m) => /^set\.x: a patch cannot set it/.test(m))
       && shape.problems.some((m) => /^set\.colour: not a field a patch sets/.test(m))
       && shape.problems.some((m) => /^set\.fills must be a list of paints/.test(m)));

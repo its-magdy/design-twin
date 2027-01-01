@@ -349,7 +349,7 @@ const LENGTH = (units: readonly string[], value: Check = num): Check => (v) => {
   if (bad !== null) return bad;
   return v.unit === undefined ? "is missing unit" : v.value === undefined ? "is missing value" : null;
 };
-const FONT_RULES: Record<keyof FontSpec, Rule> = {
+export const FONT_RULES: Record<keyof FontSpec, Rule> = {
   size: (v) => (v === "mixed" ? "'mixed' cannot be written (one size per text node)" : isNum(v) && v >= 1 ? null : "must be a number ≥ 1"),
   family: nonEmpty, weight: nonEmpty, color: hex,
   align: oneOf("left", "center", "right", "justified"),
@@ -813,7 +813,7 @@ const INSTANCE_FIELDS = new Set(["type", "component", "props", "name", "handle",
 const SVG_FIELDS = new Set(["type", "svg", "svgFile", "color", "name", "handle", "hidden", "x", "y", "box", "renderBox", "reference", "fallback",
   "absolute", "grow", "alignSelf", "widthMode", "heightMode", "opacity", "tokens", "propRefs"]);
 /** The font fields a text style sets: on a styled text they are accepted and set nothing. */
-const STYLE_FONT_FIELDS = ["family", "weight", "size", "lineHeight", "letterSpacing", "case", "decoration", "variationSettings"] as const;
+export const STYLE_FONT_FIELDS = ["family", "weight", "size", "lineHeight", "letterSpacing", "case", "decoration", "variationSettings"] as const;
 const SIDE_PAD = ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"] as const;
 const CORNERS = [["tl", "topLeftRadius"], ["tr", "topRightRadius"], ["br", "bottomRightRadius"], ["bl", "bottomLeftRadius"]] as const;
 const STROKE_SIDES = [["top", "strokeTopWeight"], ["right", "strokeRightWeight"], ["bottom", "strokeBottomWeight"], ["left", "strokeLeftWeight"]] as const;

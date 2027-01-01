@@ -596,7 +596,7 @@ async function handsBack(h: Hands, allowed: () => boolean, pass: RestorePass, ke
 const SIZE_TOKENS: readonly string[] = ["width", "height", "minWidth", "maxWidth", "minHeight", "maxHeight", "itemSpacing", "counterAxisSpacing", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft"];
 /** Whether a patch can change the size of its layer, or of what is in it. */
 function resizes(n: SceneNode, set: PatchSet): boolean {
-  if (set.text !== undefined || set.runs || set.autoResize !== undefined || set.box || set.widthMode !== undefined || set.heightMode !== undefined || set.layout || set.props || set.hidden !== undefined || (set.styles && set.styles.text !== undefined)) return true;
+  if (set.text !== undefined || set.runs || set.font || set.autoResize !== undefined || set.box || set.widthMode !== undefined || set.heightMode !== undefined || set.layout || set.props || set.hidden !== undefined || (set.styles && set.styles.text !== undefined)) return true;
   const tok = set.tokens || {};
   if (SIZE_TOKENS.some((k) => getF(tok, k) !== undefined)) return true;
   // A stroke takes room only where the auto-layout counts it.

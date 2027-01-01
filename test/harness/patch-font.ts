@@ -1,0 +1,210 @@
+// `patch` sets a text's `font` in place (#558): each field given on the whole text, every other one as it was, run by run;
+// a missing font and a text in a text style refused before anything changes; the same waits, put-back and dry run as every
+// other patch field.
+import { type WriteImpactReply, type WriteOp, type WriteResult } from "../../bridge/src/commands.ts";
+import { lineText } from "../../bridge/src/review-card.ts";
+import { checkPatch } from "../../bridge/src/patch-spec.ts";
+import { ok } from "../assert.ts";
+import type { FakeNode, PostedMessage } from "../fake-figma.ts";
+import type { Case } from "./helpers.ts";
+import { call, carded, hex, named, press, previewed, reviewed, rule, send, solid, type World } from "./keep-edits.ts";
+
+type Font = Record<string, unknown>;
+const json = (v: unknown): string => JSON.stringify(v);
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
+const isImpact = (v: unknown): v is WriteImpactReply => isObj(v) && Array.isArray(v.steps);
+const BOLD = { family: "Inter", style: "Bold" }, REGULAR = { family: "Inter", style: "Regular" };
+const patch = (n: FakeNode, font: Font, more: Record<string, unknown> = {}): WriteOp => ({ op: "patch", nodeId: String(n.id), set: { font, ...more } });
+const linesOf = (c: PostedMessage): string[] => (c.lines ?? []).map((l) => lineText({ ...l, ops: [] }));
+const FIELDS = ["fontName", "fontSize", "lineHeight", "letterSpacing", "textCase", "textDecoration", "hyperlink", "fills", "textStyleId"];
+/** All of a text a patch of its font could touch. */
+const look = (t: FakeNode): string => json([t.characters, t.name, call(t, "getStyledTextSegments", FIELDS), t.textAlignHorizontal, t.textAlignVertical]);
+const parts = (t: FakeNode, field: string): string => (call(t, "getStyledTextSegments", [field]) as Array<Record<string, unknown>>).map((s) => String(s.characters) + "=" + json(s[field])).join(" ");
+/** What the dry run's plugin side says of `ops`. */
+async function impact(w: World, ops: WriteOp[]): Promise<WriteImpactReply> {
+  const posted = await w.send({ type: "bridge", id: "imp" + w.posted.length, cmd: "writeImpact", args: { ops } });
+  const r = [...posted].reverse().find((m) => m.type === "bridge-result");
+  if (!r || !r.ok || !isImpact(r.result)) throw new Error("no writeImpact reply: " + json(r));
+  return r.result;
+}
+/** A file with one text, `make`'s, in a frame. */
+async function file(make: Record<string, unknown> = {}): Promise<{ w: World; t: FakeNode }> {
+  const w = await reviewed({ rich: true });
+  for (const f of [BOLD, { family: "Roboto", style: "Regular" }]) await w.figma.loadFontAsync?.(f);
+  const r = await send(w, [{ op: "createTree", tree: { name: "S", children: [{ text: "Pay now", name: "Total", font: { size: 14, color: "#ff0000" }, ...make }] } }]);
+  if (!r.ok) throw new Error("not built: " + String(r.error));
+  const t = named(w, "Total");
+  Object.assign(t, { textAlignHorizontal: "LEFT", textAlignVertical: "TOP" }); // a new text's in Figma, which the fake leaves out
+  return { w, t };
+}
+
+export const cases: Case[] = [{
+  name: "patch font: a plain text takes the font in place; its id, words, colour and name stay, and a second patch changes nothing (#558)",
+  async run() {
+    const { w, t } = await file();
+    const font = { family: "Inter", weight: "Semi Bold", size: 20, lineHeight: { unit: "px", value: 30 }, letterSpacing: { unit: "percent", value: 2 }, case: "upper", decoration: "underline", align: "center", valign: "bottom" };
+    const r = await send(w, [patch(t, font)]);
+    const read = (): string => json([t.fontName, t.fontSize, t.lineHeight, t.letterSpacing, t.textCase, t.textDecoration, t.textAlignHorizontal, t.textAlignVertical]);
+    ok(`[PATCH-FONT] every field is set (${read()}; ${String(r.error)})`, r.ok && read() === json([{ family: "Inter", style: "Semi Bold" }, 20, { unit: "PIXELS", value: 30 }, { unit: "PERCENT", value: 2 }, "UPPER", "UNDERLINE", "CENTER", "BOTTOM"]));
+    ok(`[PATCH-FONT] …on the same text, its words, colour and name as they were; a raw font counts as unbound (${json(r.applied)})`,
+      named(w, "Total") === t && t.characters === "Pay now" && hex(t) === "#ff0000" && json(r.applied) === json([{ id: t.id, unbound: 1 }]));
+    const before = look(t);
+    const again = await send(w, [patch(t, font)]);
+    ok("[PATCH-FONT] …the same patch again changes nothing", again.ok && look(t) === before);
+    const off = await send(w, [patch(t, { weight: "Regular", lineHeight: { unit: "auto" }, case: "original", decoration: "none", align: "left", valign: "top" })]);
+    ok(`[PATCH-FONT] the off values turn each back (${read()})`, off.ok && read() === json([REGULAR, 20, { unit: "AUTO" }, { unit: "PERCENT", value: 2 }, "ORIGINAL", "NONE", "LEFT", "TOP"]));
+    const axis = await send(w, [patch(t, { variationSettings: { wght: 560 } })]);
+    ok(`[PATCH-FONT] a variable font's axis, in the family and weight it has (${json(t.fontName)})`, axis.ok && json(t.fontName) === json({ ...REGULAR, variationSettings: { wght: 560 } }));
+    const words = await send(w, [patch(t, { size: 18 }, { text: "Pay later" })]);
+    ok(`[PATCH-FONT] with new words in the same patch: both (${String(t.characters)}, ${String(t.fontSize)})`, words.ok && t.characters === "Pay later" && t.fontSize === 18);
+  },
+}, {
+  name: "patch font: on mixed runs a field given is the whole text's, one left out stays run by run (#558)",
+  async run() {
+    const { w, t } = await file();
+    call(t, "setRangeFontName", 4, 7, BOLD);
+    call(t, "setRangeFontSize", 0, 3, 30);
+    call(t, "setRangeHyperlink", 4, 7, { type: "URL", value: "https://example.com" });
+    call(t, "setRangeFills", 4, 7, solid("#0000ff"));
+    const kept = (): string => [parts(t, "fontName"), parts(t, "hyperlink"), parts(t, "fills")].join("\n");
+    const before = kept();
+    const size = await send(w, [patch(t, { size: 20 })]);
+    ok(`[PATCH-FONT-RUNS] the size is the whole text's; the bold word, the link and the colours stay (${parts(t, "fontSize")}; ${String(size.error)})`, size.ok && t.fontSize === 20 && kept() === before);
+    // A family alone: each run keeps its weight in it. The fake has Roboto in Regular only, so add its Bold.
+    const v = await reviewed({ rich: true, fonts: [["Roboto", "Bold"]] });
+    await send(v, [{ op: "createTree", tree: { name: "S", children: [{ text: "Pay now", name: "Total" }] } }]);
+    const u = named(v, "Total");
+    await v.figma.loadFontAsync?.(BOLD);
+    call(u, "setRangeFontName", 4, 7, BOLD);
+    const family = await send(v, [patch(u, { family: "Roboto" })]);
+    ok(`[PATCH-FONT-RUNS] a family alone: each run keeps its weight (${parts(u, "fontName")}; ${String(family.error)})`, family.ok && parts(u, "fontName") === 'Pay ={"family":"Roboto","style":"Regular"} now={"family":"Roboto","style":"Bold"}');
+    const weight = await send(v, [patch(u, { weight: "Regular" })]);
+    ok(`[PATCH-FONT-RUNS] a weight alone: the whole text's (${parts(u, "fontName")})`, weight.ok && parts(u, "fontName") === 'Pay now={"family":"Roboto","style":"Regular"}');
+  },
+}, {
+  name: "patch font: a font the file lacks fails before anything changes, as a tree spec's does, and in the dry run (#558)",
+  async run() {
+    const { w, t } = await file();
+    const before = look(t);
+    const tree = await send(w, [{ op: "createTree", tree: { name: "N", children: [{ text: "x", font: { family: "Intr", weight: "Bold" } }] } }]);
+    const says = /font 'Intr Bold' is not available in this file; closest: .*?(?=\. Nothing)/.exec(tree.error ?? "")?.[0] ?? "(no message)";
+    const ops = [{ op: "patch", nodeId: String(t.id), set: { name: "Renamed" } } as WriteOp, patch(t, { family: "Intr", weight: "Bold", size: 20 })];
+    const r = await send(w, ops);
+    ok(`[PATCH-FONT-MISSING] refused before the first op, with the tree's message (${String(r.error)} | ${says})`, !r.ok && r.applied.length === 0 && r.restored === undefined && (r.error ?? "").includes("ops[1] (patch): set.font: " + says) && look(t) === before);
+    const dry = await impact(w, ops.slice(1));
+    ok(`[PATCH-FONT-MISSING] …and the dry run refuses it the same (${json(dry.steps)})`, dry.steps.length === 1 && dry.steps[0]?.problem === "set.font: " + says && look(t) === before);
+    ok("[PATCH-FONT-MISSING] …and says nothing of a font the file has", (await impact(w, [patch(t, { weight: "Bold" })])).steps.length === 0);
+    // A run whose own weight the new family lacks: the family alone is refused for it.
+    call(t, "setRangeFontName", 4, 7, BOLD);
+    const mixed = await send(w, [patch(t, { family: "Roboto" })]);
+    ok(`[PATCH-FONT-MISSING] a family that lacks one run's weight (${String(mixed.error)})`, !mixed.ok && /set\.font: font 'Roboto Bold' is not available/.test(mixed.error ?? "") && parts(t, "fontName").includes("Inter"));
+    const axis = await send(w, [patch(t, { family: "Roboto", weight: "Regular", variationSettings: { wght: 500 } })]);
+    ok(`[PATCH-FONT-MISSING] an axis its family lacks (${String(axis.error)})`, !axis.ok && /set\.font\.variationSettings: 'Roboto' is not a variable font/.test(axis.error ?? ""));
+  },
+}, {
+  name: "patch font: what it cannot be is refused by name; on a text in a text style too (#558)",
+  async run() {
+    const bad = (set: Record<string, unknown>): string => checkPatch(set).problems.join("\n");
+    ok(`[PATCH-FONT-SHAPE] a colour points at fills (${bad({ font: { color: "#ff0000" } })})`, /^set\.font\.color: .*set a text's colour with `fills`/.test(bad({ font: { color: "#ff0000" } })));
+    ok(`[PATCH-FONT-SHAPE] an unknown field and a bad value (${bad({ font: { sise: 3 } })}; ${bad({ font: { size: 0 } })})`, /set\.font.*sise/.test(bad({ font: { sise: 3 } })) && /set\.font\.size must be a number ≥ 1/.test(bad({ font: { size: 0 } })));
+    ok("[PATCH-FONT-SHAPE] one that sets nothing", /sets nothing/.test(bad({ font: {} })) && /sets nothing/.test(bad({ font: { weightValue: 400 } })));
+    ok("[PATCH-FONT-SHAPE] beside a text style or runs: one of the two, but an alignment goes with both",
+      /`styles\.text` sets `font\.size` too/.test(bad({ font: { size: 3 }, styles: { text: "Body" } })) && /`runs` says the font of each run/.test(bad({ font: { weight: "Bold" }, runs: [{ text: "a" }] }))
+      && bad({ font: { align: "center" }, styles: { text: "Body" } }) === "" && bad({ font: { align: "center" }, runs: [{ text: "a" }] }) === "");
+    const { w, t } = await file({ font: undefined, styles: { text: "Body" } });
+    const before = look(t);
+    const r = await send(w, [patch(t, { size: 20 })]);
+    ok(`[PATCH-FONT-STYLE] a text in a text style: refused, naming the ways (${String(r.error)})`, !r.ok && /set\.font: 'Total' is in a text style .*which decides `size`; name another style in `styles\.text`, or edit the style with setStyle/.test(r.error ?? "") && look(t) === before);
+    const align = await send(w, [patch(t, { align: "center" })]);
+    ok("[PATCH-FONT-STYLE] …its alignment is its own, and is set", align.ok && t.textAlignHorizontal === "CENTER" && t.textStyleId !== "");
+    const both = await send(w, [{ op: "patch", nodeId: String(named(w, "S").id), set: { opacity: 0.5 } }, patch(t, { size: 20 })]);
+    ok(`[PATCH-FONT-STYLE] …after another op, refused right before it runs, and the batch put back (${String(both.error)})`, !both.ok && both.failedAt === 1 && /is in a text style/.test(both.error ?? "") && named(w, "S").opacity === 1);
+    const frame = await send(w, [patch(named(w, "S"), { size: 20 })]);
+    ok(`[PATCH-FONT-SHAPE] on a frame (${String(frame.error)})`, !frame.ok && /set\.font: only on a TEXT node; 'S' is a FRAME/.test(frame.error ?? ""));
+  },
+}, {
+  name: "patch font: a locked text and a text in a main component wait for Apply; the card shows the old and the new font (#558)",
+  async run() {
+    for (const where of ["locked", "in a main component"]) {
+      const w = await reviewed({ rich: true });
+      await send(w, [{ op: "createTree", tree: { name: "S", ...(where === "locked" ? {} : { type: "COMPONENT", box: { w: 100, h: 40 } }), children: [{ text: "Pay now", name: "Total", font: { size: 14 } }] } }]);
+      const t = named(w, "Total");
+      if (where === "locked") t.locked = true;
+      const { reply, card } = await carded(w, [patch(t, { weight: "Bold", size: 20, lineHeight: { unit: "percent", value: 150 } })]);
+      const lines = linesOf(card).join(" | ");
+      ok(`[PATCH-FONT-CARD] ${where}: waits, old and new on the card (${lines})`, t.fontSize === 14 && /font weight Regular → Bold, font size 14 → 20, line height auto → 150%/.test(lines));
+      await press(w, card, "apply");
+      const r = await reply;
+      ok(`[PATCH-FONT-CARD] …applied on Apply (${String(r.error)})`, r.ok && t.fontSize === 20 && json(t.fontName) === json(BOLD));
+    }
+    const { w, t } = await file();
+    t.locked = true;
+    call(t, "setRangeFontSize", 0, 3, 30);
+    const { reply, card } = await carded(w, [patch(t, { size: 20 })]);
+    ok(`[PATCH-FONT-CARD] a mixed size reads mixed (${linesOf(card).join(" | ")})`, /font size mixed → 20/.test(linesOf(card).join(" | ")));
+    // Changed while the card waits: the card comes back with the value of now.
+    const from = w.posted.length;
+    t.fontSize = 33;
+    await press(w, card, "apply");
+    const anew = w.posted.slice(from).find((m) => m.type === "review");
+    ok(`[PATCH-FONT-CARD] a size the designer set while it waited: the card is made anew (${anew ? linesOf(anew).join(" | ") : "no card"})`, t.fontSize === 33 && !!anew && /font size 33 → 20/.test(linesOf(anew).join(" | ")));
+    await press(w, card, "reject");
+    await reply;
+  },
+}, {
+  name: "patch font: a failed batch puts the font back, run by run; the designer's own change stays and is named (#558)",
+  async run() {
+    const { w, t } = await file();
+    call(t, "setRangeFontName", 4, 7, BOLD);
+    call(t, "setRangeFontSize", 4, 7, 22);
+    const before = look(t);
+    const font = { family: "Roboto", weight: "Regular", size: 40, lineHeight: { unit: "px", value: 50 }, case: "upper", align: "right" };
+    const r: WriteResult = await send(w, [patch(t, font), { op: "setFill", nodeId: "gone:1", color: "#ffffff" }]);
+    ok(`[PATCH-FONT-BACK] a later op fails: every run as it was, the alignment too (${look(t)}; ${String(r.error)})`, !r.ok && look(t) === before && !/keeps/.test(r.error ?? ""));
+    await w.send({ type: "set-review-writes", on: true });
+    const { r: back, said } = await previewed(w, [rule("Total", { font })], () => { t.fontSize = 50; });
+    ok(`[PATCH-FONT-BACK] a size set over the preview stays and is named, in the reply and the toast (${String(t.fontSize)}; ${String(back.error)}; ${json(said)})`,
+      !back.ok && t.fontSize === 50 && /'Total' \([^)]+\) keeps its font, changed since/.test(back.error ?? "") && said.some((s) => /kept what you changed since: .*font/.test(s)) && t.textAlignHorizontal !== "RIGHT");
+    // A bigger font moves the layers under it: those go back too.
+    const v = await reviewed({ rich: true, grows: true, layout: true });
+    await send(v, [{ op: "createTree", tree: { name: "S", layout: { display: "flex", flexDirection: "column" }, children: [{ text: "Pay now", name: "Total", font: { size: 14 } }, { name: "Under", box: { w: 40, h: 40 } }] } }]);
+    const at = (): string => json([named(v, "Total").height, named(v, "Under").y]);
+    const was = at();
+    let moved = "";
+    await v.send({ type: "set-review-writes", on: true });
+    await previewed(v, [rule("Total", { font: { size: 60 } })], () => { moved = at(); });
+    ok(`[PATCH-FONT-BACK] what the new size moved is back (${was} → ${moved} → ${at()})`, moved !== was && at() === was);
+  },
+}, {
+  name: "patch font: the fonts are the text's as the earlier ops of the batch leave it (#558)",
+  async run() {
+    // The first op puts a word in Bold: the family the second sets is then needed in Bold too, which nothing has loaded.
+    const runs = { op: "patch", set: { runs: [{ text: "Pay " }, { text: "now", font: { weight: "Bold" } }] } };
+    for (const has of [true, false]) {
+      const w = await reviewed({ rich: true, ...(has ? { fonts: [["Roboto", "Bold"]] as const } : {}) });
+      await send(w, [{ op: "createTree", tree: { name: "S", children: [{ text: "Pay now", name: "Total" }] } }]);
+      const t = named(w, "Total");
+      const r = await send(w, [{ ...runs, nodeId: String(t.id) } as WriteOp, patch(t, { family: "Roboto" })]);
+      if (has) ok(`[PATCH-FONT-LATE] loaded as the op runs (${parts(t, "fontName")}; ${String(r.error)})`, r.ok && parts(t, "fontName") === 'Pay ={"family":"Roboto","style":"Regular"} now={"family":"Roboto","style":"Bold"}');
+      else ok(`[PATCH-FONT-LATE] one the file lacks: the batch is put back, naming it (${String(r.error)}; ${parts(t, "fontName")})`, !r.ok && r.failedAt === 1 && /^set\.font: font 'Roboto Bold' is not available in this file/.test(r.error ?? "") && parts(t, "fontName") === 'Pay now={"family":"Inter","style":"Regular"}');
+    }
+    // A copy after a variable edit: its source's fonts are left to the build, and so is the font its edit names.
+    const { w, t } = await file();
+    const made = await send(w, [{ op: "createVariables", collection: "Sizes", variables: [["gap", "number", 4]] }, { op: "createTree", tree: { name: "C", children: [{ clone: String(t.id), font: { weight: "Semi Bold" } }] } }]);
+    const copy = w.alive().find((n) => n.type === "TEXT" && n !== t);
+    ok(`[PATCH-FONT-LATE] a copy's, after a variable edit (${json(copy?.fontName)}; ${String(made.error)})`, made.ok && json(copy?.fontName) === json({ family: "Inter", style: "Semi Bold" }));
+  },
+}, {
+  name: "patch font: patchWhere and a copy's edits take it too (#558)",
+  async run() {
+    const { w, t } = await file();
+    const r = await send(w, [{ op: "createTree", tree: { name: "C", children: [{ clone: String(t.id), font: { size: 24 } }] } }]);
+    const copy = w.alive().find((n) => n.type === "TEXT" && n !== t);
+    ok(`[PATCH-FONT] a copy's own font (${String(copy?.fontSize)}; ${String(r.error)})`, r.ok && copy?.fontSize === 24 && t.fontSize === 14);
+    const { reply, card } = await carded(w, [{ op: "patchWhere", where: { text: "Pay now" }, scope: "file", set: { font: { weight: "Bold" } } }]);
+    ok(`[PATCH-FONT] a rule's card (${linesOf(card).join(" | ")})`, /font weight Regular → Bold/.test(linesOf(card).join(" | ")));
+    await press(w, card, "apply");
+    const all = await reply;
+    ok(`[PATCH-FONT] …and every match (${String(all.error)})`, all.ok && json(t.fontName) === json(BOLD) && json(copy?.fontName) === json(BOLD));
+  },
+}];

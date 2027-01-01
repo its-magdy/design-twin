@@ -115,13 +115,13 @@ void (async () => {
       && dryRefs.steps[1]?.invalid === "tree.children[0]: `props` is only on an INSTANCE node");
     // patch / move / delete: one row per patched field; a move and a delete counted apart; a bad patch refused by path.
     const dryPatch = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [
-      { op: "patch", nodeId: "1:2", set: { text: "Hi", tokens: { opacity: "alpha/md" } } }, { op: "patch", nodeId: "1:3", set: { font: {} } },
+      { op: "patch", nodeId: "1:2", set: { text: "Hi", tokens: { opacity: "alpha/md" } } }, { op: "patch", nodeId: "1:3", set: { type: "FRAME" } },
       { op: "move", nodeId: "1:4", parentId: "1:5" }, { op: "delete", nodeId: "1:6" },
     ] } }))) as WritePreview;
     ok("dryRun previews a patch as an overwrite with one row per field, counts a move and a delete, and refuses a field a patch cannot set, through the tool",
       dryPatch.overwrites === 2 && dryPatch.moves === 1 && dryPatch.deletes === 1 && dryPatch.invalid === 1
       && JSON.stringify(dryPatch.steps[0]?.fields) === JSON.stringify([{ field: "text", to: '"Hi"' }, { field: "tokens", to: '{"opacity":"alpha/md"}' }])
-      && /^set\.font: a patch cannot set it/.test(dryPatch.steps[1]?.invalid ?? "") && dryPatch.steps[3]?.effect === "deletes");
+      && /^set\.type: a patch cannot set it/.test(dryPatch.steps[1]?.invalid ?? "") && dryPatch.steps[3]?.effect === "deletes");
     ok("…and with no plugin to count what a source edit (a patch may be one) carries to, the note says so instead of guessing",
       /none answered \(no plugin is connected\)/.test(dryPatch.note) && dryPatch.steps.every((st) => st.affects === undefined));
     const dryProto = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "createTree", tree: { handle: "__proto__" } }] } }))) as WritePreview;

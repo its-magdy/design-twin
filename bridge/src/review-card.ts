@@ -182,6 +182,7 @@ export function valueText(field: string, v: unknown, max = 40): string {
   if (Array.isArray(v)) return field === "fills" || field === "strokes" || field === "paints" || field === "fill" ? paintsText(v, max) : cut(v.map((x) => valueText("", x, max)).join(", "), max);
   if (isObj(v)) {
     if (typeof v.aliasOf === "string") return "alias of '" + v.aliasOf + "'";
+    if ((field === "lineHeight" || field === "letterSpacing") && typeof v.unit === "string") return v.unit === "auto" ? "auto" : String(v.value) + (v.unit === "percent" ? "%" : " px");
     if (field === "box" && !isBound(v.w) && !isBound(v.h) && (typeof v.w === "number" || typeof v.h === "number")) return (typeof v.w === "number" ? v.w : "…") + "×" + (typeof v.h === "number" ? v.h : "…");
     if (field === "strokes" && Array.isArray(v.paints)) return paintsText(v.paints, max) + (typeof v.weight === "number" ? ", " + v.weight + " px" : "");
     return cut(Object.keys(v).map((k) => k + " " + valueText(k, v[k], max)).join(", "), max);
@@ -234,9 +235,16 @@ function fieldRow(field: string, to: unknown, reads: ReadonlyArray<OpRead | unde
 /** A setFill's row: the paints it replaces → its one colour. */
 const fillRow = (color: unknown, reads: ReadonlyArray<OpRead | undefined>): CardRow => fieldRow("fill", [{ type: "solid", color: String(color) }], reads);
 
+/** What a designer calls each field of a text's font. */
+const FONT_WORDS: Readonly<Record<string, string>> = { family: "font", weight: "font weight", size: "font size", lineHeight: "line height", letterSpacing: "letter spacing", case: "letter case", decoration: "decoration", align: "alignment", valign: "vertical alignment", variationSettings: "font axes" };
+/** A font's rows, one per field it sets: the old one and the new one both fit. */
+function fontRows(font: Record<string, unknown>, reads: ReadonlyArray<OpRead | undefined>): CardRow[] {
+  const inside = reads.map((r): OpRead | undefined => (r && r.old && isObj(r.old.font) ? { old: r.old.font } : undefined));
+  return Object.keys(FONT_WORDS).filter((k) => font[k] !== undefined).map((k) => ({ ...fieldRow(k, font[k], inside), field: FONT_WORDS[k] || k }));
+}
 /** The rows of a set of fields: old (across the group) → new. */
 function fieldRows(set: Record<string, unknown>, fields: readonly string[], reads: ReadonlyArray<OpRead | undefined>): CardRow[] {
-  return fields.map((f) => fieldRow(f, set[f], reads));
+  return fields.flatMap((f) => { const font = set[f]; return f === "font" && isObj(font) ? fontRows(font, reads) : [fieldRow(f, font, reads)]; });
 }
 
 /** "Layer 'Title'", or "A layer" when the plugin could not read its name (never its id: the card has none). */
@@ -303,7 +311,7 @@ export function cardLines(ops: readonly WriteOp[], reads: ReadonlyArray<OpRead |
         const checked = checkPatch(o.set).summary.fields as string[];
         const fields = Object.keys(set).filter((k) => checked.indexOf(k) >= 0);
         const mixed = r && r.mixed ? r.mixed : [];
-        const rows = fields.map((f): CardRow => (mixed.indexOf(f) >= 0 ? { field: f, from: "mixed", to: valueText(f, set[f]) } : fieldRows(set, [f], [r])[0] || { field: f, to: valueText(f, set[f]) }));
+        const rows = fields.flatMap((f): CardRow[] => (mixed.indexOf(f) >= 0 ? [{ field: f, from: "mixed", to: valueText(f, set[f]) }] : fieldRows(set, [f], [r])));
         const count = r && typeof r.matched === "number" ? plural(r.matched, "layer") : "Layers";
         const pages = r && r.pages ? r.pages : [];
         const shown = pages.slice(0, 3).map((p) => "'" + p.page + "' (" + p.count + ")").join(", ");

@@ -89,6 +89,9 @@ list of merged PRs.
 
 ### Added
 
+- **`patch` sets a text's `font` in place** (#558): family, weight, size, line height, letter spacing, case, decoration
+  and alignment, in a tree spec's shape. The text keeps its id, words and colour, and a bold word or a link in it keeps
+  what the patch does not set. A text in a text style refuses it: name another style, or edit the style.
 - `capture-page` carries a page's shadows and gradients into Figma (#298). Before, both were left out and only counted,
   so cards, dialogs and hero sections came out flat. This needs the new Figma plugin: run `dtwin plugin update` and
   reopen the plugin.

@@ -8539,6 +8539,7 @@ function checkTreeWith(spec, patch) {
 }
 
 // bridge/src/patch-spec.ts
+var styledFontFields = (font) => isObj5(font) ? STYLE_FONT_FIELDS.filter((k) => font[k] !== void 0) : [];
 var bool = (v) => typeof v === "boolean" ? null : "must be true or false";
 var PATCH_LAYOUT_RULES = {
   ...LAYOUT_RULES,
@@ -8560,6 +8561,18 @@ var PATCH_STROKE_RULES = {
   weights: objOf(SIDES),
   align: oneOf("inside", "outside", "center"),
   paints: refuse("only solid stroke `colors` can be written yet")
+};
+var PATCH_FONT_RULES = {
+  ...FONT_RULES,
+  color: refuse("set a text's colour with `fills`"),
+  valign: oneOf("top", "center", "bottom"),
+  case: oneOf("original", "upper", "lower", "title", "small_caps", "small_caps_forced"),
+  decoration: oneOf("none", "underline", "strikethrough")
+};
+var fontCheck = (v) => {
+  const bad = objOf(PATCH_FONT_RULES)(v);
+  if (bad !== null || !isObj5(v)) return bad;
+  return Object.keys(v).every((k) => v[k] === void 0 || k === "weightValue" || k === "fontStyle") ? "sets nothing; give `family`, `weight`, `size` or another field of a tree spec's `font`" : null;
 };
 var tokenValue = (v) => v === null ? null : ref(v);
 var tokenList = (v) => v === null ? null : typeof v === "string" ? ref(v) : Array.isArray(v) && v.length > 0 ? (() => {
@@ -8606,6 +8619,7 @@ var PATCH_FIELDS = {
   effects: effectsCheck,
   styles: objOf(STYLE_RULES),
   text: str,
+  font: fontCheck,
   runs: NODE_RULES.runs,
   autoResize: oneOf("width_and_height", "height", "truncate", "none"),
   tokens: objOf(PATCH_TOKEN_RULES)
@@ -8620,7 +8634,6 @@ var NOT_PATCHED = {
   component: "swapping an instance's component cannot be written yet; set its `props`",
   x: "a patch does not move a node; `move` changes its parent",
   y: "a patch does not move a node; `move` changes its parent",
-  font: "a text's font cannot be patched yet; name a text style in `styles.text`",
   reactions: "a layer's prototype interactions are set with a setReactions op {nodeId, reactions}",
   href: "a link is set with the text: give `runs` (one run of the whole text, with its `href`, for a uniform link)",
   list: "a list is set with the text: give `runs` (each run with its `list`)",
@@ -8684,6 +8697,9 @@ function checkPatch(set, path8 = "set") {
     problems.push(...bad);
     if (!bad.length) runProblems(set, set.runs, say);
   }
+  const own2 = styledFontFields(set.font);
+  if (own2.length && isObj5(set.styles) && set.styles.text !== void 0) say("`styles.text` sets " + own2.map((k) => "`font." + k + "`").join(", ") + " too; give one of the two");
+  if (own2.length && set.runs !== void 0) say("`runs` says the font of each run; give it there (`runs[].font`), not in `font`");
   const st = isObj5(set.strokes) ? set.strokes : null;
   if (st && Array.isArray(st.colors) && t.strokes !== void 0 && t.strokes !== null) {
     const n = typeof t.strokes === "string" ? 1 : Array.isArray(t.strokes) ? t.strokes.length : 0;
@@ -8744,6 +8760,7 @@ function unboundOf2(set, t) {
   } else if (isObj5(set.radius)) {
     for (const [k, f] of corners) if (set.radius[k] !== void 0 && !has(f)) c++;
   }
+  if (styledFontFields(set.font).length) c++;
   return c + rawEffects(set);
 }
 

@@ -12,24 +12,24 @@ import { keepsOldPaint, nodeChanged, type FakeNode, type FakeVariable, type Post
 import type { Case } from "./helpers.ts";
 import { treeWorld } from "./writes.ts";
 
-type World = Awaited<ReturnType<typeof treeWorld>>;
+export type World = Awaited<ReturnType<typeof treeWorld>>;
 type Spec = Record<string, unknown>;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 const kids = (n: FakeNode | undefined): readonly FakeNode[] => n?.children ?? [];
-const call = (n: FakeNode | undefined, m: string, ...args: unknown[]): unknown => { const f = n?.[m]; return typeof f === "function" ? (f as (...a: unknown[]) => unknown).apply(n, args) : undefined; };
+export const call = (n: FakeNode | undefined, m: string, ...args: unknown[]): unknown => { const f = n?.[m]; return typeof f === "function" ? (f as (...a: unknown[]) => unknown).apply(n, args) : undefined; };
 
-async function tick(until: () => boolean): Promise<void> {
+export async function tick(until: () => boolean): Promise<void> {
   for (let i = 0; i < 400 && !until(); i++) await new Promise((r) => setTimeout(r, 0));
 }
 /** A file nobody reviews but the case, its window's box clear: a small write applies at once. */
-async function reviewed(opts: Parameters<typeof treeWorld>[0] = {}): Promise<World> {
+export async function reviewed(opts: Parameters<typeof treeWorld>[0] = {}): Promise<World> {
   const w = await treeWorld({ kit: true, ...opts, extra: { reviewer: "real", clientStorage: { reviewWrites: false } } });
   w.figma.viewport = { scrollAndZoomIntoView: () => {} };
   return w;
 }
-const send = (w: World, ops: WriteOp[]): Promise<WriteResult> => w.api.applyWrites(ops.map((o) => ({ ...o })));
+export const send = (w: World, ops: WriteOp[]): Promise<WriteResult> => w.api.applyWrites(ops.map((o) => ({ ...o })));
 /** Send `ops` and wait for its card. */
-async function carded(w: World, ops: WriteOp[]) {
+export async function carded(w: World, ops: WriteOp[]) {
   const from = w.posted.length;
   const reply = send(w, ops);
   let done: WriteResult | undefined;
@@ -42,14 +42,14 @@ async function carded(w: World, ops: WriteOp[]) {
 /** The id the window has for `card` now: a card made anew has another (review.ts `shown`). */
 const showing = (w: World, card: PostedMessage): string => String([...w.posted].reverse().find((m) => m.type === "review" && String(m.id).startsWith(String(card.id)))?.id);
 /** Press a button of `card`, and wait until the plugin is done with it. */
-const press = async (w: World, card: PostedMessage, action: string): Promise<void> => {
+export const press = async (w: World, card: PostedMessage, action: string): Promise<void> => {
   await w.send({ type: "review-answer", id: showing(w, card), action });
   await new Promise((r) => setTimeout(r, 0));
   await tick(() => { const m = [...w.posted].reverse().find((x) => (x.type === "review-state" || x.type === "review-end") && String(x.id).startsWith(String(card.id))); return !!m && (m.type === "review-end" || m.state !== "busy"); });
 };
 const stateOf = (w: World): PostedMessage | undefined => [...w.posted].reverse().find((m) => m.type === "review-state");
 /** Preview `ops`, let the designer do `edit`, then Put back (or Reject). */
-async function previewed(w: World, ops: WriteOp[], edit: () => void | Promise<void>, finish = "put-back"): Promise<{ r: WriteResult; said: string[] }> {
+export async function previewed(w: World, ops: WriteOp[], edit: () => void | Promise<void>, finish = "put-back"): Promise<{ r: WriteResult; said: string[] }> {
   const { reply, card } = await carded(w, ops);
   if (card.previewable !== true) throw new Error("the card offers no preview");
   await press(w, card, "preview");
@@ -63,14 +63,14 @@ async function previewed(w: World, ops: WriteOp[], edit: () => void | Promise<vo
   if (!w.posted.some((m) => m.type === "review-end" && m.id === card.id)) await press(w, card, "reject");
   return { r: await reply, said: w.notified.slice(toasts) };
 }
-const solid = (hex: string): unknown[] => [{ type: "SOLID", color: { r: parseInt(hex.slice(1, 3), 16) / 255, g: parseInt(hex.slice(3, 5), 16) / 255, b: parseInt(hex.slice(5, 7), 16) / 255 } }];
-const hex = (n: FakeNode | undefined): string => {
+export const solid = (hex: string): unknown[] => [{ type: "SOLID", color: { r: parseInt(hex.slice(1, 3), 16) / 255, g: parseInt(hex.slice(3, 5), 16) / 255, b: parseInt(hex.slice(5, 7), 16) / 255 } }];
+export const hex = (n: FakeNode | undefined): string => {
   const p: unknown = Array.isArray(n?.fills) ? n.fills[0] : null;
   if (!isObj(p) || !isObj(p.color)) return Array.isArray(n?.fills) ? "none" : "mixed";
   return "#" + ["r", "g", "b"].map((k) => Math.round(Number((p.color as Record<string, unknown>)[k]) * 255).toString(16).padStart(2, "0")).join("");
 };
-const named = (w: World, name: string): FakeNode => { const n = w.alive().find((x) => x.name === name); if (!n) throw new Error("no layer '" + name + "'"); return n; };
-const rule = (name: string, set: Spec): WriteOp => ({ op: "patchWhere", where: { name }, scope: "file", set });
+export const named = (w: World, name: string): FakeNode => { const n = w.alive().find((x) => x.name === name); if (!n) throw new Error("no layer '" + name + "'"); return n; };
+export const rule = (name: string, set: Spec): WriteOp => ({ op: "patchWhere", where: { name }, scope: "file", set });
 
 /** Run `go` on a clock that moves 10 ms each time the plugin asks it; `at(n)` runs inside the n-th font load the update
  *  itself makes (not the ones made before the batch starts). Returns how many loads Figma was asked for, and those. */

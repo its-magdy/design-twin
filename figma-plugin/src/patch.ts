@@ -24,12 +24,12 @@
 //   * An instance's getMainComponentAsync is the async form dynamic-page requires; componentProperties holds each
 //     property's current value under the key setProperties takes.
 import type { AppliedWrite, WriteOp } from "../../bridge/src/commands.ts";
-import { checkPatch, isPatchSet, type PatchSet } from "../../bridge/src/patch-spec.ts";
+import { checkPatch, isPatchSet, styledFontFields, type PatchFont, type PatchSet } from "../../bridge/src/patch-spec.ts";
 import { imagePaint } from "./images";
 import { gradientPaint } from "./gradient-of";
 import { NUMBER_TOKEN_FIELDS, runSummary, textOf, type NumberTokenField, type TreeFill } from "../../bridge/src/tree-spec.ts";
 import { runDeps, solid } from "./tree";
-import { applyRuns, axisProblem, runFontName } from "./text-runs";
+import { applyRuns, axisProblem, DECORATION, LETTER_SPACING, LINE_HEIGHT, runFontName, TEXT_CASE } from "./text-runs";
 import { isKey, mapProps, patchUses, resolveRefs, swapIds, swapTarget, variantFor, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { errMsg, isList, setFills, setStrokes } from "./util";
 import { boundEffect } from "./effect-of";
@@ -38,7 +38,7 @@ import { addField, addPlace, canonical, isGroup, addSize, addStyled, boundId, co
 import { asLeft, backFrom, stillAsShown } from "./card-guard";
 import { stillUnlocked } from "./locks";
 import { mergeText, withPart, type Merged, type Run, type TextNow } from "./text-merge";
-import { fontReady, loadFontAgain } from "./fonts";
+import { fontMissing, fontReady, loadFontAgain } from "./fonts";
 import { shownFills } from "./text-paint";
 import { goneFrom, holding, inDocument, nodeById, noNode, removedWith, stillInDocument, stillToRestore } from "./node-lookup";
 
@@ -108,7 +108,10 @@ function unfit(node: SceneNode, set: PatchSet): { kind: string[]; state: string[
   const say = (list: string[]) => (field: string, m: string): void => { list.push("set." + field + ": " + m); };
   const fixed = say(kind), now = say(state);
   const what = "'" + node.name + "' is a " + node.type;
-  for (const f of ["text", "runs", "autoResize"] as const) if (set[f] !== undefined && node.type !== "TEXT") fixed(f, "only on a TEXT node; " + what);
+  for (const f of ["text", "font", "runs", "autoResize"] as const) if (set[f] !== undefined && node.type !== "TEXT") fixed(f, "only on a TEXT node; " + what);
+  // A raw font takes a text out of its text style: never by the way.
+  const own = styledFontFields(set.font);
+  if (own.length && node.type === "TEXT" && node.textStyleId !== "" && node.textStyleId !== undefined) now("font", "'" + node.name + "' is in a text style (the whole text or a part of it), which decides " + own.map((k) => "`" + k + "`").join(", ") + "; name another style in `styles.text`, or edit the style with setStyle");
   const styles = set.styles;
   if (styles && styles.text !== undefined && node.type !== "TEXT") fixed("styles.text", "only on a TEXT node; " + what);
   if (styles && styles.fill !== undefined && !has(node, "setFillStyleIdAsync")) fixed("styles.fill", what + ", which has no fills");
@@ -209,6 +212,55 @@ function fontsOf(t: TextNode): FontName[] {
   return t.fontName !== figma.mixed ? [t.fontName] : [];
 }
 
+/** The font each part of a text is in once a patch's `font` is set: a family or weight it leaves out stays the part's own.
+ *  Empty when it changes neither; one entry when the whole text is in one. */
+function fontParts(t: TextNode, font: PatchFont | undefined): Array<{ start: number; end: number; name: FontName }> {
+  if (!font || (font.family === undefined && font.weight === undefined && font.variationSettings === undefined)) return [];
+  const given = { ...(font.family !== undefined ? { family: font.family } : {}), ...(font.weight !== undefined ? { weight: font.weight } : {}), ...(font.variationSettings ? { variationSettings: font.variationSettings } : {}) };
+  const of = (f: FontName): FontName => runFontName(given, { family: f.family, weight: f.style });
+  const len = t.characters.length;
+  if (t.fontName !== figma.mixed) return [{ start: 0, end: len, name: of(t.fontName) }];
+  const parts = t.getStyledTextSegments(["fontName"]).map((s) => ({ start: s.start, end: s.end, name: of(s.fontName) }));
+  const first = parts[0];
+  return first && parts.every((p) => same(p.name, first.name)) ? [{ start: 0, end: len, name: first.name }] : parts;
+}
+/** Why a patch's `font` cannot be set on `t` (a font the file lacks, an axis its family lacks); empty when it can. */
+export async function fontProblems(t: TextNode, font: PatchFont | undefined, loadFont: (f: FontName) => Promise<string | null>): Promise<string[]> {
+  const out: string[] = [];
+  const say = (m: string): void => { if (out.indexOf(m) < 0) out.push(m); };
+  for (const { name } of fontParts(t, font)) {
+    const f = { family: name.family, style: name.style };
+    if (await loadFont(f)) { say("set.font: " + (await fontMissing(f, loadFont))); continue; }
+    const axis = axisProblem(font && font.variationSettings, f.family, "set");
+    if (axis !== null) say(axis);
+  }
+  return out;
+}
+/** Load the fonts a patch's `font` needs on `t` as it is now, right before it applies: an op before it can have changed
+ *  the text's own. `still` is called after each await. */
+async function loadParts(t: TextNode, font: PatchFont | undefined, still: () => void): Promise<void> {
+  for (const { name } of fontParts(t, font)) {
+    const f = { family: name.family, style: name.style };
+    if (fontReady(f)) continue;
+    const failed = !(await loadFontAgain(f));
+    still();
+    if (failed) throw new Error("set.font: " + (await fontMissing(f, t)));
+  }
+}
+/** Set a patch's `font` on the whole text; what it leaves out stays as it is, run by run. */
+function setFont(t: TextNode, font: PatchFont): void {
+  const parts = fontParts(t, font), first = parts[0];
+  if (first && parts.length === 1) t.fontName = first.name;
+  else for (const p of parts) t.setRangeFontName(p.start, p.end, p.name);
+  if (font.size !== undefined) t.fontSize = font.size;
+  if (font.lineHeight) t.lineHeight = LINE_HEIGHT(font.lineHeight);
+  if (font.letterSpacing) t.letterSpacing = LETTER_SPACING(font.letterSpacing);
+  if (font.case) t.textCase = font.case === "original" ? "ORIGINAL" : TEXT_CASE(font.case);
+  if (font.decoration) t.textDecoration = DECORATION(font.decoration);
+  if (font.align) t.textAlignHorizontal = ALIGN_TEXT[font.align];
+  if (font.valign) t.textAlignVertical = font.valign === "center" ? "CENTER" : font.valign === "bottom" ? "BOTTOM" : "TOP";
+}
+
 /**
  * Resolve every patch op of a batch against the file. Every op is looked at, so the refusal lists every problem at
  * once; the variables and text styles of all of them are resolved together (one lookup per name).
@@ -301,6 +353,10 @@ export async function resolvePatchNode(nd: BaseNode, set: PatchSet, later: boole
       });
       if (gone()) return null;
     }
+  }
+  if (node.type === "TEXT" && set.font && !fontsLater) {
+    for (const m of await fontProblems(node, set.font, loadFont)) bad(m);
+    if (gone()) return null;
   }
   let props: Record<string, string | boolean> | null = null;
   let swapsLater: string[] | undefined;
@@ -675,7 +731,7 @@ const LABELS: Readonly<Record<string, string>> = {
   strokeWeight: "stroke weight", strokeTopWeight: "stroke weight", strokeRightWeight: "stroke weight", strokeBottomWeight: "stroke weight", strokeLeftWeight: "stroke weight", strokeAlign: "stroke alignment",
   cornerRadius: "corner radius", topLeftRadius: "corner radius", topRightRadius: "corner radius", bottomRightRadius: "corner radius", bottomLeftRadius: "corner radius",
   opacity: "opacity", visible: "visibility", name: "name", clipsContent: "clipping", minWidth: "size limits", maxWidth: "size limits", minHeight: "size limits", maxHeight: "size limits",
-  textAutoResize: "resizing",
+  textAutoResize: "resizing", textAlignHorizontal: "alignment", textAlignVertical: "alignment",
 };
 const labelOf = (k: string): string => LABELS[k] || "auto-layout";
 /** Set `k` back to what `w` says: the old value, or the designer's own when it is kept (set only if putting another
@@ -741,7 +797,7 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
   const LIMITS = ["minWidth", "maxWidth", "minHeight", "maxHeight"] as const;
   const limitsTouched = LIMITS.some((k) => tok[k] !== undefined);
   const sizeTouched = set.box !== undefined || set.widthMode !== undefined || set.heightMode !== undefined || set.layout !== undefined || set.props !== undefined ||
-    set.autoResize !== undefined || set.text !== undefined || set.runs !== undefined || set.styles !== undefined || tok.width !== undefined || tok.height !== undefined || limitsTouched;
+    set.autoResize !== undefined || set.text !== undefined || set.font !== undefined || set.runs !== undefined || set.styles !== undefined || tok.width !== undefined || tok.height !== undefined || limitsTouched;
   const kids: Watch[] = [];
   const lost: string[] = [];
   let sizeStep: (() => void) | null = null;
@@ -836,7 +892,7 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
   // to them is kept run by run.
   // (An effect style alone is the node's, not its characters': no run-by-run keeping for it.)
   const textStyles = set.styles !== undefined && (set.styles.text !== undefined || set.styles.fill !== undefined || set.styles.stroke !== undefined);
-  const textRuns = n.type === "TEXT" && (set.text !== undefined || set.runs !== undefined || textStyles || set.fills !== undefined || tok.fills !== undefined);
+  const textRuns = n.type === "TEXT" && (set.text !== undefined || set.font !== undefined || set.runs !== undefined || textStyles || set.fills !== undefined || tok.fills !== undefined);
   const paintStyle = (k: "fill" | "stroke"): boolean => set.styles !== undefined && set.styles[k] !== undefined;
   const styled: Array<["fills" | "strokes" | "effects", "fillStyleId" | "strokeStyleId" | "effectStyleId"]> = [];
   const putStyled = (k: "fills" | "strokes" | "effects"): void => { const v = styledTo(w, k).v; if (v !== figma.mixed) putBack(n, k, v); };
@@ -857,6 +913,7 @@ async function snapshot(t: PatchTarget, still: () => void): Promise<Restore> {
   // (`cornerRadius` is mixed when they differ).
   if (set.radius !== undefined || CORNER_PROPS.some((k) => tok[k] !== undefined)) add(["cornerRadius", ...CORNER_PROPS]);
   if (set.opacity !== undefined || tok.opacity !== undefined) add(["opacity"]);
+  if (set.font !== undefined) add(["textAlignHorizontal", "textAlignVertical"]);
   if (set.hidden !== undefined) add(["visible"]);
   if (set.name !== undefined) add(["name"]);
   // Naming a text by hand stops its name following its words.
@@ -1007,6 +1064,7 @@ export function ratioLost(to: Vector | null, was: Vector): string | null {
 
 const ALIGN_MAIN = { "flex-start": "MIN", center: "CENTER", "flex-end": "MAX", "space-between": "SPACE_BETWEEN", "space-evenly": "SPACE_EVENLY", "space-around": "SPACE_AROUND" } as const;
 const ALIGN_CROSS = { "flex-start": "MIN", center: "CENTER", "flex-end": "MAX", baseline: "BASELINE" } as const;
+const ALIGN_TEXT = { left: "LEFT", center: "CENTER", right: "RIGHT", justified: "JUSTIFIED" } as const;
 const SIZING = { fill: "FILL", hug: "HUG", fixed: "FIXED" } as const;
 const AUTO_RESIZE = { width_and_height: "WIDTH_AND_HEIGHT", height: "HEIGHT", truncate: "TRUNCATE", none: "NONE" } as const;
 const nameList = (v: string | string[] | null | undefined): string[] => (v === undefined || v === null ? [] : typeof v === "string" ? [v] : v);
@@ -1147,6 +1205,7 @@ async function setFields(t: PatchTarget, consent: () => void, kept?: Restore): P
     }
     if (set.text !== undefined || set.runs) n.characters = textOf(set);
     if (t.stepped) t.stepped();
+    if (set.font) setFont(n, set.font);
     if (set.runs) {
       // Over the text as it is now that its characters are set (each takes the first one's formatting): its text style,
       // the patch's or the one it had, else its font.
@@ -1188,6 +1247,7 @@ export async function patchCopy(t: PatchTarget, node: SceneNode, consent: () => 
       if (!(await loadFontAgain(f))) throw new Error("'" + name + "' uses the font '" + f.family + " " + f.style + "', which is not available in this file, so it cannot be changed");
     }
   }
+  if (node.type === "TEXT") await loadParts(node, t.set.font, () => stillInDocument(node));
   const held = holding(node, consent);
   held();
   await setFields(on, held);
@@ -1218,6 +1278,7 @@ export async function applyPatch(t: PatchTarget, consent: () => void, allowed: (
       if (failed) throw new Error("'" + t.node.name + "' uses the font '" + f.family + " " + f.style + "', which is not available in this file, so it cannot be changed");
     }
   }
+  if (t.node.type === "TEXT") await loadParts(t.node, t.set.font, still);
   const kept = await snapshot(t, still);
   still();
   consent();

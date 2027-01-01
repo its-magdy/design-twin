@@ -31,7 +31,7 @@
 //     node.setBoundVariable(field, variable). Setting the raw value afterwards unbinds it, so binding comes last.
 import type { AppliedWrite, WriteOp } from "../../bridge/src/commands.ts";
 import { parseHexColor } from "../../bridge/src/hex-color.ts";
-import { nearestNames, quoteList } from "../../bridge/src/name-match.ts";
+import { fontMissing } from "./fonts";
 import { imagePaint } from "./images";
 import { gradientPaint } from "./gradient-of";
 import { fontOf, givenSize, nodeKind, NUMBER_TOKEN_FIELDS, runsOf, textOf, type EffectSpec, type TreeFill, type TreeNodeSpec, type TreeSummary } from "../../bridge/src/tree-spec.ts";
@@ -89,20 +89,12 @@ export async function resolveTreeOps(ops: readonly WriteOp[], bound: ReadonlyMap
   const cloneTargets: CloneTarget[] = [];
   const problems: OpProblem[] = [];
   const loaded = new Map<string, Promise<string | null>>();
-  let available: Promise<string[]> | null = null;
-  const availableNames = (): Promise<string[]> => {
-    if (!available) available = figma.listAvailableFontsAsync().then((fs) => fs.map((f) => f.fontName.family + " " + f.fontName.style), () => []);
-    return available;
-  };
   // One load per distinct font across the batch; null = loaded, else the reason it did not.
   const load = (family: string, weight: string): Promise<string | null> => {
     const key = family + "|" + weight;
     let p = loaded.get(key);
     if (!p) {
-      p = figma.loadFontAsync({ family, style: weight }).then(() => null, async () => {
-        const near = nearestNames(family + " " + weight, await availableNames());
-        return "font '" + family + " " + weight + "' is not available in this file" + (near.length ? "; closest: " + quoteList(near) : "");
-      });
+      p = figma.loadFontAsync({ family, style: weight }).then(() => null, () => fontMissing({ family, style: weight }, loaded));
       loaded.set(key, p);
     }
     return p;

@@ -24,6 +24,7 @@ import { componentHolding, layersDeletedWith, movedComponents } from "./structur
 import { shownFills } from "./text-paint";
 import { gradientSpecOf, isGradient } from "./gradient-of";
 import { errMsg } from "./util";
+import { letterS, lineH } from "./text";
 import { updatedSources, type CreateResolution } from "./creates";
 import { defsSaid } from "./component-build";
 import { nodeById } from "./node-lookup";
@@ -119,10 +120,11 @@ async function paintsOf(p: unknown, nameOf: VariableNames): Promise<unknown> {
   }
   return out;
 }
-/** The node fields a patch field is held in, where a variable can be bound (a `layout` or `box` key by its own name). */
+/** The node fields a patch field is held in, where a variable can be bound (a `layout`, `box` or `font` key by its own name). */
 const BOUND_IN: Readonly<Record<string, readonly string[]>> = {
   hidden: ["visible"], opacity: ["opacity"], text: ["characters"], runs: ["characters"],
   radius: ["topLeftRadius", "topRightRadius", "bottomLeftRadius", "bottomRightRadius"],
+  size: ["fontSize"], family: ["fontFamily"], weight: ["fontStyle", "fontWeight"], lineHeight: ["lineHeight"], letterSpacing: ["letterSpacing"],
   gap: ["itemSpacing"], padding: ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"], w: ["width"], h: ["height"],
 };
 /** The names of the variables `node`'s `fields` are bound to now, each once. */
@@ -167,7 +169,7 @@ async function oldOf(node: SceneNode, field: string, to: unknown, nameOf: Variab
     return out;
   }
   const value = rawOf(node, field, to);
-  if ((field === "layout" || field === "box") && typeof value === "object" && value !== null) {
+  if ((field === "layout" || field === "box" || field === "font") && typeof value === "object" && value !== null) {
     const out: Record<string, unknown> = {};
     for (const k of Object.keys(value)) out[k] = await withBound(node, k, Reflect.get(value, k), nameOf);
     return out;
@@ -194,6 +196,19 @@ async function effectsOf(list: unknown, nameOf: VariableNames): Promise<unknown>
   }
   return out;
 }
+/** What `t` has now of the `font` fields `keys`, as a patch writes them ("mixed" where its parts differ). */
+function fontNow(t: TextNode, keys: readonly string[]): Record<string, unknown> {
+  const or = <T, R>(v: T | PluginAPI["mixed"], f: (v: T) => R): R | "mixed" => (v === figma.mixed ? "mixed" : f(v));
+  const all: Record<string, unknown> = {
+    family: or(t.fontName, (f) => f.family), weight: or(t.fontName, (f) => f.style), variationSettings: or(t.fontName, (f) => f.variationSettings || null), size: or(t.fontSize, (v) => v),
+    lineHeight: or(t.lineHeight, lineH), letterSpacing: or(t.letterSpacing, (v) => letterS(v) || { unit: "px", value: 0 }),
+    case: or(t.textCase, (v) => v.toLowerCase()), decoration: or(t.textDecoration, (v) => v.toLowerCase()),
+    align: (t.textAlignHorizontal || "LEFT").toLowerCase(), valign: (t.textAlignVertical || "TOP").toLowerCase(),
+  };
+  const out: Record<string, unknown> = {};
+  for (const k of keys) if (all[k] !== undefined) out[k] = all[k];
+  return out;
+}
 /** The raw value `node` holds under a patch field that is no paint; undefined when the card cannot say. */
 function rawOf(node: SceneNode, field: string, to: unknown): unknown {
   const r = node as SceneNode & Partial<Record<string, unknown>>;
@@ -202,6 +217,7 @@ function rawOf(node: SceneNode, field: string, to: unknown): unknown {
     case "hidden": return !node.visible;
     case "opacity": return isNum(r.opacity) ? r.opacity : undefined;
     case "text": case "runs": return node.type === "TEXT" ? node.characters : undefined;
+    case "font": return node.type === "TEXT" && typeof to === "object" && to !== null ? fontNow(node, Object.keys(to)) : undefined;
     case "radius": return isNum(r.cornerRadius) ? r.cornerRadius : r.cornerRadius === figma.mixed ? "mixed" : undefined;
     case "box": return { w: Math.round(node.width), h: Math.round(node.height) };
     case "widthMode": return typeof r.layoutSizingHorizontal === "string" ? r.layoutSizingHorizontal.toLowerCase() : undefined;

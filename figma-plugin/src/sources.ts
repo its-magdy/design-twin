@@ -38,7 +38,8 @@ import { asLeft, backFrom, stillAsShown } from "./card-guard";
 import { fontUnder, keptSentence, meaning, watch } from "./kept";
 import { nodeById } from "./node-lookup";
 import { lockedAround } from "./locks";
-import { changesBefore } from "./patch";
+import { changesBefore, fontProblems } from "./patch";
+import { isPatchSet } from "../../bridge/src/patch-spec.ts";
 import { replaceProblem } from "./reactions";
 import { componentHolding, layerNodesDeletedWith, layersDeletedWith, mainsAmong, movedComponents, resolveStructureOps, type DeleteTarget, type MoveTarget } from "./structure";
 
@@ -884,6 +885,14 @@ export async function writeImpact(ops: readonly WriteOp[]): Promise<WriteImpactR
   const lookups = sourceLookups();
   const steps: WriteImpactStep[] = [];
   const layers = boundOnce();
+  // A patch's `font` the file lacks: refused as the write refuses it (patch.ts). A font's load changes nothing in the file.
+  const loads = new Map<string, Promise<string | null>>();
+  const loadFont = (f: FontName): Promise<string | null> => {
+    const k = f.family + "|" + f.style;
+    let p = loads.get(k);
+    if (!p) { p = figma.loadFontAsync(f).then(() => null, () => "missing"); loads.set(k, p); }
+    return p;
+  };
   // Each count reads the aliases the batch's earlier variable edits leave (an edit that makes B alias A carries A's
   // later change to B's layers); bindings other ops add or remove are not projected.
   const graph: AliasGraph = new Map();
@@ -915,6 +924,8 @@ export async function writeImpact(ops: readonly WriteOp[]): Promise<WriteImpactR
         }
         const fixed = nd && op.op === "setReactions" ? replaceProblem(nd) : null; // as the write refuses it
         if (fixed !== null) { steps.push({ index, op: op.op, problem: fixed }); continue; }
+        const font = nd && nd.type === "TEXT" && op.op === "patch" && isPatchSet(op.set) ? await fontProblems(nd, op.set.font, loadFont) : [];
+        if (font.length) { steps.push({ index, op: op.op, problem: font.join("; ") }); continue; }
         const c = nd ? componentOf(nd) : null;
         if (!nd || !c) continue; // not a source: an ordinary layer (or no node, which the write itself reports)
         const lib = libraryComponentProblem(nd);

@@ -1585,9 +1585,8 @@ same key comes back and the result is still in the file, it is updated instead o
   read: hand edits to the layers of a drawing (`svg`) or of a copy (`clone`), which have no spec of their own to be
   held to; a layer's place and order in its frame; a text's stroke side when the spec gives no `align`; layout grids
   and export settings. Not offered: the dry run does not carry these sentences (the card and the applied reply do); a
-  re-send gives no list of every layer edited by hand, only those whose edit it would lose or that refuse it; and a
-  `patch` still cannot set a text's `font` (use a text style, or re-send the spec). New `runs` over words they edited,
-  or new words over a text they coloured in part, are refused;
+  re-send gives no list of every layer edited by hand, only those whose edit it would lose or that refuse it. New `runs`
+  over words they edited, or new words over a text they coloured in part, are refused;
 - a frame whose children change order is reordered, and a layer the designer added inside keeps its place;
 - a layer moved into another frame of the result since the last send, which the spec still has where it was: if it, or a
   layer in it, was changed by hand, the batch is refused, and the error gives the `move` that puts it back (send that in
@@ -1621,6 +1620,7 @@ names them, and only the fields given change; each is checked with the rule the 
 | `name`, `hidden` | the layer name; `hidden: true` hides it, `false` shows it |
 | `opacity` | 0 to 1 |
 | `text`, `styles` | a TEXT's characters; `{text: style}` sets its text style; `{fill: style}` / `{stroke: style}` a paint style over the node's paints / strokes; `{effect: style}` an effect style over its effects (each by exact name, key or id) |
+| `font` | a TEXT's font in place, as in a tree spec but for `color` (use `fills`): each field given is set on the whole text, and one left out stays as it is, run by run (a bold word, a link). `case: "original"`, `decoration: "none"` and `valign: "top"` turn those off. On a text in a text style (or with a part in one) only `align` and `valign` are taken: anything else would take it out of its style, so it is refused. A font the file lacks is refused before anything changes, and in the dry run |
 | `runs` | a TEXT's characters in styled runs, as in a tree spec: the text is replaced whole, each run over the formatting its first character has now (or its text style), a link or list a run leaves out cleared; put back run by run if a later op fails |
 | `autoResize` | a TEXT: `width_and_height` \| `height` \| `truncate` \| `none` |
 | `fills` | `[{type: "solid", color, opacity?, tokens?: {color: variable}}]`, replacing the paints (`[]` for none) |
@@ -1637,7 +1637,7 @@ Before anything runs, the plugin checks that the node exists and has each field 
 frame, a gap on a frame without auto-layout, `fill` in a parent without auto-layout are refused by name), that every
 variable, text style, property and variant value resolves exactly as in a tree spec (a library variable named in a
 patch is imported only once the whole batch resolved), and that the fonts a text change needs load. Any other field
-(`font`, `x`, `children`, …) is refused by name. The reply is `{id}` per patch (with `unbound` when raw colours,
+(`type`, `x`, `children`, …) is refused by name. The reply is `{id}` per patch (with `unbound` when raw colours,
 spacing, radii, stroke weights or effects were set where a variable could stand). The dry run shows one row per field
 (`fields: [{field, to}]`) and the change in one sentence.
 

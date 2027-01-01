@@ -16,8 +16,8 @@
 import type { RadiusCorners } from "./doc-types.ts";
 import { nearestNames, quoteList } from "./name-match.ts";
 import {
-  FADED_RUN, LAYOUT_RULES, NODE_RULES, NUMBER_TOKEN_FIELDS, SIDES, STYLE_RULES, effectVariables, effectsCheck, fillsCheck, hex, isObj, isRefuse, nonNeg, objOf, objectProblems, oneOf,
-  propsCheck, rawEffects, rawPaint, ref, refuse, runFieldProblems, runProblems, runSummary, size, str, unit, type Check, type EffectSpec, type Rule, type TreeFill, type TreeRun,
+  FADED_RUN, FONT_RULES, LAYOUT_RULES, NODE_RULES, NUMBER_TOKEN_FIELDS, SIDES, STYLE_FONT_FIELDS, STYLE_RULES, effectVariables, effectsCheck, fillsCheck, hex, isObj, isRefuse, nonNeg, objOf, objectProblems, oneOf,
+  propsCheck, rawEffects, rawPaint, ref, refuse, runFieldProblems, runProblems, runSummary, size, str, unit, type Check, type EffectSpec, type Rule, type TreeFill, type TreeFont, type TreeRun,
 } from "./tree-spec.ts";
 
 /** The writable slice of `layout` a patch takes: the tree spec's, plus the values that turn a flag back off. */
@@ -43,6 +43,14 @@ export interface PatchStrokes {
   weights?: { top?: number; right?: number; bottom?: number; left?: number };
   align?: "inside" | "outside" | "center";
 }
+/** A patch's `font`: the tree spec's but its colour (`fills`), only the fields given change, plus the values that turn one off. */
+export type PatchFont = Omit<TreeFont, "color" | "valign" | "case" | "decoration"> & {
+  valign?: "top" | "center" | "bottom";
+  case?: NonNullable<TreeFont["case"]> | "original";
+  decoration?: NonNullable<TreeFont["decoration"]> | "none";
+};
+/** The fields of a (valid) patch's `font` a text style decides. */
+export const styledFontFields = (font: unknown): string[] => (isObj(font) ? STYLE_FONT_FIELDS.filter((k) => font[k] !== undefined) : []);
 /** A patch's `tokens`: a field → a variable's name, key or id, or null to unbind it (its current value stays). */
 export type PatchTokens = { [K in (typeof NUMBER_TOKEN_FIELDS)[number]]?: string | null } & { fills?: string | string[] | null; strokes?: string | string[] | null };
 /** What a patch sets on one node. Every field is optional; at least one is given. */
@@ -51,6 +59,8 @@ export interface PatchSet {
   hidden?: boolean;
   opacity?: number;
   text?: string;
+  /** a text's font: each field given is set on the whole text, the rest stay as they are, run by run */
+  font?: PatchFont;
   /** a text's characters in styled runs (the read's `runs`, tree-spec.ts TreeRun): its whole text is replaced by them */
   runs?: TreeRun[];
   /** a text's text style; the paint style its fills (`fill`) or strokes (`stroke`) take, over the paints `fills` /
@@ -86,6 +96,19 @@ const PATCH_STROKE_RULES: Readonly<Record<string, Rule>> = {
   align: oneOf("inside", "outside", "center"),
   paints: refuse("only solid stroke `colors` can be written yet"),
 };
+const PATCH_FONT_RULES: Readonly<Record<string, Rule>> = {
+  ...FONT_RULES,
+  color: refuse("set a text's colour with `fills`"),
+  valign: oneOf("top", "center", "bottom"),
+  case: oneOf("original", "upper", "lower", "title", "small_caps", "small_caps_forced"),
+  decoration: oneOf("none", "underline", "strikethrough"),
+};
+const fontCheck: Check = (v) => {
+  const bad = objOf(PATCH_FONT_RULES)(v);
+  if (bad !== null || !isObj(v)) return bad;
+  // `weightValue` and `fontStyle` follow `weight` and set nothing.
+  return Object.keys(v).every((k) => v[k] === undefined || k === "weightValue" || k === "fontStyle") ? "sets nothing; give `family`, `weight`, `size` or another field of a tree spec's `font`" : null;
+};
 const tokenValue: Check = (v) => (v === null ? null : ref(v));
 const tokenList: Check = (v) => (v === null ? null : typeof v === "string" ? ref(v) : Array.isArray(v) && v.length > 0 ? (() => { for (const [i, x] of v.entries()) { const bad = ref(x); if (bad !== null) return "[" + i + "] " + bad; } return null; })() : "must be a variable's name, key or id, a non-empty list of them, or null to unbind");
 const PATCH_TOKEN_RULES: Readonly<Record<string, Rule>> = {
@@ -119,6 +142,7 @@ export const PATCH_FIELDS: { readonly [K in PatchField]: Rule } = {
   effects: effectsCheck,
   styles: objOf(STYLE_RULES),
   text: str,
+  font: fontCheck,
   runs: NODE_RULES.runs,
   autoResize: oneOf("width_and_height", "height", "truncate", "none"),
   tokens: objOf(PATCH_TOKEN_RULES),
@@ -134,7 +158,6 @@ const NOT_PATCHED: Readonly<Record<string, string>> = {
   id: "the node is named by the op's `nodeId`",
   component: "swapping an instance's component cannot be written yet; set its `props`",
   x: "a patch does not move a node; `move` changes its parent", y: "a patch does not move a node; `move` changes its parent",
-  font: "a text's font cannot be patched yet; name a text style in `styles.text`",
   reactions: "a layer's prototype interactions are set with a setReactions op {nodeId, reactions}",
   href: "a link is set with the text: give `runs` (one run of the whole text, with its `href`, for a uniform link)",
   list: "a list is set with the text: give `runs` (each run with its `list`)",
@@ -208,6 +231,9 @@ export function checkPatch(set: unknown, path = "set"): { problems: string[]; su
     problems.push(...bad);
     if (!bad.length) runProblems(set, set.runs as TreeRun[], say);
   }
+  const own = styledFontFields(set.font);
+  if (own.length && isObj(set.styles) && set.styles.text !== undefined) say("`styles.text` sets " + own.map((k) => "`font." + k + "`").join(", ") + " too; give one of the two");
+  if (own.length && set.runs !== undefined) say("`runs` says the font of each run; give it there (`runs[].font`), not in `font`");
   const st = isObj(set.strokes) ? set.strokes : null;
   if (st && Array.isArray(st.colors) && t.strokes !== undefined && t.strokes !== null) {
     const n = typeof t.strokes === "string" ? 1 : Array.isArray(t.strokes) ? t.strokes.length : 0;
@@ -261,6 +287,8 @@ function unboundOf(set: Record<string, unknown>, t: Record<string, unknown>): nu
   const corners = [["tl", "topLeftRadius"], ["tr", "topRightRadius"], ["br", "bottomRightRadius"], ["bl", "bottomLeftRadius"]] as const;
   if (typeof set.radius === "number") { if (!corners.every(([, f]) => has(f))) c++; }
   else if (isObj(set.radius)) for (const [k, f] of corners) if (set.radius[k] !== undefined && !has(f)) c++;
+  // A text's font where a text style could stand, as a tree spec's text without one.
+  if (styledFontFields(set.font).length) c++;
   return c + rawEffects(set);
 }
 
