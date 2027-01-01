@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Checks an already-built screen against its Figma design, without changing any code. Use whenever the user asks whether code matches the design ("does this match the design?", "check the login screen against Figma", "is this pixel-accurate?", "what's off in this screen?") for a screen that exists in code and has an export under design/export/. To build use build-screen; for a changed design use sync-design; to review the design itself (not the code) use audit-design.
+description: Checks an already-built screen against its Figma design, without changing any code. Use whenever the user asks whether code matches the design ("does this match the design?", "check the login screen against Figma", "compare my build to the mockup", "is this pixel-accurate?", "what's off in this screen?") for a screen that exists in code and has an export under design/export/. To build use build-screen; for a changed design use sync-design; to review the design itself (not the code) use audit-design.
 argument-hint: "[screen name | path to the screen's export | path to the screen's code]"
 ---
 

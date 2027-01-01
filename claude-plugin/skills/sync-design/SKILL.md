@@ -1,6 +1,6 @@
 ---
 name: sync-design
-description: Updates already-built code after the Figma design changed, patching only what moved instead of rebuilding. Use whenever a screen that exists in code must catch up with its design ("the designer changed the header", "the design was updated, update my code", "what changed in the design since I built it?"), or the user re-pulled an export and asks what to do next. For a screen never built use build-screen; to just fetch a design use extract.
+description: Updates already-built code after the Figma design changed, patching only what moved instead of rebuilding. Use whenever a screen that exists in code must catch up with its design ("the designer changed the header", "the design was updated, update my code", "re-sync this screen with Figma", "the primary color changed", "what changed in the design since I built it?"), or the user re-pulled an export and asks what to do next. For a screen never built use build-screen; to just fetch a design use extract.
 argument-hint: "[screen name | path to the screen's export]"
 hooks:
   Stop:
@@ -165,7 +165,7 @@ writes the real path here, not there).
    dtwin list clients                                  # confirm the library file is connected
    dtwin pull --as-library "<library name>" --client "<the library file's name>"
    ```
-   (the extract skill says how to tell a consumed library from the screen file's own tokens). Skip this
+   (the extract skill's `references/pulls.md` says how to tell a consumed library from the screen file's own tokens). Skip this
    re-pull only when you have already confirmed nothing token/style/component-shaped changed.
 
 4. **Diff, and show it before editing.**

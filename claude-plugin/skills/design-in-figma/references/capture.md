@@ -2,10 +2,11 @@
 
 The page must be reachable (a dev server the user runs, a deployed URL, or an HTML file) and the project must have
 Playwright with its chromium; `--check` says whether it has (exit 3 names the install command for the user — never run
-it yourself). Run it in the directory the MCP server was started in (the project root):
+it yourself). Run it in the directory the MCP server was started in (the project root; `<scripts>`: SKILL.md gives the
+real path):
 
 ```bash
-bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/capture-page.js" --url http://localhost:5173/settings --width 1280,390
+bun --no-install --no-env-file "<scripts>/capture-page.js" --url http://localhost:5173/settings --width 1280,390
 ```
 
 - `--width` takes one width or several (one screen each); `--height` is the viewport's (800), and the whole document's
@@ -28,7 +29,7 @@ bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/capture-page.js" -
   is (the file name is sanitised — never build it from the screen's name):
 
   ```bash
-  bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/capture-page.js" --verify "<wrote.screen>"
+  bun --no-install --no-env-file "<scripts>/capture-page.js" --verify "<wrote.screen>"
   ```
 
   It compares the screen in the file with the page it was captured from, layer by layer, with the verify step's own

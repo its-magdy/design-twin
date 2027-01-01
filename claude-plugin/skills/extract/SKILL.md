@@ -1,6 +1,6 @@
 ---
 name: extract
-description: Gets a design out of Figma onto disk as JSON + assets through the local "Design Twin" plugin (free plan, no Figma API). Use whenever the user wants design data pulled, exported or re-pulled ("pull the login screen", "get the design system", "get me the colors", "set up my theme from Figma"), or a build task needs files that are missing from design/export/ or stale. Runs before any code, then hands off to build-screen. For a built screen whose design changed, use sync-design (it snapshots before re-pulling).
+description: Gets a design out of Figma onto disk as JSON + assets through the local "Design Twin" plugin (free plan, no Figma API). Use whenever the user wants design data pulled, exported, refreshed or re-pulled ("pull the login screen", "export this frame", "get the design system", "grab the components", "get me the colors", "set up my theme from Figma"), or a build task needs files that are missing from design/export/ or stale. Runs before any code, then hands off to build-screen. For a built screen whose design changed, use sync-design (it snapshots before re-pulling).
 argument-hint: "[what to pull: page, frame name, node id or Figma URL]"
 ---
 
@@ -28,7 +28,7 @@ one-time setup, `/designtwin:help`.
 | `references/cli.md` | Pulling with the `dtwin` CLI. |
 | `references/mcp.md` | Pulling through the MCP tools. |
 | `references/pulls.md` | The pull is not one plain screen: the cases listed under "Discover, then scope". |
-| `references/what-landed.md` | Checking a pull past the short form below: the other `manifest` keys, what a page or design-system pull writes, `pages/index.json` rows, `variables.json`, a pull's `warn` lines, asset names. |
+| `references/what-landed.md` | Checking a pull past the short form below: the other `manifest` keys, a warning that component properties could not be read, what a page or design-system pull writes, `pages/index.json` rows, `variables.json`, a pull's `warn` lines, asset names. |
 | `references/resolve-screen.md` | Finding a pulled screen by the name the user types. |
 | `references/cross-check.md` | A pull produced a screen and a design system: what each cross-check finding means and what it changes. |
 | `references/theme-tokens.md` | Turning the variables into a theme file: which input, what `tokens.js` writes, `--check`, `--lookup`, its warnings. |
@@ -56,9 +56,8 @@ Three ways to get data out, each with the same order and the same checks below:
 - **A registered MCP server** — load `references/mcp.md`: tool names, the call order, and `writeToDisk: true`, the
   simplest way to get files in an MCP session.
 
-What each is and how a connection gets opened is the **help** skill's job — use it if the user hasn't got a
-connection working yet. **Port 8787 has one owner at a time, and the owner shares**: while the MCP server, a
-`dtwin serve` daemon or another `dtwin` command holds it, ordinary `dtwin` commands route through it.
+No connection working yet: the **help** skill opens one. **Port 8787 has one owner at a time, and the owner
+shares**: while the MCP server, a `dtwin serve` daemon or another `dtwin` command holds it, ordinary `dtwin` commands route through it.
 
 ## Discover, then scope — never open with a whole-file pull
 
@@ -153,8 +152,7 @@ bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/cross-check.js" de
 
 Run it after any pull that produced both, and report its blockers and every warning that carries a `confirm`
 question (asked, with the default the build takes) before offering to build. Read `references/cross-check.md` before
-you report: what each finding means and what to do about it. `/designtwin:audit-design` runs the same pass as part
-of its report; this is the standalone form for when you have only just pulled.
+you report: what each finding means and what to do about it. `/designtwin:audit-design` runs the same pass.
 
 ## Tokens → a theme file the app can import
 

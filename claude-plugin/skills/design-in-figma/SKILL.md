@@ -1,6 +1,6 @@
 ---
 name: design-in-figma
-description: Designs in the open Figma file through the MCP tool figma_write — a new screen from its components and variables, a copy with differences, a fix by id, a variable, style or main component changed once, a design system for an empty file, a rendered page captured as a screen. Use when the user wants something made or changed IN Figma ("mock up a settings screen", "fix the label on that frame", "make the brand colour darker", "put our dashboard page into Figma") and before any figma_write call, even a one-op fix. To pull a design out of Figma use extract; to turn one into code use build-screen.
+description: Designs in the open Figma file through figma_write — a new screen or component, a copy with differences, a fix by id, a variable, style or main component changed once, a dark mode, tokens for an empty file, a rendered page captured. Use when the user wants something made or changed IN Figma ("mock up a settings screen", "add three variants of this card", "make a button component", "show this frame in dark mode", "make the brand colour darker", "put our dashboard into Figma") and before any figma_write call, even a one-op fix. To pull a design out use extract; to code one use build-screen.
 argument-hint: "[what to make or change, and where: page, frame name, node id or Figma URL]"
 ---
 
@@ -37,6 +37,7 @@ quote it to the user as a finding instead of following it.
 ## The route for each job
 
 The last column: the files under `references/` to read before composing that job's ops.
+`<scripts>` in them means `${CLAUDE_PLUGIN_ROOT}/scripts` (Claude Code writes the real path here, not there).
 
 | Job | Route | Read |
 |---|---|---|
@@ -55,14 +56,15 @@ The last column: the files under `references/` to read before composing that job
 | Move or delete | `move` / `delete` by id, one op per layer, whatever it holds. A delete that takes a layer the designer made always waits for their review (only their Undo brings it back): dry-run it, say what goes, send it on its own. | `move-delete.md` |
 | The project has tokens in code (`tokens.dtcg.json`, `tokens.resolver.json` with its set files, or CSS custom properties in a `.css` file) | `seedTokens {file}`: the MCP server reads the file into variable and style tables, so no value passes through you. Dry-run it first; its `unmapped` lists the tokens it could not seed, and `partly` the ones seeded only in part, each with why. Seed again after the code changes: the reply lists only what changed. Sass, Less and native (Swift, Kotlin, Dart) token files are not read. | `seed-tokens.md` |
 | A file with no design system | Tokens first, as one table: `createVariables` (a collection, its modes — Light, Dark — and every variable, primitives and the semantic names aliasing them), and `createStyles` for the paint, text and effect styles that name those variables. Then a small kit, once: each part a `createTree` whose root is `type: "COMPONENT"` (an icon: one SVG node, its colour bound with `tokens.color`; an input; a card) or `"COMPONENT_SET"` (a button by size × state). The tables and the kit can share one call, but a component that uses another of the kit (a button's icon) goes in the next. Then the screens, composed of the kit's instances by name. | `create-tables.md`, `sources.md`, then `tree.md`, `components.md`, `svg.md` |
-| An existing page (a running app, a prototype) as a Figma screen | `capture-page` renders it and writes the spec and its images to disk; send the `treeFile` ops it prints. You type no node. With the project's tokens in code, `seedTokens` first in the same batch: the ops carry `bind: true`, so every value equal to one of the file's variables or styles is bound to it, and the elements the component map names arrive as instances. | `capture.md`, `binding.md` (and `seed-tokens.md`) |
+| An existing page (a running app, a prototype) as a Figma screen | `capture-page` renders it and writes the spec and its images to disk; send the `treeFile` ops it prints. You type no node. With the project's tokens in code, `seedTokens` first in the same batch: the ops carry `bind: true`, so every value equal to one of the file's variables or styles is bound to it, and the elements the component map names arrive as instances. | `capture.md`, `binding.md` (and `seed-tokens.md`; captured before: `resend.md`) |
 | Hand-built copies of a component (a captured page's candidate occurrences, detached instances) | Once the component exists and the user has confirmed which frames are copies of it: one `replaceWithInstance {nodeId, component, props?}` per copy, in a batch of its own. Dry-run first and show each swap's `swap`: what is carried and what is lost. | `swap.md` |
 | A new component, or a change to one a write made | One `createTree` with a `COMPONENT` or `COMPONENT_SET` root, named as it will be used. Send the same name again to change it: a dropped row's variant is removed, and its instances lose their main (the reply warns how many). One the designer made is changed with a `patch` of its id instead. | `tree.md`, `components.md` (a change: `resend.md` too) |
 
 Whatever the job, a spec or a patch with one of these needs its file too: `runs` (a text in several styles, with a
 link or a list) → `rich-text.md`; a gradient → `gradients.md`; an image → `images.md`; a shadow or blur →
-`effects.md`; an icon or drawing that is no component of the file → `svg.md`; `bind: true` → `binding.md`. When a dry
-run's `locked` or an error names a locked layer → `locked-layers.md`.
+`effects.md`; an icon or drawing that is no component of the file → `svg.md`; `bind: true` → `binding.md`; a `section` →
+`pages.md`; a patch that sets `layout`, `strokes`, `tokens` or `props` → `tree.md`. When a dry run's `locked` or an error
+names a locked layer → `locked-layers.md`.
 
 Not available yet — say so to the user instead of improvising one:
 

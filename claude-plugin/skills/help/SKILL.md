@@ -1,6 +1,6 @@
 ---
 name: help
-description: Orientation, setup and troubleshooting for Design Twin, the free-plan Figma-to-code workflow. Use for discovery questions ("how does this work", "how do I connect Claude to Figma", "is there a CLI"), when a Figma task has no connection yet, and when something is broken (plugin won't import, port 8787 / EADDRINUSE, token / 401, plugin offline, MCP not connecting, empty library list, stale snapshot, scripts not found). Not for exporting (extract), reviewing (audit-design), building (build-screen), verifying (verify), syncing (sync-design) or editing Figma (design-in-figma).
+description: Orientation, setup and troubleshooting for Design Twin, the free-plan Figma-to-code workflow. Use for questions ("how does this work", "how do I connect Claude to Figma", "is there a CLI", which export path to use), when a Figma task has no connection yet, and when something is broken (plugin won't import, port 8787 / EADDRINUSE, token / 401, plugin offline, MCP not connecting, empty library list, stale snapshot, scripts not found). Not for exporting (extract), reviewing (audit-design), building (build-screen), verifying (verify), syncing (sync-design) or editing Figma (design-in-figma).
 argument-hint: "[question or symptom]"
 ---
 
@@ -28,7 +28,7 @@ memory. (`<plugin>` in these files means `${CLAUDE_PLUGIN_ROOT}`, the installed 
 | `references/troubleshooting.md` | Something is broken — match the symptom, give the fix. |
 | `references/setup.md` | Setting up by hand, step by step, or upgrading. |
 | `references/cli.md` | What each `dtwin` command does. |
-| `references/bridge-port.md` | Who holds port 8787, what happens when that process ends, two bridges, Windows. |
+| `references/bridge-port.md` | Who holds port 8787, what happens when that process ends, two bridges, "not certain which Figma file", Windows. |
 | `references/pull-output.md` | Which files a pull wrote, or an export that looks incomplete. |
 
 Nothing here is headless: the target Figma file must be **open in the desktop app with the "Design Twin" plugin
@@ -46,8 +46,7 @@ running** (Figma desktop → Plugins → Development → Design Twin).
 **Use what is already set up.** `mcp__designtwin__*` tools in this session (a `.mcp.json` registering
 `designtwin`, e.g. from `dtwin init --mcp`; under another registration key the prefix differs — the same `figma_*`
 tools count) → the MCP tools; else `dtwin` on PATH → the CLI; nothing installed → the plugin's export buttons
-(manual export needs nothing and always works). Reach for the CLI or MCP once someone's pulling repeatedly or wants
-Claude to query Figma live.
+(manual export needs nothing and always works).
 
 **The one thing to say up front: port 8787 (loopback) has one owner at a time, and the owner shares.** While the
 MCP server, a daemon (`dtwin serve`) or another `dtwin` command holds it, ordinary `dtwin` commands and a second
@@ -68,7 +67,8 @@ command is shorthand for a flag (`dtwin list pages` = `dtwin --list-pages`) and 
 - **Anything not working → `dtwin doctor` first.** It checks the token, the port, the daemon, whether the plugin
   can connect (and whether it has the *right* token) and the project, changes nothing, and prints the next step for
   each problem.
-- The rest, each explained in `references/cli.md`: `dtwin whoami`, `dtwin list clients`, `dtwin list` /
+- The rest, each explained in `references/cli.md`: `dtwin whoami`, `dtwin list clients` (several Figma
+  files open: every command needs `--client <part of the file name>`), `dtwin list` /
   `list pages` / `list children <id>` (discover cheaply before pulling anything heavy), `dtwin list libraries`
   (slow), `dtwin pull` with `--node`, `--page`, `--all-pages`, `--selection`, `--design-system`,
   `--as-library`, `--variant-visuals`, `dtwin screenshot <id>`, and `dtwin serve` / `stop` / `status` to keep
