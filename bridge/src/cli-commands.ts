@@ -237,10 +237,11 @@ export const GUARDS: readonly Guard[] = [
   { kind: "cross", family: "token", others: ["scope", "screenshot", "daemon", "index", "readOpts"],
     say: (c, o) => `${c} manages the stored bridge token — it cannot be combined with ${o.join(" / ")}. Run it on its own, then run your command.` },
   { kind: "within", family: "token", say: (f) => `${f.join(" and ")} are different commands — pass only one.` },
-  // --token-file names a token to READ; these three act on the STORED one, so beside them it would be
-  // silently ignored. --show-token is the one token command where it applies (print the token in that file).
-  { kind: "tokenFile", ignoredBy: ["tokenStatus", "rotateToken", "forgetToken"],
-    say: (c) => `${c} acts on the stored token, so --token-file would be silently ignored. Drop it (or, for --rotate-token/--forget-token, edit that file directly).` },
+  // --token-file names a token to READ; these two act on the STORED one, so beside them it would be
+  // silently ignored. It applies to the two that report: --show-token prints the token in that file, and
+  // --token-status says what a bridge given that file would use.
+  { kind: "tokenFile", ignoredBy: ["rotateToken", "forgetToken"],
+    say: (c) => `${c} acts on the stored token, so --token-file would be silently ignored. Drop it (or edit that file directly).` },
 ];
 
 // ---- verbs: the first word of `dtwin <verb>`
@@ -283,9 +284,10 @@ export const SEED_HELP =
   "  a components.json that is not valid JSON, or not an object, is refused and left as it is. So is\n" +
   "  one where an entry it would fill is not an object, such as \"Button\": \"src/Button.tsx\"\n" +
   "  (null counts as not filled in yet). A mapping that carries only a node id is named through\n" +
-  "  <outDir>/design-system.json when one is there (export it first); without it, such a mapping is\n" +
-  "  skipped. A warning names each one, and each Code Connect file it could not read. Fill in each\n" +
-  "  entry's \"import\" and \"props\" by hand afterwards.";
+  "  <outDir>/export/design-system.json (or <outDir>/design-system.json on the older flat layout),\n" +
+  "  so export the design system first; without it, such a mapping is skipped. A warning names each\n" +
+  "  one, and each Code Connect file it could not read. Fill in each entry's \"import\" and \"props\"\n" +
+  "  by hand afterwards.";
 
 // `--help` must never be the thing that STARTS a server: `dtwin mcp --help` prints this and exits.
 export const MCP_HELP =
@@ -461,7 +463,9 @@ export const VERB_ROWS = [
       "  show     print the token, to paste into the plugin's \"Bridge token\" field\n" +
       "  rotate   mint a new one (you must re-paste it into the plugin)\n" +
       "  forget   delete the saved token\n\n" +
-      "  FIGMA_BRIDGE_TOKEN in the environment overrides the saved file. `dtwin token` says which won.",
+      "  A token file (--token-file <path>, else FIGMA_BRIDGE_TOKEN_FILE) is used before FIGMA_BRIDGE_TOKEN, and that\n" +
+      "  before the saved token. `dtwin token` says which one a bridge uses; `status` and `show` take --token-file,\n" +
+      "  and answer for a run that is given that file.",
   },
   { word: "doctor", to: "routed", usage: "  dtwin doctor [--wait N] [--json]         # diagnose the setup; changes nothing. See doctor --help" },
   { word: "init", to: "routed", usage: "  dtwin init [--mcp] [--dry-run]           # set up the project you are building. See init --help" },

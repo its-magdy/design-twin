@@ -23,7 +23,7 @@
 // --token-file used to reach server-core by being written into process.env before a dynamic import, because the
 // token was resolved at that module's load. It is now an argument here.
 import * as tokenStore from "./token-store.ts";
-import type { ResolvedToken } from "./token-store.ts";
+import type { TokenSetting } from "./token-store.ts";
 import { ALLOWED_PORTS, parsePortEnv, portProblem } from "./ports.ts";
 import os from "node:os";
 import path from "node:path";
@@ -33,7 +33,7 @@ import { errMsg } from "./errmsg.ts";
 import type { DaemonAddress } from "./daemon.ts";
 
 /** The effective token, or why none could be resolved. */
-export type TokenSetting = { ok: true; resolved: ResolvedToken } | { ok: false; error: unknown };
+export type { TokenSetting };
 
 export interface MaxPayload { mb: number; bytes: number; warning?: string }
 
@@ -81,11 +81,26 @@ export function readSettings({ env = process.env, tokenFile }: SettingsInput = {
 }
 
 /** THE token resolution every caller goes through: `tokenFile` (the flag) or FIGMA_BRIDGE_TOKEN_FILE, then
- *  token-store's precedence. Never persists, never throws. */
+ *  token-store's precedence. Never persists, never throws. `dtwin token status` and doctor report on its result
+ *  (token-store.ts status), so they name the source a bridge uses.
+ *  `next` is the same resolution with the setting in use taken away (the flag, else FIGMA_BRIDGE_TOKEN_FILE, else
+ *  FIGMA_BRIDGE_TOKEN), so a line that says what comes next names what a bridge would then pick. */
 export function tokenSetting({ env = process.env, tokenFile }: SettingsInput = {}): TokenSetting {
+  const active = resolveToken(env, tokenFile, true);
   const file = tokenFile ?? (env.FIGMA_BRIDGE_TOKEN_FILE || null);
+  const without = file && tokenFile != null ? resolveToken(env, undefined, true)
+    : file ? resolveToken({ ...env, FIGMA_BRIDGE_TOKEN_FILE: undefined }, undefined, true)
+    : active.ok && active.resolved.source === "env" ? resolveToken(env, undefined, false)
+    : null;
+  return { ...active, next: without ? tokenStore.sourceOf(without) : null };
+}
+
+function resolveToken(env: NodeJS.ProcessEnv, tokenFile: string | null | undefined, envToken: boolean): TokenSetting {
+  const file = tokenFile ?? (env.FIGMA_BRIDGE_TOKEN_FILE || null);
+  // Which of the two named the file: an error and `dtwin token status` name that one.
+  const tokenFileSetting = tokenFile != null ? "--token-file" : "FIGMA_BRIDGE_TOKEN_FILE";
   try {
-    return { ok: true, resolved: tokenStore.resolve({ tokenFile: file, persist: false }) };
+    return { ok: true, resolved: tokenStore.resolve({ tokenFile: file, tokenFileSetting, persist: false, envToken }) };
   } catch (e) {
     return { ok: false, error: e };
   }

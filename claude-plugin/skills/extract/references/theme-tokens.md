@@ -97,7 +97,9 @@ constructor parameter the app fills), SwiftUI a `TextStyleToken` applied with `.
 React Native a style object — in a `TypographyTokens` type. Effect styles go in `EffectTokens`: each style's drop
 shadows (`card`), inner shadows (`cardInner`), layer and background blur (`cardBlur`, `cardBackgroundBlur`) as the
 platform's shadow type (Compose 1.9+ `Shadow`, SwiftUI `ShadowToken`, Flutter `BoxShadow`, React Native `boxShadow`),
-shadow radius as Figma's blur radius and blurs as Figma's value. A value that cannot be written without guessing (a
+shadow radius as Figma's blur radius and blurs as Figma's value. Several shadows of one style keep Figma's order (its
+last is on top) in the Compose, SwiftUI and Flutter files; the React Native list is in reverse, because `boxShadow`
+paints its first on top, as CSS does. A value that cannot be written without guessing (a
 percent length with no font size, a weight name it cannot read, a progressive blur, noise or glass) is left out with a
 warning. A Compose file also gets Material 3 `LightColorScheme` / `DarkColorScheme` when exactly one collection has a
 Light and/or Dark mode and colour names that are Material 3 roles under one group (`Schemes/Primary`, `Schemes/On

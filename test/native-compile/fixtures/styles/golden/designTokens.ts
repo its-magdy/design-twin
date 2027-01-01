@@ -95,10 +95,11 @@ export const typographyTokens = {
 } as const;
 
 /** Figma effect styles. A shadow list is the boxShadow style (React Native 0.76+, New Architecture); blurRadius is Figma's
- *  radius. A blur (…Blur, …BackgroundBlur) is Figma's value: the blur filter takes half of it. */
+ *  radius. Several shadows are in reverse of Figma's list: boxShadow paints its first on top, as CSS does, and Figma its last.
+ *  A blur (…Blur, …BackgroundBlur) is Figma's value: the blur filter takes half of it. */
 export const effectTokens = {
   /** Elevation/Card — drop shadows */
-  elevationCard: [{ offsetX: 0, offsetY: 2, blurRadius: 4, spreadDistance: 0, color: "#0000001a" }, { offsetX: 0, offsetY: 8, blurRadius: 24, spreadDistance: -4, color: "#00000026" }],
+  elevationCard: [{ offsetX: 0, offsetY: 8, blurRadius: 24, spreadDistance: -4, color: "#00000026" }, { offsetX: 0, offsetY: 2, blurRadius: 4, spreadDistance: 0, color: "#0000001a" }],
   /** Elevation/Pressed — drop shadows */
   elevationPressed: [{ offsetX: 0, offsetY: -1, blurRadius: 1, spreadDistance: 0, color: "#00000014" }],
   /** Elevation/Pressed — inner shadows */

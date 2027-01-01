@@ -41,7 +41,8 @@ in the Figma file, once you allow edits, and by default you approve each change 
 > which commands you can run, and which Figma clicks only the user can do.
 
 You need the **Figma desktop app** (any plan, including free) and **Claude Code**. Run the commands in the root of
-the app you are building.
+the app you are building. For a web app, the build ends by measuring the screen in a browser: that needs your dev
+server running and Playwright in the project (it asks before installing anything).
 
 1. Install the `dtwin` CLI. Homebrew brings Bun with it; with `bun add`, install [Bun](https://bun.sh/install) first.
    ```bash
@@ -85,8 +86,8 @@ Something not working? `dtwin doctor` checks every piece and prints the next ste
 `/designtwin:help` covers the rest. When doctor can reach a running `dtwin serve` or Claude Code's MCP server, it
 asks that about the plugin. If the port is taken and it can't reach either, it skips the plugin check and says so.
 
-To check a web build against the design afterwards, `/designtwin:verify` needs your dev server running and Playwright
-in the project (it asks before installing anything).
+To check a web build against the design again later, run `/designtwin:verify`. It needs the same dev server and
+Playwright.
 
 Other install routes (npm, a clone), what `dtwin init` writes and the steps an agent can run for you are in
 [`docs/setup.md`](docs/setup.md).

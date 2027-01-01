@@ -19,20 +19,27 @@
 // re-exposed here):
 //   platform          "web"|"ios"|"android"|"react-native"|"flutter" — what the findings assume
 //   platformAssumed   true when no platform was given and "web" was guessed
+//   crossFile         the cross-check run on the same screen (cross-check.ts): { inputs, summary, findings,
+//                     notChecked, … }; notChecked says which checks a missing file left out. Its findings are
+//                     also in `findings` below, each with `crossFile: true`
 //   grid              the spacing step the off-grid check used (px)
+//   gridAssumed       true when no --grid was given and 4 was used
+//   gridMismatch      the step the design system's own spacing tokens use when it is not `grid`, else null
 //   screenStatesScope { rootsAudited, singleFrame } — how much was looked at, so "not-found" below
 //                     can be read correctly ("not in this frame" vs "nowhere")
 //   screens           [label] — one per audited root, from the input's label/filename
+//   nodeIds           [id] — the root node id(s) audited (how a re-run finds an earlier report of the same screen)
 //   summary           { blockers, warnings, info } — counts by severity
 //   hiddenLayers      { nodesSkipped, crossFileFindingsOmitted } — layers switched off in Figma
 //                     (`hidden: true` on the node or an ancestor): no finding cites one
+//   overridesUnmatched [override + why] — only when an <out>.overrides.json entry was not applied (it matched no
+//                     finding, was too broad, named a code that cannot be a blocker, or had no decidedBy)
 //   tokenBinding      { color|typography|spacing|radius|effects: { bound, total, pct|null } }
 //   components        [{ name, kind, known, present[], missing[], note?, sampled?, catalog?, matchedBy? }]
 //   screenStates      { loading, empty, error, validation? }: "designed"|"not-found"|"not-applicable"
 //                     (validation only when an input was audited; empty is not-applicable for a dialog)
 //   annotations       [{ nodeId, nodeName, label }] — what the designer wrote in the file
 //   questions         [string] — plain prose, one decision the export cannot answer per entry
-//   overridesUnmatched [override] — only when an <out>.overrides.json entry matched no finding
 //   findings          [{ severity, code, id, message, nodeId?, nodeName?, screen?, path?, overridden?, ...extra }]
 //                     where `extra` is per-code (e.g. { component, missing } on
 //                     missing-component-states, { category } on low-token-binding)

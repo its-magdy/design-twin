@@ -1427,7 +1427,10 @@ function normWeight(v) {
   if (v == null) return null;
   if (typeof v === "number") return v;
   const s = String(v).trim();
-  if (/^\d+(?:\.\d+)?$/.test(s)) return Number(s);
+  const NUMBER = /^\d+(?:\.\d+)?$/;
+  if (NUMBER.test(s)) return Number(s);
+  const upright = s.replace(/\b(?:italic|oblique)\b/gi, "").trim();
+  if (NUMBER.test(upright) && Number(upright) >= 100 && Number(upright) <= 1e3) return Number(upright);
   const name = s.toLowerCase().replace(/[^a-z]/g, "");
   const key = name === "italic" || name === "oblique" ? "regular" : name.replace(/(italic|oblique)$/, "");
   return WEIGHTS[key] != null ? WEIGHTS[key] : null;
@@ -2585,7 +2588,8 @@ function rnEffects(L, effects, type) {
   L.push(
     "",
     "/** Figma effect styles. A shadow list is the boxShadow style (React Native 0.76+, New Architecture); blurRadius is Figma's",
-    " *  radius. A blur (\u2026Blur, \u2026BackgroundBlur) is Figma's value: the blur filter takes half of it. */",
+    " *  radius. Several shadows are in reverse of Figma's list: boxShadow paints its first on top, as CSS does, and Figma its last.",
+    " *  A blur (\u2026Blur, \u2026BackgroundBlur) is Figma's value: the blur filter takes half of it. */",
     `export const ${v} = {`
   );
   for (const e of effects) {
@@ -2594,7 +2598,7 @@ function rnEffects(L, effects, type) {
       L.push(`  ${e.id}: ${num(e.radius)},`);
       continue;
     }
-    L.push(`  ${e.id}: [${e.shadows.map((x) => `{ offsetX: ${num(x.x)}, offsetY: ${num(x.y)}, blurRadius: ${num(x.radius)}, spreadDistance: ${num(x.spread)}, color: ${str(hexOf(x.color))}${x.inner ? ", inset: true" : ""} }`).join(", ")}],`);
+    L.push(`  ${e.id}: [${[...e.shadows].reverse().map((x) => `{ offsetX: ${num(x.x)}, offsetY: ${num(x.y)}, blurRadius: ${num(x.radius)}, spreadDistance: ${num(x.spread)}, color: ${str(hexOf(x.color))}${x.inner ? ", inset: true" : ""} }`).join(", ")}],`);
   }
   L.push("} as const;");
 }
@@ -2675,6 +2679,7 @@ function nativeNames(designSystem, platform, opts) {
   });
   const textType = freeTypeName("Typography", taken), effectType = freeTypeName("Effect", taken);
   const text = textModel(opts && opts.textStyles, designSystem, textType, quiet);
+  for (const [type, what] of [[textType, "text styles"], [effectType, "effect styles"]]) for (const name of /* @__PURE__ */ new Set([of(type), type])) rows.push({ figma: what, name, inUse: true });
   for (const t of text) member(textType, t.source, t.id);
   if (p === "compose") for (const [family, id] of familyIds(text)) rows.push({ figma: `font ${family}`, name: id });
   for (const e of effectModel(opts && opts.effectStyles, designSystem, effectType, quiet)) member(effectType, e.source, e.id);
@@ -2764,8 +2769,7 @@ function textModel2(s, env, warnings) {
   let weight;
   if (typeof s.weight === "string" && s.weight.trim()) {
     t.italic = /italic|oblique/i.test(s.weight);
-    const bare = s.weight.replace(/\b(italic|oblique)\b/gi, "").trim();
-    const w = fontWeightOf({ weight: /^\d+(?:\.\d+)?$/.test(bare) ? bare : s.weight });
+    const w = fontWeightOf({ weight: s.weight });
     if (w === null) warnings.push(`${label}: font style "${s.weight}" names no weight from 1 to 1000 this emitter can read \u2014 written without a font weight`);
     else weight = num2(w);
   }
@@ -3119,8 +3123,10 @@ var typesAround = (x) => {
 function renamesOf(before, now, old, text, sameCatalog = false) {
   const rows = now.flatMap((n, i) => {
     const b = before[i];
-    return n && b && text.has(wordOf(n)) ? [{ b, n, changed: b.name !== n.name }] : [];
+    return n && b && !n.inUse && text.has(wordOf(n)) ? [{ b, n, changed: b.name !== n.name }] : [];
   });
+  const inUse = new Set(now.flatMap((n) => n && n.inUse ? [wordOf(n)] : []));
+  const earlierWords = new Set(before.flatMap((b) => b ? [wordOf(b)] : []));
   const changed = rows.filter((r) => r.changed);
   const isOf = (r, word) => {
     if (!r.n.commented) {
@@ -3160,7 +3166,8 @@ function renamesOf(before, now, old, text, sameCatalog = false) {
     if (word === wordOf(r.n)) return !mine && another() ? "no" : "maybe";
     const others = owners.get(word) ?? [];
     if (others.length && others.every((o) => wasElsewhere(o, word))) return "yes";
-    if (old.has(wordOf(r.n)) && (others.length > 0 || isOf(r, wordOf(r.n)) && !mine)) return "no";
+    const stylesType = inUse.has(word) && !earlierWords.has(wordOf(r.n));
+    if (old.has(wordOf(r.n)) && (others.length > 0 || stylesType || isOf(r, wordOf(r.n)) && !mine)) return "no";
     if (another() && !mine) return "no";
     return isRespelled(r.n.figma) && (!others.length || mine !== another()) ? "yes" : "maybe";
   };

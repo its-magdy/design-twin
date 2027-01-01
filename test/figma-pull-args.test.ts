@@ -99,8 +99,9 @@ console.log("\nfigma-pull args — command ownership guards:");
   check("two daemon commands are refused", err(["--serve", "--stop"]) === "--serve / --stop / --daemon-status are different commands — pass only one.");
   check("two token commands are refused, named in the command table's order", err(["--rotate-token", "--show-token"]) === "--show-token and --rotate-token are different commands — pass only one.");
   check("a token command beside a daemon command names the daemon command", /^--token-status manages the stored bridge token — it cannot be combined with --serve\./.test(err(["--token-status", "--serve"]) ?? ""));
-  check("--token-file beside --token-status is refused, beside --show-token it is not",
-    /^--token-status acts on the stored token/.test(err(["--token-status", "--token-file", "/x"]) ?? "") && err(["--show-token", "--token-file", "/x"]) === null);
+  check("--token-file beside --rotate-token or --forget-token is refused; beside --token-status and --show-token, which report on it, it is not",
+    /^--rotate-token acts on the stored token/.test(err(["--rotate-token", "--token-file", "/x"]) ?? "") && /^--forget-token acts on the stored token/.test(err(["--forget-token", "--token-file", "/x"]) ?? "")
+    && err(["--token-status", "--token-file", "/x"]) === null && err(["--show-token", "--token-file", "/x"]) === null);
   check("--json is refused on an export and allowed on an index command", /^--json applies to the commands that PRINT/.test(err(["--page", "A", "--json"]) ?? "") && err(["--list-clients", "--json"]) === null);
   check("--variant-visuals is the one read option --design-system accepts", err(["--design-system", "--variant-visuals"]) === null
     && /^--css is a read option for a node\/page walk — --design-system skips/.test(err(["--design-system", "--variant-visuals", "--css"]) ?? ""));
