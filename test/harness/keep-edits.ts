@@ -2111,7 +2111,8 @@ export const cases: Case[] = [{
     await w3.send({ type: "set-review-writes", on: true });
     const { reply, card, from } = await carded(w3, [tree("New")]);
     let typed = false;
-    await timed(w3, () => press(w3, card, "apply"), (n) => { if (n === 3 && !typed) { typed = true; named(w3, "T35").characters = "Mine"; } });
+    // (The card closes as the batch starts, and the batch gives Figma turns before its first op: waited for until it is back.)
+    await timed(w3, async () => { await press(w3, card, "apply"); await tick(() => typed && stateOf(w3)?.state === "waiting"); }, (n) => { if (n === 3 && !typed) { typed = true; named(w3, "T35").characters = "Mine"; } });
     ok(`[RESEND-FONTS] a later text typed over partway: it stays, the rest goes back, the card is shown anew (${String(stateOf(w3)?.note)})`,
       typed && all(w3, "Old", { 35: "Mine" }) && stateOf(w3)?.state === "waiting" && w3.posted.slice(from).filter((m) => m.type === "review").length === 2);
     await press(w3, card, "reject");
