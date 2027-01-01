@@ -437,8 +437,8 @@ open file is seen), then each file's `hello` (so it is named).
 6. **Plugin files** — the per-user plugin copy `dtwin plugin` manages: installed or not, where, and whether it
    matches this dtwin.
 7. **Project** (the current directory) — `design/`, `design/target.json` and the profile build-screen will use
-   (bundled or custom, plus the project's own `design/profile.md` when it exists), which export LAYOUT it
-   found, the age of the last export (its newest stamp; stale past 24h), **which Figma files that export mixes**, the component map
+   (bundled or custom, plus the project's own `design/profile.md` when it exists), whether a
+   second export sits directly in `design/`, the age of the last export (its newest stamp; stale past 24h), **which Figma files that export mixes**, the component map
    (`design/codeconnect.local.json`, or the older repo-root location), and the `.mcp.json`
    registration (a legacy `figma` key still works; new setups use `designtwin`). A registered entry that
    cannot start — its command or `figma-mcp.ts` missing, Node-shaped (`node`, `npx`), bun

@@ -576,7 +576,7 @@ async function run({ cwd = process.cwd(), waitSec, onCheck, onWait, settings, ob
 // A skipped check (the plugin probe could not run: a port held by something else, no token yet) is not advice like an
 // ordinary warn — a check that was supposed to answer "can this project actually pull anything" never ran. `ok: true`
 // beside one of those is worse than `ok: false`: it tells an automated caller (or a human skimming --json) that
-// everything was verified when it wasn't. A warn about project state (stale export, legacy layout, no map) is real
+// everything was verified when it wasn't. A warn about project state (stale export, a second export beside it, no map) is real
 // advice and does not flip the roll-up.
 function reportOk(checks: readonly Check[]): boolean {
   return !checks.some((c) => c.status === "fail" || c.skipped === true);

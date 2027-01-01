@@ -5,8 +5,8 @@
 //
 //   - sources: what the export draws on — the screens of each Figma file (and those pulled before rows were stamped,
 //     a group of their own, never another source's), the design system, a page walk's own index when it lists no
-//     screen, and (only when nothing above carries a stamp) a top-level screen doc of the older flat layout. Each
-//     with its newest stamp, its age, and why it has none ("missing" / "unparseable").
+//     screen, and (only when nothing above carries a stamp) a top-level screen doc, saved by hand from the
+//     plugin's Download button. Each with its newest stamp, its age, and why it has none ("missing" / "unparseable").
 //   - newest: the newest parseable stamp of them all, and which source and file it came from. An export mixing a
 //     design system from one Figma file with screens from another is dated, and attributed, by what was pulled last
 //     — never by whichever single document happened to be read first.
@@ -61,7 +61,7 @@ export function snapshotAge(doc: unknown, now?: number): SnapshotAge {
 /** One thing the export draws on. */
 export interface ExportSource {
   /** `screens`: the indexed screens of one Figma file; `design-system`; `page-walk`: pages/index.json's own stamp, for
-   *  an index listing no screen; `screen-doc`: a top-level screen doc of the older flat layout */
+   *  an index listing no screen; `screen-doc`: a top-level screen doc, saved by hand from the plugin's Download button */
   readonly kind: "screens" | "design-system" | "page-walk" | "screen-doc";
   /** the Figma file it came from (a screen doc's `screen` label stands in); null when not recorded */
   readonly sourceFile: string | null;
@@ -117,10 +117,10 @@ export interface ExportVerdict {
   readonly lastScreen: LastScreenExport | null;
 }
 
-// A top-level design/<Screen>.json (the older flat layout's single-screen pull) is identified by SHAPE: design/ also
-// holds files this tool GENERATES from an export — tokens.dtcg.json, tokens.resolver.json, target.json, an audit
+// A top-level <Screen>.json (one screen, saved by hand from the plugin's Download button) is identified by SHAPE: an
+// export dir the user names can also hold files this tool GENERATES from an export — tokens.dtcg.json, tokens.resolver.json, target.json, an audit
 // report — which carry no export stamp and must never be mistaken for the export. A real one carries `nodes[]` (a
-// single-screen pull) or `layers[]`/`pageDirs[]` (a page walk); a blacklist would need updating with every new output.
+// single screen) or `layers[]`/`pageDirs[]` (a page walk); a blacklist would need updating with every new output.
 function looksLikeExport(doc: unknown): boolean {
   if (!doc || typeof doc !== "object") return false;
   const files = field(doc, "files");
@@ -173,8 +173,8 @@ function verdictOf(fresh: ExportFreshness, now: number): ExportVerdict {
   // do not (those rows stay unattributed — some may be an earlier walk's — and the walk says what it was).
   const unrecorded = fresh.screens.some((g) => g.sourceFile === null);
   if (fresh.index && (!fresh.screens.length || (unrecorded && fresh.index.sourceFile))) add("page-walk", fresh.index.sourceFile, fresh.index.exportedAt, fresh.index.from);
-  // The older flat layout's single-screen pull wrote only design/<Screen>.json: an export too, consulted only when
-  // nothing above is stamped. A stamped one wins over an unstamped one (design/variables.json — export-shaped, written
+  // A screen saved by hand from the plugin's Download button is only <Screen>.json, with no index: an export too,
+  // consulted only when nothing above is stamped. A stamped one wins over an unstamped one (variables.json — export-shaped, saved
   // beside the screen doc, carrying no exportedAt of its own — is the case that forces it); an unstamped one is still
   // reported, with its warning, rather than "nothing exported".
   if (!sources.some((s) => s.exportedAt)) {

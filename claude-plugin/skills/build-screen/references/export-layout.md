@@ -237,7 +237,7 @@ same files arrive FLAT with `__` where the CLI writes `/`:
 
 Browsers are required to strip directory information from a download, so the hierarchy is encoded in
 the filename. Each `file` pointer already matches what landed on disk, so **the rule is unchanged**:
-open `design/export/<file>` verbatim, whichever layout you're looking at. Either re-nest them into
+open `design/export/<file>` verbatim, whichever naming you're looking at. Either re-nest them into
 `design/export/pages/…` or just follow the pointers.
 
 ## Single-screen exports, assets, config maps
