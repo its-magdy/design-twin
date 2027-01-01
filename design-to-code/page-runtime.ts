@@ -3,7 +3,7 @@
 //
 // Why: page.evaluate serialises a function with Function.prototype.toString() and runs the TEXT in the page, so a page-side
 // function (probe-page.ts, probe-drive.ts, probe-behaviour.ts) can reach no module helper. installPageRuntime is serialised the
-// same way and runs from the probe's init script (verify-probe.ts INIT_SCRIPT, on every navigation of every probe page), so
+// same way and runs from the probe's init script (probe-browser.ts INIT_SCRIPT, on every navigation of every probe page), so
 // a page-side function may reference exactly one thing outside its own body: `window.__dt` (the PageRuntime of page-dom.ts).
 //
 // installPageRuntime itself is SELF-CONTAINED (every helper nested, nothing outside it but the page's globals) — a stray
@@ -515,8 +515,8 @@ export function installPageRuntime(): void {
     const area = (e: PageElement, q: PageBox): number => { const c = clipped(e, q); return c ? Math.max(0, c.x1 - c.x0) * Math.max(0, c.y1 - c.y0) : Infinity; };
     const els: PageElement[] = [];
     const texts: Array<{ t: PageNode; e: PageElement }> = [];
-    // an explicit stack, in document order (an element, its text, its shadow root's
-    // text and elements, then its light children)
+    // an explicit stack, depth first: an element, its own text, its open shadow root's own text, then the shadow root's
+    // children before the light ones
     const todo: PageElement[] = [box];
     for (let e = todo.pop(); e; e = todo.pop()) {
       if (tick()) return `more than ${OWN_WORK_CAP} boxes to check`;
@@ -751,7 +751,7 @@ export function installPageRuntime(): void {
   Object.defineProperty(window, "__dt", { value: dt, configurable: true });
 }
 
-/** The runtime as a script: what the probe's init script runs first in every document (verify-probe.ts INIT_SCRIPT), and what
+/** The runtime as a script: what the probe's init script runs first in every document (probe-browser.ts INIT_SCRIPT), and what
  *  a test evaluates in a page it built with setContent (no navigation, so no init script). */
 export const PAGE_RUNTIME = `(${installPageRuntime.toString()})();`;
 

@@ -1,5 +1,5 @@
-// page-dom.ts — the page, as far as the probe's page-side functions use it: the types of the DOM that
-// page-runtime.ts, probe-page.ts, probe-drive.ts, probe-behaviour.ts, probe-visual.ts and probe-capture.ts read inside page.evaluate.
+// page-dom.ts — the page, as far as the probe's page-side functions use it: the types of the DOM they read inside
+// page.evaluate.
 //
 // Types only, imported with `import type`: the design-to-code tsconfig has no DOM lib (the rest of this layer runs in Node,
 // where `document` does not exist), and a page-side function is serialised with Function.prototype.toString() and run as
@@ -7,7 +7,7 @@
 // module still declares the page globals it uses (`declare const document: PageDocument`, …) itself — a declaration is
 // module-local and erased too.
 //
-// One set for all of them: each member is here because one of them reads it (the union of what they use), typed as
+// One set for all of those functions: each member is here because one of them reads it, typed as
 // the browser has it.
 
 /** a box in viewport coordinates — a DOMRect's edges, or one the probe computes itself (a generated label's box) */
@@ -333,7 +333,7 @@ export interface PageWindow {
   __dtAlone?: { el: PageElement; mark: string; styles: Array<[PageElement, string | null]>; sheet: PageSheet; roots: Array<{ adoptedStyleSheets: PageSheet[] }> };
   /** paintArrow's: the style attribute of a <select> as it was (null: none) */
   __dtArrow?: WeakMap<PageElement, { style: string | null }>;
-  /** hideChildren's undo list (probe-capture.ts): per element hidden for a screenshot, the style attribute of every
+  /** hideChildren's undo list (probe-capture.ts): per element a screenshot is taken of, the style attribute of every
    *  element it changed as it was (null: none) */
   __dtHidden?: WeakMap<PageElement, Array<[PageElement, string | null]>>;
   scrollTo(opts: { top: number; left: number; behavior: string }): void;
