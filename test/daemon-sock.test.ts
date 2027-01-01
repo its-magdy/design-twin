@@ -53,14 +53,14 @@ const A = (port: number, p: Place = {}): daemon.DaemonAddress => daemon.daemonAd
     await (async () => { try { await daemon.assertNoDaemon(A(8790, win(null))); return false; } catch (e) { return e instanceof Error && e.message === daemon.NO_DAEMON_TOKEN; } })());
   check("…stop() is false — no daemon of ours could be named — not a throw", (await daemon.stop(A(8790, win(null)))) === false);
   check("…connect() and status() are null", (await daemon.connect(A(8790, win(null)))) === null && (await daemon.status(A(8790, win(null)))) === null);
-  check("win32: sockProblem() and legacySock() are null (a pipe has no location to refuse, and no earlier build served one)",
-    daemon.sockProblem(A(8790, win())) === null && daemon.legacySock(A(8790, win())) === null);
+  check("win32: sockProblem() is null (a pipe has no location to refuse)",
+    daemon.sockProblem(A(8790, win())) === null);
   check("the address with no token is a refusal VALUE, for want of a token — a pipe, or a POSIX handshake",
     [A(8790, win(null)), A(8790, { platform: "linux", uid: undefined, tmpdir: fresh, handshake: true, token: null })]
       .every((a) => !a.ok && a.noToken && a.why === daemon.NO_DAEMON_TOKEN));
   const pipe = A(8790, win());
-  check("…and with one, the pipe and its handshake key, resolved once as values (no directory, no legacy socket)",
-    pipe.ok && pipe.pipe && pipe.auth?.name === pipe.sock && pipe.auth.key.equals(ipcKey(T)) && pipe.dir === null && pipe.legacy === null);
+  check("…and with one, the pipe and its handshake key, resolved once as values (no directory)",
+    pipe.ok && pipe.pipe && pipe.auth?.name === pipe.sock && pipe.auth.key.equals(ipcKey(T)) && pipe.dir === null);
   fs.rmSync(base, { recursive: true, force: true });
 }
 
@@ -466,60 +466,6 @@ if (uid === undefined) {
     check("status() asks __status on ONE connection — no __ping probe before it",
       st?.daemon === true && conns.length === 1 && conns[0]?.join() === "__status");
     await new Promise<void>((r) => fake.close(() => r()));
-  }
-
-  // A current socket path too long for the platform is a refusal — which still knows where an earlier build's daemon
-  // listened (that one may be what holds the port: server-core's port-in-use text names it).
-  {
-    const t = fresh();
-    const legacy = path.join(t, "designtwin-8790.sock");
-    const old = net.createServer(() => { /* accept, never reply */ });
-    await new Promise<void>((r) => old.listen(legacy, () => r()));
-    const deep = path.join(t, "x".repeat(110));
-    fs.mkdirSync(deep, { mode: 0o700 });
-    const refused = A(8790, { env: { XDG_RUNTIME_DIR: deep }, tmpdir: t, platform: "darwin" });
-    check("a too-long current path is refused, and legacySock() still names the earlier build's socket",
-      !refused.ok && /limited to 103/.test(refused.why) && daemon.legacySock(refused) === legacy);
-    await new Promise<void>((r) => old.close(() => r()));
-  }
-
-  // A daemon an earlier build started listens at <tmpdir>/designtwin-<port>.sock. --stop finds it
-  // there (a socket of ours only) when the current location has none.
-  {
-    const t = fresh();
-    const place = { env: noXdg, tmpdir: t };
-    const legacy = path.join(t, "designtwin-8790.sock");
-    const seen: string[] = [];
-    const old = net.createServer((c) => {
-      c.setEncoding("utf8");
-      c.on("data", daemon.framer((line) => {
-        const m = JSON.parse(line) as { cmd: string };
-        seen.push(m.cmd);
-        c.write(JSON.stringify({ ok: true, result: m.cmd === "__ping" ? "pong" : true }) + "\n");
-      }));
-    });
-    await new Promise<void>((r) => old.listen(legacy, () => r()));
-    check("a socket of ours at the old location is found", daemon.legacySock(A(8790, place)) === legacy);
-    check("…but not one owned by another uid", daemon.legacySock(A(8790, { ...place, uid: uid + 1 })) === null);
-    fs.chmodSync(t, 0o700);
-    check("…and not when the old location is the current one (XDG_RUNTIME_DIR = the tmpdir)",
-      daemon.legacySock(A(8790, { env: { XDG_RUNTIME_DIR: t }, tmpdir: t })) === null);
-    check("stop() at the current location finds nothing", (await daemon.stop(A(8790, place))) === false);
-    check("stopLegacy() sends __shutdown to the old daemon and names its socket",
-      (await daemon.stopLegacy(A(8790, place))) === legacy && seen.includes("__shutdown"));
-    // The CLI only takes the allowed ports; its old-location socket is designtwin-8789.sock.
-    await new Promise<void>((r2) => old.close(() => r2()));
-    await new Promise<void>((r2) => old.listen(path.join(t, "designtwin-8789.sock"), () => r2()));
-    seen.length = 0;
-    const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: t, FIGMA_BRIDGE_PORT: "8789" };
-    delete env.XDG_RUNTIME_DIR;
-    // spawn, not spawnSync: this process serves the old daemon's socket meanwhile.
-    const r = await dtwin(["--stop"], { env }).then((x) => ({ code: x.status, err: x.stderr }));
-    check("CLI --stop stops a daemon at the old location and says so",
-      r.code === 0 && /stopped a daemon started by an earlier dtwin version \(socket .*designtwin-8789\.sock\)/.test(r.err) && seen.includes("__shutdown"));
-    await new Promise<void>((r2) => old.close(() => r2()));
-    fs.writeFileSync(legacy, "");
-    check("a regular file at the old location is not a daemon", daemon.legacySock(A(8790, place)) === null);
   }
 
   // Socket path length (daemon.ts "Length"). macOS holds a socket path to 103 bytes, and a path over it is

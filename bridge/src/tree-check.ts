@@ -13,11 +13,6 @@ export function checkTree(spec: unknown): TreeCheck {
   return checkTreeWith(spec, checkPatch);
 }
 
-/** `v` is a spec checkTree accepts. The plugin builds only a spec that passed this (and builds its `expanded` tree). */
-export function isTreeSpec(v: unknown): v is TreeNodeSpec {
-  return checkTree(v).problems.length === 0;
-}
-
 /** A copy's own fields that are not a patch of it: its source, its edits and its place in the parent. */
 export const CLONE_PLACE_FIELDS: readonly string[] = ["clone", "edits", "handle", "key", "x", "y", "absolute", "grow", "alignSelf"];
 

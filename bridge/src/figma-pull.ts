@@ -71,7 +71,7 @@ import type { PlanOf, ReadCmd, ReadPlan, ReadRefusal, ReadScope } from "./read-p
 // one-shot behaviour is unchanged when no daemon is running, and no command needs to know which mode it is in.
 import * as daemon from "./daemon.ts";
 import { bridgeHolder, daemonSide, bridgesElsewhere, elsewhereNote } from "./bridge-holder.ts";
-import { daemonAddressOf, humanMs, readSettings, tokenOverridden } from "./settings.ts";
+import { humanMs, readSettings, tokenOverridden } from "./settings.ts";
 import type { BridgeSettings } from "./settings.ts";
 import { createRoute } from "./route.ts";
 import { ALLOWED_PORTS } from "./ports.ts";
@@ -496,14 +496,12 @@ function readArgs(args: string[]) {
   // claimed. Doing this AFTER parsing every value-taking flag is what keeps e.g. `--children 131:1879`
   // (no outDir given) from being misread as `outDir = "131:1879"`.
   // Default: design/export — dtwin writes only there, so `rm -rf design/export && re-pull` cannot take
-  // the component map, the plan or the audit with it. A project created under the older flat layout
-  // keeps working: its export is still found (bridge/src/project-layout.ts findExportDir).
+  // the component map, the plan or the audit with it.
   // An empty one (`dtwin "$OUT"`, unset) names nothing. What else is not a folder is argConflict's to refuse.
   const positionals = args.filter((a, i) => a !== "" && !a.startsWith("--") && !consumedIdx.has(i));
   const userOutDir = positionals[0];
   // FIGMA_EXPORT_DIR moves that default, as it does for the MCP tools and every reader (export-reader.ts exportRoot).
-  const outDir = userOutDir || process.env.FIGMA_EXPORT_DIR ||
-    (LAYOUT.findExportDir(process.cwd()).layout === "legacy-flat" ? LAYOUT.DESIGN_DIR : LAYOUT.EXPORT_DIR);
+  const outDir = userOutDir || process.env.FIGMA_EXPORT_DIR || LAYOUT.EXPORT_DIR;
 
   const json = args.includes("--json");
   // --list is pages + their top-level layers; --list-pages is depth 1, page names only (no page load).
@@ -888,10 +886,7 @@ async function stopDaemon(settings: BridgeSettings): Promise<void> {
     console.error(`[dtwin] no daemon is running. A dtwin command (pid ${st.pid ?? "?"}) is using port ${settings.port} and lets it go when it is done.`);
     return;
   }
-  // Nothing at the current location: a daemon an earlier build started (before an upgrade) still
-  // listens at the old one, and is what holds the port.
-  const old = stopped ? null : await daemon.stopLegacy(daemonAddressOf(settings));
-  console.error("[dtwin] " + (stopped ? (reopens(stopped) ? "closed the bridge that an MCP session was holding. That session connects again when it needs to; to keep the port free, end that session." : "daemon stopped.") : old ? `stopped a daemon started by an earlier dtwin version (socket ${old}).` : "no daemon is running" + (settings.peers?.length ? ` on port ${settings.port}.` : ".")));
+  console.error("[dtwin] " + (stopped ? (reopens(stopped) ? "closed the bridge that an MCP session was holding. That session connects again when it needs to; to keep the port free, end that session." : "daemon stopped.") : "no daemon is running" + (settings.peers?.length ? ` on port ${settings.port}.` : ".")));
   if (stopped) sayCutOff(stopped);
   await nameOthers(settings);
 }

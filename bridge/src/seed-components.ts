@@ -18,7 +18,7 @@
 //
 // Merges into design/components.json fill-missing-only (never clobbers hand-authored fields) and, for
 // forms that carry only a node-id, resolves it to the Figma component NAME via the export's design-system.json
-// (design/export/, or design/ itself on the older flat layout).
+// (design/export/).
 
 import fs from "node:fs";
 import path from "node:path";
@@ -190,8 +190,8 @@ function parseMap(file: string, bytes: Buffer | null): Record<string, Components
 // The catalog is export-reader.ts readComponentCatalog's — design-system.json's `files.componentsLocal` pointer (inside
 // the export only), else the inline components[] of an export from before the design-system split — so a node-id-only
 // mapping is never silently dropped because the slim manifest has no `components` of its own (the silent-wrong-answer
-// failure design-to-code/catalog-input.ts exists to prevent). The export is the one the design dir holds (design/export,
-// or design/ itself on the older flat layout). `problem` is why an export that IS there could not be read (none when
+// failure design-to-code/catalog-input.ts exists to prevent). The export is the one the design dir holds (design/export).
+// `problem` is why an export that IS there could not be read (none when
 // nothing is exported); only a row whose `id` AND `name` are strings can be a lookup entry.
 function loadIdToName(designDir: string): { idToName: Map<string, string>; problem: string | null } {
   const idToName = new Map<string, string>();

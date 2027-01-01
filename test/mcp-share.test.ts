@@ -214,26 +214,6 @@ void (async () => {
   }
   d.proc.kill();
   await until(() => d.code !== undefined);
-  // The same held port with a socket of ours at the location an earlier build's daemon used
-  // (<tmpdir>/designtwin-<port>.sock): the error names it and how to stop it.
-  if (uid !== undefined) {
-    const oldBase = path.join(tmpBase, "old");
-    fs.mkdirSync(oldBase);
-    const oldDaemon = net.createServer(() => { /* accept, never reply */ });
-    await new Promise<void>((r) => oldDaemon.listen(path.join(oldBase, "designtwin-8789.sock"), () => r()));
-    const oEnv: NodeJS.ProcessEnv = { ...env, TMPDIR: oldBase };
-    delete oEnv.XDG_RUNTIME_DIR;
-    const o = start(oEnv);
-    o.send(init);
-    await until(() => o.reply(1));
-    o.send({ method: "notifications/initialized" });
-    o.send({ id: 2, method: "tools/call", params: { name: "figma_list_clients", arguments: {} } });
-    check("a held port with an earlier build's daemon socket names it and `dtwin --stop`",
-      await until(() => o.reply(2)) && /earlier version may be holding it \(socket [^)]*designtwin-8789\.sock\)/.test(o.reply(2) ?? "") && /dtwin --stop/.test(o.reply(2) ?? ""));
-    o.proc.kill();
-    await until(() => o.code !== undefined);
-    oldDaemon.close();
-  }
   fs.rmSync(tmpBase, { recursive: true, force: true });
   // Not awaited: close() waits for every connection to end, and a regression must fail, not hang.
   // report() exits the process.

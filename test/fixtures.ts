@@ -21,7 +21,7 @@ import type {
 import type {
   DtcgColor, DtcgDimension, DtcgFigmaExtension, DtcgGroup, DtcgLeaf, DtcgLeafValue, ResolverDoc, ResolverModifier,
 } from "../design-to-code/tokens.ts";
-import type { BooleanPropMap, EnumPropMap, InstancePropMap, Plan, StringPropMap } from "../design-to-code/types.ts";
+import type { BooleanPropMap, EnumPropMap, InstancePropMap, Plan } from "../design-to-code/types.ts";
 import type { ChosenPlan, PlanResolution } from "../design-to-code/plan-binding.ts";
 import type { Asset, VariablesDoc } from "../bridge/src/doc-types.ts";
 import type { ScreenReply } from "../bridge/src/commands.ts";
@@ -205,10 +205,6 @@ export function enumProp(m: CodeConnectMap, key: string, prop: string): EnumProp
 export function boolProp(m: CodeConnectMap, key: string, prop: string): BooleanPropMap {
   const p = propOf(m, key, prop);
   return p.kind === "boolean" ? p : fail(`'${key}'.props.${prop} is kind '${p.kind}', not boolean`);
-}
-export function stringProp(m: CodeConnectMap, key: string, prop: string): StringPropMap {
-  const p = propOf(m, key, prop);
-  return p.kind === "string" ? p : fail(`'${key}'.props.${prop} is kind '${p.kind}', not string`);
 }
 export function instanceProp(m: CodeConnectMap, key: string, prop: string): InstancePropMap {
   const p = propOf(m, key, prop);

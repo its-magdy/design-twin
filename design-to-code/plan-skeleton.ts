@@ -110,8 +110,7 @@ const USAGE = [
   "                       overwritten: every field you filled is kept. A new plan is named by its node,",
   "                       design/plan/<Layer>__<id>.json (the stem its verify set already has, if any);",
   "                       another name, or a second plan of a node that already has one, is refused (exit 2).",
-  "  --map <file>         codeconnect.local.json (default: design/codeconnect.local.json or",
-  "                       codeconnect.local.json in the current directory, when present).",
+  "  --map <file>         codeconnect.local.json (default: design/codeconnect.local.json, when present).",
   "  --code-map <file>    the project's code map (default: design/code-map.json, when present): its token map,",
   "                       icon map, tokenFiles and tailwind flag join each visible token row to the code token",
   "                       the project already has (codeJoin: by token-map, value, or tailwind-scale) and give an",
@@ -186,8 +185,7 @@ function resolver(sources: ReadonlyArray<TokensDoc | null | undefined>, resolved
 }
 
 // One spelling per colour (color.ts: "#rrggbb", or "#rrggbbaa" below opaque), so the JSON compare of a
-// screen's value with the design system's says "agrees" for #abc and #AABBCCFF alike — including the
-// producer-mismatch {r,g,b,a} spelling variable-resolve.ts readColour reads; a string that is not a hex colour
+// screen's value with the design system's says "agrees" for #abc and #AABBCCFF alike; a string that is not a hex colour
 // is kept, trimmed and lowercased.
 function normValue(type: VariableType | undefined, raw: ConcreteValue | undefined): JsonValue | null {
   if (raw === undefined || raw === null) return null;

@@ -26,10 +26,6 @@
 //     verify/<Screen>.{expected,report}.json  <- verify's machine-readable evidence
 //     .sync/                   <- design-diff --snapshot's pre-re-pull copies (tool-owned)
 //     changes/<name>.md        <- sync-design's diff reports
-//
-// Projects created before this split have their export directly in design/. Nothing rewrites them:
-// findExportDir() recognises the old shape and every consumer keeps working, while doctor says which
-// layout it found so the difference is never a silent surprise.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -39,7 +35,6 @@ export const EXPORT_SUBDIR = "export";
 export const EXPORT_DIR = path.join(DESIGN_DIR, EXPORT_SUBDIR);
 export const TARGET_FILE = path.join(DESIGN_DIR, "target.json");
 export const MAP_FILE = path.join(DESIGN_DIR, "codeconnect.local.json");
-export const LEGACY_MAP_FILE = "codeconnect.local.json"; // the repo-root map of projects that predate design/
 export const PLAN_DIR = path.join(DESIGN_DIR, "plan");
 export const AUDIT_DIR = path.join(DESIGN_DIR, "audit");
 export const VERIFY_DIR = path.join(DESIGN_DIR, "verify");
@@ -76,9 +71,7 @@ const slashed = (p: string): string => p.split(path.sep).join("/");
 export const VERIFY_GITIGNORE_NOTE =
   `${slashed(VERIFY_DIR)}/ is regenerated on every verify run (measurements, screenshots, reports) — consider adding \`${slashed(VERIFY_DIR)}/\` to .gitignore; decisions live in ${slashed(PLAN_DIR)}/ and are not affected`;
 
-// The marks of an export directory, in the order a pull creates them. Used to tell "this project uses
-// the old flat layout" from "this project has no export yet", which are different problems with
-// different fixes.
+// The marks of an export directory, in the order a pull creates them.
 const EXPORT_MARKERS = ["pages", "design-system", "design-system.json", MERGED_VARIABLES_FILE, "assets", "libraries"];
 
 export function looksLikeExportDir(dir: string): boolean {
@@ -101,45 +94,34 @@ export function isDesignTwinDir(dir: string): boolean {
   return has(path.basename(TARGET_FILE)) || has(path.basename(MAP_FILE)) || holdsExport(EXPORT_SUBDIR) || has(EXPORT_SUBDIR, MERGED_VARIABLES_FILE) || has(EXPORT_SUBDIR, "libraries") || holdsExport() || holdsPlan();
 }
 
-// Where THIS project's export actually is. Prefers the current layout; falls back to the legacy one
-// only when that directory really holds an export, so a fresh `design/` with nothing but target.json
-// in it is reported as "no export yet" rather than as a legacy project.
-/** Where findExportDir found (or would put) the export. `parallelLegacy` only on the modern layout. */
+/** Where findExportDir found (or would put) the export. `parallelLegacy` only when there is one. */
 export type ExportDirInfo =
   | { dir: string; layout: "export-subdir"; rel: string; parallelLegacy: boolean }
-  | { dir: string; layout: "legacy-flat" | "none"; rel: string; parallelLegacy?: undefined };
+  | { dir: string; layout: "none"; rel: string; parallelLegacy?: undefined };
 
 export function findExportDir(cwd: string): ExportDirInfo {
   const modern = path.join(cwd, EXPORT_DIR);
   const legacy = path.join(cwd, DESIGN_DIR);
   const modernExists = looksLikeExportDir(modern);
   const legacyExists = looksLikeExportDir(legacy);
-  // Both layouts present at once: a stray `dtwin pull design …` wrote a
-  // second, parallel export tree directly in design/ beside the real design/export/. The modern one
-  // still wins (it is where every tool looks), but the caller must be told the legacy one exists too
-  // — picking one silently is exactly what a project in this state cannot afford, since the two trees
-  // can disagree (e.g. two different `variables.json`).
+  // A stray `dtwin pull design …` wrote a second, parallel export tree directly in design/ beside the
+  // real design/export/. That one is where every tool looks, but the caller must be told the other
+  // exists too, since the two trees can disagree (e.g. two different `variables.json`).
   if (modernExists) return { dir: modern, layout: "export-subdir", rel: EXPORT_DIR, parallelLegacy: legacyExists };
-  if (legacyExists) return { dir: legacy, layout: "legacy-flat", rel: DESIGN_DIR };
   return { dir: modern, layout: "none", rel: EXPORT_DIR };
 }
 
-// The component map moved from the repo root into design/. An existing project's root copy is still
-// the real one — finding it and saying so beats writing a second map beside it and linting the wrong one.
 export interface MapFileInfo {
   file: string;
   rel: string;
-  legacy: boolean;
-  /** Present (true) only when neither location holds a map; `file` is then where a new one goes. */
+  /** Present (true) only when there is no map; `file` is then where a new one goes. */
   missing?: true;
 }
 
 export function findMapFile(cwd: string): MapFileInfo {
   const modern = path.join(cwd, MAP_FILE);
-  if (fs.existsSync(modern)) return { file: modern, rel: MAP_FILE, legacy: false };
-  const legacy = path.join(cwd, LEGACY_MAP_FILE);
-  if (fs.existsSync(legacy)) return { file: legacy, rel: LEGACY_MAP_FILE, legacy: true };
-  return { file: modern, rel: MAP_FILE, legacy: false, missing: true };
+  if (fs.existsSync(modern)) return { file: modern, rel: MAP_FILE };
+  return { file: modern, rel: MAP_FILE, missing: true };
 }
 
 // The plan files in a plan directory (PLAN_DIR, or one a caller names): every `*.json` name, sorted so every

@@ -47,16 +47,9 @@ export function stampNode(n: BaseNode, key: string, spec: TreeNodeSpec): void {
   n.setPluginData(PARENT_DATA, n.parent ? n.parent.id : "");
 }
 
-/** Whose `n` is, for `key`: "ours" (the key built it: its stamp names its own id), "legacy" (stamped with the key by a
- *  build that did not record ids: it cannot be told from a copy of one, so it is never removed), or "foreign" (another
- *  key's, nobody's, or a copy of one of the key's nodes — the designer's). */
-export function ownership(n: BaseNode, key: string): "ours" | "legacy" | "foreign" {
-  if (!key || n.getPluginData(KEY_DATA) !== key) return "foreign";
-  const id = n.getPluginData(ID_DATA);
-  return id === n.id ? "ours" : id === "" ? "legacy" : "foreign";
-}
-/** Whether `key` built `n` (or a build that did not record ids stamped it). */
-export const keyBuilt = (n: BaseNode, key: string): boolean => ownership(n, key) !== "foreign";
+/** Whether `key` built `n`: its stamp names its own id. Not so for another key's, nobody's, or a copy of one of the key's
+ *  nodes (the designer's). */
+export const keyBuilt = (n: BaseNode, key: string): boolean => key !== "" && n.getPluginData(KEY_DATA) === key && n.getPluginData(ID_DATA) === n.id;
 /** The id the document holds for `key` ("" when none). */
 export function readIndex(key: string): string {
   return figma.root.getPluginData(indexEntry(key));

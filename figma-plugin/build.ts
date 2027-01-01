@@ -9,18 +9,7 @@ import esbuild, { type Plugin } from "esbuild";
 import { CODE_JS, UI_HTML, UI_TEMPLATE, pluginBuildOptions, relayBuildOptions, uiHtmlFrom } from "./build-options.ts";
 
 const watch = process.argv.includes("--watch");
-// `--outfile <path>` / `--ui-outfile <path>`: build somewhere else (a reviewer comparing a fresh build against the
-// committed files, CI diffing artefacts) without touching the tree. Defaults are the committed code.js / ui.html; an
-// `--outfile` alone puts ui.html beside it, so the old one-flag form never rewrites the committed ui.html.
-const argPath = (flag: string): string | undefined => {
-  const i = process.argv.indexOf(flag);
-  const v = i !== -1 ? process.argv[i + 1] : undefined;
-  return v ? path.resolve(v) : undefined;
-};
-const outArg = argPath("--outfile");
-const outfile = outArg ?? CODE_JS;
-const uiOutfile = argPath("--ui-outfile") ?? (outArg ? path.join(path.dirname(outArg), "ui.html") : UI_HTML);
-const opts = pluginBuildOptions(outfile);
+const opts = pluginBuildOptions(CODE_JS);
 
 // Each relay build writes ui.html from its output and the template as it is then. The relay's options are silent (the
 // tests build them too), so its errors are printed here — under --watch nothing else would say ui.html went stale.
@@ -37,8 +26,8 @@ const writeUi: Plugin = {
       }
       if (js === undefined) { console.error("[build] esbuild produced no bundle for src/relay.ts"); return; }
       try {
-        fs.writeFileSync(uiOutfile, uiHtmlFrom(fs.readFileSync(UI_TEMPLATE, "utf8"), js));
-        console.log("[build] wrote " + path.relative(process.cwd(), uiOutfile));
+        fs.writeFileSync(UI_HTML, uiHtmlFrom(fs.readFileSync(UI_TEMPLATE, "utf8"), js));
+        console.log("[build] wrote " + path.relative(process.cwd(), UI_HTML));
       } catch (e) {
         uiFailed = true;
         console.error("[build] ui.html not written: " + (e instanceof Error ? e.message : String(e)));
@@ -63,7 +52,7 @@ async function run(): Promise<void> {
     console.log("[build] watching src/ and ui.template.html …");
   } else {
     await esbuild.build(opts);
-    console.log("[build] wrote " + path.relative(process.cwd(), outfile));
+    console.log("[build] wrote " + path.relative(process.cwd(), CODE_JS));
     await esbuild.build(uiOpts).catch(() => { uiFailed = true; }); // its errors are printed by writeUi
     if (uiFailed) process.exit(1);
   }

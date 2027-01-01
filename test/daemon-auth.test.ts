@@ -207,7 +207,7 @@ for (const [label, line] of [
 {
   const name = `dt-auth-${process.pid}`, sock = process.platform === "win32" ? `\\\\.\\pipe\\${name}` : path.join(os.tmpdir(), name + ".sock");
   const auth = authFor(T, sock);
-  const at: ReachableAddress = { ok: true, port: 8787, platform: process.platform, sock, pipe: true, auth, dir: null, legacy: null };
+  const at: ReachableAddress = { ok: true, port: 8787, platform: process.platform, sock, pipe: true, auth, dir: null };
   let asleep = true;
   const waiting: Array<() => void> = [];
   let made = 0, frames = 0;

@@ -1,5 +1,5 @@
 // asset-compare.ts — bridge-side byte comparison built on svg-normalize.ts's two definitions: the v1
-// normalised hash (normalizeForCompare/sameAsset — design-diff's, unchanged) and the fingerprint index
+// normalised hash (normalizeForCompare — design-diff's, unchanged) and the fingerprint index
 // the shared assets/ directory dedups with (ContentIndex, below).
 //
 // Split out of svg-normalize.ts (rather than living there) because this needs `crypto`, which the
@@ -24,13 +24,6 @@ export function normalizeForCompare(fileName: unknown, content: Buffer | string)
 
 export function sha1Hex(buf: Buffer | string): string {
   return crypto.createHash("sha1").update(buf).digest("hex");
-}
-
-// The comparison every "is this the same asset" decision should use: true if the two byte strings are
-// the same asset MODULO Figma's own export noise (SVG coordinate rounding only; PNG/other bytes are
-// compared exactly — a changed pixel there is real signal, not noise).
-export function sameAsset(fileName: unknown, a: Buffer | string, b: Buffer | string): boolean {
-  return Buffer.compare(normalizeForCompare(fileName, a), normalizeForCompare(fileName, b)) === 0;
 }
 
 // ---- ContentIndex: "is this content already in assets/, under ANY name"

@@ -76,7 +76,7 @@ Five things to know before running the commands above:
   stopped), never by guessing a filename. The reference PNG is
   `nodes[0].reference` (a single-screen pull puts the field on the node, not the root), a path
   relative to `design/export/`. Missing or stale → `/designtwin:extract` first; compare against the
-  export, not the PNG alone. A project from before the `export/` split has the same tree directly under `design/`.
+  export, not the PNG alone.
 - **Values come from the export JSON, not from PNG pixels.** The expectation is built from the JSON and the
   compare grades against it; the PNG is the layout and visual aid. A PNG pixel that disagrees with a JSON
   value (a text colour, say) is not a build defect — anti-aliased glyph edges and colour-profile conversion

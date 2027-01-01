@@ -10389,7 +10389,6 @@ var EXPORT_SUBDIR = "export";
 var EXPORT_DIR = path3.join(DESIGN_DIR, EXPORT_SUBDIR);
 var TARGET_FILE = path3.join(DESIGN_DIR, "target.json");
 var MAP_FILE = path3.join(DESIGN_DIR, "codeconnect.local.json");
-var LEGACY_MAP_FILE = "codeconnect.local.json";
 var PLAN_DIR = path3.join(DESIGN_DIR, "plan");
 var AUDIT_DIR = path3.join(DESIGN_DIR, "audit");
 var VERIFY_DIR = path3.join(DESIGN_DIR, "verify");
@@ -10400,10 +10399,8 @@ var slashed = (p) => p.split(path3.sep).join("/");
 var VERIFY_GITIGNORE_NOTE = `${slashed(VERIFY_DIR)}/ is regenerated on every verify run (measurements, screenshots, reports) \u2014 consider adding \`${slashed(VERIFY_DIR)}/\` to .gitignore; decisions live in ${slashed(PLAN_DIR)}/ and are not affected`;
 function findMapFile(cwd) {
   const modern = path3.join(cwd, MAP_FILE);
-  if (fs5.existsSync(modern)) return { file: modern, rel: MAP_FILE, legacy: false };
-  const legacy2 = path3.join(cwd, LEGACY_MAP_FILE);
-  if (fs5.existsSync(legacy2)) return { file: legacy2, rel: LEGACY_MAP_FILE, legacy: true };
-  return { file: modern, rel: MAP_FILE, legacy: false, missing: true };
+  if (fs5.existsSync(modern)) return { file: modern, rel: MAP_FILE };
+  return { file: modern, rel: MAP_FILE, missing: true };
 }
 
 // bridge/src/project-file.ts
@@ -11296,8 +11293,8 @@ var USAGE = `usage:
       Courier that Figma does not offer, is written in Courier New and counted as approximated). An element the component map names (its data-component, "Export" or
       "module#Export" with its props in data-props JSON, else a React dev build's component) lands as an instance of the
       Figma component, its props read back through the map (a slot: the component the map names for the code component
-      in it; one left empty keeps its default, warned). --map: the map (default design/codeconnect.local.json, then
-      ./codeconnect.local.json; none: no instances); --no-instances reads none. The ops carry bind:true, so the file's
+      in it; one left empty keeps its default, warned). --map: the map (default design/codeconnect.local.json;
+      none: no instances); --no-instances reads none. The ops carry bind:true, so the file's
       variables and text styles that equal a raw value are bound when the spec lands; --no-bind leaves it off.
       Shadows (box-shadow, text-shadow) become effects, gradients that fill their box once gradient paints. Not captured, and
       counted as dropped: a gradient that repeats, is tiled or is in the letters of a text, the shadow of a box that paints

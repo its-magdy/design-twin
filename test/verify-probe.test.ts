@@ -928,14 +928,8 @@ module.exports = { chromium: { async launch() { return { version: () => "1.0", c
       aheadBad.every((r) => r.status === 2 && r.stderr.startsWith(`verify-probe: the ${VP.PLAN_AHEAD_NOTE} (for the probe's own tests only) must be a number of milliseconds, 0 or more, got '`) && !/^run {4}/m.test(r.stderr)));
     const aheadOk = runSync(process.execPath, [PLAN_AHEAD, script, "5000", ...goneArgs]);
     t(`[plan clock] …${what} under a number is accepted (the probe goes on: exit 4 from the stub)`, () => aheadOk.status === 4 && !aheadOk.stderr.includes(VP.PLAN_AHEAD_NOTE));
-    // …and the script run as a command (as a consumer runs it) has no such clock: the variable that once set it, with a
-    // value that was refused then, changes nothing
-    const OLD_ENV = "DESIGNTWIN_TEST_PLAN_AHEAD_MS";
-    const plain = runSync(process.execPath, [script, ...goneArgs]);
-    const withEnv = ["soon", "-1", "5000"].map((v) => runSync(process.execPath, [script, ...goneArgs], { env: { ...process.env, [OLD_ENV]: v } }));
-    t(`[plan clock] ${what} run as a command ignores ${OLD_ENV} (any value: the exit code of a run without it, nothing said of it)`, () =>
-      plain.status === 4 && withEnv.every((r) => r.status === plain.status && !r.stderr.includes(OLD_ENV) && !r.stderr.includes(VP.PLAN_AHEAD_NOTE) && !r.stdout.includes(OLD_ENV)));
-    t(`[plan clock] …and ${what} reads no environment variable of that family for it: its text names none (${OLD_ENV}, or any DESIGNTWIN_TEST_PLAN name)`, () =>
+    // …and the script run as a command (as a consumer runs it) has no such clock
+    t(`[plan clock] …and ${what} reads no environment variable for it: its text names no DESIGNTWIN_TEST_PLAN name`, () =>
       !/DESIGNTWIN_TEST_PLAN/.test(fs.readFileSync(script, "utf8")));
   }
   const helpText = runSync(process.execPath, [PROBE_CLI, "--help"]);

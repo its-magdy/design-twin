@@ -92,8 +92,8 @@ const USAGE =
   "      Courier that Figma does not offer, is written in Courier New and counted as approximated). An element the component map names (its data-component, \"Export\" or\n" +
   "      \"module#Export\" with its props in data-props JSON, else a React dev build's component) lands as an instance of the\n" +
   "      Figma component, its props read back through the map (a slot: the component the map names for the code component\n" +
-  "      in it; one left empty keeps its default, warned). --map: the map (default design/codeconnect.local.json, then\n" +
-  "      ./codeconnect.local.json; none: no instances); --no-instances reads none. The ops carry bind:true, so the file's\n" +
+  "      in it; one left empty keeps its default, warned). --map: the map (default design/codeconnect.local.json;\n" +
+  "      none: no instances); --no-instances reads none. The ops carry bind:true, so the file's\n" +
   "      variables and text styles that equal a raw value are bound when the spec lands; --no-bind leaves it off.\n" +
   "      Shadows (box-shadow, text-shadow) become effects, gradients that fill their box once gradient paints. Not captured, and\n" +
   "      counted as dropped: a gradient that repeats, is tiled or is in the letters of a text, the shadow of a box that paints\n" +
@@ -892,7 +892,7 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   if (f.map !== undefined && f["no-instances"]) return usage("--map and --no-instances: give one (--no-instances reads no component)");
-  // The component map, read in the write direction: --map, else the project's own (design/, then the legacy root file).
+  // The component map, read in the write direction: --map, else the project's own.
   let map: CodeIndex | null = null;
   let mapRel: string | null = null;
   if (!f.check && !f["no-instances"]) {

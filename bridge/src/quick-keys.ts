@@ -9,8 +9,7 @@
 //     disk (CLI + MCP writeToDisk), so a script-writing agent finds it where it looks.
 // Edit the text HERE and paste it into ir-fields.md; the guard fails until both agree.
 
-/** File name of the generated copy inside the export dir. Not README.md: in the legacy flat layout the
- *  export dir IS design/, where `dtwin init` writes its own design/README.md. */
+/** File name of the generated copy inside the export dir. */
 export const SCHEMA_DOC_NAME = "SCHEMA.md";
 
 /** First line of the generated copy. A SCHEMA.md without it is the user's file and is never touched. */

@@ -71,11 +71,11 @@ function sourcesOf(doc: TokensDoc | null | undefined, docPath: string | null | u
 //   variablesPath the file used as `variables`: --variables if given, else the export root's merged
 //                 variables.json (screen at design/export/pages/<Page>/<Screen>.json → two levels up),
 //                 else a legacy variables.json beside the screen; never a stale design/variables.json
-//                 above design/export/. With opts.sliceFallback, a lone screen's own slice stands in
+//                 above design/export/. A lone screen's own slice stands in
 //                 when there is no union at all (collection provenance still has something to read).
 //   sliceSources  Map(key -> [screen]) for the union, for attributing its collisions
 //   staleLegacy   path of an ignored design/variables.json above design/export/, if one exists
-function variablesContext(screenFiles: readonly string[] | null | undefined, varsFile: string | null | undefined, opts?: { sliceFallback?: boolean }): VariablesContext {
+function variablesContext(screenFiles: readonly string[] | null | undefined, varsFile: string | null | undefined): VariablesContext {
   // Absent is null (a screen with no slice beside it); present-but-broken is recorded in `invalid`.
   const invalid: Array<{ file: string; error: string }> = [];
   const readTokens = (f: string | null | undefined): TokensDoc | null => {
@@ -95,7 +95,7 @@ function variablesContext(screenFiles: readonly string[] | null | undefined, var
     const sibling = path.join(path.dirname(firstFile), MERGED_VARIABLES_FILE);
     if (fs.existsSync(rootVars)) variablesPath = rootVars;
     else if (fs.existsSync(sibling)) variablesPath = sibling;
-    else if (opts && opts.sliceFallback && files.length === 1 && own[0]) variablesPath = screenSiblingFile(String(firstFile), "vars");
+    else if (files.length === 1 && own[0]) variablesPath = screenSiblingFile(String(firstFile), "vars");
   }
   const variablesDoc = readTokens(variablesPath);
   let staleLegacy: string | null = null;

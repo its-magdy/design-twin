@@ -45,7 +45,7 @@ function project(files: Record<string, string>, plan: unknown, map?: unknown) {
   }
   fs.mkdirSync(path.join(root, "design", "plan"), { recursive: true });
   fs.writeFileSync(path.join(root, "design", "plan", "login.json"), JSON.stringify(plan));
-  if (map) fs.writeFileSync(path.join(root, "codeconnect.local.json"), JSON.stringify(map));
+  if (map) fs.writeFileSync(path.join(root, "design", "codeconnect.local.json"), JSON.stringify(map));
   return root;
 }
 const runHook = (root: string, stdin?: object) => runSync(process.execPath, [HOOK], { input: JSON.stringify(stdin || { cwd: root }) });

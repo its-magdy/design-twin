@@ -32,8 +32,8 @@
 // Machine load (#297): no check here rides on how fast the machine is. The one run whose drive must run out of time
 // (gotoSteps) does not get there by a small --max-time, which a busy machine spends before the drive starts (then the
 // watchdog ends the run and nothing is written): its time plan is put ahead by the probe's test clock (ProbeTestSeam,
-// handed to the built bundle in code by test/probe-plan-ahead.ts: the bundle run as a command has no switch for it, and
-// gotoStepsEnv checks that), so the drive's share is exactly 0 however long the launch and the measurement took. Every other run must finish, so its
+// handed to the built bundle in code by test/probe-plan-ahead.ts: the bundle run as a command has no switch for
+// it), so the drive's share is exactly 0 however long the launch and the measurement took. Every other run must finish, so its
 // --max-time (MAX_TIME, 5 min) is only how long a hung run may take to fail, never a few times what the run needs: the
 // runs take 3 to 26 s on an idle machine, most of that the waits they test (a --timeout, a page's own timer), and the one
 // with the behaviour checks 80 s, held under 200 s by the phases' own caps. What is left on the clock is the product's
@@ -62,8 +62,6 @@ const baseOf = (name: string): string => must(cases.get(name), `the verify dir o
 /** a probe run whose arguments (and so its verify dir) are built now, run when the pool gets to it */
 /** Every run's --max-time unless it gives its own: how long a hung run may take to fail (the header's "Machine load"). */
 const MAX_TIME = 300_000;
-/** The environment variable that set the test clock before it became a seam in code: the bundle must not read it. */
-const OLD_PLAN_AHEAD_ENV = "DESIGNTWIN_TEST_PLAN_AHEAD_MS";
 /** A probe run under MAX_TIME; one the watchdog ended is named. */
 const probe = async (args: string[], o?: Parameters<typeof rawProbe>[1]): Promise<Run> => {
   const r = await rawProbe(args.includes("--max-time") ? args : [...args, "--max-time", String(MAX_TIME)], o);
@@ -121,9 +119,6 @@ const P = {
   // (the time plan 15 s short of --max-time: the drive keeps 15 s for writing up, so its share is 0 at any speed)
   gotoSteps: q(() => probe(["--expected", kase("GotoSteps", EXPECTED), "--url", url(), "--steps", "steps-goto.json", "--ready", READY, "--max-time", String(MAX_TIME)],
     { planAheadMs: MAX_TIME - PHASE_PLAN.drive.reserveMs })),
-  // the same run as a consumer has it (the bundle as a command), with the variable that once set the test clock: no clock
-  gotoStepsEnv: q(() => probe(["--expected", kase("GotoStepsEnv", EXPECTED), "--url", url(), "--steps", "steps-goto.json", "--ready", READY, "--max-time", String(MAX_TIME)],
-    { env: { [OLD_PLAN_AHEAD_ENV]: String(MAX_TIME - PHASE_PLAN.drive.reserveMs) } })),
   ownContent2: q(later(["--expected", kase("OwnContent2", EXPECTED), "--url", edge("own-content-2")])),
   px1: q(ownPxRun("own-pixels-1")),
   ownContent: q(later(["--expected", kase("OwnContent", EXPECTED), "--url", edge("own-content")])),
@@ -240,15 +235,6 @@ check("[steps-goto] a goto step (a document load) → exit 0, reach 3 steps, aft
 const cut3 = (m3?.interactions || []).filter((i) => i.cut === "budget");
 check(`budget: a time plan that leaves the drive no time → every row cut (${cut3.length} of ${(m3?.interactions || []).length}): ok:null, cut budget, 'not-run: time budget'; the measured file still written, and its notes name the test clock`,
   cut3.length === 8 && (m3?.interactions || []).length === 8 && cut3.every((i) => i.ok === null && i.detail === "not-run: time budget") && (m3?.notes || []).some((n) => n.startsWith(`${PLAN_AHEAD_NOTE}: `)));
-// the test clock is not the product's: the bundle run as a command, with the old variable set to the same value, drives every row
-const r3e = await P.gotoStepsEnv;
-const m3e = read(baseOf("GotoStepsEnv"));
-if (r3e.status !== 0) console.log(r3e.stderr);
-const rows3e = m3e?.interactions || [];
-const driven3e = rows3e.filter((i) => typeof i.ok === "boolean").length;
-check(`budget: the bundle run as a command with ${OLD_PLAN_AHEAD_ENV} set → exit 0, no row cut (${rows3e.filter((i) => i.cut === "budget").length} of ${rows3e.length}), rows driven to a verdict (${driven3e}), no note of a test clock, the variable named nowhere`,
-  r3e.status === 0 && rows3e.length === 8 && driven3e > 0 && rows3e.every((i) => i.cut !== "budget" && i.detail !== "not-run: time budget")
-  && !(m3e?.notes || []).some((n) => n.includes(PLAN_AHEAD_NOTE) || n.includes(OLD_PLAN_AHEAD_ENV)) && !r3e.stderr.includes(OLD_PLAN_AHEAD_ENV) && !r3e.stderr.includes(PLAN_AHEAD_NOTE));
 // (Budget25000 / Budget30000 and the replaceState run: the tail suite)
 
 // a reload during measurement → one full re-run, which replays the steps (the plan's navigate as --steps)

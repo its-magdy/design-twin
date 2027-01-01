@@ -23,15 +23,7 @@ export interface NamedLayer { name?: string; type?: string; mainComponent?: Main
 const isBoundaryKind = (a: NamedLayer): boolean =>
   [a.name, a.mainComponent && a.mainComponent.setName, a.component].some((l) => { const k = controlKind(l); return k === "input" || k === "select" || k === "toggle"; });
 /**
- * WCAG 1.4.11: a stroke is a control's visual BOUNDARY when the layer or one of its nearest 3 ancestors
- * is named an input, select or toggle (by name, instance set name or component name). `near` = [the layer,
- * then its ancestors nearest-first], at most 4 entries.
- */
-function isBoundaryControl(near: readonly NamedLayer[]): boolean {
-  return near.some(isBoundaryKind);
-}
-/**
- * The control's OUTERMOST layer in `near`, -1 when none is named a control. WCAG 1.4.11 measures the boundary
+ * The control's OUTERMOST layer in `near` ([the layer, then its ancestors nearest-first]), -1 when none is named a control. WCAG 1.4.11 measures the boundary
  * against the colour outside the control: the backdrop ABOVE that layer, never a fill the control paints itself —
  * kits put the fill on the instance and the border on an inner frame. The nearest INSTANCE named a control is the
  * control (a wrapper named "Search Panel" / "Radio Group" around it is not); with no such instance, the farthest
@@ -65,4 +57,4 @@ function isDisabledLayer(layer: { mainComponent?: MainComponentRef | undefined; 
   return false;
 }
 
-export { controlKind, isBoundaryControl, outermostControl, isDisabledLayer, DISABLED_WORD };
+export { controlKind, outermostControl, isDisabledLayer, DISABLED_WORD };

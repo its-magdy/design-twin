@@ -39,7 +39,7 @@ import { checkTree } from "../../bridge/src/tree-check.ts";
 import { ownSpec, planUpdate, type ChildOrder, type ExtraField, type OldNode, type Plan } from "../../bridge/src/tree-diff.ts";
 import { movedBySpec, straysOf, type Stray } from "../../bridge/src/tree-stray.ts";
 import { fontOf, nodeKind, type TreeFont, type TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
-import { ID_DATA, keyBuilt, ownership, PARENT_DATA, readIndex, readOld, SPEC_DATA, stampNode } from "./keyed-store";
+import { keyBuilt, PARENT_DATA, readIndex, readOld, SPEC_DATA, stampNode } from "./keyed-store";
 import { applyPatch, fontsToKeep, keepText, resolvePatchNode, restoring, type PatchTarget } from "./patch";
 import { asLeft, backFrom, guarded, ShownChanged, stillAsShown } from "./card-guard";
 import { carriedFrom, carryOver, editsSaid, insideEdits, linksLost, lostBy, stylesToLookUp, type Carried, type HeldStyles, type StyleOf } from "./hand-edits";
@@ -75,8 +75,6 @@ export interface KeyedUpdate {
   loses: Map<number, Loss>;
   /** the ids of every layer the update's removals take, as it was planned: all it may remove (checkRemoval) */
   goes: ReadonlySet<string>;
-  /** nodes the new spec drops that are left in place: stamped by a build that recorded no node ids (keyed-store.ts) */
-  notRemoved?: SceneNode[];
   /** what the reply says of the layers built again in their frame because they were moved to another one (strays) */
   strayed: string[];
   /** the frame each node of the result was in when the update was planned, by id */
@@ -219,37 +217,6 @@ function foreignIn(n: SceneNode, key: string): SceneNode | null {
     if (f) return f;
   }
   return null;
-}
-
-/** The first layer at or below `n` (not inside an instance, nor below a layer the key did not build) stamped by a build
- *  that recorded no node ids, or null. */
-function legacyIn(n: SceneNode, key: string): SceneNode | null {
-  const own = ownership(n, key);
-  if (own === "legacy") return n;
-  if (own === "foreign" || n.type === "INSTANCE" || !("children" in n)) return null;
-  for (const c of n.children) {
-    const l = legacyIn(c, key);
-    if (l) return l;
-  }
-  return null;
-}
-
-/** Stamp its own id on each kept node of an update stamped by a build that recorded none, and on the copy and SVG layers
- *  below it (no spec of their own): from now on a copy of one is told apart. Its Change puts the old (no id) back. */
-function upgradeStamps(plan: Plan<SceneNode>, key: string, changes: Change[]): void {
-  const todo: SceneNode[] = [];
-  const walk = (n: SceneNode, top: boolean): void => {
-    const own = ownership(n, key);
-    if (own === "foreign") return;
-    // A spec node below is a kept node of its own (or one the update removes or leaves): not this one's to stamp.
-    if (!top && n.getPluginData(SPEC_DATA) !== "") return;
-    if (own === "legacy") todo.push(n);
-    if (n.type !== "INSTANCE" && "children" in n) for (const c of n.children) walk(c, false);
-  };
-  for (const k of plan.kept) walk(k.ref, true);
-  if (!todo.length) return;
-  changes.push({ applied: {}, kind: "stored spec", what: "the node ids stamped on an earlier result", restore() { for (const n of todo) if (!n.removed) n.setPluginData(ID_DATA, ""); } });
-  for (const n of todo) n.setPluginData(ID_DATA, n.id);
 }
 
 /** Record on each kept node the frame the plan has it in (`frames`, by node id), not the one it is in now: an op of the same
@@ -440,15 +407,6 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
       const inside = o ? editedBelow(o, styleOf, held) : 0;
       if (lost.length || inside || links) loses.set(i, { lost, inside, ...links });
     }
-    // A node stamped by a build that recorded no node ids cannot be told from a copy the designer made of it (a copy
-    // carries the stamp): it is never removed. Dropped from the spec, it stays where it is and the reply says so
-    // (`notRemoved`); built anew, the op is refused rather than leave the old one beside the new.
-    const legacy: SceneNode[] = [];
-    for (const b of plan.builds) {
-      const l = b.replaces ? legacyIn(b.replaces, key) : null;
-      if (b.replaces && l) bad(b.path + ": " + label(b.replaces) + " is built anew (its type, component, font or a dropped property changed), but " + label(l) + " was stamped by an earlier version of the plugin that did not record node ids, so it cannot be told from a copy the designer made of it; delete it in Figma, then send the spec again");
-    }
-    plan.removals = plan.removals.filter((r) => { if (!legacyIn(r, key)) return true; legacy.push(r); return false; });
     const goes = new Set<string>();
     for (const r of goingOf(plan)) for (const n of layersTaken(r)) goes.add(n.id);
     const moved = strays(old, t.spec, plan);
@@ -471,7 +429,7 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
     }
     for (const m of lockProblems(plan)) bad(what + ": " + m);
     const unreadable = variantNamesProblem(root, plan, ops.slice(0, index));
-    if (unreadable !== null) bad(what + ": " + unreadable + (legacy.length ? " (" + legacy.slice(0, 3).map(label).join(", ") + (legacy.length > 1 ? " are" : " is") + " no longer in the spec, but left in place: made by an earlier version of the plugin that recorded no ids; delete what may go in Figma)" : ""));
+    if (unreadable !== null) bad(what + ": " + unreadable);
     // A component: its definitions and its layers' wiring planned first, so a patch never writes a field that stays bound
     // to a property (its text or visibility follows the property's default instead; Figma refuses the write).
     const owner = root;
@@ -516,7 +474,7 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
       p.refs = t.refs; // every name the update uses is in the new spec, which resolveTreeOps resolved
       patches.set(i, p);
     }
-    if (problems.length === before) t.update = { key, root, plan, patches, carried, loses, goes, strayed: moved.said, frames: framesOf(old), ...(comp && defs ? { component: { name: comp.name, defs } } : {}), ...(legacy.length ? { notRemoved: legacy } : {}) };
+    if (problems.length === before) t.update = { key, root, plan, patches, carried, loses, goes, strayed: moved.said, frames: framesOf(old), ...(comp && defs ? { component: { name: comp.name, defs } } : {}) };
   }
   return { problems };
 }
@@ -717,7 +675,6 @@ export async function keyedImpact(ops: readonly WriteOp[], bound: ReadonlyMap<nu
       if (!old) continue;
       const ids = new Set<string>();
       const plan = planUpdate(old, checked.expanded);
-      plan.removals = plan.removals.filter((r) => !legacyIn(r, key)); // left in place (resolveKeyed)
       const defs = comp && root.type !== "FRAME" ? planDefs(root, old.spec, checked.expanded, plan.kept, null, () => {}) : null;
       if (defs) { defs.wiring = planWiring(defs, plan.kept); leaveBound(plan, defs); }
       const locks = [...strays(old, checked.expanded, plan).lost, ...lockProblems(plan)];
@@ -958,16 +915,15 @@ function applyOrder(o: ChildOrder<SceneNode>, built: readonly SceneNode[], repla
   }
 }
 
-/** Store the new own spec on every kept node whose spec changed; its Change (on `changes` first) puts the old back
- *  (the node id stamp too: a node an earlier build stamped without one goes back to having none). */
+/** Store the new own spec on every kept node whose spec changed; its Change (on `changes` first) puts the old back. */
 function restamp(stamps: Plan<SceneNode>["stamps"], key: string, changes: Change[]): void {
-  const was = stamps.map((s) => [s.ref, s.ref.getPluginData(SPEC_DATA), s.ref.getPluginData(ID_DATA), s.ref.getPluginData(PARENT_DATA)] as const);
+  const was = stamps.map((s) => [s.ref, s.ref.getPluginData(SPEC_DATA), s.ref.getPluginData(PARENT_DATA)] as const);
   changes.push({
     applied: {},
     kind: "stored spec",
     what: "the spec stored on " + stamps.length + " node(s)",
     // A node deleted since took its stored spec with it: nothing to put back on it (its fields throw when read).
-    restore() { for (const [n, v, id, at] of was) if (!n.removed) { n.setPluginData(SPEC_DATA, v); n.setPluginData(ID_DATA, id); n.setPluginData(PARENT_DATA, at); } },
+    restore() { for (const [n, v, at] of was) if (!n.removed) { n.setPluginData(SPEC_DATA, v); n.setPluginData(PARENT_DATA, at); } },
   });
   for (const s of stamps) stampNode(s.ref, key, s.spec);
 }
@@ -1083,7 +1039,6 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
     restamp(plan.stamps, key, changes);
   }
   consent();
-  upgradeStamps(plan, key, changes);
   recordFrames(plan, u.frames, changes);
   // A component: its new variants laid out in the set, its definitions and its layers' wiring brought to the spec.
   let props = new Map<string, string>();
@@ -1126,10 +1081,6 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
   // Counted again right before the removals run (writes.ts), after the rest of the batch: a later op may move a node out.
   const removed = removalCount(u);
   if (removed) applied.removed = removed;
-  // Dropped from the spec but left in place: stamped by a build that recorded no node ids, so it could be a copy the
-  // designer made (keyed-store.ts ownership). Said, by id, for the agent to tell the designer.
-  const kept = (u.notRemoved || []).filter((n) => inDocument(n));
-  if (kept.length) applied.notRemoved = kept.map((n) => n.id);
   const reordered = plan.orders.filter((o) => o.order.every((e) => "ref" in e)).length;
   if (reordered) applied.reordered = reordered;
   const handles: Record<string, string> = {};
@@ -1139,6 +1090,6 @@ export async function applyUpdate(t: TreeTarget, u: KeyedUpdate, consent: () => 
   const dropped = u.component ? u.component.defs.remove.length : 0;
   if (u.component) componentReply(applied, u.component.name, props, rewired);
   if (dropped && u.component) applied.propsRemoved = u.component.defs.remove.map((r) => r.name);
-  if (!changed.length && !plan.builds.length && !removed && !plan.orders.length && !applied.handles && !props.size && !rewired && !dropped && !kept.length) applied.unchanged = true;
+  if (!changed.length && !plan.builds.length && !removed && !plan.orders.length && !applied.handles && !props.size && !rewired && !dropped) applied.unchanged = true;
   return applied;
 }

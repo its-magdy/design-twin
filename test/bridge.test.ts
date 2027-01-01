@@ -231,8 +231,8 @@ const viaManifest = runSeed(
   { "a.figma.tsx": "// url=https://figma.com/design/x?node-id=1-2\n// source=Card.tsx\n" },
   null,
   {
-    "design-system.json": { files: { componentsLocal: "design-system/components.local.json" }, counts: { components: 1 } },
-    "design-system/components.local.json": { components: [{ id: "1:2", name: "Card", key: "abc" }] },
+    "export/design-system.json": { files: { componentsLocal: "design-system/components.local.json" }, counts: { components: 1 } },
+    "export/design-system/components.local.json": { components: [{ id: "1:2", name: "Card", key: "abc" }] },
   }
 );
 ok("[seed-split-catalog] node-id resolved to a name through files.componentsLocal",
@@ -243,7 +243,7 @@ const viaInline = runSeed(
   "inline-lookup",
   { "a.figma.tsx": "// url=https://figma.com/design/x?node-id=3-4\n// source=Chip.tsx\n" },
   null,
-  { "design-system.json": { components: [{ id: "3:4", name: "Chip" }] } }
+  { "export/design-system.json": { components: [{ id: "3:4", name: "Chip" }] } }
 );
 ok("[seed-inline-catalog] pre-split inline components array still resolves",
   !!viaInline && !!viaInline.Chip && viaInline.Chip.nodeId === "3:4");
@@ -1372,7 +1372,7 @@ void (async () => {
     // redundant re-require of the same builtin module (identical object), so it is not repeated here.
     const mk = (files: Record<string, string>) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "dtwin-init-")); for (const [f, b] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true }); fs.writeFileSync(path.join(d, f), b); } return d; };
     const tok = { created: false, source: "file" as const, path: "/x/bridge-token" };
-    const entry = { command: "node", args: ["/abs/figma-mcp.mjs"] };
+    const entry = { command: "node", args: ["/abs/figma-mcp.ts"] };
     ok("[init] detects the stack the way build-screen step 0 does", init.detectProfile(mk({ "package.json": '{"dependencies":{"react-native":"1"}}' }))?.profile === "react-native"
       && init.detectProfile(mk({ "package.json": '{"devDependencies":{"tailwindcss":"4"}}' }))?.profile === "web-tailwind"
       && init.detectProfile(mk({ "pubspec.yaml": "dependencies:\n  flutter:\n    sdk: flutter\n" }))?.profile === "flutter"
@@ -1393,7 +1393,7 @@ void (async () => {
       const d = mk({ ".mcp.json": '{"mcpServers":{"other":{"command":"x"}}}' });
       init.apply(d, init.plan(d, { mcp: true, mcpEntry: entry, token: tok }), () => {});
       const m = (JSON.parse(fs.readFileSync(path.join(d, ".mcp.json"), "utf8")) as McpJsonView).mcpServers;
-      return m.other?.command === "x" && m.designtwin?.args?.[0] === "/abs/figma-mcp.mjs";
+      return m.other?.command === "x" && m.designtwin?.args?.[0] === "/abs/figma-mcp.ts";
     })());
     // The port the server will hold is FIGMA_BRIDGE_PORT's in the environment Claude Code starts with, else the default (#432).
     ok("[init] --mcp says which port the server holds: the default as before, another one with its condition, none for a value it refuses", (() => {
@@ -1413,7 +1413,7 @@ void (async () => {
       const d = mk({ ".mcp.json": '{"mcpServers":{"figma":{"type":"http","url":"https://mcp.figma.com/mcp"}}}' });
       init.apply(d, init.plan(d, { mcp: true, mcpEntry: entry, token: tok }), () => {});
       const m = (JSON.parse(fs.readFileSync(path.join(d, ".mcp.json"), "utf8")) as McpJsonView).mcpServers;
-      return m.figma?.url === "https://mcp.figma.com/mcp" && m.designtwin?.args?.[0] === "/abs/figma-mcp.mjs";
+      return m.figma?.url === "https://mcp.figma.com/mcp" && m.designtwin?.args?.[0] === "/abs/figma-mcp.ts";
     })());
     // An entry of ours that WILL start: this bun, with the shebang's flags, at the real figma-mcp.ts.
     const realMcp = path.resolve(import.meta.dirname, "..", "bridge", "src", "figma-mcp.ts");
@@ -1427,14 +1427,14 @@ void (async () => {
       return fs.readFileSync(path.join(d, ".mcp.json"), "utf8") === before && plan.some((a) => a.kind === "skip" && /already registered as "figma" — left as is$/.test(a.note));
     })());
     // …but one of ours that can no longer start is REPAIRED in place: same key, its other fields kept, still one copy.
-    ok("[init] --mcp repairs a Node-era entry of ours in place (same key, other fields kept, no second copy) and says what was wrong", (() => {
-      const d = mk({ ".mcp.json": JSON.stringify({ mcpServers: { other: { command: "x" }, figma: { command: "node", args: ["/old/clone/bridge/dist/figma-mcp.js"], env: { KEEP: "1" } } } }) });
+    ok("[init] --mcp repairs an entry of ours that runs on Node in place (same key, other fields kept, no second copy) and says what was wrong", (() => {
+      const d = mk({ ".mcp.json": JSON.stringify({ mcpServers: { other: { command: "x" }, figma: { command: "node", args: ["/old/clone/bridge/src/figma-mcp.ts"], env: { KEEP: "1" } } } }) });
       const plan = init.plan(d, { mcp: true, mcpEntry: healthy, token: tok });
       init.apply(d, plan, () => {});
       const m = (JSON.parse(fs.readFileSync(path.join(d, ".mcp.json"), "utf8")) as { mcpServers: Record<string, { command?: string; args?: string[]; env?: Record<string, string> }> }).mcpServers;
       const note = plan.find((a) => a.kind === "write" && a.path === ".mcp.json")?.note ?? "";
       return Object.keys(m).join() === "other,figma" && m.figma?.command === healthy.command && JSON.stringify(m.figma.args) === JSON.stringify(healthy.args) && m.figma.env?.KEEP === "1"
-        && /REPAIRED the "figma" MCP server entry/.test(note) && /runs on Node/.test(note) && /old Node build/.test(note);
+        && /REPAIRED the "figma" MCP server entry/.test(note) && /runs on Node/.test(note);
     })());
     ok("[init] --mcp repairs a dangling entry (its bun and figma-mcp.ts gone) and one whose bun lacks the two flags", (() => {
       const gone = { command: "/nowhere/bun", args: ["--no-install", "--no-env-file", "/nowhere/bridge/src/figma-mcp.ts"] };
@@ -1486,7 +1486,7 @@ void (async () => {
       const legacyWin = path.join(os.tmpdir(), "bunx-S-1-5-21-designtwin@0.1.0", "node_modules", "designtwin", "src");
       const cachedProblems = init.mcpEntryProblems({ command: process.execPath, args: ["--no-install", "--no-env-file", path.join(cached, "figma-mcp.ts")] }, { exists: () => true });
       const refuse = "REFUSED-FOR-TEST";
-      const fresh = mk({}), repair = mk({ ".mcp.json": JSON.stringify({ mcpServers: { designtwin: { command: "node", args: ["/x/dist/figma-mcp.js"] } } }) });
+      const fresh = mk({}), repair = mk({ ".mcp.json": JSON.stringify({ mcpServers: { designtwin: { command: "node", args: ["/x/src/figma-mcp.ts"] } } }) });
       const p1 = init.plan(fresh, { mcp: true, mcpEntry: healthy, refuseMcp: refuse, token: tok });
       const p2 = init.plan(repair, { mcp: true, mcpEntry: healthy, refuseMcp: refuse, token: tok });
       return init.bunxCacheOf(cached) === path.join(os.tmpdir(), ".bunx-1000") && init.bunxCacheOf(legacyWin) === path.join(os.tmpdir(), "bunx-S-1-5-21-designtwin@0.1.0")
@@ -1704,8 +1704,8 @@ void (async () => {
         && JSON.stringify(e.args) === JSON.stringify(["--no-install", "--no-env-file", mcp]) && fs.existsSync(mcp) && init.isOurMcpEntry(e) && init.mcpEntryProblems(e).length === 0;
     })());
     // The repair through the real CLI: --dry-run says it and writes nothing; the run rewrites the entry and says so.
-    ok("[init] CLI: --mcp on a Node-era entry of ours: --dry-run prints the repair and leaves the file; the run repairs it", (() => {
-      const before = JSON.stringify({ mcpServers: { designtwin: { command: "node", args: ["/gone/bridge/dist/figma-mcp.js"] } } });
+    ok("[init] CLI: --mcp on an entry of ours that runs on Node: --dry-run prints the repair and leaves the file; the run repairs it", (() => {
+      const before = JSON.stringify({ mcpServers: { designtwin: { command: "node", args: ["/gone/bridge/src/figma-mcp.ts"] } } });
       const d = mk({ ".mcp.json": before });
       const run = (args: string[]) => dtwinSync(["init", ...args], { cwd: d, timeoutMs: 5000, env: { ...process.env, FIGMA_BRIDGE_TOKEN: "t" } });
       const dry = run(["--mcp", "--dry-run"]);
@@ -1758,27 +1758,13 @@ void (async () => {
   // outDir is positional, so every value-taking flag above must be excluded from the search — the
   // failure this guards is `--children 131:1879` writing an export into a directory named "131:1879".
   //
-  // The default outDir itself is CWD-dependent (bridge/project-layout.js's findExportDir walks
-  // process.cwd() looking for an existing flat `design/` export to stay backward-compatible with).
-  // Asserting a literal "design" here silently depended on whichever directory happened to be the
-  // test runner's cwd ALREADY having a legacy-flat `design/` in it — true by accident on some dev
-  // checkouts, false in a clean git worktree (these 4 checks are cwd-dependent, NOT
-  // environmental failures). Run `parse()`
-  // from a fresh, empty temp cwd instead, so the default is deterministically LAYOUT.EXPORT_DIR
-  // ("design/export") regardless of where the suite happens to run.
-  const freshCwd = fs.mkdtempSync(path.join(os.tmpdir(), "dtwin-argparse-cwd-"));
-  const parseInFreshCwd = (argv: string[]) => {
-    const before = process.cwd();
-    process.chdir(freshCwd);
-    try { return pull.parseArgs(argv); } finally { process.chdir(before); }
-  };
   const LAYOUT = await import("../bridge/src/project-layout.ts");
   ok("[args] --children <id> value is not mistaken for outDir", (() => {
-    const r = parseInFreshCwd(["--children", "131:1879"]);
+    const r = parse(["--children", "131:1879"]);
     return r.childrenId === "131:1879" && r.outDir === LAYOUT.EXPORT_DIR;
   })());
-  ok("[args] --timeout value is not mistaken for outDir", parseInFreshCwd(["--timeout", "600"]).outDir === LAYOUT.EXPORT_DIR);
-  ok("[args] --page value is not mistaken for outDir", parseInFreshCwd(["--page", "1:2"]).outDir === LAYOUT.EXPORT_DIR);
+  ok("[args] --timeout value is not mistaken for outDir", parse(["--timeout", "600"]).outDir === LAYOUT.EXPORT_DIR);
+  ok("[args] --page value is not mistaken for outDir", parse(["--page", "1:2"]).outDir === LAYOUT.EXPORT_DIR);
   ok("[args] a real positional outDir is still picked up", parse(["out", "--page", "1:2"]).outDir === "out");
   ok("[args] outDir works AFTER a value flag too", parse(["--page", "1:2", "out"]).outDir === "out");
 
@@ -1810,7 +1796,7 @@ void (async () => {
   // (peek) and --screenshot (PNG only), so it must accept the same id shapes --children does and join
   // the scopes/indexCmds mutual-exclusion guards below rather than living in its own lane.
   ok("[args] --node <id> value is not mistaken for outDir", (() => {
-    const r = parseInFreshCwd(["--node", "131:1879"]);
+    const r = parse(["--node", "131:1879"]);
     return r.nodeId === "131:1879" && r.outDir === LAYOUT.EXPORT_DIR;
   })());
   ok("[args] --node with no value is an ERROR", /needs a node id/.test(usage(["--node"]) || ""));
@@ -2911,7 +2897,7 @@ void (async () => {
       win.startsWith("[bridge] port 8787 is already in use — another dtwin bridge or MCP server is running. Stop it first, or set FIGMA_BRIDGE_PORT to one of the other allowed ports (8788, 8789) — the plugin walks all three. ")
       && /started under a different bridge token cannot be found by this one/.test(win) && /`dtwin --stop` does not reach it/.test(win));
     ok("[port-in-use] POSIX: where this process looked for a daemon comes last, when it is known",
-      core.portInUseMessage(8787, "darwin", null, "Looked there.") === posix + " Looked there.");
+      core.portInUseMessage(8787, "darwin", "Looked there.") === posix + " Looked there.");
   }
 
   // Everything below drives the POSIX daemon socket directly: socket FILES (a stale one, the one removed on
@@ -2962,7 +2948,7 @@ void (async () => {
     ok("[daemon] concurrent client exports each round-trip",
       got.length === 3 && got.every((r) => isRecord(r.reply.designSystem)) && calls.filter((c) => c === "exportFull").length === 3);
 
-    // The frame is CHECKED before anything reads it (daemon.ts isDaemonRequest): a `{}` is not
+    // The frame is CHECKED before anything reads it (served-session.ts daemonRequestError): a `{}` is not
     // forwarded to the bridge as `cmd: undefined`, and `timeoutMs: "x"` does not reach setTimeout as NaN.
     // Driven over the raw socket, since the typed client cannot even express these frames.
     const rawFrame = (frame: string) => new Promise<string>((resolve, reject) => {
@@ -3822,10 +3808,10 @@ void (async () => {
   const byId = (checks: Check[], id: string): Check => { const c = checks.find((x) => x.id === id); if (!c) throw new Error("no '" + id + "' check"); return c; };
   ok("[doctor] project: an empty directory is a note (never a failure) pointing at init",
     byId(doctor.checkProject(projDir), "project").status === "warn" && !doctor.checkProject(projDir).some((c) => c.status === "fail"));
-  fs.mkdirSync(path.join(projDir, "design"));
+  fs.mkdirSync(path.join(projDir, "design", "export"), { recursive: true });
   fs.writeFileSync(path.join(projDir, "design", "target.json"), "{}");
   const exportedAt = Date.parse("2026-01-01T00:00:00Z");
-  fs.writeFileSync(path.join(projDir, "design", "design-system.json"), JSON.stringify({ exportedAt: new Date(exportedAt).toISOString(), file: "My File" }));
+  fs.writeFileSync(path.join(projDir, "design", "export", "design-system.json"), JSON.stringify({ exportedAt: new Date(exportedAt).toISOString(), file: "My File" }));
   // An entry of ours that starts (this bun, its flags, the real figma-mcp.ts) — under the legacy `figma` key.
   const startable = { command: process.execPath, args: ["--no-install", "--no-env-file", path.resolve(import.meta.dirname, "..", "bridge", "src", "figma-mcp.ts")] };
   fs.writeFileSync(path.join(projDir, ".mcp.json"), JSON.stringify({ mcpServers: { figma: startable } }));
@@ -3858,8 +3844,8 @@ void (async () => {
     const broken = (e: object, key = "designtwin"): Check => { fs.writeFileSync(path.join(projDir, ".mcp.json"), JSON.stringify({ mcpServers: { [key]: e } })); return byId(doctor.checkProject(projDir), "mcp"); };
     const failsWith = (c: Check, why: RegExp): boolean => c.status === "fail" && why.test(c.detail) && /dtwin init --mcp/.test(c.next ?? "");
     const script = startable.args[2] ?? "";
-    ok("[doctor] mcp: a Node-era entry (`node …/bridge/dist/figma-mcp.js`, or the legacy key's figma-mcp.mjs) is a failure naming `dtwin init --mcp`",
-      failsWith(broken({ command: "node", args: ["/x/bridge/dist/figma-mcp.js"] }), /runs on Node/) && failsWith(broken({ command: "node", args: ["/x/bridge/figma-mcp.mjs"] }, "figma"), /old Node build/));
+    ok("[doctor] mcp: an entry that runs on Node (under the legacy key too) is a failure naming `dtwin init --mcp`",
+      failsWith(broken({ command: "node", args: ["/x/bridge/src/figma-mcp.ts"] }), /runs on Node/) && failsWith(broken({ command: "node", args: ["/x/bridge/src/figma-mcp.ts"] }, "figma"), /runs on Node/));
     ok("[doctor] mcp: a missing command, and a missing figma-mcp.ts, are failures naming `dtwin init --mcp`",
       failsWith(broken({ ...startable, command: "/nowhere/bun" }), /`\/nowhere\/bun` does not exist/)
       && failsWith(broken({ ...startable, args: ["--no-install", "--no-env-file", "/nowhere/src/figma-mcp.ts"] }), /figma-mcp\.ts does not exist/));

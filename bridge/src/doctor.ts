@@ -340,7 +340,7 @@ function exportChecks(v: ExportVerdict, rel: string): Check[] {
 
 // The profile build-screen, audit-design and sync-design will use: design/target.json's `profile` (a bundled one, or a
 // custom stack written in design/profile.md), plus design/profile.md read after a bundled profile as the project's own
-// rules. An older project's root profiles/<profile>.md is read the same way.
+// rules.
 export const OVERLAY_FILE = path.join(LAYOUT.DESIGN_DIR, "profile.md");
 // The plugin's files on disk (plugin-install.ts), not the running plugin: is there a per-user copy to import, and is it
 // this dtwin's? Read only — doctor never installs or refreshes it. A note, never a failure: someone who imported from
@@ -358,11 +358,10 @@ function checkProfile(cwd: string): Check {
     if (typeof p === "string" && p.trim()) profile = p.trim();
   } catch { /* unreadable or not JSON: no profile chosen */ }
   const overlay = fs.existsSync(path.join(cwd, OVERLAY_FILE));
-  const legacy = profile !== null && fs.existsSync(path.join(cwd, "profiles", profile + ".md"));
-  const extra = [overlay ? "design/profile.md (the project's rules, read after it)" : "", legacy ? `profiles/${profile}.md (older location, read the same way)` : ""].filter(Boolean).join(" + ");
+  const extra = "design/profile.md (the project's rules, read after it)";
   if (profile === null) return warn("profile", "Profile", "design/target.json names no profile yet", "build-screen asks on its first run, or set `profile` to one of " + PROFILES.join(", "));
-  if (PROFILES.includes(profile)) return ok("profile", "Profile", `${profile} (bundled)${extra ? " + " + extra : ""}`);
-  if (overlay || legacy) return ok("profile", "Profile", `${profile} (custom) — ${extra}`);
+  if (PROFILES.includes(profile)) return ok("profile", "Profile", `${profile} (bundled)${overlay ? " + " + extra : ""}`);
+  if (overlay) return ok("profile", "Profile", `${profile} (custom) — ${extra}`);
   return warn("profile", "Profile", `${profile} is not a bundled profile, and design/profile.md does not exist`,
     "write design/profile.md from the plugin's skills/build-screen/profiles/_template.md, or set `profile` to one of " + PROFILES.join(", "));
 }
@@ -383,14 +382,9 @@ function checkProject(cwd: string, now: number = Date.now(), env: NodeJS.Process
     out.push(hasTarget ? ok("project", "Project", "design/ and design/target.json present") : warn("project", "Project", "design/ present, but no design/target.json", "run `dtwin init` (it detects the stack), or build-screen will ask on first run"));
     if (hasTarget) out.push(checkProfile(cwd));
 
-    // Which layout this project uses, said out loud. A project created before the export/ split keeps
-    // working, but "where do my files land" must never be a thing the user has to infer.
     const ex = LAYOUT.findExportDir(cwd);
     if (movedTo !== null) out.push(...moved);
-    else if (ex.layout === "legacy-flat") {
-      out.push(warn("layout", "Layout", "this project uses the older flat layout — exports live directly in design/, beside your hand-owned target.json / plan / audit",
-        "it keeps working as is. To adopt the current split, move the export into design/export/ (pages/, design-system/, assets/, variables.json, libraries/) so `rm -rf design/export` can never take your decisions with it"));
-    } else if (ex.layout === "export-subdir" && ex.parallelLegacy) {
+    else if (ex.layout === "export-subdir" && ex.parallelLegacy) {
       // A stray `dtwin pull design ...` wrote a SECOND export tree directly under
       // design/ (design/pages/, design/assets/, design/variables.json, design/design-system/) beside
       // the real one at design/export/. Doctor reads only design/export/ below, so say so out loud —
@@ -405,9 +399,7 @@ function checkProject(cwd: string, now: number = Date.now(), env: NodeJS.Process
     out.push(
       map.missing
         ? warn("map", "Component map", `no ${LAYOUT.MAP_FILE} — builds cannot reuse your existing components yet`, "scaffold one after a pull: /designtwin:build-screen walks you through it")
-        : map.legacy
-          ? warn("map", "Component map", "codeconnect.local.json is at the repo root (the older location)", `it still works. Moving it to ${LAYOUT.MAP_FILE} keeps every hand-owned file in one place`)
-          : ok("map", "Component map", `${LAYOUT.MAP_FILE} present`)
+        : ok("map", "Component map", `${LAYOUT.MAP_FILE} present`)
     );
   }
 

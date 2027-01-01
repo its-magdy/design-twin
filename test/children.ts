@@ -21,7 +21,6 @@ const SRC = path.join(import.meta.dirname, "..", "bridge", "src");
 /** The entry points by name. */
 export const DTWIN = path.join(SRC, "figma-pull.ts");
 export const MCP = path.join(SRC, "figma-mcp.ts");
-export const SEED = path.join(SRC, "seed-components.ts");
 
 /** The environment a child that holds (or reaches) the bridge gets: this process's, without the variables that would
  *  point it somewhere else (`unset`, by default the token file and DTWIN_PORT), with the port and token given, then

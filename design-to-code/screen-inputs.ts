@@ -11,7 +11,7 @@
 //   - design system: --design-system, else the design-system/ of the export the first screen sits in, else — for a screen
 //     in no export at all — that of the cwd's export (project-layout.ts findExportDir); never another export's beside a
 //     screen whose own has none. Read in either layout (design-system-dir.ts readDesignSystemDir).
-//   - map: --map (read fail-loud), else design/codeconnect.local.json or ./codeconnect.local.json; a found map that is
+//   - map: --map (read fail-loud), else design/codeconnect.local.json; a found map that is
 //     broken only labels nothing (a warning), since it labels proposals and decides nothing.
 //   - siblings: every other screen the export indexes (bridge/src/export-reader.ts), read only when a report has proposals.
 //
@@ -111,7 +111,7 @@ function designSystemDirOf(firstFile: string | undefined, named: string | undefi
 /** The screen files and the flags, resolved (see the top of the file); `errors` when a variables file is there but
  *  unusable. A screen, a design-system split file or a named map that is broken ends the CLI (readDocFile). */
 export function readScreenInputs(files: readonly string[], flags: ScreenInputsFlags = {}): { inputs: ScreenInputs } | { errors: string[] } {
-  const ctx = variablesContext(files, flags.variables, { sliceFallback: true });
+  const ctx = variablesContext(files, flags.variables);
   if (ctx.invalid.length) return { errors: ctx.invalid.map((bad) => `error  variables: '${bad.file}' ${bad.error}`) };
   const notes: string[] = [];
   if (ctx.variablesPath) notes.push(`variables: ${ctx.variablesPath}`);

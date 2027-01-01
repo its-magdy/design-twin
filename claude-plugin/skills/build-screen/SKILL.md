@@ -97,7 +97,7 @@ Work the steps in order and track them; each ends on what it names.
    swiftui, Compose in `build.gradle(.kts)` → android-compose, `pubspec.yaml` with flutter → flutter. Confirm the guess
    and **write it into `design/target.json`** (`profile: null` means nobody decided yet) so the next audit and build
    agree. Load the bundled profile, then `design/profile.md` if the project has one — the project's own rules, which win
-   where they differ. (An older project's root `profiles/<profile>.md` is read the same way.)
+   where they differ.
 
 1. **Gather and gate** — each can stop the build; `references/gates.md` has every command and branch.
    - The export `manifest` (`truncated`/`unreadable`/`assetsFailed`/`warnings`): tell the user about anything incomplete. A missing

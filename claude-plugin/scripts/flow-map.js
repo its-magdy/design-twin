@@ -2,11 +2,10 @@
 
 
 // bridge/src/export-reader.ts
-import fs3 from "node:fs";
+import fs2 from "node:fs";
 import path2 from "node:path";
 
 // bridge/src/project-layout.ts
-import fs from "node:fs";
 import path from "node:path";
 var DESIGN_DIR = "design";
 var EXPORT_SUBDIR = "export";
@@ -17,29 +16,10 @@ var PLAN_DIR = path.join(DESIGN_DIR, "plan");
 var AUDIT_DIR = path.join(DESIGN_DIR, "audit");
 var VERIFY_DIR = path.join(DESIGN_DIR, "verify");
 var SNAPSHOT_DIR = path.join(DESIGN_DIR, ".sync");
-var MERGED_VARIABLES_FILE = "variables.json";
 var TAILWIND_SOURCE_NOT_NOTE = `Tailwind v4 scans every file git does not ignore, ${DESIGN_DIR}/ included, so class names quoted in ${DESIGN_DIR}/ notes, audits and plans end up in your CSS. Next to \`@import "tailwindcss";\` in your CSS entry, add \`@source not "<path from that CSS file to ${DESIGN_DIR}/>";\` (e.g. \`@source not "../${DESIGN_DIR}";\` for src/app.css) \u2014 Tailwind v4.1+`;
 var VITE_WATCH_IGNORED_NOTE = `With Tailwind v4's automatic source detection, rewriting an existing text file under ${DESIGN_DIR}/ (a re-export, a verify report) makes Vite fully reload the open page. Either add \`server: { watch: { ignored: ['**/${DESIGN_DIR}/**'] } }\` in vite.config (merge it with any existing \`server.watch\` options), or the Tailwind \`@source not\` above \u2014 both stop it`;
 var slashed = (p) => p.split(path.sep).join("/");
 var VERIFY_GITIGNORE_NOTE = `${slashed(VERIFY_DIR)}/ is regenerated on every verify run (measurements, screenshots, reports) \u2014 consider adding \`${slashed(VERIFY_DIR)}/\` to .gitignore; decisions live in ${slashed(PLAN_DIR)}/ and are not affected`;
-var EXPORT_MARKERS = ["pages", "design-system", "design-system.json", MERGED_VARIABLES_FILE, "assets", "libraries"];
-function looksLikeExportDir(dir) {
-  try {
-    if (!fs.statSync(dir).isDirectory()) return false;
-  } catch {
-    return false;
-  }
-  return EXPORT_MARKERS.some((m) => fs.existsSync(path.join(dir, m)));
-}
-function findExportDir(cwd) {
-  const modern = path.join(cwd, EXPORT_DIR);
-  const legacy2 = path.join(cwd, DESIGN_DIR);
-  const modernExists = looksLikeExportDir(modern);
-  const legacyExists = looksLikeExportDir(legacy2);
-  if (modernExists) return { dir: modern, layout: "export-subdir", rel: EXPORT_DIR, parallelLegacy: legacyExists };
-  if (legacyExists) return { dir: legacy2, layout: "legacy-flat", rel: DESIGN_DIR };
-  return { dir: modern, layout: "none", rel: EXPORT_DIR };
-}
 
 // bridge/src/json-util.ts
 function isRecord(x) {
@@ -123,7 +103,7 @@ var isScreenDoc = /* @__PURE__ */ Object.assign(
 );
 
 // bridge/src/read-json.ts
-import fs2 from "node:fs";
+import fs from "node:fs";
 
 // bridge/src/errmsg.ts
 var errMsg = (e) => typeof e === "string" ? e : String(e && e.message || e);
@@ -140,7 +120,7 @@ function readFailure(e) {
 function readJson(file, guard) {
   let buf;
   try {
-    buf = fs2.readFileSync(file);
+    buf = fs.readFileSync(file);
   } catch (e) {
     return readFailure(e);
   }
@@ -164,7 +144,7 @@ function readJson(file, guard) {
 var PAGES = "pages";
 var INDEX = "index.json";
 function exportRoot(dir, cwd = process.cwd()) {
-  return path2.resolve(cwd, dir || process.env.FIGMA_EXPORT_DIR || findExportDir(cwd).rel);
+  return path2.resolve(cwd, dir || process.env.FIGMA_EXPORT_DIR || EXPORT_DIR);
 }
 function resolveInside(base, rel, within = base) {
   const root = path2.resolve(within), file = path2.resolve(base, ...rel.split("/"));
@@ -203,7 +183,7 @@ function pageIndexFiles(root, pageDirs) {
   for (const pd of pageDirs) add(pd.index ? inside(root, pd.index) : ofDir(pd.dir));
   let dirs = [];
   try {
-    dirs = fs3.readdirSync(path2.join(root, PAGES), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    dirs = fs2.readdirSync(path2.join(root, PAGES), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
   } catch {
   }
   for (const d of dirs) add(ofDir(d));
@@ -229,7 +209,7 @@ function readExportIndex(exportRoot2) {
     if (t === void 0) {
       const f = inside(root, row.file);
       try {
-        t = f === null ? -1 : fs3.statSync(f).mtimeMs;
+        t = f === null ? -1 : fs2.statSync(f).mtimeMs;
       } catch {
         t = -1;
       }
