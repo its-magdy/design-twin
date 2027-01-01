@@ -68,7 +68,7 @@ export const cases: Case[] = [{
     const { w, t, row } = await file();
     await applied(w, [note(t)]);
     const was = json(list(t));
-    const dry = await impact(w, [note(t, ASK.replace("\n", "  "))]);
+    const dry = await impact(w, [note(t, ASK.replace(/\n/g, "  "))]);
     ok(`[ANNOTATE-AGAIN] the dry run says so, whatever its spaces (${json(dry.steps)})`, dry.steps.length === 1 && dry.steps[0]?.change === "it has this annotation already, so nothing changes");
     const { r, card } = await applied(w, [note(t)]);
     ok(`[ANNOTATE-AGAIN] so does the card (${linesOf(card).join(" | ")})`, linesOf(card)[0] === "Layer 'Total': annotation “" + ASK + "” — already there, so nothing changes");
