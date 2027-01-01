@@ -55,12 +55,12 @@ function solidPaint(hex: string | undefined, what: string): SolidPaint {
   return p;
 }
 
+const parentGone = (parentId: string): string => "parent '" + parentId + "' not found (invalid or removed id)";
 // Resolve an explicit parentId to a container, or throw: a write that didn't land where it was asked to must NOT
 // report success. Resolved BEFORE the node is created, so a bad parent fails WITHOUT leaving an orphan node the
 // caller can't see in `applied`. nodeById resolves to null for an invalid or removed id — and for invisible
 // instance children when skipInvisibleInstanceChildren is on (which the design-system read toggles) — so a stale
 // id is ordinary, not exotic.
-const parentGone = (parentId: string): string => "parent '" + parentId + "' not found (invalid or removed id)";
 async function resolveParent(parentId?: string): Promise<ChildrenMixin & BaseNode> {
   if (!parentId) return figma.currentPage;
   const p = await nodeById(parentId);

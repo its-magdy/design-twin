@@ -1273,7 +1273,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
     server = server6 = null;
   }
 
-  /** The port actually bound — `port` itself, except under DT_TEST_EPHEMERAL_PORT
+  /** The port actually bound — `port` itself, except under `opts.bindPort` or DT_TEST_EPHEMERAL_PORT
    *  (an ephemeral one); null when the bind failed or after close(). Test seam: a suite binds port 0 and
    *  dials this, so it never collides with a live bridge or a concurrent run. */
   const boundPort = (): number | null => server?.port ?? null;

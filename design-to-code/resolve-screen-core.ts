@@ -140,7 +140,7 @@ function compactKeys(q: string): string[] {
   return keys;
 }
 
-// `noTitles: true` when NOT ONE row in this export carries a `title` at all, meaning the export
+// `noTitles: true` when NOT ONE row in this export carries a `title`: most likely the export
 // predates title indexing and a re-pull (not a smarter query) is the fix.
 // Never throws on a query that matches nothing or matches many — that is the expected, handled case.
 function resolveScreen(exportDir: string, query: unknown, opts?: { planDir?: string | null; index?: ExportIndex }): ResolveScreenResult {

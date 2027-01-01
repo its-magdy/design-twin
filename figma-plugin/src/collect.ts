@@ -1001,8 +1001,8 @@ async function collectFullTree(opts?: CollectOpts): Promise<FullResult> {
     r.warn("page selector was empty after trimming — ignored, exported " + (allPages ? "every page instead" : "the current page instead"));
   }
   const wanted = rawWanted.filter(Boolean);
-  // Mutually exclusive scopes, refused HERE so that every caller is covered (CLI, MCP): the branch below is
-  // `if (allPages) … else if (wanted)`, so allPages would silently win and export the WRONG scope.
+  // Mutually exclusive scopes, refused HERE so that every caller is covered (CLI, MCP): the branch below tests
+  // allPages first, so it would silently win and export the WRONG scope.
   if (allPages && wanted.length) {
     throw new Error("allPages and page select different scopes — pass only one (page:[ids] for a bounded pull, allPages for the whole file).");
   }

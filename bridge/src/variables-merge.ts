@@ -22,7 +22,7 @@
 //
 // Two DIFFERENT variables (distinct keys) with the SAME collection and name are both kept — the key
 // is the identity — but they are a conflict for every consumer that looks a token up by name, which
-// is most of them (a theme generator, a slugged CSS variable, a designer reading a list). Each such pair is
+// is most of them (a theme generator, a slugged CSS variable, a designer reading a list). Each such name is
 // a `_conflicts` entry of kind "same-name", naming every key, its values and the screens whose
 // slice carries it, and a CONFLICT line in `hygiene` — the two places the skills tell a reader to look.
 import type {
@@ -276,7 +276,7 @@ function withOneLibraryCount(lines: readonly string[], variables: readonly Varia
   return lines.flatMap((l, i) => (!LIBRARY_COUNT.test(String(l)) ? [l] : i === first && count ? [String(l).replace(LIBRARY_COUNT, String(count))] : []));
 }
 
-// prev/next are whole variables.json documents ({collections, variables, hygiene}). `slice` names the
+// `prevRaw` is the variables.json on disk, `next` a whole document ({collections, variables, hygiene}). `slice` names the
 // pull that produced `next` so the provenance list can carry it. Returns the merged doc plus the
 // stats the CLI prints — callers decide how loud to be, this module never logs.
 export function mergeVariablesDoc(prevRaw: unknown, next: VariablesDoc | null | undefined, slice?: SliceInput): MergeResult {

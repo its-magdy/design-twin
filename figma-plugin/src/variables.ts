@@ -354,8 +354,8 @@ export async function dumpVariables(opts?: { asLibrary?: string }): Promise<Vari
   // include them, a library's flagged remote:true. Collections/modes for them are resolved on demand below.
   // varName.obj() reads the run's memo cache — the walk ALREADY fetched each of these ids (that's how
   // they got into ids()) — so this costs no second round trip per id.
-  // Resolved to a FIXED POINT: varName.ids() holds the variables bound to NODES, and a library primitive
-  // referenced ONLY as another variable's alias is not among them. Left out, it would be a dangling reference
+  // Resolved to a FIXED POINT: varName.ids() holds what the run looked up (nodes, styles, component properties), and
+  // a library primitive referenced ONLY as another variable's alias is not among them. Left out, it would be a dangling reference
   // downstream and a false "broken alias" line here. Alias chains can be several levels deep (semantic ->
   // semantic -> primitive), so iterate until no new ids appear rather than doing one extra pass.
   const aliasTargets = (v: Variable): string[] => {

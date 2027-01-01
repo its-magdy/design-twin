@@ -185,9 +185,8 @@ export function screenStem(name: unknown, id: unknown): string {
 // --------------------------------------------------------- title / texts
 //
 // The Figma LAYER name is not always the name a user reads on screen, so the index carries the visible title too.
-// It must come from the frame's OWN title slot, never from a sidebar/nav label drawn on every sibling screen:
-// the first TEXT node inside a descendant literally named "Page Title",
-// and ONLY that; anywhere else and we would rather carry no title than a wrong one.
+// It comes from the frame's OWN title slot (a descendant literally named "Page Title") when there is one, not from
+// a sidebar/nav label drawn on every sibling screen: see deriveTitle.
 // Every walker below skips a hidden CHILD (and so its subtree), never the node it was called on: `shown`.
 const shown = (c: TextWalkNode | null | undefined): c is TextWalkNode => !!c && typeof c === "object" && !c.hidden;
 
@@ -328,8 +327,7 @@ export function buildPageLayout(layersDoc: LayersDoc | null | undefined, sep: st
     const base = screenStem(l.name, l.id) + ".json";
     // layersDoc.sourceFile is stamped by write-out.ts's writeExport (from what figma-pull.ts
     // resolved the connected client to be) — carry it onto every per-layer file too, same field a
-    // single-screen pull's writeScreen stamps, so doctor's exportSourceCounts() reads one field regardless
-    // of which pull shape produced the screen.
+    // single-screen pull's writeScreen stamps, whichever pull shape produced the screen.
     const src = layersDoc && layersDoc.sourceFile ? { sourceFile: layersDoc.sourceFile } : {};
     layerFiles.push({
       path: join(bucket.dir, base),

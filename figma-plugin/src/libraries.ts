@@ -232,8 +232,8 @@ async function libraryVariableCollections(sink: (m: string) => void): Promise<Ma
   if (!collections || !collections.length) {
     // NOT an error. Libraries can only be enabled from the Figma UI (Assets > Libraries), never via
     // the API, so "none enabled" is the default state of a fresh file and must read as such.
-    // Scoped to what this call answers: the "LIBRARIES (2)" printed right below comes from the COMPONENT side
-    // and from this file itself, and a flat "no libraries are enabled" would contradict it.
+    // Scoped to VARIABLE collections: the list can still hold this file's own library and those its components
+    // come from, and a flat "no libraries are enabled" would contradict it.
     sink(
       "no team libraries are enabled for this file, so no library VARIABLE collections are listed — " +
         "any rows below come from this file itself or from components it consumes. Enable libraries in " +

@@ -111,9 +111,10 @@ function fontObj(src: TextStyleSource): FontSpec {
 // wider element type still gives every field below full compile-time checking (TS just can't narrow the
 // segment's Pick<> to exactly these 26 keys — it types it as the full StyledTextSegment shape instead).
 // Every field StyledTextSegment offers except characters/start/end. Requesting one never splits a run whose
-// parts share its value. `textStyleOverrides` lists only a semantic shortcut (⌘B, ⌘I, ⌘U) that differs from the
-// text style now; a weight picked from the dropdown detaches the style instead (both seen live for weight;
-// italic/underline/strikethrough/hyperlink follow the same documented rule and were not exercised).
+// parts share its value; without `textWrapStyle` a node whose paragraphs wrap differently would come back as one
+// run. `textStyleOverrides` lists what differs NOW from the text style a range still has (⌘B, ⌘I, ⌘U, a
+// hyperlink); a weight picked from the dropdown detaches the style instead. Both seen live for weight; the other
+// members follow the same documented rule and were not exercised.
 const TEXT_SEG_FIELDS: Array<keyof Omit<StyledTextSegment, "characters" | "start" | "end">> = [
   "fontName", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textCase", "textDecoration",
   "textDecorationStyle", "textDecorationColor", "textDecorationThickness", "textDecorationOffset",

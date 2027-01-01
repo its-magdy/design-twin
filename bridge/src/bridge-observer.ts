@@ -4,7 +4,7 @@
 // bridge-holder.ts takes the bridge (one-shot, serve, session): it commits the token, refreshes an installed plugin
 // copy, binds, and may publish on the daemon socket. `dtwin doctor` must do none of that — it is safe to run at any
 // moment, including while a daemon or the MCP server holds the port. This module is the holder's order with the
-// holder's own settings and no side effects. It finds the daemon and binds through the holder's own pieces —
+// holder's own settings; at most it binds a probe bridge for the wait. It finds the daemon and binds through the holder's own pieces —
 // daemonSide (the address the settings resolve to) and openBridge (the one bind) — so doctor cannot look for the
 // daemon somewhere else, or bind another way, than the holder does:
 //

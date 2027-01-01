@@ -404,8 +404,7 @@ async function serializeNode(node: SceneNode, depth: number, parentControlsLayou
   const opacity = nodeOpacity(node);
   if (opacity !== undefined) out.opacity = opacity;
   if ("rotation" in node && node.rotation) out.rotation = round(node.rotation);
-  // Transform decomposition: `rotation` above covers the rotation term, this the other two parts
-  // of relativeTransform.
+  // The mirror flip and the skew, which `rotation` above does not say.
   if ("relativeTransform" in node && Array.isArray(node.relativeTransform) && node.relativeTransform.length === 2) {
     const m = node.relativeTransform;
     // [[a c e],[b d f]] — column-major 2x3 affine, per developers.figma.com.

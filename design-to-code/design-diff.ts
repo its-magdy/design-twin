@@ -556,10 +556,9 @@ function previous(file: string, against: string | undefined, cwd: string = proce
   } catch { /* committed, but not JSON */ }
   const firstFound = found[0];
   if (firstFound === undefined) return null;
-  // The freshness signal for a screen export is `exportedAt`, stamped once by the plugin. A merged
-  // `variables.json` (bridge/src/variables-merge.ts) is the union of every screen ever pulled, so its freshness is
-  // the MAX of `_slices[].at` (one per pulled screen). A freshness signal only: diffTokens() compares values by
-  // variable key, so a moved `at` alone is never a "changed" token.
+  // The freshness signal is `exportedAt`. A merged `variables.json` (bridge/src/variables-merge.ts) from before it
+  // carried one falls back to the MAX of `_slices[].at` (one per pulled screen). A freshness signal only:
+  // diffTokens() compares values by variable key, so a moved `at` alone is never a "changed" token.
   const at = (d: unknown): string | null => {
     if (!d || typeof d !== "object") return null;
     if ("exportedAt" in d && typeof d.exportedAt === "string") return d.exportedAt;

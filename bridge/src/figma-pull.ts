@@ -634,12 +634,12 @@ function parseArgs(args: string[]): ParsedArgs {
   return parsed;
 }
 
-// The connected-files table, for a HUMAN (and an agent skimming a terminal). The EMPTY case is the one that has to
-// explain itself — "no files connected" is the normal state before you open the plugin, not a broken bridge.
 /** A client row as formatClients reads it: every non-null object (each field is optional and checked where read). */
 function isClientRowLike(x: unknown): x is Partial<ClientRow> {
   return typeof x === "object" && x !== null;
 }
+// The connected-files table, for a HUMAN (and an agent skimming a terminal). The EMPTY case is the one that has to
+// explain itself — "no files connected" is the normal state before you open the plugin, not a broken bridge.
 function formatClients(rows: unknown): string {
   // Rows from this process's own bridge, or relayed by a daemon (possibly an older one — see the
   // daemon-staleness note below), or hand-built by the test suite: every field is optional here.

@@ -677,9 +677,8 @@ function writeAssets(dir: string, assets: Asset[] | null | undefined, log?: Log,
     let lower = baseName.toLowerCase();
     const priorName = claimed.get(lower);
     if (priorName !== undefined) {
-      // The CONTENT check above already ruled out "this is the same asset under any name", so this is a same-name
-      // (mod case) DIFFERENT asset, and the `_N` guard below only fires on a genuine collision between two
-      // different assets' hash suffixes.
+      // The reuse check above found no copy to point at, so the name is taken by a DIFFERENT file (mod case): add the
+      // content hash, and `_N` when that name is taken too.
       const ext = path.extname(baseName);
       const stem = baseName.slice(0, baseName.length - ext.length);
       baseName = stem + "-" + shortHashOf(a, bytes) + ext;
@@ -1060,7 +1059,7 @@ function screenInto(outDir: string | null | undefined, r: Stamped<ScreenReply>, 
     pointerExists: exactExists(dir),
     filePosed: svgPosed(dir),
   });
-  // Which Figma file this pull talked to, on the screen doc itself: doctor.ts exportSourceCounts() reads it there.
+  // Which Figma file this pull talked to, on the screen doc itself.
   // Absent when unknown, never a guess.
   const screenDoc = r.sourceFile
     ? Object.assign({}, r.screen, { sourceFile: r.sourceFile }, r.sourceFileKey ? { sourceFileKey: r.sourceFileKey } : {})
@@ -1077,7 +1076,7 @@ function screenInto(outDir: string | null | undefined, r: Stamped<ScreenReply>, 
   // `variables` is always on a real screen reply; a hand-built one (the tests) may omit it.
   const variables = r.variables ? writeScreenVariables(dir, paths, r.variables, log, w, { exportedAt: r.screen.exportedAt, sourceFile: r.sourceFile, sourceFileKey: r.sourceFile ? r.sourceFileKey : undefined }) : null;
   const assetIndex = writeScreenAssets(dir, paths, r.assets, r.screen.nodes, contentIndex);
-  // Said at pull time, not only in the manifest's counters.
+  // Unreadable nodes and raw-geometry fallbacks are said at pull time, not only in the manifest's counters.
   const lost = unreadableLines(r.screen.nodes || []);
   manifestWarnings(r.screen.manifest, w, lost);
   if (log) {
@@ -1274,7 +1273,7 @@ function readJsonOr(file: string, fallback: unknown): unknown {
 
 // Which assets belong to THIS screen, and which of them are byte-identical to each other.
 //
-// design/assets/ is flat, shared and cumulative, so without this index "which of these does THIS screen use" means
+// The export's assets/ is flat, shared and cumulative, so without this index "which of these does THIS screen use" means
 // walking the screen JSON.
 // `duplicates` is computed over the WHOLE shared assets/ directory, not just this pull's own array: a duplicate
 // between this screen's icon and one a DIFFERENT screen's pull wrote is exactly as real as one within this pull.
@@ -1442,7 +1441,7 @@ const goneBrandsLine = (names: readonly string[], from: string): string =>
 
 // variables.json is the ONE file two single-screen pulls share, and it must not be replaced wholesale
 // — pulling screen B would delete screen A's tokens. It accumulates:
-// the raw per-pull slice is kept verbatim beside its screen as <Screen>.vars.json, and variables.json is the
+// the per-pull slice is kept beside its screen as <Screen>.vars.json, and variables.json is the
 // union of every slice, keyed on each variable's Figma key. See variables-merge.ts for the rules.
 function writeScreenVariables(dir: string, paths: ScreenPaths, slice: VariablesDoc, log?: Log, w: Warnings = warnings(log), pull: { exportedAt?: string | undefined; sourceFile?: string | undefined; sourceFileKey?: string | undefined } = {}): { total: number; fromThisScreen: number; added: number; conflicts: number; screens: number } {
   const target = path.join(dir, MERGED_VARIABLES_FILE);
