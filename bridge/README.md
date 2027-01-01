@@ -1593,13 +1593,14 @@ same key comes back and the result is still in the file, it is updated instead o
   layers inside it"). An edit the new spec sets to the same value is not named, nor is anything on a layer updated in
   place. A card that builds many layers anew names the first five and counts the rest; `warnings` has them all. Not
   read: hand edits to the layers of a drawing (`svg`) or of a copy (`clone`), which have no spec of their own to be
-  held to; a layer's place and order in its frame; a text's stroke side when the spec gives no `align`; layout grids
+  held to; an instance swapped for another component; a layer's place and order in its frame; a text's stroke side when the spec gives no `align`; layout grids
   and export settings. The reply and the dry run also list every layer that is other than the spec it was last built from,
   by hand or by a `patch` of yours, in `handEdits: {layers: [{id, name, keeps?, replaces?, loses?}], notRead}`: what was changed, in
   the card's words, by what the write does with it (`keeps` it, `replaces` it with the new spec's value, or `loses` it: the
   layer goes, or new words leave a word's formatting no place). An instance's `props` are set whole, so one changed by
   hand is replaced when any of them changes. A name past 40 characters is cut. A change the new spec makes too is not listed, nor one on
-  a component set's own frame; with none there is no `handEdits`. New `runs`
+  a component set's own frame; with none there is no `handEdits`. Two can be listed though nobody touched them: a frame with
+  no size in either spec, as "size", once its auto-layout is dropped; an instance whose set has another default variant now. New `runs`
   over words they edited, or new words over a text they coloured in part, are refused;
 - a frame whose children change order is reordered, and a layer the designer added inside keeps its place;
 - a layer moved into another frame of the result since the last send, which the spec still has where it was: if it, or a
@@ -1619,7 +1620,7 @@ Removals run last, with the batch's deletes; a node to be removed that holds a l
 the batch (move the layer out, or keep the node in the spec). So does one that someone moves another layer of the same
 result into while the batch runs, a layer the batch has just built included: nothing is removed. And so does one the
 designer changes by hand while a batch that did not wait for review runs: the error names the layer and the change, and the
-spec sent again carries it over or says it. Everything else is put back like any op's (as far as it can be) if the batch
+spec sent again carries it over or says it. (On a layer that stays, such a change can be overwritten.) Everything else is put back like any op's (as far as it can be) if the batch
 fails, and the update is one Cmd-Z step. `page` and `section` must be left out or name the page and section the result is in (an update never moves it, nor makes a page or section). One key may appear
 once per batch. If the result was deleted, the key builds a new one.
 

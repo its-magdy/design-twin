@@ -406,7 +406,7 @@ screens.
     the stored `props` give it, else to the default of its main component, which is looked up before the update is planned
     and read as it is now; a swapped layer by the names a spec can give that component. One the component no longer has, or
     that cannot be told, is not said. Not read, because nothing recorded says what a build left
-    there: the layers of a drawing (its markup's) and a copy with its layers (its source's, as it was then; of a copy,
+    there: an instance swapped for another component, the layers of a drawing (its markup's) and a copy with its layers (its source's, as it was then; of a copy,
     only the name, opacity and visibility its own spec gives), a layer's place and its order in its frame, and smaller
     settings no spec gives (layout grids, export settings, corner smoothing, a list's nesting level). A number the spec
     once bound to a variable and a later update unbound keeps the variable's last value, so it reads as set by hand.
@@ -423,8 +423,9 @@ screens.
     read. It is read once the batch is to run, before its first op, and not for the card. The list is always on: it reads each layer
     once more, about 20 fields, in turns of 50 ms with Figma's own work between them, so a large design does not stand still.
     The designer can work in those turns, and at every other await of the batch. Under a card its guard sees that; with no
-    card, every layer about to go is read once more right before the first removal (`lateEdit`), and a hand edit, link or
-    annotation that the plan or the list did not have fails the op, so the batch is put back and the agent sends it again.
+    card, every layer about to go is read once more right before the first removal (`lateEdit`), and a hand edit that the
+    plan or the list did not have fails the op, so the batch is put back and the agent sends it again. So does a new link or
+    annotation on a layer built anew or inside it, but not one on a layer the spec drops, which goes with it unsaid.
     A text that sizes to its content grows around its middle when centred, and to the left when right-aligned, so new
     words, a font or a style move it. Middle- or bottom-aligned, it grows upwards too, and so does one of a fixed width as
     its lines wrap (#525): its `y` alone, for Figma keeps its width. One that stood at its spec's `x`/`y` before the update is put back there (#514,
