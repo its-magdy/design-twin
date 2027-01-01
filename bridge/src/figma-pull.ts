@@ -789,7 +789,7 @@ function tokenStatusLines(st: tokenStore.TokenStatus): string[] {
   const viaFile = `the token file ${st.tokenFile} (${st.tokenFileSetting ?? "FIGMA_BRIDGE_TOKEN_FILE"})`;
   // The step that takes the setting in use away, and what a bridge uses then (token-store.ts fallbackStep).
   const step = tokenStore.fallbackStep(st);
-  const Step = step ? " " + step[0]!.toUpperCase() + step.slice(1) + "." : "";
+  const Step = step ? " " + step.charAt(0).toUpperCase() + step.slice(1) + "." : "";
   if (st.problem !== undefined) {
     // A bridge does not fall back to the next source here, so neither does this line.
     lines.push(st.tokenFile !== null
