@@ -418,8 +418,8 @@ safe("no compare reason or input note speaks of an unbound measurement, or of a 
     return ![...r.why, ...(r.probe.inputNotes || [])].some((w) => /unbound|measured before that run ended|end it:/.test(w));
   }));
 
-// the advice's --status commands name the set the CLI keyed the status by (opts.status.screen) — a set renamed by
-// --migrate keeps its old name in the status's own `screen`, and a command naming that would start a second set
+// the advice's --status commands name the set the CLI keyed the status by (opts.status.screen), never
+// the status's own `screen`: a command naming another one would start a second set
 safe("[hint] a status whose own screen is the old name 'Old', keyed as New__1_1 → the record hint says --status New__1_1, never --status Old", () => {
   const moved = { file: "New__1_1.status.json", screen: "New__1_1", status: { ...status("done").status, screen: "Old" } };
   const r = run(noRun("2026-09-30T02:00:00Z"), { expectationSha256: SHA_E, measuredSha256: SHA_M, status: moved });
@@ -578,8 +578,8 @@ console.log("CLI --compare with the run status beside the measured file:");
   fs.rmSync(cwd, { recursive: true, force: true });
 }
 
-// ---------------------------------------------------------------- CLI: one status base; a migrated set's artefacts
-console.log("CLI --compare reads the set's ONE status base, and a migrated set's artefacts under their new name:");
+// ---------------------------------------------------------------- CLI: one status base; a listed artefact that is gone
+console.log("CLI --compare reads the set's ONE status base, and a listed artefact that is not on disk is said to be missing:");
 {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "dt-integrity-base-"));
   const VS_TS = path.join(import.meta.dirname, "..", "design-to-code", "verify-screen.ts");
@@ -611,64 +611,13 @@ console.log("CLI --compare reads the set's ONE status base, and a migrated set's
   safe("[one-base] …the same status at the expectation's base → read: no integrity reason", () => (c1b.status === 0 || c1b.status === 1) && (report(`stage/${S}.report.json`)?.integrity ?? ["?"]).length === 0);
   fs.rmSync(path.join(dir, `${S}.status.json`));
 
-  // [migrated] the set was `Garden` when its run wrote `design/verify/Garden.png`; --migrate renamed every file (the status
-  // too, which still says `screen: "Garden"`)
-  fs.writeFileSync(path.join(dir, `${S}.png`), "png");
-  fs.writeFileSync(path.join(dir, `${S}.diff.png`), "png");
-  const writeMeasured = (extra: Partial<VerifyMeasured>): string => {
-    fs.writeFileSync(path.join(cwd, measRel), JSON.stringify(measure({}, { expectationSha256: shaE, runId: "run-m", artifacts: ["design/verify/Garden.png"], ...extra })));
-    return shaOf(measRel);
-  };
-  const migratedRun = (extra: Partial<VerifyMeasured> = {}, st: Record<string, unknown> = {}): { r: ReturnType<typeof cli>; rep: VerifyReport | null } => {
-    const sha = writeMeasured(extra);
-    publish(`design/verify/${S}.status.json`, { screen: "Garden", runId: "run-m", measuredSha256: sha, ...st });
-    const r = cli("--compare", expRel, measRel);
-    return { r, rep: report(`design/verify/${S}.report.json`) };
-  };
+  fs.writeFileSync(path.join(cwd, measRel), JSON.stringify(measure({}, { expectationSha256: shaE, artifacts: ["design/verify/Garden.png"] })));
+  cli("--compare", expRel, measRel);
   const isRow = (a: string | ArtifactCheck): a is ArtifactCheck => typeof a === "object";
-  const rowOf = (rep: VerifyReport | null): ArtifactCheck | undefined => (rep?.artifacts ?? []).find(isRow);
-  const noShot = (rep: VerifyReport | null): boolean => (rep?.why ?? []).some((w) => /no screenshot of this render exists on disk/.test(w));
-  const m = migratedRun();
-  const row = rowOf(m.rep);
-  safe(`[migrated] Garden.png listed, the set now ${S}: the row reads ${S}.png (exists, an image, its sha), listedAs the old path; no 'no screenshot' reason; an input note (got ${JSON.stringify(row)})`, () =>
-    m.r.status === 0 && !!row && row.path === `design/verify/${S}.png` && row.exists === true && row.image === true
-    && row.listedAs === "design/verify/Garden.png" && row.sha256 === shaOf(`design/verify/${S}.png`) && !noShot(m.rep)
-    && (m.rep?.probe?.inputNotes ?? []).some((n) => n.startsWith("design/verify/Garden.png is listed under the set's name before --migrate (run run-m)")) && /^note {2}design\/verify\/Garden\.png is listed/m.test(m.r.stderr));
-  const md = (): string => { try { return fs.readFileSync(path.join(dir, `${S}.report.md`), "utf8"); } catch { return ""; } };
-  const mdArts = md().split("\n").find((l) => l.startsWith("Artifacts: "));
-  safe(`[migrated] report.md lists the artefact under its new name and says what the measured file listed (got ${JSON.stringify(mdArts)})`, () =>
-    mdArts === `Artifacts: design/verify/${S}.png (listed as design/verify/Garden.png)`);
-  // [hint] the advice names the set's new name: a hand-written measured file (no run) beside that done run
-  {
-    fs.writeFileSync(path.join(cwd, measRel), JSON.stringify(measure({}, { expectationSha256: shaE, artifacts: [`design/verify/${S}.png`] })));
-    publish(`design/verify/${S}.status.json`, { screen: "Garden", runId: "run-m", measuredSha256: "f".repeat(64) });
-    cli("--compare", expRel, measRel);
-    const w = (report(`design/verify/${S}.report.json`)?.integrity ?? [])[0] ?? "";
-    safe(`[hint] CLI: a migrated status (screen 'Garden') → the record hint says --status ${S}, never --status Garden (got ${w})`, () =>
-      w.includes(`--status ${S} --phase starting --new-run, then --status ${S} --phase measured --run <id>`) && !/--status Garden /.test(w));
-  }
-  const otherRun = migratedRun({}, { runId: "run-other" });
-  safe("[migrated] the status is another run's → no fallback: the row stays missing, 'no screenshot'", () => rowOf(otherRun.rep)?.exists === false && noShot(otherRun.rep));
-  safe("[migrated] …and report.md lists the listed path as missing on disk, no 'listed as'", () =>
-    md().split("\n").includes("Artifacts: design/verify/Garden.png (missing on disk)"));
-  const otherSha = migratedRun({}, { measuredSha256: "f".repeat(64) });
-  safe("[migrated] the status recorded another measured file (sha) → no fallback, 'no screenshot'", () => rowOf(otherSha.rep)?.exists === false && noShot(otherSha.rep));
-  const otherName = migratedRun({ artifacts: ["design/verify/Other.png"] });
-  safe("[migrated] Other.png (not the old name's prefix) → no fallback, 'no screenshot'", () => rowOf(otherName.rep)?.exists === false && noShot(otherName.rep));
-  fs.mkdirSync(path.join(cwd, "elsewhere"));
-  fs.writeFileSync(path.join(cwd, "elsewhere", `${S}.png`), "png");
-  const otherDir = migratedRun({ artifacts: ["elsewhere/Garden.png"] });
-  safe("[migrated] the listed file in another dir than the set's → no fallback, 'no screenshot'", () => rowOf(otherDir.rep)?.exists === false && noShot(otherDir.rep));
-  fs.writeFileSync(path.join(dir, "Garden.expected.json"), JSON.stringify(exp));
-  const live = migratedRun();
-  safe("[migrated] a live set named Garden again → no fallback (that name is another set's), 'no screenshot'", () => rowOf(live.rep)?.exists === false && noShot(live.rep));
-  fs.rmSync(path.join(dir, "Garden.expected.json"));
-  // the old name live again in another case: on a case-insensitive disk garden.* and Garden.* are one set's files
-  fs.writeFileSync(path.join(dir, "garden.expected.json"), JSON.stringify(exp));
-  const lower = migratedRun();
-  safe("[migrated] a live set named garden (the old name in another case) → no fallback, 'no screenshot'", () => rowOf(lower.rep)?.exists === false && noShot(lower.rep));
-  fs.rmSync(path.join(dir, "garden.expected.json"));
-  safe("[migrated] (guard) with Garden gone again, the fallback holds", () => rowOf(migratedRun().rep)?.exists === true);
+  const gone = report(`design/verify/${S}.report.json`);
+  safe("[artefacts] a listed screenshot not on disk → the row exists:false, 'no screenshot', and report.md lists it as missing on disk", () =>
+    (gone?.artifacts ?? []).find(isRow)?.exists === false && (gone?.why ?? []).some((w) => /no screenshot of this render exists on disk/.test(w))
+    && fs.readFileSync(path.join(dir, `${S}.report.md`), "utf8").split("\n").includes("Artifacts: design/verify/Garden.png (missing on disk)"));
   fs.rmSync(path.dirname(liveStatusFile(path.join(dir, S))), { recursive: true, force: true });
   fs.rmSync(cwd, { recursive: true, force: true });
 }

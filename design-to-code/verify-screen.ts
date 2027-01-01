@@ -64,7 +64,6 @@ import { buildExpectation } from "./verify-expect.ts";
 import type { ExpectInput, ExpectOptions } from "./verify-expect.ts";
 import { compare } from "./verify-compare.ts";
 import { probeLine, reportToMarkdown } from "./verify-report-md.ts";
-import { migrateMain } from "./verify-migrate.ts";
 import { endsInSep, formatSetName, outBaseOf, setBaseOf, setFile, trimSep, variantOverlap, variantProblem, variantsOf } from "./verify-sets.ts";
 
 // what the last verify run of <base> says about the artefacts beside an expectation — for --expect's notes.
@@ -168,8 +167,8 @@ export function main(argv: string[]): number | Promise<number> {
     "      (a JSON array, or {interactions:[…], components:[…], inferred:[…]}, of {nodeId, trigger, ok, selector, selectorCount, detail};\n" +
     "      components[] rows {setName|nodeId, present} are merged with measured.json's; inferred[] rows {nodeId?, state, built, why?}\n" +
     "      — what the build does that the design never drew — are listed under 'Inferred, not designed', never graded).\n" +
-    "      --out is the verify directory (default: the expectation's own, as verify-probe's); the report takes the expectation's set name. A legacy-named\n" +
-    "      expectation, or one named for another node than its frame, is refused (exit 2: verify-screen --migrate / re-run --expect).\n" +
+    "      --out is the verify directory (default: the expectation's own, as verify-probe's); the report takes the expectation's set name. An\n" +
+    "      expectation not named <Layer>__<id>[.<slug>], or named for another node than its frame, is refused (exit 2: re-run --expect).\n" +
     "      --drawn (capture-page --verify passes it): the buttons of a captured page the browser draws itself are compared with the\n" +
     "      border it draws, as the capture read it, not with their computed one; the report's input notes say how many.\n" +
     "      Coverage is compared with the report this run overwrites (or --against <report.json>): a drop in nodes\n" +
@@ -214,23 +213,7 @@ export function main(argv: string[]): number | Promise<number> {
     "      evidence this run published) is the file it names, then prints the --compare command (exit 0; with --interactions only for evidence this run published);\n" +
     "      exit 1 when the run failed or is blocked (prints why), 5 on timeout or when the status did not change for --stall seconds,\n" +
     "      6 when the run cache exists but cannot be read.\n" +
-    `  ${scriptCmd("verify-screen")} --migrate [--apply] [--dir design/verify]\n` +
-    "      renames each legacy-named verify set (a nickname, <Screen>@320, <Screen>-r1) to its screen's key <Layer>__<id> — a variant of\n" +
-    "      it to <Layer>__<id>.<slug> — with every file of the set (the live status too), and rewrites the paths a plan's\n" +
-    "      verification.recorded (report, a11y.report, artifacts), verification.a11y.report and verification.artifacts name.\n" +
-    "      A dry run unless --apply. A legacy base set whose node already has its <Layer>__<id> base set has its expectation retired\n" +
-    "      (<S>.expected.json.retired; its other files stay under <S>).\n" +
-    "      Skips a set (says why) whose node is unknown or ambiguous, with an open run, whose new name is taken, or that a plan\n" +
-    "      records with a hand-edited record or finds by its name alone with no node id of the set's (add \"nodeId\" to it).\n" +
-    "      Also skips a set whose plan's reportSha256 no longer names the report on disk, and two legacy sets of one node that\n" +
-    "      extend no other name (which one is the screen is your call). Most skips say what to do.\n" +
-    "      Never rewrites a report, measured file or expectation; plans are never renamed.\n" +
-    "      A run that dies part way leaves design/verify/.migrate-<S>.json (its journal): the next --migrate reports it and does\n" +
-    "      nothing else; --migrate --apply rolls it back first (files to their old names, each plan it rewrote to its old bytes\n" +
-    "      unless written again since), then migrates.\n" +
-    "exit (--status): 0 wrote · 1 refused · 2 usage · 6 the run cache is not writable (sandbox write scope? — run from the project root).\n" +
-    "exit (--migrate): 0 nothing skipped · 1 a set skipped or refused, or an interrupted migration awaits its rollback (a dry run,\n" +
-    "      or --apply whose rollback could not finish) · 2 usage.";
+    "exit (--status): 0 wrote · 1 refused · 2 usage · 6 the run cache is not writable (sandbox write scope? — run from the project root).";
   if (argv.includes("--help") || argv.includes("-h") || !argv.length) { console.log(USAGE); return argv.length ? 0 : 2; }
 
   const OPTIONS = {
@@ -240,22 +223,15 @@ export function main(argv: string[]): number | Promise<number> {
     "color-scheme": { type: "string" }, mobile: { type: "boolean" }, "no-mobile": { type: "boolean" },
     status: { type: "string" }, wait: { type: "string" }, phase: { type: "string" }, run: { type: "string" }, "new-run": { type: "boolean" }, detail: { type: "string" },
     dir: { type: "string" }, publish: { type: "string" }, timeout: { type: "string" }, stall: { type: "string" }, interval: { type: "string" },
-    "record-plan": { type: "boolean" }, migrate: { type: "boolean" }, apply: { type: "boolean" },
+    "record-plan": { type: "boolean" },
     help: { type: "boolean", short: "h" },
   } as const;
   const { values: flags, positionals: files } = cliParse("verify-screen", argv, OPTIONS, USAGE, 2, (args) => parseArgs({ args, options: OPTIONS, allowPositionals: true }));
   // (still parsed, so a caller that passes it is told why rather than "unknown option")
   if (flags.force !== undefined) {
-    console.error("--force is gone: one node, one set — a second set of the node is a variant (--expect --variant <slug>); a legacy-named set: verify-screen --migrate\n" + USAGE);
+    console.error("--force is gone: one node, one set — a second set of the node is a variant (--expect --variant <slug>)\n" + USAGE);
     return 2;
   }
-  // --migrate renames legacy-named verify sets (verify-migrate.ts); it takes --apply and --dir only
-  if (flags.migrate) {
-    const other = Object.entries(flags).filter(([k, v]) => v !== undefined && !["migrate", "apply", "dir"].includes(k)).map(([k]) => k);
-    if (other.length || files.length) { console.error(`--migrate takes none of ${[...other.map((k) => `--${k}`), ...files].join(", ")}\n` + USAGE); return 2; }
-    return migrateMain({ apply: flags.apply, dir: flags.dir });
-  }
-  if (flags.apply !== undefined) { console.error("--apply only applies to --migrate\n" + USAGE); return 2; }
   // the run's status file and the wait on it — the tools write machine time, rev and shas, never the agent
   const runFlags = ["phase", "run", "new-run", "detail", "dir", "publish", "timeout", "stall", "interval"] as const;
   if (flags.status !== undefined || flags.wait !== undefined) {
@@ -409,7 +385,6 @@ function expectMain(files: string[], flags: { out?: string | undefined; plan?: s
     if (clash !== null) { console.error(`error  --variant ${variant} overlaps the variant ${k.name}.${clash} of node ${nodeId} by "-": <set>-<state>.png of one names a screenshot of the other — pick a slug that neither extends`); return 2; }
   }
   if (ob.deprecated) console.error(`note  --out ${out} names the set: pass the directory ${ob.dir}`);
-  if (k.legacy.length) console.error(`note  legacy-named verify set(s) ${k.legacy.join(", ")} of node ${nodeId} — verify-screen --migrate renames them to ${k.name}`);
   const outBase = ob.base;
   // Re-running --expect replaces the file in place and leaves a measurement and a report from the
   // PREVIOUS expectation beside it, undated. The file itself stays byte-deterministic —

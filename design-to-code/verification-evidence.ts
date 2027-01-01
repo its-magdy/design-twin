@@ -234,8 +234,8 @@ function missingEvidence(plan: Plan, f: VerificationFacts): string[] {
 function recordWarnings(plan: Plan, located: readonly ReportRef[], cwd: string): string[] {
   const r = recordedReport(plan, cwd);
   if (r.kind === "missing") {
-    return [`plan.verification.recorded names ${r.report}, which is not on disk (renamed or deleted) — the record cannot be checked against its report: run verify-screen --migrate for a ` +
-      "legacy-named verify set, else re-run verify-screen --compare --record-plan"];
+    return [`plan.verification.recorded names ${r.report}, which is not on disk (renamed or deleted) — the record cannot be checked against its report: ` +
+      "re-run verify-screen --compare --record-plan"];
   }
   const out: string[] = [];
   if (r.kind === "rewritten") out.push(`plan.verification records an older run of ${r.report} — re-run ${scriptCmd("verify-screen")} --compare --record-plan (the report is the verdict)`);
@@ -325,7 +325,7 @@ function a11yReportOf(named: string | undefined, located: readonly ReportRef[], 
 // report it came from; (c) the checks did not run. ONE report speaks for the run (a11yReportOf); its fail count is of
 // failed elements ("+N more" rows count N), so it says "failures". A re-run of a set overwrites its report, so a run's
 // older rounds are gone. Every OTHER located report file (design/verify/ is flat, so another file is another set — a
-// variant <Layer>__<id>.<slug> (a narrow width, a dark theme), or a legacy-named one) warns on its own failures: one
+// variant <Layer>__<id>.<slug> (a narrow width, a dark theme), or one named by hand) warns on its own failures: one
 // warning per other report file, so no FAIL is silenced; the disagreement and "did not run" warnings stay with the one.
 function behaviourWarnings(f: VerificationFacts, located: readonly ReportRef[], own: ReportRef | null, recorded: string | null, ctx: EvidenceContext): string[] {
   const out: string[] = [];

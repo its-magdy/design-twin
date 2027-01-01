@@ -160,7 +160,7 @@ console.log("status — precedence over the lifecycle, the hook's state and the 
   check("[6] the hook passed and an @2 pass measured this design, this code and these waivers → verified",
     ok.status === "verified" && ok.reasons.length === 1 && /^hook passed; design\/verify\/Plots__1_1\.report\.json says pass and measured this design and exactly these files \(by content\)$/.test(ok.reasons[0] ?? "")
     && ok.reports[0]?.rel === REP && ok.reports[0]?.matchedBy === "name");
-  check("[reports] the reports a plan's status reads are the ones located for it (verify-migrate's post-check)",
+  check("[reports] the reports a plan's status reads are the ones located for it",
     ps.reports(base, p.planFile, exp).map((r) => r.rel).join() === REP);
   putReport(base, "pass-with-deviations");
   check("[6] every report passing, one pass-with-deviations → verified-with-deviations", at(hooked(p.root, base)).status === "verified-with-deviations");

@@ -28,7 +28,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { sha256Hex } from "../bridge/src/hash.ts";
-import { formatJsonLike, updateJsonLike } from "../bridge/src/json-file.ts";
+import { updateJsonLike } from "../bridge/src/json-file.ts";
 import { canonical, ifDefined } from "../bridge/src/json-util.ts";
 import type { UpdateJsonOpts } from "../bridge/src/json-file.ts";
 import { RECORD_KEYS, RECORD_V1_KEYS, isRecordV2Shaped, isVerificationRecord, isVerifyReport, parsePlan, recordProblems, recordV1HandKeys, recordV2OnlyKeys } from "./doc-guards.ts";
@@ -49,7 +49,6 @@ const slash = (p: string): string => p.split(path.sep).join("/").split("\\").joi
 // plan's bytes as they are on disk (null: no plan yet) into the plan to write; atomic and in the plan file's own format
 // (BOM, indentation, line endings), written only when its bytes change. True when written. `fn` may run more than
 // once (the plan changed under it), so it computes from its argument only.
-const formatPlan = formatJsonLike;
 // A run cache that refuses the lock (a sandboxed command whose write scope does not reach a hoisted workspace's
 // node_modules) is said in the status writes' sentence — where it is and where to run from.
 const updatePlan = (file: string, fn: (raw: string | null) => unknown, opts: UpdateJsonOpts = {}): boolean =>
@@ -215,8 +214,7 @@ function recordPlan(planFile: string, report: VerifyReportV2, reportRel: string,
 // deltas, a11y; not artifacts, which depend on the disk) that is not what the report says, was edited by hand. The one
 // verification check that BLOCKS in verify-build: a hand edit there would pass for the tool's record, and re-recording
 // repairs it. It also reopens a plan the hook had closed (plan-status.ts open), and --status then reads "blocked" — or
-// "failed" when a report says fail, which comes first (plan-status.ts status). verify-screen --migrate checks a
-// plan with it before and after a rename (verify-migrate.ts). A recorded block with only the first record's keys (recorded@1) is read the
+// "failed" when a report says fail, which comes first (plan-status.ts status). A recorded block with only the first record's keys (recorded@1) is read the
 // older way, and only what that record held is compared: verdict, headline, behaviourHeadline and counts (recordedV1Edits);
 // one with a key only @2 writes is a @2 block, `schema` or not (doc-guards.ts
 // isRecordV2Shaped). A recorded@1 a person added keys to that no record writes (doc-guards.ts recordV1HandKeys) blocks
@@ -299,4 +297,4 @@ function recordedEditFacts(plan: Plan, cwd: string): RecordedEdit[] {
   return out;
 }
 
-export { COUNT_KEYS, RECORD_FACT_KEYS, formatPlan, parsePlanText, recordFacts, recordPlan, recordedEditFacts, recordedEdits, recordedV1Edits, reportFileText, updatePlan };
+export { COUNT_KEYS, RECORD_FACT_KEYS, parsePlanText, recordFacts, recordPlan, recordedEditFacts, recordedEdits, recordedV1Edits, reportFileText, updatePlan };

@@ -89,7 +89,7 @@ bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/verify-screen.js" 
 
 ## 2a. Process, permission and time limits
 
-- **Enforced by the plugin's hook** (`scripts/verifier-guard.js`, PreToolUse), each refusal a real block with its reason: a write outside `design/verify/` and the run cache (or to a tool-owned file there), a pattern kill (`pkill`, `killall`, …), a dependency or Playwright browser install (`npm install`/`ci`, `bun install`/`add`, `npx`/`bunx playwright install`), `verify-screen --migrate` (renaming verify sets is the caller's call) and `dangerouslyDisableSandbox`.
+- **Enforced by the plugin's hook** (`scripts/verifier-guard.js`, PreToolUse), each refusal a real block with its reason: a write outside `design/verify/` and the run cache (or to a tool-owned file there), a pattern kill (`pkill`, `killall`, …), a dependency or Playwright browser install (`npm install`/`ci`, `bun install`/`add`, `npx`/`bunx playwright install`) and `dangerouslyDisableSandbox`.
 - **Close only what you opened; stop only a PID you started and recorded.** Reuse a dev server the user already runs
   rather than starting a second.
 - **A permission denial is not a sandbox violation.** Never ask the caller to approve a bypass. The three kinds of
@@ -137,9 +137,8 @@ spec with a drawn state; with `--run <id>` it writes the `measuring` / `measured
 (exit 2, nothing written) a run that has ended, and writes nothing while the status names ANOTHER run that has not
 ended — a newer run of the screen started since you were handed your id (or one that started, and ended, while it
 measured: `was replaced by run …`): stop and report it with the line the probe printed, and never write over that run.
-It also refuses (exit 2, before anything starts) an expectation with a legacy name or one named for another node than
-its frame: write `failed` with that line and hand back — `verify-screen --migrate` and a re-run `--expect` are the
-caller's.
+It also refuses (exit 2, before anything starts) an expectation not named `<Layer>__<id>[.<slug>]` or named for another
+node than its frame: write `failed` with that line and hand back — a re-run `--expect` is the caller's.
 Rules:
 
 - **Never write your own probe, and never edit, patch or rewrite `measured.json`.** Its sha is the probe's

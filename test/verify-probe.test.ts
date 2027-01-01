@@ -531,8 +531,8 @@ const project = (name: string, pkgs: Array<[string, string, string]>, files: Rec
   const legacyExp = path.join(outVerify, "Orders.expected.json");
   fs.writeFileSync(legacyExp, JSON.stringify(exp()));
   const legacy = probeOut(legacyExp);
-  t("[out] a legacy-named --expected (Orders.expected.json) → exit 2 naming verify-screen --migrate, no run started, no status", () =>
-    untouched(legacy, path.join(outVerify, "Orders")) && /is a legacy-named verify set — run verify-screen --migrate/.test(legacy.stderr));
+  t("[out] an --expected not named for its node (Orders.expected.json) → exit 2, no run started, no status", () =>
+    untouched(legacy, path.join(outVerify, "Orders")) && /is not named for its node .* re-run --expect/.test(legacy.stderr));
   const otherExp = path.join(outVerify, "Orders__9_9.expected.json");
   fs.writeFileSync(otherExp, JSON.stringify(exp()));
   const other = probeOut(otherExp);

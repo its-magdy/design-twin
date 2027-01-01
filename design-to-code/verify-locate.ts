@@ -1,6 +1,5 @@
 // verify-locate.ts — which screen export and which verify reports a plan is about (locateExport, locateReports).
-// plan-status.ts computes a plan's status from them (verify-build's checks read them too); verify-screen --migrate
-// (verify-migrate.ts) checks, through plan-status, that a rename leaves every plan finding the reports it found.
+// plan-status.ts computes a plan's status from them (verify-build's checks read them too).
 import fs from "node:fs";
 import path from "node:path";
 import { nodeIdFromStem } from "../bridge/src/pages-layout.ts"; // the node id in a `<Layer>__<id>` stem (the exporter's own file naming)
@@ -30,7 +29,7 @@ interface ReportEntry { f: string; abs: string; stem: string; r: VerifyReport; f
  * One command's reads of the verify dirs and export indexes, shared by every plan it looks up — each report parsed once,
  * each set's expectation read once, each export index read once — rather than every report re-read (three times) for
  * each plan: 500 reports cost ~1,500 file reads per plan looked up. A snapshot: it is right while nothing those files
- * hold is rewritten, so a command that writes reports, expectations or exports between lookups (verify-migrate) takes a
+ * hold is rewritten, so a command that writes reports, expectations or exports between lookups takes a
  * new one, or passes none — each call then reads afresh, as before.
  */
 export interface LocateCache {
@@ -240,7 +239,7 @@ function reportEntries(dir: string): ReportEntry[] | null {
     const r = readJsonOrNull(abs, isVerifyReport);
     if (!r) continue;
     const stem = setBaseOf(f, "report") ?? f;
-    // A set retired by the guard's printed migration (`<old>.expected.json.retired`) is history, not this screen's report
+    // A retired set (`<old>.expected.json.retired`) is history, not this screen's report
     if (!fs.existsSync(setFile(path.join(dir, stem), "expected")) && fs.existsSync(setFile(path.join(dir, stem), "retired"))) continue;
     out.push({ f, abs, stem, r, facts: null, mtimeMs: null });
   }

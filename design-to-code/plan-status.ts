@@ -1,6 +1,5 @@
 // plan-status.ts — a plan's status, COMPUTED and never stored, and whether the build-screen Stop hook still has work on
-// it. ONE module both the hook (verify-build.ts: its fast path, its printed status, --status) and verify-screen --migrate
-// (verify-migrate.ts: the status a rename must not change) ask.
+// it. The one module the hook (verify-build.ts: its fast path, its printed status, --status) asks.
 //
 // Three facts decide a status: the lifecycle a PERSON sets in `status` ("pending" — the default — "awaiting-user",
 // "abandoned"; a "verified"/"static-only" an older hook stored is ignored); the hook's record (verification.hook, written

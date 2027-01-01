@@ -1,5 +1,5 @@
 // design-to-code/screen-key.ts: the set-name grammar (`<stem>` / `<stem>.<slug>`), the verify dir's sets (existing,
-// legacy, retired) and screenKey — a query to (node id, stem) through resolve-screen's exact stages only.
+// outside the grammar, retired) and screenKey — a query to (node id, stem) through resolve-screen's exact stages only.
 // Invented screens, temp dirs only.
 //   bun test/screen-key.test.ts
 import fs from "node:fs";
@@ -26,7 +26,7 @@ console.log("the set-name grammar:");
   const table: Array<[string, string | null]> = [
     ["Plots__1_1", "Plots__1_1|1:1|"], ["Plots__1_1.dark", "Plots__1_1|1:1|dark"], ["Plots__1_1.w-320", "Plots__1_1|1:1|w-320"],
     ["Chip__I5_2_30_7.hover", "Chip__I5_2_30_7|I5:2;30:7|hover"], ["layer__3_4", "layer__3_4|3:4|"],
-    // legacy names: a nickname, an id-less name, `@`/`-` variants, an upper-case or dotted slug, an empty slug
+    // outside the grammar: a nickname, an id-less name, `@`/`-` variants, an upper-case or dotted slug, an empty slug
     ["Plots", null], ["Plots__1_1@320", null], ["Plots__1_1-r1", null], ["Plots__1_1.Dark", null], ["Plots__1_1.dark.wide", null],
     ["Plots__1_1.", null], ["Plots.dark", null], ["Plot-s__1_1", null], ["", null],
   ];
@@ -95,8 +95,7 @@ console.log("\nscreenKey with an export index (exact stages only):");
   const fixed = k("Seed Trays");
   check(`with a set under the node's earlier name, that stem (got ${keyOf(fixed)})`, fixed.status === "resolved" && fixed.stem === "Seedlings__1_1" && fixed.existing && fixed.name === "Seed Trays");
   put(path.join(verifyDir, "Trays.expected.json"), expectation("1:1", "Seed Trays"));
-  const withLegacy = k("1:1");
-  check("a legacy-named set of the node is listed beside the key", withLegacy.status === "resolved" && JSON.stringify(withLegacy.legacy) === JSON.stringify(["Trays"]));
+  check("a file set of the node outside the name grammar changes nothing", keyOf(k("1:1")) === "1:1 Seedlings__1_1");
   put(path.join(verifyDir, "Seed_Trays__1_1.report.json"), { nodeId: "1:1" });
   const two = k("1:1");
   check(`two grammar-named sets for the node name no key (got ${keyOf(two)})`, two.status === "unresolved" && /2 verify sets/.test(two.why));
@@ -118,8 +117,8 @@ console.log("\nscreenKey without an export index:");
   check("…the set's own stem is taken", keyOf(k("Beds__1_1")) === "1:1 Beds__1_1");
   put(path.join(verifyDir, "Sheds.expected.json"), expectation("2:2", "Sheds"));
   const legacy = k("Sheds__2_2");
-  check(`a legacy-named set of the node never refuses its canonical stem: taken, the legacy set listed for --migrate (got ${JSON.stringify(legacy)})`,
-    legacy.status === "resolved" && legacy.stem === "Sheds__2_2" && JSON.stringify(legacy.legacy) === JSON.stringify(["Sheds"]));
+  check(`a file set of the node outside the name grammar never refuses its canonical stem (got ${JSON.stringify(legacy)})`,
+    legacy.status === "resolved" && legacy.stem === "Sheds__2_2" && !legacy.existing);
   fs.rmSync(root, { recursive: true, force: true });
 }
 
@@ -134,7 +133,7 @@ console.log("\n[slug] the variant slug rule:");
   check("[slug] variantProblem says why: reserved, too long, or not a slug — with the slug to use when there is one",
     /reserved/.test(variantProblem("diff") ?? "") && /at most 32/.test(variantProblem("a".repeat(33)) ?? "") && /use 'dark'/.test(variantProblem("Dark") ?? "")
     && /use 'wide-view'/.test(variantProblem("Wide View") ?? "") && !/use '/.test(variantProblem("--") ?? "") && !/use '/.test(variantProblem("Diff") ?? ""));
-  check("[slug] Plots__1_1.diff / .forced-colors / .Dark / .w--320 are legacy names (parseSetName null), formatSetName refuses the slug",
+  check("[slug] Plots__1_1.diff / .forced-colors / .Dark / .w--320 are no set names (parseSetName null), formatSetName refuses the slug",
     ["Plots__1_1.diff", "Plots__1_1.forced-colors", "Plots__1_1.w--320", "Plots__1_1.report"].every((n) => parseSetName(n) === null)
     && ["diff", "w--320", "a".repeat(33)].every((s) => { try { formatSetName("Plots__1_1", s); return false; } catch { return true; } }));
 }
@@ -166,10 +165,10 @@ console.log("\n[statusBaseOf] / setNameOfFile / [outBaseOf] / expectationSetProb
     check(`[outBaseOf] any other new basename (a nickname) → refused (got ${o(path.join("design", "verify", "Plots"))})`, /^error: --out .* is not a directory/.test(o(path.join("design", "verify", "Plots"))));
   } finally { process.chdir(prev); }
   const v = path.join("design", "verify");
-  check("expectationSetProblem: a legacy name → run --migrate", /legacy-named verify set — run verify-screen --migrate/.test(expectationSetProblem(path.join(v, "Plots.expected.json"), "1:1", v) ?? ""));
-  check("expectationSetProblem: a name of another node → named for node A, its frame is B", /named for node 1:1, its frame is 2:2/.test(expectationSetProblem(path.join(v, "Plots__1_1.expected.json"), "2:2", v) ?? ""));
-  check("expectationSetProblem: the frame's own name (a variant too, or no frame id) → none", expectationSetProblem(path.join(v, "Plots__1_1.expected.json"), "1:1", v) === null
-    && expectationSetProblem(path.join(v, "Plots__1_1.dark.expected.json"), "1:1", v) === null && expectationSetProblem(path.join(v, "Plots__1_1.expected.json"), undefined, v) === null);
+  check("expectationSetProblem: a name outside the grammar → re-run --expect, or rename by hand", /is not named for its node \(<Layer>__<id>, a variant <Layer>__<id>\.<slug>\) — re-run --expect \(it names the set\), or rename the set's files by hand$/.test(expectationSetProblem(path.join(v, "Plots.expected.json"), "1:1") ?? ""));
+  check("expectationSetProblem: a name of another node → named for node A, its frame is B", /named for node 1:1, its frame is 2:2/.test(expectationSetProblem(path.join(v, "Plots__1_1.expected.json"), "2:2") ?? ""));
+  check("expectationSetProblem: the frame's own name (a variant too, or no frame id) → none", expectationSetProblem(path.join(v, "Plots__1_1.expected.json"), "1:1") === null
+    && expectationSetProblem(path.join(v, "Plots__1_1.dark.expected.json"), "1:1") === null && expectationSetProblem(path.join(v, "Plots__1_1.expected.json"), undefined) === null);
   fs.rmSync(root, { recursive: true, force: true });
 }
 
@@ -195,10 +194,8 @@ console.log("\n[setKey] a query to the set --status / --wait key a run by:");
   const other = sk("Seed_Trays__1_1");
   check(`[setKey] another stem of the node → unresolved, naming the set it has (got ${other})`, /^unresolved: node 1:1 already has a verify set \(Old_Trays__1_1\) — one node, one verify set: pass that name$/.test(other));
   put(path.join(verifyDir, "Shed.expected.json"), expectation("2:2", "Sheds"));
-  const legacyName = sk("Shed");
-  check(`[setKey] a legacy-named set's own name → unresolved, with --migrate (got ${legacyName})`, /^unresolved: Shed is a legacy-named verify set — run verify-screen --migrate --apply/.test(legacyName));
-  const legacyKey = setKey("Shed.expected.json", { exportDir, verifyDir });
-  check("[setKey] …and says which legacy set it named (legacySet)", legacyKey.status === "unresolved" && legacyKey.legacySet === "Shed");
+  const nickname = sk("Shed");
+  check(`[setKey] a name outside the grammar names no set, though files of that name are there (got ${nickname})`, /^unresolved: 'Shed' matched only by text search/.test(nickname));
   // a run open in the run cache of a set with no files yet (openSets) fixes the node's stem like a set on disk
   const withOpen = (q: string): string => { const k = setKey(q, { exportDir, verifyDir, openSets: ["Shed_Run__2_2"] }); return k.status === "resolved" ? `${k.name} ${k.existing}` : `unresolved: ${k.why}`; };
   check(`[setKey] an open run's set fixes the stem: the name and the id → Shed_Run__2_2, existing (got ${withOpen("Sheds")} / ${withOpen("2:2")})`,
@@ -211,9 +208,7 @@ console.log("\n[setKey] a query to the set --status / --wait key a run by:");
   const runRefusal = withOpen("Sheds__2_2");
   check(`[setKey] the other name is only an open run: the refusal says so and how to end it (got ${runRefusal})`,
     runRefusal.startsWith("unresolved: node 2:2 already has a verify set (an open run run-s under Shed_Run__2_2 (no file of it yet; end it: ") && runRefusal.includes(endIt));
-  const legacyOnly = setKey("Sheds", { exportDir, verifyDir });
-  check(`[setKey] a node with only a legacy set → its new stem, not existing, the legacy set listed (got ${JSON.stringify(legacyOnly)})`,
-    legacyOnly.status === "resolved" && legacyOnly.name === "Sheds__2_2" && !legacyOnly.existing && JSON.stringify(legacyOnly.legacy) === JSON.stringify(["Shed"]));
+  check(`[setKey] …and its node's stem is the layer name's, not existing (got ${sk("Sheds")})`, sk("Sheds") === "2:2 Sheds__2_2 - false");
   check(`[setKey] no index: a nickname is unresolved (got ${sk("Trays", false)})`, sk("Trays", false).startsWith("unresolved"));
   fs.rmSync(root, { recursive: true, force: true });
 }

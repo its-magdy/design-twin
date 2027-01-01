@@ -1637,19 +1637,16 @@ function nodeArtefacts(root, dirs = {}) {
   const setIds = (name) => setIdsOf(name, setFacts(verifyAbs, name));
   const setNode = (name) => setNodeOf(name, setFacts(verifyAbs, name));
   function setHolders(nodeId, runs) {
-    const stems = /* @__PURE__ */ new Set(), conflicted = [], legacy2 = [];
+    const stems = /* @__PURE__ */ new Set(), conflicted = [];
     for (const name of [.../* @__PURE__ */ new Set([...verifySets(verifyAbs), ...runs])].sort()) {
       const ids = setIds(name);
       if (!ids.includes(nodeId)) continue;
       const p = parseSetName(name);
-      if (p === null) {
-        legacy2.push(name);
-        continue;
-      }
+      if (p === null) continue;
       stems.add(p.stem);
       if (ids.length > 1) conflicted.push({ name, ids });
     }
-    return { stems: [...stems].sort(), conflicted, legacy: legacy2 };
+    return { stems: [...stems].sort(), conflicted };
   }
   function auditReports() {
     let files;
@@ -1692,7 +1689,7 @@ function nodeArtefacts(root, dirs = {}) {
   }
   function claimSet(nodeId, o) {
     const runs = open();
-    const { stems, conflicted, legacy: legacy2 } = setHolders(nodeId, runs);
+    const { stems, conflicted } = setHolders(nodeId, runs);
     const shown = (names) => stemHolders(verifyAbs, names, runs);
     const mixed = conflicted[0];
     if (mixed !== void 0) {
@@ -1706,29 +1703,29 @@ function nodeArtefacts(root, dirs = {}) {
     if (o.target !== void 0) {
       const others = stems.filter((s) => s !== o.target);
       if (others.length) return already("verify set", nodeId, others, shown(others));
-      return { ok: true, name: o.target, existing: stems.includes(o.target), legacy: legacy2 };
+      return { ok: true, name: o.target, existing: stems.includes(o.target) };
     }
     if (stems.length > 1) return several("verify set", nodeId, stems, shown(stems));
     const have = stems[0];
-    return { ok: true, name: have ?? screenStem(o.layerName ?? "", nodeId), existing: have !== void 0, legacy: legacy2 };
+    return { ok: true, name: have ?? screenStem(o.layerName ?? "", nodeId), existing: have !== void 0 };
   }
   function claimPlan(nodeId, o) {
     const held = plansOf(nodeId).map((p) => p.file);
     if (held.length > 1) return several("plan", nodeId, held);
     const target = o.target !== void 0 ? abs(o.target) : void 0;
     const have = held[0];
-    if (have !== void 0) return target === void 0 || abs(have) === target ? { ok: true, name: have, existing: true, legacy: [] } : already("plan", nodeId, held);
+    if (have !== void 0) return target === void 0 || abs(have) === target ? { ok: true, name: have, existing: true } : already("plan", nodeId, held);
     const s = claimSet(nodeId, { layerName: o.layerName });
     if (!s.ok) return s;
     const name = spell(planDir, s.name + ".json");
     if (target !== void 0 && path7.basename(target) !== path7.basename(name)) return { ok: false, why: `a new plan of node ${nodeId} is named by its node: ${name}, not ${path7.basename(target)}`, holders: [], reason: "misnamed" };
-    return { ok: true, name, existing: false, legacy: [] };
+    return { ok: true, name, existing: false };
   }
   function claimAudit(nodeId, target) {
     const t = abs(target);
     const own = path7.basename(t, ".json");
     const held = auditsOf(nodeId).filter((f) => abs(f) !== t && !own.startsWith(path7.basename(f, ".json") + "."));
-    return held.length ? already("audit report", nodeId, held) : { ok: true, name: target, existing: false, legacy: [] };
+    return held.length ? already("audit report", nodeId, held) : { ok: true, name: target, existing: false };
   }
   function claim2(kind, nodeId, o = {}) {
     if (kind === "plan") return claimPlan(nodeId, o);
@@ -1746,10 +1743,7 @@ function nodeArtefacts(root, dirs = {}) {
     idlessPlans: () => plans().plans.filter((p) => p.nodeId === null).map((p) => p.file),
     setIds,
     setNode,
-    setsOf: (nodeId) => {
-      const h = setHolders(nodeId, open());
-      return { stems: h.stems, legacy: h.legacy };
-    },
+    setsOf: (nodeId) => ({ stems: setHolders(nodeId, open()).stems }),
     auditsOf,
     auditFor,
     claim: claim2

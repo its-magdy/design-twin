@@ -324,7 +324,7 @@ console.log("verification.recorded — the tool's block:");
     "plan" in parsePlan({ verification: { recorded: { ...REC, residuals: [], verdict: 3 } } }));
   // (the one problem left is that its report is not on disk, which is a warning of its own)
   const NOT_ON_DISK = "plan.verification.recorded names design/verify/login.report.json, which is not on disk (renamed or deleted) — the record cannot be checked against its report: " +
-    "run verify-screen --migrate for a legacy-named verify set, else re-run verify-screen --compare --record-plan";
+    "re-run verify-screen --compare --record-plan";
   const asWritten = problems(FILES, planWith({ coverage: { rendered: ["default"], notChecked: [] }, recorded: REC }));
   check(`the record as written → no block, and the readers take mode/artifacts/deltas/a11y from it (no 'mode' warning, nothing missing; got ${JSON.stringify(asWritten)})`,
     recordBlocks({ coverage: { rendered: ["default"], notChecked: [] }, recorded: REC }).length === 0 && JSON.stringify(asWritten) === JSON.stringify([NOT_ON_DISK]));
@@ -1597,13 +1597,6 @@ console.log("behaviour/a11y in the Stop hook (warnings only):");
   const l3 = bw({ verification: { mode: "rendered", a11y: { violations: 0 } } }, [twinA, twinB, clean]) ?? [];
   check("one warning per other report FILE: two failing files sharing a basename → two warnings (no grouping by name)",
     l3.length === 2 && (l3[0] ?? "").startsWith("design/verify/a/Crates@320.report.json: behaviour/a11y — 4 failures") && (l3[1] ?? "").startsWith("design/verify/b/Crates@320.report.json: behaviour/a11y — 2 failures"));
-  // a report under a name outside `<Layer>__<id>` / `<Layer>__<id>.<variant>` is still read, and named for --migrate
-  const legacyW = verifyBuild.legacySetWarnings({ nodeId: "80:1" }, undefined, [narrow, clean, darkOff, earlier3, reportRef({ rel: "design/verify/Crates__80_1.report.json" }), reportRef({ rel: "design/verify/Crates__80_1.dark.report.json" })]);
-  check(`legacy-named reports (a nickname, @320, a dotted nickname, -r1) each warn once; <Layer>__<id> and <Layer>__<id>.dark do not (got ${JSON.stringify(legacyW)})`,
-    JSON.stringify(legacyW) === JSON.stringify(["Crates@320", "Crates", "Crates.dark", "Crates-r1"].map((s) => `legacy-named verify set ${s} for node 80:1 — run verify-screen --migrate`)));
-  check("…with no node id known, it names the plan's screen",
-    JSON.stringify(verifyBuild.legacySetWarnings({}, undefined, [clean])) === JSON.stringify(["legacy-named verify set Crates for this plan's screen — run verify-screen --migrate"])
-    && verifyBuild.legacySetWarnings({}, path.join("design", "plan", "Crates__80_1.json"), [clean])[0]?.includes("node 80:1") === true);
   {
     // [variant] a variant's report that names no node and has no expectation beside it is the plan's node's by its set name
     const vroot = project({ "design/verify/Crates__80_1.dark.report.json": JSON.stringify({ verdict: "pass" }), "design/verify/Crates__80_1.report.json": JSON.stringify({ verdict: "pass" }) }, { nodeId: "80:1" });
@@ -2024,7 +2017,7 @@ void build(tmp).then(async (results) => {
   }
 
   {
-    // the printed migration retires the old set (`<old>.expected.json.retired`) and keeps its
+    // a set retired by hand (`<old>.expected.json.retired`) keeps its
     // report as history. locateReports must not read that report: an old fail would keep the plan failed forever.
     const root = project({}, { screenName: "Sample Screen", nodeId: "1:2", file: "design/export/pages/P/Sample_Screen__1_2.json" });
     const v = path.join(root, "design", "verify");

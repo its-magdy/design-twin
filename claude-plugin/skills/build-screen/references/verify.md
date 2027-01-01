@@ -45,10 +45,7 @@ Step 5 of build-screen, every command and rule; the skill body has the loop.
 
   `--out` is the verify directory; the set is named by the frame's node (`<Layer>__<id>`, never a name you
   pick), and a second set of the node — another theme or width — is `--expect --variant <slug>`
-  (`<Layer>__<id>.<slug>`). There is no `--force`. A legacy-named set of the node (a nickname, `<Screen>@320`,
-  `<Screen>-r1`) is a note at `--expect`, which writes the `<Layer>__<id>` set beside it; `--compare` and the probe
-  refuse a legacy-named expectation. Rename the old sets with `verify-screen.js --migrate` (a dry run), then
-  `--migrate --apply` (the verify skill, step 2, has what it skips).
+  (`<Layer>__<id>.<slug>`). There is no `--force`.
   Web measurements come from the shipped probe (`verify-probe.js`), never a hand-written one. Pass the plan
   found in step 2 as `--steps <plan.json>` (and as `verify-build`'s argument): only a NEW plan is named
   `design/plan/<Layer>__<id>.json`; an existing plan keeps whatever name it has, and a variant set

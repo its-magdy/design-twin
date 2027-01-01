@@ -1386,8 +1386,8 @@ const USAGE =
   "      renders <url> in the PROJECT's Playwright (chromium), matches every expectation row (tag → shared path → alias →\n" +
   "      text → text-ordinal → --position), and writes <out>.measured.json + <out>.png for verify-screen --compare.\n" +
   "      --out is the directory the files go to (default: the expectation's; a new one ends in \"/\"): <out> is <dir>/<the\n" +
-  "      expectation's set name>, never another name (any other --out basename is exit 2). A legacy-named expectation, or one\n" +
-  "      named for another node than its frame, is refused (exit 2: verify-screen --migrate / re-run --expect) before anything\n" +
+  "      expectation's set name>, never another name (any other --out basename is exit 2). An expectation not named\n" +
+  "      <Layer>__<id>[.<slug>], or named for another node than its frame, is refused (exit 2: re-run --expect) before anything\n" +
   "      starts. --viewport defaults to the frame's w×h; --project to cwd.\n" +
   "      Every measurement belongs to a run, and measured.runId names it. --run <id> (from verify-screen --status … --new-run):\n" +
   "      that run. Without --run the probe starts a run of its own (`run <id>` on stderr) and ends it — `done` with the files\n" +
@@ -1623,8 +1623,8 @@ async function probeMain(argv: string[], own: OwnRunGuard, seam?: ProbeTestSeam)
   // --tags are set once the page is reached, so no default --ready waits for a tag: none, unless --ready names one
   const gate = f.check ? null : new ScreenGate({ flag: f.ready ?? (tags !== null ? "none" : undefined), frameId: frameNodeId, expectation: expectation ?? null, taggingOff });
 
-  // the expectation's set name names the files: a legacy name, or one of another node than its frame, is refused before
-  // any status is read or written and before anything is launched (--migrate renames a legacy set; --expect names the
+  // the expectation's set name names the files: a name outside the grammar, or one of another node than its frame, is refused before
+  // any status is read or written and before anything is launched (--expect names the
   // set by its frame). --out is the directory the files go to (default: the expectation's); the set's name is never the
   // caller's — any other --out basename is refused, the older `<dir>/<set>` spelling taken with a note.
   let outBase = "", statusBase = "";

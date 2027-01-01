@@ -73,15 +73,15 @@ console.log("setNode — a set's node: the one id its name, expectation and repo
     !art.claim("verify set", "1:1", { layerName: "Clash" }).ok && !art.claim("verify set", "2:2", { layerName: "Two" }).ok && art.setsOf("2:2").stems.includes("Clash__1_1"));
   check("[set-node] files that say nothing: the id the set name carries", art.setNode("Named__4_4") === "4:4");
   check("[set-node] a variant's name carries its stem's id", art.setNode("Named__4_4.dark") === "4:4");
-  check("[set-node] a legacy-named set: its expectation's frame", art.setNode("Nickname") === "5:5");
+  check("[set-node] a set named outside the grammar: its expectation's frame", art.setNode("Nickname") === "5:5");
   check("[set-node] files that disagree with the name: no node", art.setNode("Renamed__6_6") === null);
   const misnamed = art.claim("verify set", "7:7", { layerName: "Renamed" });
   check(`[set-node] setNode, setsOf and claim agree: a set named for 6:6 whose frame is 7:7 holds both, so neither gets a set past it (${misnamed.ok ? "ok" : misnamed.why})`,
     !misnamed.ok && misnamed.why === "node 7:7's verify set Renamed__6_6 also carries node 6:6 (its name, expectation and report disagree) — one node, one verify set: keep one node's files"
     && same(art.setsOf("7:7").stems, ["Renamed__6_6"]) && same(art.setsOf("6:6").stems, ["Renamed__6_6"]) && !art.claim("verify set", "6:6", { layerName: "Renamed" }).ok);
-  check("[set-node] a legacy-named set of the node is listed, a variant's under its stem", same(art.setsOf("5:5"), { stems: [], legacy: ["Nickname"] }) && same(art.setsOf("4:4").stems, ["Named__4_4"]));
-  p.put("design/verify/Gone.expected.json.retired", { frame: { nodeId: "4:4" } });
-  check("[set-node] a retired set holds nothing", !art.setsOf("4:4").legacy.includes("Gone"));
+  check("[set-node] a set named outside the grammar gives its node no stem, a variant's is its stem's", same(art.setsOf("5:5").stems, []) && same(art.setsOf("4:4").stems, ["Named__4_4"]));
+  p.put("design/verify/Gone__4_4.expected.json.retired", { frame: { nodeId: "4:4" } });
+  check("[set-node] a retired set holds nothing", same(art.setsOf("4:4").stems, ["Named__4_4"]));
   p.done();
 }
 
@@ -91,16 +91,16 @@ console.log("setsOf / claim('verify set') — the stem a node's verify files tak
   p.put("design/verify/Old__5_6.expected.json", { frame: { nodeId: "5:6" } });
   p.put("design/verify/Nick.expected.json", { frame: { nodeId: "5:6" } });
   const art = nodeArtefacts(p.root);
-  check("[sets] setsOf: grammar-named stems and legacy-named sets of the node", same(art.setsOf("5:6"), { stems: ["Old__5_6"], legacy: ["Nick"] }));
+  check("[sets] setsOf: the node's grammar-named stems", same(art.setsOf("5:6").stems, ["Old__5_6"]));
   const one = art.claim("verify set", "5:6", { layerName: "New" });
-  check("[sets] one set of the node: its stem is fixed (a frame renamed in Figma keeps it); legacy sets listed", one.ok && one.name === "Old__5_6" && one.existing && same(one.legacy, ["Nick"]));
+  check("[sets] one set of the node: its stem is fixed (a frame renamed in Figma keeps it)", one.ok && one.name === "Old__5_6" && one.existing);
   const fresh = art.claim("verify set", "8:8", { layerName: "Fresh Screen" });
   check("[sets] no set of the node: <safe(layer)>__<id>, not existing", fresh.ok && fresh.name === "Fresh_Screen__8_8" && !fresh.existing);
   const other = art.claim("verify set", "5:6", { target: "New__5_6" });
-  check(`[sets] a target name when the node has a set under another: refused, naming it — a legacy-named set never refuses (${other.ok ? "ok" : other.why})`,
+  check(`[sets] a target name when the node has a set under another: refused, naming it — a set named outside the grammar never refuses (${other.ok ? "ok" : other.why})`,
     !other.ok && other.why === "node 5:6 already has a verify set (Old__5_6) — one node, one verify set");
   const mine = art.claim("verify set", "5:6", { target: "Old__5_6" });
-  check("[sets] the node's own stem as the target: taken, the legacy sets listed", mine.ok && mine.existing && same(mine.legacy, ["Nick"]));
+  check("[sets] the node's own stem as the target: taken", mine.ok && mine.existing);
   p.put("design/verify/New__5_6.report.json", { nodeId: "5:6" });
   const two = art.claim("verify set", "5:6", { layerName: "New" });
   check(`[sets] two grammar-named sets of the node: refused, naming both (${two.ok ? "ok" : two.why})`,

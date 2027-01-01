@@ -10,7 +10,7 @@
 //   - an audit report: its `nodeIds[]`, else (none recorded: an older report) the id its file name carries.
 // Who holds node N is every artefact of a kind whose node is N; a verify set also by a run open in the run cache.
 //
-// Nothing is cached: each question reads the dir it is about, so a caller that writes (plan-skeleton --out, --migrate)
+// Nothing is cached: each question reads the dir it is about, so a caller that writes (plan-skeleton --out)
 // and asks again sees what it wrote.
 import fs from "node:fs";
 import path from "node:path";
@@ -59,10 +59,10 @@ export function readPlan(file: string): PlanFile | BadPlan {
 }
 export const isPlanFile = (p: PlanFile | BadPlan): p is PlanFile => "plan" in p;
 
-/** What a claim gives: the name node N's artefact of that kind takes (`existing`: an artefact holds it already;
- *  `legacy`: the node's legacy-named verify sets), or why there is none — `holders` the artefacts in the way, `reason`
+/** What a claim gives: the name node N's artefact of that kind takes (`existing`: an artefact holds it already),
+ *  or why there is none — `holders` the artefacts in the way, `reason`
  *  which refusal: several hold the node, one holds it and the caller named another, or a new artefact misnamed. */
-export type Claim = { ok: true; name: string; existing: boolean; legacy: string[] } | { ok: false; why: string; holders: string[]; reason: "several" | "held" | "misnamed" };
+export type Claim = { ok: true; name: string; existing: boolean } | { ok: false; why: string; holders: string[]; reason: "several" | "held" | "misnamed" };
 
 /** The one refusal: several artefacts of a kind hold the node, or one does and the caller named another. */
 const article = (kind: ArtefactKind): string => (kind === "audit report" ? "an" : "a");
@@ -103,8 +103,8 @@ export interface NodeArtefacts {
   /** the node verify set `name` is of: the one id it carries (none, or two: null) */
   setNode(name: string): string | null;
   /** the sets holding node `nodeId` (carrying its id: setNode's rule): grammar-named stems (a run open in the run cache
-   *  included) and legacy-named sets */
-  setsOf(nodeId: string): { stems: string[]; legacy: string[] };
+   *  included) */
+  setsOf(nodeId: string): { stems: string[] };
   /** node `nodeId`'s audit reports (sidecars are never reports) */
   auditsOf(nodeId: string): string[];
   /** the audit the build gate reads for a node: the screen file's own name, else the node's report, else — for a
@@ -144,18 +144,18 @@ export function nodeArtefacts(root: string, dirs: NodeArtefactDirs = {}): NodeAr
   const setIds = (name: string): string[] => setIdsOf(name, setFacts(verifyAbs, name));
   const setNode = (name: string): string | null => setNodeOf(name, setFacts(verifyAbs, name));
   // the sets holding `nodeId` (every set carrying its id): grammar-named stems — a variant's is its stem's — sorted, with
-  // the ones that carry another id too, and the legacy-named sets
-  function setHolders(nodeId: string, runs: readonly string[]): { stems: string[]; conflicted: Array<{ name: string; ids: string[] }>; legacy: string[] } {
-    const stems = new Set<string>(), conflicted: Array<{ name: string; ids: string[] }> = [], legacy: string[] = [];
+  // the ones that carry another id too
+  function setHolders(nodeId: string, runs: readonly string[]): { stems: string[]; conflicted: Array<{ name: string; ids: string[] }> } {
+    const stems = new Set<string>(), conflicted: Array<{ name: string; ids: string[] }> = [];
     for (const name of [...new Set([...verifySets(verifyAbs), ...runs])].sort()) {
       const ids = setIds(name);
       if (!ids.includes(nodeId)) continue;
       const p = parseSetName(name);
-      if (p === null) { legacy.push(name); continue; }
+      if (p === null) continue;
       stems.add(p.stem);
       if (ids.length > 1) conflicted.push({ name, ids });
     }
-    return { stems: [...stems].sort(), conflicted, legacy };
+    return { stems: [...stems].sort(), conflicted };
   }
 
   // design/audit/'s report files: `<stem>.json` with no "." in the stem (a sidecar — <screen>.cross.json — has one;
@@ -195,7 +195,7 @@ export function nodeArtefacts(root: string, dirs: NodeArtefactDirs = {}): NodeAr
 
   function claimSet(nodeId: string, o: ClaimOpts): Claim {
     const runs = open();
-    const { stems, conflicted, legacy } = setHolders(nodeId, runs);
+    const { stems, conflicted } = setHolders(nodeId, runs);
     // how a refusal names the stems: one whose only trace is an open run as that run (stemHolders)
     const shown = (names: string[]): string => stemHolders(verifyAbs, names, runs);
     // a set that carries two ids is no node's, and its name cannot be another set's: which files are whose is a person's call
@@ -204,15 +204,14 @@ export function nodeArtefacts(root: string, dirs: NodeArtefactDirs = {}): NodeAr
       return { ok: false, why: `node ${nodeId}'s verify set ${mixed.name} also carries node ${mixed.ids.filter((x) => x !== nodeId).join(", ")} (its name, expectation and report disagree) — one node, one verify set: keep one node's files`,
         holders: conflicted.map((c) => c.name), reason: "held" };
     }
-    // a legacy-named set never refuses: verify-screen --migrate renames it, so it is listed (`legacy`) for a note
     if (o.target !== undefined) {
       const others = stems.filter((s) => s !== o.target);
       if (others.length) return already("verify set", nodeId, others, shown(others));
-      return { ok: true, name: o.target, existing: stems.includes(o.target), legacy };
+      return { ok: true, name: o.target, existing: stems.includes(o.target) };
     }
     if (stems.length > 1) return several("verify set", nodeId, stems, shown(stems));
     const have = stems[0];
-    return { ok: true, name: have ?? screenStem(o.layerName ?? "", nodeId), existing: have !== undefined, legacy };
+    return { ok: true, name: have ?? screenStem(o.layerName ?? "", nodeId), existing: have !== undefined };
   }
 
   function claimPlan(nodeId: string, o: ClaimOpts): Claim {
@@ -220,13 +219,13 @@ export function nodeArtefacts(root: string, dirs: NodeArtefactDirs = {}): NodeAr
     if (held.length > 1) return several("plan", nodeId, held);
     const target = o.target !== undefined ? abs(o.target) : undefined;
     const have = held[0];
-    if (have !== undefined) return target === undefined || abs(have) === target ? { ok: true, name: have, existing: true, legacy: [] } : already("plan", nodeId, held);
+    if (have !== undefined) return target === undefined || abs(have) === target ? { ok: true, name: have, existing: true } : already("plan", nodeId, held);
     // a new plan is named by its node: the stem its verify set has (or will have)
     const s = claimSet(nodeId, { layerName: o.layerName });
     if (!s.ok) return s;
     const name = spell(planDir, s.name + ".json");
     if (target !== undefined && path.basename(target) !== path.basename(name)) return { ok: false, why: `a new plan of node ${nodeId} is named by its node: ${name}, not ${path.basename(target)}`, holders: [], reason: "misnamed" };
-    return { ok: true, name, existing: false, legacy: [] };
+    return { ok: true, name, existing: false };
   }
 
   function claimAudit(nodeId: string, target: string): Claim {
@@ -234,7 +233,7 @@ export function nodeArtefacts(root: string, dirs: NodeArtefactDirs = {}): NodeAr
     const own = path.basename(t, ".json");
     // the target itself, or the report a sidecar target sits beside (`<stem>.cross.json` beside `<stem>.json`), is not in the way
     const held = auditsOf(nodeId).filter((f) => abs(f) !== t && !own.startsWith(path.basename(f, ".json") + "."));
-    return held.length ? already("audit report", nodeId, held) : { ok: true, name: target, existing: false, legacy: [] };
+    return held.length ? already("audit report", nodeId, held) : { ok: true, name: target, existing: false };
   }
 
   function claim(kind: ArtefactKind, nodeId: string, o: ClaimOpts = {}): Claim {
@@ -247,7 +246,7 @@ export function nodeArtefacts(root: string, dirs: NodeArtefactDirs = {}): NodeAr
   return {
     root, planDir, verifyDir, auditDir,
     plans, plansOf, idlessPlans: () => plans().plans.filter((p) => p.nodeId === null).map((p) => p.file),
-    setIds, setNode, setsOf: (nodeId) => { const h = setHolders(nodeId, open()); return { stems: h.stems, legacy: h.legacy }; },
+    setIds, setNode, setsOf: (nodeId) => ({ stems: setHolders(nodeId, open()).stems }),
     auditsOf, auditFor, claim,
   };
 }

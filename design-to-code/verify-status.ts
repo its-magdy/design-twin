@@ -103,7 +103,7 @@ export function readStatusFile(file: string): VerifyStatusV2 | "v1" | null {
 }
 
 /** The commands a refusal names for the open run `open` of `<base>`: wait for it, and end it `failed` — by the set's name,
- *  basename(base) (a migrated set's status still says its old name in `screen`). */
+ *  basename(base). */
 export function runCommands(base: string, open: { runId: string }): { waitIt: string; endIt: string } {
   const vs = scriptCmd("verify-screen"), S = shellArg(path.basename(base)), id = shellArg(open.runId), dir = shellArg(path.resolve(path.dirname(base)));
   return { waitIt: `${vs} --wait ${S} --run ${id} --dir ${dir}`, endIt: `${vs} --status ${S} --phase failed --run ${id} --dir ${dir}` };

@@ -1695,19 +1695,16 @@ function nodeArtefacts(root, dirs = {}) {
   const setIds = (name) => setIdsOf(name, setFacts(verifyAbs, name));
   const setNode = (name) => setNodeOf(name, setFacts(verifyAbs, name));
   function setHolders(nodeId, runs) {
-    const stems = /* @__PURE__ */ new Set(), conflicted = [], legacy2 = [];
+    const stems = /* @__PURE__ */ new Set(), conflicted = [];
     for (const name of [.../* @__PURE__ */ new Set([...verifySets(verifyAbs), ...runs])].sort()) {
       const ids = setIds(name);
       if (!ids.includes(nodeId)) continue;
       const p = parseSetName(name);
-      if (p === null) {
-        legacy2.push(name);
-        continue;
-      }
+      if (p === null) continue;
       stems.add(p.stem);
       if (ids.length > 1) conflicted.push({ name, ids });
     }
-    return { stems: [...stems].sort(), conflicted, legacy: legacy2 };
+    return { stems: [...stems].sort(), conflicted };
   }
   function auditReports() {
     let files;
@@ -1750,7 +1747,7 @@ function nodeArtefacts(root, dirs = {}) {
   }
   function claimSet(nodeId, o) {
     const runs = open();
-    const { stems, conflicted, legacy: legacy2 } = setHolders(nodeId, runs);
+    const { stems, conflicted } = setHolders(nodeId, runs);
     const shown = (names) => stemHolders(verifyAbs, names, runs);
     const mixed = conflicted[0];
     if (mixed !== void 0) {
@@ -1764,29 +1761,29 @@ function nodeArtefacts(root, dirs = {}) {
     if (o.target !== void 0) {
       const others = stems.filter((s) => s !== o.target);
       if (others.length) return already("verify set", nodeId, others, shown(others));
-      return { ok: true, name: o.target, existing: stems.includes(o.target), legacy: legacy2 };
+      return { ok: true, name: o.target, existing: stems.includes(o.target) };
     }
     if (stems.length > 1) return several("verify set", nodeId, stems, shown(stems));
     const have = stems[0];
-    return { ok: true, name: have ?? screenStem(o.layerName ?? "", nodeId), existing: have !== void 0, legacy: legacy2 };
+    return { ok: true, name: have ?? screenStem(o.layerName ?? "", nodeId), existing: have !== void 0 };
   }
   function claimPlan(nodeId, o) {
     const held = plansOf(nodeId).map((p) => p.file);
     if (held.length > 1) return several("plan", nodeId, held);
     const target = o.target !== void 0 ? abs(o.target) : void 0;
     const have = held[0];
-    if (have !== void 0) return target === void 0 || abs(have) === target ? { ok: true, name: have, existing: true, legacy: [] } : already("plan", nodeId, held);
+    if (have !== void 0) return target === void 0 || abs(have) === target ? { ok: true, name: have, existing: true } : already("plan", nodeId, held);
     const s = claimSet(nodeId, { layerName: o.layerName });
     if (!s.ok) return s;
     const name = spell(planDir, s.name + ".json");
     if (target !== void 0 && path9.basename(target) !== path9.basename(name)) return { ok: false, why: `a new plan of node ${nodeId} is named by its node: ${name}, not ${path9.basename(target)}`, holders: [], reason: "misnamed" };
-    return { ok: true, name, existing: false, legacy: [] };
+    return { ok: true, name, existing: false };
   }
   function claimAudit(nodeId, target) {
     const t = abs(target);
     const own = path9.basename(t, ".json");
     const held = auditsOf(nodeId).filter((f) => abs(f) !== t && !own.startsWith(path9.basename(f, ".json") + "."));
-    return held.length ? already("audit report", nodeId, held) : { ok: true, name: target, existing: false, legacy: [] };
+    return held.length ? already("audit report", nodeId, held) : { ok: true, name: target, existing: false };
   }
   function claim2(kind, nodeId, o = {}) {
     if (kind === "plan") return claimPlan(nodeId, o);
@@ -1804,10 +1801,7 @@ function nodeArtefacts(root, dirs = {}) {
     idlessPlans: () => plans().plans.filter((p) => p.nodeId === null).map((p) => p.file),
     setIds,
     setNode,
-    setsOf: (nodeId) => {
-      const h = setHolders(nodeId, open());
-      return { stems: h.stems, legacy: h.legacy };
-    },
+    setsOf: (nodeId) => ({ stems: setHolders(nodeId, open()).stems }),
     auditsOf,
     auditFor,
     claim: claim2
@@ -2009,7 +2003,7 @@ function missingEvidence(plan, f) {
 function recordWarnings(plan, located, cwd) {
   const r = recordedReport(plan, cwd);
   if (r.kind === "missing") {
-    return [`plan.verification.recorded names ${r.report}, which is not on disk (renamed or deleted) \u2014 the record cannot be checked against its report: run verify-screen --migrate for a legacy-named verify set, else re-run verify-screen --compare --record-plan`];
+    return [`plan.verification.recorded names ${r.report}, which is not on disk (renamed or deleted) \u2014 the record cannot be checked against its report: re-run verify-screen --compare --record-plan`];
   }
   const out = [];
   if (r.kind === "rewritten") out.push(`plan.verification records an older run of ${r.report} \u2014 re-run ${scriptCmd("verify-screen")} --compare --record-plan (the report is the verdict)`);
@@ -5211,7 +5205,6 @@ function checkPlan({ plan, file }, cwd, opts) {
   const evidence = verificationEvidence(plan, reports, { cwd, planFile: file });
   warnings.push(...evidence.shapeWarnings());
   warnings.push(...evidence.behaviourWarnings());
-  warnings.push(...legacySetWarnings(plan, file, reports));
   warnings.push(...deviationWarnings(plan));
   warnings.push(...deviationConflicts(plan));
   warnings.push(...validatePlanHeader(plan));
@@ -5235,13 +5228,6 @@ function auditGateWarnings(plan, cwd, exp, planFile) {
     out.push(`${v.auditFile}: this plan's auditGate.overridden still names blockers by the old positional id \u2014 a position shifts when an earlier blocker is fixed or a new one appears, so an old id can silently cover a different blocker. ${via.length ? "Replace each with its stable id and check it is the blocker you meant" : "None of them covers a current blocker \u2014 if one was meant for a blocker listed as not overridden, write that blocker's stable id instead"}: ${parts.join("; ")}`);
   }
   return out;
-}
-function legacySetWarnings(plan, planFile, reports) {
-  const nodeId = planNode(plan, planFile);
-  return reports.flatMap((r) => {
-    const set = setBaseOf(path20.posix.basename(r.rel), "report") ?? path20.posix.basename(r.rel);
-    return parseSetName(set) === null ? [`legacy-named verify set ${set} for ${nodeId ? `node ${nodeId}` : "this plan's screen"} \u2014 run verify-screen --migrate`] : [];
-  });
 }
 var USAGE = [
   `usage: ${scriptCmd("verify-build")}                     (Stop hook: reads the hook JSON from stdin when stdin is not a terminal)`,
@@ -5489,7 +5475,6 @@ export {
   deviationConflicts,
   deviationWarnings,
   isStale2 as isStale,
-  legacySetWarnings,
   main,
   validatePlanHeader
 };

@@ -594,7 +594,7 @@ export function prepareStaged(stageDir: string, destDir: string): PreparedPublis
   if (canonical(stageDir) === canonical(destDir)) return { error: `--publish ${stageDir} is the verify directory itself — stage outside the project` };
   const files = entries.filter((d) => d.isFile()).map((d) => d.name).sort();
   const owned = files.filter(isToolOwned);
-  if (owned.length) return { error: `--publish refuses ${owned.join(", ")} — expected/report/status files and migration journals are written by verify-screen itself, never copied in` };
+  if (owned.length) return { error: `--publish refuses ${owned.join(", ")} — expected/report/status files are written by verify-screen itself, never copied in` };
   fs.mkdirSync(destDir, { recursive: true });
   const suffix = tmpSuffix(); // one per publish: every copy shares it, so tmpOf(name) is stable between prepare and commit
   const tmpOf = (name: string): string => path.join(destDir, name) + suffix;
@@ -623,12 +623,8 @@ export function publishStaged(stageDir: string, destDir: string): { published: s
  * renamed in Figma mid-run still names the same live status. The verify dir is --dir, else the directory of a `screen`
  * given as a path, else design/verify. A set whose only trace is a run open in the run cache (opened by --status before
  * any of its files exist) keeps its stem as well (openRunSets). Refused: a query that names no set (the candidates
- * listed); at --status a node with only legacy-named sets — a run under the new name would start a second set for it
- * (--migrate first); and at --status --new-run a set name with no files and no status whose node the export index names
- * by another stem (the set --expect would write is that one). A legacy set's own name is refused too (--migrate renames
- * it), except while a run of it is open — --migrate skips such a set, so that run is waited for (--wait --run <its id>,
- * which reads its outcome there once it has ended too), or ended (--status --run <its id> with done/failed/blocked) under
- * the old name. So is a set name whose node another stem holds now, except that its open run is ended under it (--status
+ * listed); at --status --new-run a set name with no files and no status whose node the export index names
+ * by another stem (the set --expect would write is that one); and a set name whose node another stem holds now, except that its open run is ended under it (--status
  * --run <its id> with done/failed/blocked).
  */
 type RunAt = { kind: "wait"; run: string | undefined } | { kind: "status"; phase: StatusPhase; run: string | undefined; newRun: boolean };
@@ -638,19 +634,6 @@ function runBase(screen: string, dir: string | undefined, at: RunAt): { base: st
   const opts = { exportDir: EXPORT_DIR, planDir: PLAN_DIR, verifyDir, openSets: openRunSets(verifyDir) };
   const k = setKey(asPath ? path.basename(screen) : screen, opts);
   if (k.status === "unresolved") {
-    const open = k.legacySet !== undefined ? readStatus(path.join(verifyDir, k.legacySet)) : null;
-    // (a --wait for the status's own run reads its outcome there once it has ended, too)
-    const waited = open !== null && open !== "v1" && at.kind === "wait" && at.run === open.runId;
-    if (k.legacySet !== undefined && open !== null && open !== "v1" && (waited || !TERMINAL_PHASES.includes(open.phase))) {
-      const S = k.legacySet;
-      // no new run opens under a legacy name: only the open run itself is waited for or ended there
-      const ends = at.kind === "wait" ? at.run === undefined || at.run === open.runId : !at.newRun && at.run === open.runId && TERMINAL_PHASES.includes(at.phase);
-      const once = TERMINAL_PHASES.includes(open.phase) ? "" : ` once run ${open.runId} ends,`;
-      if (ends) return { base: path.join(verifyDir, S), notes: [`note  ${S} is a legacy-named verify set —${once} verify-screen --migrate renames it`] };
-      const { waitIt, endIt } = runCommands(path.join(verifyDir, S), open);
-      return { error: `'${screen}' names no verify set: ${S} is a legacy-named verify set, and its run ${open.runId} is open (phase ${open.phase}) — only that run's end is ` +
-        `written under the old name: wait for it (${waitIt}) or end it (${endIt}, or --phase done|blocked), then run verify-screen --migrate --apply` };
-    }
     // a set name another stem of its node is refused for, while a run is open under it: only that run's end is written
     // there — the command a refusal that names the run prints (stemHolders); the run id is checked again under the lock
     const name = asPath ? path.basename(screen) : screen;
@@ -669,12 +652,7 @@ function runBase(screen: string, dir: string | undefined, at: RunAt): { base: st
       return { error: `'${screen}' is not node ${k.nodeId}'s verify set: the export index names the node ${JSON.stringify(c.name ?? "")}, so its set is ${want} — pass --status ${shellArg(want)}` };
     }
   }
-  const legacy = k.legacy.length ? `legacy-named verify set(s) ${k.legacy.join(", ")} of node ${k.nodeId}` : null;
-  if (legacy !== null && !k.existing && at.kind === "status") {
-    return { error: `${legacy}, and none named ${k.stem} — a run of ${k.name} would start a second set for the node: run ${scriptCmd("verify-screen")} --migrate --apply` +
-      `${dir !== undefined ? ` --dir ${shellArg(dir)}` : ""}, then --status ${shellArg(k.name)}` };
-  }
-  return { base: path.join(verifyDir, k.name), notes: legacy !== null ? [`note  ${legacy} — verify-screen --migrate renames them to ${k.stem}`] : [] };
+  return { base: path.join(verifyDir, k.name), notes: [] };
 }
 
 /** The checks `done` and `measured` apply before recording a measured file as this run's: the current

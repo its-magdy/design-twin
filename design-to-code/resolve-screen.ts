@@ -39,7 +39,6 @@ export function main(argv: string[]): number {
     const k = nodeArtefacts(process.cwd()).claim("verify set", res.row.id, { layerName: res.row.name });
     console.log(`stem ${k.ok ? k.name : screenStem(res.row.name, res.row.id)}`);
     if (!k.ok) console.error(`note   ${k.why}`);
-    else if (k.legacy.length) console.error(`note   legacy-named verify set(s) of this node: ${k.legacy.join(", ")} — verify-screen --migrate renames them to ${k.name}`);
     // stdout and the exit code stay as they are: the row is still the one the index has for the screen
     const unread = unreadExport(index, res.row);
     if (unread !== null) console.error(`warn   ${unread}`);

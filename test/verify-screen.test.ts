@@ -906,8 +906,8 @@ console.log("verify-screen — an unmeasured expectation is not a passed one:");
   const rFile = run("--expect", nick, "--out", nick);
   ok("[out-dir] --out <an existing file> → exit 2", rFile.status === 2 && /--out Nick\.json is a file/.test(rFile.stderr));
   const rForce = run("--expect", nick, "--force");
-  ok(`[force] --force → exit 2: one node, one set — a variant or --migrate instead (got ${rForce.status}: ${rForce.stderr.split("\n")[0] ?? ""})`,
-    rForce.status === 2 && /^--force is gone: one node, one set — a second set of the node is a variant \(--expect --variant <slug>\); a legacy-named set: verify-screen --migrate$/m.test(rForce.stderr));
+  ok(`[force] --force → exit 2: one node, one set — a variant instead (got ${rForce.status}: ${rForce.stderr.split("\n")[0] ?? ""})`,
+    rForce.status === 2 && /^--force is gone: one node, one set — a second set of the node is a variant \(--expect --variant <slug>\)$/m.test(rForce.stderr));
 
   // --compare: the report takes the expectation's set name; --out is a directory
   const expFile = path.join(vdir, "Screen__5_6.expected.json");
@@ -926,11 +926,11 @@ console.log("verify-screen — an unmeasured expectation is not a passed one:");
   const besideRep = readFixture(path.join(cwd, "elsewhere", "Screen__5_6.report.json"), isVerifyReport);
   ok(`[compare-out] --compare with no --out on an expectation outside design/verify writes beside it and takes the report there as its baseline (got ${cBeside.status}, against ${String(besideRep.against?.report)})`,
     !fs.existsSync(path.join(vdir, "Screen__5_6.report.json")) && besideRep.against?.report === path.join("elsewhere", "Screen__5_6.report.json"));
-  // an expectation under a legacy name, or named for another node than its frame: refused before anything is compared
+  // an expectation named outside the grammar, or named for another node than its frame: refused before anything is compared
   fs.copyFileSync(expFile, path.join(vdir, "Nick.expected.json"));
   const cLegacy = run("--compare", path.join(vdir, "Nick.expected.json"), measuredFile);
-  ok(`[compare-name] a legacy-named expectation → exit 2 with --migrate, no report (got ${cLegacy.status}: ${cLegacy.stderr.split("\n")[0] ?? ""})`,
-    cLegacy.status === 2 && /is a legacy-named verify set — run verify-screen --migrate/.test(cLegacy.stderr) && !fs.existsSync(path.join(vdir, "Nick.report.json")));
+  ok(`[compare-name] an expectation not named for its node → exit 2, no report (got ${cLegacy.status}: ${cLegacy.stderr.split("\n")[0] ?? ""})`,
+    cLegacy.status === 2 && /is not named for its node .* re-run --expect/.test(cLegacy.stderr) && !fs.existsSync(path.join(vdir, "Nick.report.json")));
   fs.copyFileSync(expFile, path.join(vdir, "Other__9_9.expected.json"));
   const cNode = run("--compare", path.join(vdir, "Other__9_9.expected.json"), measuredFile);
   ok("[compare-name] an expectation named for node 9:9 whose frame is 5:6 → exit 2, no report",
@@ -938,7 +938,7 @@ console.log("verify-screen — an unmeasured expectation is not a passed one:");
   fs.rmSync(cwd, { recursive: true, force: true });
 })();
 
-// ---------- the stem is fixed once a set exists; a legacy-named set of the node is noted, never reused ----------
+// ---------- the stem is fixed once a set exists; a set of the node named outside the grammar is never reused ----------
 (() => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "verify-stem-"));
   const run = (...a: string[]) => verifyScreen([...a], { cwd });
@@ -950,8 +950,8 @@ console.log("verify-screen — an unmeasured expectation is not a passed one:");
   fs.writeFileSync(path.join(vdir, "Nick.expected.json"), JSON.stringify({ frame: { nodeId: "5:6" } }));
   fs.writeFileSync(path.join(vdir, "Nick-dialog.png"), "x");
   const r = run("--expect", screenFile);
-  ok(`[legacy] a legacy-named set of the node → the <Layer>__<id> set is written (exit 0) and a note names the legacy set and --migrate (got ${r.status}: ${r.stderr.split("\n")[0] ?? ""})`,
-    r.status === 0 && fs.existsSync(path.join(vdir, "New__5_6.expected.json")) && /^note {2}legacy-named verify set\(s\) Nick of node 5:6 — verify-screen --migrate renames them to New__5_6$/m.test(r.stderr)
+  ok(`[nickname] a set of the node named outside the grammar → the <Layer>__<id> set is written beside it (exit 0) (got ${r.status}: ${r.stderr.split("\n")[0] ?? ""})`,
+    r.status === 0 && fs.existsSync(path.join(vdir, "New__5_6.expected.json"))
     && fs.existsSync(path.join(vdir, "Nick.expected.json")));
   // the frame renamed in Figma: the set keeps the stem it has
   fs.rmSync(path.join(vdir, "Nick.expected.json"));
@@ -1434,8 +1434,8 @@ console.log("verify-screen — an unmeasured expectation is not a passed one:");
   // a .prev is never taken for a live set: with the expectation gone, --expect writes Orders__5_6 again, and no other set is named
   fs.rmSync(target);
   const rPrev = run("--expect", screenFile);
-  okOuter("a .expected.prev.json alone is no set: --expect writes Orders__5_6 again, with no legacy-set note",
-    rPrev.status === 0 && fs.existsSync(target) && !/legacy-named/.test(rPrev.stderr));
+  okOuter("a .expected.prev.json alone is no set: --expect writes Orders__5_6 again",
+    rPrev.status === 0 && fs.existsSync(target));
   fs.rmSync(cwd, { recursive: true, force: true });
 })();
 

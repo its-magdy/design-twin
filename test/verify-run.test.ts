@@ -292,10 +292,6 @@ await block("verify-screen --status --publish (staging):", async () => {
   safe("…and a ../ spelling of it → refused", () => "error" in VR.publishStaged(path.join(dir, "..", "verify"), dir));
   fs.unlinkSync(alias);
   fs.rmSync(path.join(stage, "Plots__1_1.report.json"));
-  fs.writeFileSync(path.join(stage, ".migrate-Plots__1_1.json"), "{}");
-  const journal = VR.publishStaged(stage, dir);
-  safe("a stage dir holding a --migrate journal (.migrate-<S>.json) → refused, nothing copied", () => "error" in journal && journal.error.includes(".migrate-Plots__1_1.json") && !fs.existsSync(path.join(dir, ".migrate-Plots__1_1.json")));
-  fs.rmSync(path.join(stage, ".migrate-Plots__1_1.json"));
   // statusRun writes the status between prepare and commit — a refused write aborts, publishing nothing
   const prep = VR.prepareStaged(stage, dir);
   const prepped = "files" in prep && fs.readFileSync(prep.tmpOf("Plots__1_1-dialog.png"), "utf8") === "changed" && fs.readFileSync(path.join(dir, "Plots__1_1-dialog.png"), "utf8") === "png bytes";
@@ -730,14 +726,6 @@ await block("[key] the set a --status / --wait query names:", async () => {
   const vLive = VR.liveStatusFile(path.join(dir, "Plots__1_1.dark"));
   safe(`[key] a variant set name → its own live status, beside the base set's (got ${v.status}: ${v.stderr.trim()})`, () =>
     v.status === 0 && vLive !== live && readStatusFile(vLive)?.screen === "Plots__1_1.dark" && readStatusFile(live)?.runId === runId);
-  // a node with only a legacy-named set: --status refuses (a run under the new name would start a second set)
-  fs.writeFileSync(path.join(dir, "Shed.expected.json"), JSON.stringify({ schema: "designtwin/verify-expectation@2", frame: { nodeId: "2:2", name: "Sheds" }, nodes: [] }));
-  const lg = cli("--status", "Sheds", "--phase", "starting", "--new-run");
-  safe(`[key] a node with only a legacy-named set → exit 2 with --migrate --apply, nothing written (got ${lg.status}: ${lg.stderr.trim()})`, () =>
-    lg.status === 2 && /legacy-named verify set\(s\) Shed of node 2:2, and none named Sheds__2_2 — .* --migrate --apply, then --status Sheds__2_2/.test(lg.stderr)
-    && !fs.existsSync(VR.liveStatusFile(path.join(dir, "Sheds__2_2"))) && !fs.existsSync(VR.liveStatusFile(path.join(dir, "Shed"))));
-  const lgName = cli("--status", "Shed", "--phase", "starting", "--new-run");
-  safe("[key] the legacy set's own name → exit 2, run --migrate", () => lgName.status === 2 && /Shed is a legacy-named verify set — run verify-screen --migrate --apply/.test(lgName.stderr));
   const near = cli("--status", "gardenplots", "--phase", "starting", "--new-run");
   safe(`[key] a whitespace-insensitive match names no set: exit 2, the candidate listed (got ${near.status}: ${near.stderr.trim()})`, () => near.status === 2 && /^ {2}1:1 {2}Garden Plots$/m.test(near.stderr));
 });
@@ -746,7 +734,7 @@ console.log("[key] a refusal's commands name the set by basename(base), not the 
 await block("[key] refusal commands:", async () => {
   const d = mk("dt-run-names-");
   const base = path.join(d, "Plots__1_1");
-  // a migrated set: its live status moved with it and still says the old name in `screen`
+  // a status whose own `screen` is another name than the set it is filed under
   const open: VR.VerifyStatusV2 = { schema: VR.STATUS_SCHEMA, screen: "Plots", runId: "run-old", rev: 2, phase: "measuring", detail: "", at: "2026-10-01T00:00:00Z", by: "agent" };
   const ro = new VR.RunOpen(base, open).message, nc = new VR.RunNotCurrent(base, "run-new", open).message;
   safe(`[key] RunOpen / RunNotCurrent say 'of Plots__1_1' and their --wait / --status commands name Plots__1_1, never the old name (got ${nc})`, () =>
@@ -826,40 +814,6 @@ await block("[key] fresh set name:", async () => {
   writeIndex(cwd, [{ name: "Garden Plots", id: "1:1" }, { name: "Garden Beds", id: "4:4" }]);
   const kept = cli("--status", "Plots__1_1", "--phase", "queued", "--new-run");
   safe(`[key] …an existing set's name is taken at --new-run though the index renamed its frame (got ${kept.status}: ${kept.stderr.trim()})`, () => kept.status === 0);
-});
-
-console.log("[key] a legacy-named set with an open run: its run can end under the old name, then --migrate renames it:");
-await block("[key] legacy set, open run:", async () => {
-  const { cwd, dir, cli } = project();
-  writeIndex(cwd, [{ name: "Plots", id: "1:1" }, { name: "Sheds", id: "2:2" }]);
-  fs.writeFileSync(path.join(dir, "Shed.expected.json"), JSON.stringify({ schema: "designtwin/verify-expectation@2", frame: { nodeId: "2:2", name: "Sheds" }, nodes: [] }));
-  const legacyBase = path.join(dir, "Shed");
-  VR.writeStatus(legacyBase, { runId: "run-legacy", phase: "measuring", by: "agent" });
-  const fresh = cli("--status", "Shed", "--phase", "queued", "--new-run");
-  safe(`[key] --status Shed --new-run → exit 2, the open run named with how to end it (got ${fresh.status}: ${fresh.stderr.trim()})`, () =>
-    fresh.status === 2 && /Shed is a legacy-named verify set, and its run run-legacy is open \(phase measuring\)/.test(fresh.stderr) && /--status Shed --phase failed --run run-legacy/.test(fresh.stderr)
-    && readStatusFile(VR.liveStatusFile(legacyBase))?.rev === 1);
-  const mid = cli("--status", "Shed", "--phase", "measured", "--run", "run-legacy");
-  safe(`[key] --status Shed --phase measured --run <its run> (not an end) → exit 2, nothing written (got ${mid.status})`, () => mid.status === 2 && readStatusFile(VR.liveStatusFile(legacyBase))?.rev === 1);
-  const other = cli("--status", "Shed", "--phase", "failed", "--run", "run-other");
-  safe(`[key] --status Shed --phase failed --run <another run> → exit 2 (got ${other.status})`, () => other.status === 2 && readStatusFile(VR.liveStatusFile(legacyBase))?.rev === 1);
-  const w = cli("--wait", "Shed", "--run", "run-legacy", "--timeout", "0.3", "--interval", "0.1");
-  safe(`[key] --wait Shed waits on the legacy set's live status, with the --migrate note (got ${w.status}: ${w.stderr.trim()})`, () =>
-    w.status === 5 && w.stderr.includes(`wait  run run-legacy on ${VR.liveStatusFile(legacyBase)}`) && /note {2}Shed is a legacy-named verify set — once run run-legacy ends, verify-screen --migrate renames it/.test(w.stderr));
-  const wOther = cli("--wait", "Shed", "--run", "run-other", "--timeout", "0.3", "--interval", "0.1");
-  safe(`[key] --wait Shed --run <another run> → exit 2 at once, naming the open run (no run but run-legacy can be under the old name) (got ${wOther.status}: ${wOther.stderr.trim()})`, () =>
-    wOther.status === 2 && /Shed is a legacy-named verify set, and its run run-legacy is open \(phase measuring\)/.test(wOther.stderr) && !wOther.stderr.includes("wait  run"));
-  const early = cli("--migrate", "--apply");
-  safe(`[key] --migrate --apply while the run is open skips the set (got ${early.status})`, () => early.status === 1 && fs.existsSync(path.join(dir, "Shed.expected.json")));
-  const end = cli("--status", "Shed", "--phase", "failed", "--run", "run-legacy", "--detail", "verifier gone");
-  safe(`[key] --status Shed --phase failed --run run-legacy ends the run → exit 0 (got ${end.status}: ${end.stderr.trim()})`, () =>
-    end.status === 0 && readStatusFile(VR.liveStatusFile(legacyBase))?.phase === "failed");
-  const wEnded = cli("--wait", "Shed", "--run", "run-legacy", "--timeout", "5", "--interval", "0.1");
-  safe(`[key] --wait Shed --run run-legacy after the run ended → its outcome (exit 1, failed, the detail), not a --migrate refusal (got ${wEnded.status}: ${wEnded.stderr.trim()})`, () =>
-    wEnded.status === 1 && /run run-legacy failed \(rev 2, .*\): verifier gone/.test(wEnded.stderr) && /note {2}Shed is a legacy-named verify set — verify-screen --migrate renames it/.test(wEnded.stderr));
-  const mig = cli("--migrate", "--apply");
-  safe(`[key] …then --migrate --apply renames Shed to Sheds__2_2 (got ${mig.status}: ${mig.stdout.trim()} ${mig.stderr.trim()})`, () =>
-    mig.status === 0 && fs.existsSync(path.join(dir, "Sheds__2_2.expected.json")) && !fs.existsSync(path.join(dir, "Shed.expected.json")));
 });
 
 console.log("verify-screen --wait:");

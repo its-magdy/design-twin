@@ -1513,9 +1513,8 @@ export interface VerifyInteractionResult extends VerifyInteraction { result: Int
   activation?: string; detectedBy?: string; revealedBy?: string;
   /** the other side's disagreeing claim that this result overrides */
   overridden?: string }
-/** One of measured.artifacts as --compare found it on disk. `listedAs`: the path the measured file lists, when the row reads
- *  the file under its set's new name instead (renamed by verify-screen --migrate after the run). */
-export interface ArtifactCheck { path?: string; exists: boolean; image: boolean; sha256?: string; listedAs?: string }
+/** One of measured.artifacts as --compare found it on disk. */
+export interface ArtifactCheck { path?: string; exists: boolean; image: boolean; sha256?: string }
 /** One screen export of an expectation built from several (a flow): its first root's node id, its file (project-relative)
  *  and its content hash. */
 export interface ExportInput { nodeId?: string; file: string; contentSha256: string }

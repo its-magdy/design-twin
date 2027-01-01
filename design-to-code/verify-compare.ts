@@ -403,8 +403,7 @@ export interface CompareOptions {
   /** the set's run status (the CLI reads its one status base, beside the expectation) — an unfinished run, or one naming
    *  another measured file, makes the verdict incomplete. A v1 (hand-written) status is never trusted, never judged. null = looked
    *  for and none found: a measured file naming its runId is then unrecorded; undefined = not looked for. `screen` = the
-   *  set's name the CLI keyed the status by (basename of its base) — the name the advice's --status commands use: a
-   *  migrated set's status still says its old name in `status.screen` */
+   *  set's name the CLI keyed the status by (basename of its base) — the name the advice's --status commands use */
   status?: { file: string; status: VerifyStatusV2 | "v1"; screen?: string } | null;
   /** the plan for this frame as --compare uses it (plan-binding.ts resolvePlan; absent = none): its waivers[] (a matching
    *  delta is accepted, still listed), descopes[] (a matching interaction leaves the graded set), anchors{} (`foldedInto`

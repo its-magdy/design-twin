@@ -247,22 +247,12 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
   (`hooks/hooks.json` → `scripts/verifier-guard.js`) refused one of the `visual-verifier` agent's own calls; it
   applies to that agent only. It refuses a write outside `design/verify/` and the run cache
   (`node_modules/.cache/designtwin-verify/`), or to a file the verify tools own; a pattern kill (`pkill`,
-  `killall`, `kill -1`, …, also inside an `if` or a loop, or as `PIDS=$(pgrep x); kill $PIDS`); a dependency or Playwright browser install; `verify-screen --migrate` (it renames verify
-  sets and rewrites plans — the caller's call); and `dangerouslyDisableSandbox`. The reason
+  `killall`, `kill -1`, …, also inside an `if` or a loop, or as `PIDS=$(pgrep x); kill $PIDS`); a dependency or Playwright browser install;
+  and `dangerouslyDisableSandbox`. The reason
   says what to do instead. This is by design, not a fault to work round: a needed install (e.g. the probe's exit 3)
   is the user's to run, and the verifier stops its own server with `kill <pid>`, `kill -- -<pgid>` or `pkill -P <pid>`.
-- **`verify-screen` / `verify-probe` exit 2: "legacy-named verify set … run verify-screen --migrate"** → the
-  project has verify sets from before sets were named by node (a nickname, `<Screen>@320`, `<Screen>-r1`).
-  - Every set is now `<Layer>__<id>` (a variant `<Layer>__<id>.<slug>`); `--compare` and the probe refuse a
-    legacy-named expectation, and `--status` a node that has only legacy-named sets.
-  - From the project root run `bun --no-install --no-env-file "<plugin>/scripts/verify-screen.js" --migrate` — a dry
-    run that lists each rename and each set it skips, with why — then `--migrate --apply`, which renames every file
-    of each set (the live status too) and rewrites the paths a plan's `verification` records.
-  - Only a legacy base set beside an existing `<Layer>__<id>` base set is retired (its expectation gets `.retired`);
-    a legacy variant becomes `<Layer>__<id>.<slug>`.
-  - Each set it skips has its own way on: the dry run says why, and the verify skill (step 2, "A legacy-named set")
-    lists what to do for each reason. A run cut short leaves `design/verify/.migrate-<S>.json`: the next
-    `--migrate --apply` rolls it back first.
+- **`verify-screen` / `verify-probe` exit 2: "… is not named for its node"** → every set is `<Layer>__<id>` (a variant
+  `<Layer>__<id>.<slug>`). Re-run `--expect`, which names the set, or rename the set's files by hand.
 - **"--out takes the verify directory"** / **"--force is gone"** → `--out` names the directory, never the set; a
   second set of one node is `--expect --variant <slug>`.
 - **Audit flags a lot of `small-touch-target` / `fixed-size-text`** → thresholds differ per platform

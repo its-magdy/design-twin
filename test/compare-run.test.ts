@@ -47,33 +47,26 @@ console.log("the set: where the report goes and the status base, beside the expe
   check("[set] the published status at the set's base is the one compare is given", st?.options.status?.file === `${S}.status.json` && st.options.status.screen === S);
   p.put(`elsewhere/Nick.expected.json`, exp);
   const legacy = gatherCompareRun(path.join(p.root, "elsewhere", "Nick.expected.json"), path.join(p.root, "elsewhere/m.json"), {}, p.root);
-  check("[set] a legacy-named expectation → refused, the line names --migrate", !legacy.ok && /^error {2}.*legacy-named verify set — run verify-screen --migrate/.test(legacy.message));
+  check("[set] an expectation not named for its node → refused", !legacy.ok && /^error {2}.*is not named for its node .* re-run --expect/.test(legacy.message));
   fs.rmSync(p.root, { recursive: true, force: true });
 }
 
-console.log("the artefacts — checked on disk under the project root; a set renamed by --migrate after its run:");
+console.log("the artefacts — checked on disk under the project root:");
 {
   const p = project();
   p.put(`design/verify/${S}.png`, "png");
   const mRel = `design/verify/${S}.measured.json`;
-  const mFile = p.put(mRel, measure({ runId: "run-m", artifacts: ["design/verify/Garden.png", "design/verify/gone.png"] }));
-  p.put(`design/verify/${S}.status.json`, status({ screen: "Garden", runId: "run-m", measuredSha256: sha(mFile) }));
+  p.put(mRel, measure({ artifacts: [`design/verify/${S}.png`, "design/verify/gone.png"] }));
   const r = ran(p.gather(mRel));
   const rows = (r?.options.artifactCheck ?? []).filter((a): a is ArtifactCheck => typeof a === "object");
-  const moved = rows[0], gone = rows[1];
-  check(`[migrated] Garden.png listed, the set now ${S}: read as ${S}.png (exists, its sha), listedAs the old path (got ${JSON.stringify(moved)})`,
-    !!moved && moved.path === `design/verify/${S}.png` && moved.exists && moved.image && moved.listedAs === "design/verify/Garden.png" && moved.sha256 === sha(path.join(p.root, "design/verify", `${S}.png`)));
-  check("[migrated] …said in a note and in compare's input notes", !!r && r.notes.some((n) => n.startsWith("design/verify/Garden.png is listed under the set's name before --migrate (run run-m) — read as"))
-    && (r.options.inputNotes ?? []).some((n) => n.startsWith("design/verify/Garden.png is listed")));
-  check("[artefacts] a listed file that is not on disk → exists:false, no listedAs", !!gone && gone.path === "design/verify/gone.png" && !gone.exists && gone.listedAs === undefined);
-  p.put(`design/verify/${S}.status.json`, status({ screen: "Garden", runId: "run-other", measuredSha256: sha(mFile) }));
-  const other = ran(p.gather(mRel));
-  const row = (other?.options.artifactCheck ?? []).find((a): a is ArtifactCheck => typeof a === "object");
-  check("[migrated] another run's status → no fallback: the listed path, missing", row?.path === "design/verify/Garden.png" && row.exists === false);
+  const there = rows[0], gone = rows[1];
+  check(`[artefacts] a listed file on disk → exists, an image, its sha (got ${JSON.stringify(there)})`,
+    !!there && there.path === `design/verify/${S}.png` && there.exists && there.image && there.sha256 === sha(path.join(p.root, "design/verify", `${S}.png`)));
+  check("[artefacts] a listed file that is not on disk → exists:false", !!gone && gone.path === "design/verify/gone.png" && !gone.exists);
   fs.rmSync(p.root, { recursive: true, force: true });
 }
 
-console.log("the visual diff — as recorded, else beside the measured file, else under the set's new name:");
+console.log("the visual diff — as recorded, else beside the measured file:");
 {
   // the fields the guard reads (doc-guards.ts isMeasuredVisual) and the diff — not a full probe block
   const visual = (diff: string): MeasuredVisual => malformed<MeasuredVisual>({ version: 1, ran: true, differingPct: 1, shiftTolerantPct: 1, regions: [], diff });
@@ -179,15 +172,15 @@ console.log("the plan — which one (plan-binding.ts's rule over the project's d
   // plan's skipped modules, then the baseline's
   p.put(`design/verify/${S}.report.json`, "{ not json");
   p.put(`design/verify/${S}.png`, "png");
-  const handmade = p.put(`design/verify/${S}.measured.json`, malformed<VerifyMeasured>({ ...measure(), runId: "run-m", artifacts: ["design/verify/Garden.png"], probe: "handmade" }));
+  const handmade = p.put(`design/verify/${S}.measured.json`, malformed<VerifyMeasured>({ ...measure(), runId: "run-m", artifacts: [`design/verify/${S}.png`], probe: "handmade" }));
   p.put(`design/verify/${S}.status.json`, status({ screen: "Garden", runId: "run-m", measuredSha256: sha(handmade) }));
   const ordered = ran(gatherCompareRun(p.expFile, path.join(p.root, mRel), { out: path.join(p.root, "design/verify", S) }, p.root));
-  const kinds = (ordered?.notes ?? []).map((n) => n.includes(": measured.probe") ? "measured" : n.startsWith("--out ") ? "set" : n.includes("before --migrate") ? "artefact"
+  const kinds = (ordered?.notes ?? []).map((n) => n.includes(": measured.probe") ? "measured" : n.startsWith("--out ") ? "set"
     : n.includes("mapModule path(s) not hashed") ? "plan" : n.includes("no coverage baseline") ? "baseline" : `other: ${n}`);
-  check(`[notes] in reading order: measured file, set, artefact, plan, baseline (got ${JSON.stringify(kinds)})`,
-    JSON.stringify(kinds) === JSON.stringify(["measured", "set", "artefact", "plan", "baseline"]));
-  const inputKinds = (ordered?.options.inputNotes ?? []).map((n) => n.startsWith("measured.probe") ? "measured" : n.includes("mapModule") ? "plan" : n.includes("before --migrate") ? "artefact" : "other");
-  check(`[notes] compare's input notes: the measured file's, the plan's, then the artefacts' (got ${JSON.stringify(inputKinds)})`, JSON.stringify(inputKinds) === JSON.stringify(["measured", "plan", "artefact"]));
+  check(`[notes] in reading order: measured file, set, plan, baseline (got ${JSON.stringify(kinds)})`,
+    JSON.stringify(kinds) === JSON.stringify(["measured", "set", "plan", "baseline"]));
+  const inputKinds = (ordered?.options.inputNotes ?? []).map((n) => n.startsWith("measured.probe") ? "measured" : n.includes("mapModule") ? "plan" : "other");
+  check(`[notes] compare's input notes: the measured file's, then the plan's (got ${JSON.stringify(inputKinds)})`, JSON.stringify(inputKinds) === JSON.stringify(["measured", "plan"]));
   fs.rmSync(p.root, { recursive: true, force: true });
 }
 {

@@ -88,11 +88,8 @@ const verifySkill = flat([read("claude-plugin/skills/verify/SKILL.md"), ...verif
 const verifyRef = flat([read("claude-plugin/skills/build-screen/references/verify.md"), ...verifyRefs("run-protocol")].join("\n"));
 // The visual-verifier's write scope, pattern kills, installs and sandbox bypass are refused by its PreToolUse hook
 // (design-to-code/verifier-guard.ts, test/verifier-guard.test.ts), so its doc says so in one line instead of prose "never"s.
-const verifierGuarded = /\*\*Enforced by the plugin's hook\*\* \(`scripts\/verifier-guard\.js`, PreToolUse\), each refusal a real block with its reason: a write outside `design\/verify\/` and the run cache \(or to a tool-owned file there\), a pattern kill \(`pkill`, `killall`, …\), a dependency or Playwright browser install \(`npm install`\/`ci`, `bun install`\/`add`, `npx`\/`bunx playwright install`\), `verify-screen --migrate` \(renaming verify sets is the caller's call\) and `dangerouslyDisableSandbox`\./.test(verifier);
-check("the visual-verifier names its hook-enforced limits in one line (verifier-guard.js: writes, pattern kills, installs, --migrate, dangerouslyDisableSandbox)", verifierGuarded);
-check("troubleshooting and the hooks.json description name the verifier guard's --migrate refusal",
-  /`verify-screen --migrate` \(it renames verify sets and rewrites plans — the caller's call\)/.test(flat(read("claude-plugin/skills/help/references/troubleshooting.md")))
-  && /verify-screen --migrate \(it renames verify sets and rewrites plans — the caller's call\)/.test(read("claude-plugin/hooks/hooks.json")));
+const verifierGuarded = /\*\*Enforced by the plugin's hook\*\* \(`scripts\/verifier-guard\.js`, PreToolUse\), each refusal a real block with its reason: a write outside `design\/verify\/` and the run cache \(or to a tool-owned file there\), a pattern kill \(`pkill`, `killall`, …\), a dependency or Playwright browser install \(`npm install`\/`ci`, `bun install`\/`add`, `npx`\/`bunx playwright install`\) and `dangerouslyDisableSandbox`\./.test(verifier);
+check("the visual-verifier names its hook-enforced limits in one line (verifier-guard.js: writes, pattern kills, installs, dangerouslyDisableSandbox)", verifierGuarded);
 check("the verifier invokes scripts/verify-probe.js, with --check for the renderer and --expected/--url/--out to measure", /scripts\/verify-probe\.js" --check/.test(verifier) && /scripts\/verify-probe\.js".{0,200}--expected .{0,120}--url .{0,120}--out/.test(verifier));
 check("the verify skill invokes verify-probe.js --check (no inline Playwright script) and the probe for measuring", /scripts\/verify-probe\.js" --check/.test(verifySkill) && /verify-probe\.js".{0,200}--expected/.test(verifySkill) && !/node --input-type=module -e/.test(verifySkill));
 check("the verifier forbids writing its own probe and editing/rewriting the probe's measured.json", /never write your own probe/i.test(verifier) && /never (edit|.{0,20}edit).{0,80}(patch|rewrite).{0,40}`measured\.json`/i.test(verifier) && /interactions.{0,300}evidence\.json/.test(verifier) && /:focus-visible.{0,200}(keyboard Tab|Tab)/.test(verifier));
@@ -1077,7 +1074,7 @@ console.log("build-screen docs:");
 
 {
   // One name per verify set, <Layer>__<id> (the frame's node): --out is a directory, a second set is a --variant,
-  // legacy names are --migrate's, plans are found by node id, a fold is a candidate.
+  // plans are found by node id, a fold is a candidate.
   console.log("verify docs (the canonical screen key):");
   const trouble = flat(read("claude-plugin/skills/help/references/troubleshooting.md"));
   const syncDoc = flat(read("claude-plugin/skills/sync-design/SKILL.md"));
@@ -1085,9 +1082,9 @@ console.log("build-screen docs:");
   const d2cReadme = flat(read("design-to-code/README.md"));
   // every doc that speaks of a verify set, a plan or the verify tools (build-screen's `skill` holds measurable.md and hook-and-status.md)
   const verifyDocs = [verifier, verifySkill, verifyRef, skill, builder, syncDoc, trouble, rootReadme, d2cReadme];
-  // <Screen> survives only as an export file's <Screen>__<id> and the legacy names --migrate renames
+  // <Screen> survives only as an export file's <Screen>__<id>
   check("no verify-related doc names a verify set <Screen>/<screen>, passes --out design/verify/<set>, or tells anyone to pass --force (verifier, verify skill, references, build-screen, screen-builder, sync-design, troubleshooting, READMEs)",
-    verifyDocs.every((t) => !/<Screen>(?!__|@320|-r1)/.test(t.replaceAll("beside `<Screen>`)", "").replaceAll("`<Screen>.dark`, ", "")) && !/design\/(verify|plan)\/<screen>/.test(t) && !/--out design\/verify\/<(?!Layer>__<id>` spelling)/.test(t) && !/pass `?--force|`--force` overrides/.test(t)));
+    verifyDocs.every((t) => !/<Screen>(?!__)/.test(t) && !/design\/(verify|plan)\/<screen>/.test(t) && !/--out design\/verify\/<(?!Layer>__<id>` spelling)/.test(t) && !/pass `?--force|`--force` overrides/.test(t)));
   check("the verify skill: --out is the verify DIRECTORY, the set is named by the frame's node (the name a set of the node already has), any other --out basename is exit 2, and there is no --force",
     /`--out` is the verify DIRECTORY/.test(verifySkill) && /the set in it is `<Layer>__<id>`/.test(verifySkill) && /the name a set of that node there\s+already has/.test(verifySkill)
     && /a frame renamed in Figma keeps writing the same set/.test(verifySkill)
@@ -1098,39 +1095,8 @@ console.log("build-screen docs:");
   check("the verify skill: a second set of a node is --expect --variant <slug> (<Layer>__<id>.<slug>), with the slug grammar, reserved file tails and the \"-\" overlap rule",
     /--variant <slug>` writes `<Layer>__<id>\.<slug>`/.test(verifySkill) && /lower-case letters and digits/.test(verifySkill) && /single `-`/.test(verifySkill) && /at most\s+32 characters/.test(verifySkill)
     && /a file tail of the set \(`diff`, `report`/.test(verifySkill) && /extends another\s+variant of the node by `-`/.test(verifySkill));
-  check("--migrate is documented where legacy-named sets are met: dry run first, then --apply (verify skill, build-screen, help troubleshooting)",
-    /verify-screen\.js" --migrate` first/.test(verifySkill) && /a dry run that lists each rename/.test(verifySkill) && /then `--migrate --apply`/.test(verifySkill)
-    && /`verify-screen\.js --migrate` \(a dry run\)/.test(skill) && /then `--migrate --apply`/.test(skill) && /`--expect --variant <slug>`/.test(skill)
-    && /verify-screen\.js" --migrate` — a dry run/.test(trouble) && /then `--migrate --apply`/.test(trouble));
-  // each skip --migrate prints has its own way on; only a legacy BASE set beside a canonical base set is retired.
-  // The skip list lives once, in the verify skill; troubleshooting summarises and points there.
-  check("troubleshooting: --migrate skips are summarised with a pointer to the verify skill's step 2, not repeated",
-    /the verify skill \(step 2, "A legacy-named set"\)\s+lists what to do for each reason/.test(trouble)
-    && !/add `"nodeId"` to\s+that plan/.test(trouble) && !/two legacy sets of one node that neither extends the other/.test(trouble));
-  check("--migrate: each skip says what to do (open run: end it; a plan found by name: add nodeId; a plan still recording the old report: re-record; taken name / reserved or overlapping slug / unknown node: by hand), in the verify skill",
-    [verifySkill].every((t) => /open run/.test(t) && /end( or finish)? (that|the) run( first)?/.test(t) && /add `"nodeId"` to\s+that plan/.test(t) && /--compare --record-plan/.test(t)
-      && /rename by hand/.test(t) && /name that is taken/.test(t) && /(variant )?slug that is reserved/.test(t) && /overlaps another/.test(t))
-    && ![verifySkill, trouble].some((t) => /stay for you to rename by hand|rename those by hand/.test(t)));
-  check("--migrate: a run cut short leaves design/verify/.migrate-<S>.json, rolled back by the next --apply (verify skill, troubleshooting)",
-    [verifySkill, trouble].every((t) => /A run cut short leaves\s+`design\/verify\/\.migrate-<S>\.json`: the next\s+`--migrate --apply` rolls it back first/.test(t)));
-  check("--migrate retires only a legacy BASE set beside an existing <Layer>__<id> base set (its expectation gets .retired); a legacy variant becomes <Layer>__<id>.<slug> (verify skill, troubleshooting)",
-    [verifySkill, trouble].every((t) => /legacy base set beside an existing `<Layer>__<id>` base\s+set/i.test(t) && /\.retired|`\.retired`/.test(t) && /legacy variant.{0,300}becomes\s+`<Layer>__<id>\.<slug>`/.test(t))
-    && !/A legacy set whose node already has its/.test(verifySkill + trouble));
-  check("the verify skill: a legacy variant is a set that extends another set name of its node (`<Screen>@320`, `<Screen>.dark`, `<Screen>-r1` beside `<Screen>`), or the layer name with a `.`/`@` suffix even alone (`<Screen>.dark`); a lone `<Screen>-r1` is a base set",
-    /a set that extends another set name of its node \(`<Screen>@320`, `<Screen>\.dark`, `<Screen>-r1` beside `<Screen>`\)/.test(verifySkill)
-    && /or the frame's layer name with a suffix after `\.` or `@` even with no other set \(a lone `<Screen>\.dark`, `<Screen>@320`\)/.test(verifySkill)
-    && /a lone `<Screen>-r1` is a base set, not a variant \(a `-` suffix counts only beside another set/.test(verifySkill));
-  // a legacy-named set is never sent to --compare --record-plan: --compare refuses it (verify-sets, verify-screen)
-  check("--migrate skips: a hand-edited record is restored, a record whose sha misses the report is fixed by restoring the report or --expect + --compare --record-plan on the node's NEW set; only a retired set's plan is re-recorded (verify skill)",
-    [verifySkill].every((t) => /a plan of a set to rename whose record was edited by hand — restore the block \(`--compare` refuses a legacy-named set, so it cannot be re-recorded under that name\)/.test(t)
-      && /restore the report the record names; for either, instead run `--expect` \(no `--variant`; it writes the node's `<Layer>__<id>` base set\), measure (that set|it) and `--compare --record-plan` on it \(it replaces the block\), then `--migrate` retires the legacy set \(a base set\) or renames it \(a variant\)/.test(t)
-      && !/retires the legacy set;/.test(t)
-      && /still records a retired set's report — re-run `--compare --record-plan` on the node's existing `<Layer>__<id>` set/.test(t)
-      && !/or whose record was edited by hand/.test(t) && !/re-run `--compare --record-plan`, then `--migrate`/.test(t)));
   check("sync-design: a plan the tools do not find is passed as --plan to --expect/--compare and as the probe's --steps (the probe has no --plan)",
     /pass that plan as `--plan` to `--expect`\/`--compare` and as the probe's `--steps`/.test(syncDoc) && !/pass that plan as `--plan` to the verify tools/.test(syncDoc));
-  check("--migrate skips: two legacy sets of one node that neither extends the other (retire the others by hand), a slug longer than 32 characters beside the reserved one, and \"follow the line the dry run prints\" for any other (verify skill)",
-    [verifySkill].every((t) => /two legacy sets of one node that neither extends the other — retire the others by hand/.test(t) && /reserved[^;]{0,40}longer than 32\s+characters/.test(t) && /For any other skip, follow the line the dry run prints/.test(t)));
   const planDocs = { verifier, verifySkill, verifyRef, skill, builder, syncDoc, trouble };
   check("no verify-related doc writes `--steps design/plan/<Layer>__<id>.json` or hands verify-build `design/plan/<Layer>__<id>.json` as if every plan had the canonical name: the plan path found earlier is `<plan.json>`",
     Object.values(planDocs).every((t) => !/--steps\s+design\/plan\//.test(t) && !/verify-build\.js"( --status)? design\/plan\/<Layer>/.test(t) && !/\(`design\/plan\/<Layer>__<id>\.json`, or the multi-frame plan/.test(t))
@@ -1148,9 +1114,8 @@ console.log("build-screen docs:");
     && /`--steps`/.test(verifier) && /`--plan`/.test(syncDoc));
   check("verify-build --status counts every report of the node: <Layer>__<id>.report.json and each variant's <Layer>__<id>.<slug>.report.json (hook-and-status)",
     /every report of the screen's node/.test(skill) && /each variant's `<Layer>__<id>\.<slug>\.report\.json`/.test(skill));
-  check("--status/--wait take the set name, else the node id or exact layer name; a legacy-only node is refused at --status with --migrate --apply (the run protocol)",
-    /`--status` and `--wait` take that name as written, else the\s+screen's node id or exact layer name/.test(verifySkill)
-    && /`--status` refuses a node that has only legacy-named sets \(exit 2: run\s+`verify-screen\.js --migrate --apply`, then `--status <Layer>__<id>`\)/.test(verifySkill));
+  check("--status/--wait take the set name, else the node id or exact layer name (the run protocol)",
+    /`--status` and `--wait` take that name as written, else the\s+screen's node id or exact layer name/.test(verifySkill));
   check("build-screen: a new plan is design/plan/<Layer>__<id>.json (resolve-screen's stem); another name or a second plan of the node is exit 2; an existing plan merges under any name",
     /A new plan is named by its node/.test(skill) && /`design\/plan\/<Layer>__<id>\.json`, the `stem` resolve-screen printed/.test(skill)
     && /Another name for a new plan/.test(skill) && /a second plan of a node that already has\s+one, is refused \(exit 2/.test(skill)

@@ -161,7 +161,7 @@ bun test/verification-evidence.test.ts # expect: all checks pass, exit 0 — a p
                                        # disk), the ONE own-report rule, and the record checked against the reports located for the plan
 bun test/plan-status.test.ts          # expect: all checks pass, exit 0 — a plan's computed status: the lifecycle a person sets, the
                                        # Stop hook's record against the plan and its code, open or closed, the precedence, on temp projects
-bun test/verify-sets.test.ts          # expect: all checks pass, exit 0 — a verify set's files by kind, the --migrate journal, which
+bun test/verify-sets.test.ts          # expect: all checks pass, exit 0 — a verify set's files by kind, which
                                        # files only the verify tools write (the guard's and --publish's rule), the run cache's place
 bun test/mcp-share.test.ts            # expect: all checks pass, exit 0 — two MCP servers on one port share the bridge
 bun test/mcp-smoke.test.ts            # expect: all checks pass, exit 0 — boots the real MCP server over stdio

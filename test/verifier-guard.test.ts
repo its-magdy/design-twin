@@ -65,7 +65,7 @@ const WRITE_NO: readonly string[] = [
   "/proj/src/App.tsx", "/proj/src/components/Button.tsx", "/proj/vite.config.ts", "/proj/package.json", "/proj/tailwind.config.js",
   "/proj/.claude/settings.json", "/proj/design/plan/home.json", "/proj/design/export/Home__1_2.json", "/proj/design/tokens.json",
   // a tool-owned file (which ones: verify-sets.test.ts isToolOwned), and the probe's diff, which only the guard adds
-  "/proj/design/verify/Home__1_2.w320-dialog.report.json", "/proj/design/verify/.migrate-Home.json", "/proj/design/verify/Home__1_2.diff.png",
+  "/proj/design/verify/Home__1_2.w320-dialog.report.json", "/proj/design/verify/Home__1_2.diff.png",
   "/proj/design/verify/Home__1_2.w320-dialog.DIFF.PNG",
   "/proj/design/verify/../../src/App.tsx", "/proj/node_modules/.cache/designtwin-verify/../../../src/App.tsx",
   "/proj/node_modules/.cache/other-tool/x.js", "/proj/node_modules/designtwin-verify/x.js", "/proj/node_modules/.cache/designtwin-verify",
@@ -273,26 +273,6 @@ for (const c of PW) check(c, denied(bash(c)));
     ["bun upgrade", "bun upgrade --canary", "bun --silent upgrade", "bun --jsx-factory h upgrade", "bunx bun upgrade", "sh -c 'bun upgrade'"].every((c) => /replaces the user's own bun/.test(reason(c)) && /status `blocked`/.test(reason(c))));
   check("a package manager run as a package gets the verdict of the command it then is: the Playwright one for its Playwright install",
     /installing Playwright/.test(reason("npx npm exec playwright install")) && /installing Playwright/.test(reason("bunx bun x playwright install")) && /reinstalling dependencies/.test(reason("bunx bun@latest ci")));
-}
-
-console.log("\nBash — refused (verify-screen --migrate: it renames verify sets and rewrites plans):");
-const MIGRATE: readonly string[] = [
-  "node \"/plugins/designtwin/scripts/verify-screen.js\" --migrate", "node \"/plugins/designtwin/scripts/verify-screen.js\" --migrate --apply",
-  "node /plugins/designtwin/scripts/verify-screen.js --dir design/verify --migrate --apply", "./verify-screen.js --migrate", "npx tsx design-to-code/verify-screen.ts --migrate",
-  "yarn node \"/plugins/designtwin/scripts/verify-screen.js\" --migrate", "sh -c 'node /p/verify-screen.js --migrate --apply'", "node \"C:\\p\\scripts\\verify-screen.js\" --migrate=1",
-  "bun --no-install --no-env-file \"/plugins/designtwin/scripts/verify-screen.js\" --migrate", "bun --no-install --no-env-file /p/verify-screen.js --dir design/verify --migrate --apply",
-  "bun run /p/verify-screen.js --migrate", "bun design-to-code/verify-screen.ts --migrate=1", "bun exec 'bun /p/verify-screen.js --migrate'",
-];
-for (const c of MIGRATE) check(c, denied(bash(c)));
-{
-  const d = decide(bash(MIGRATE[0] ?? ""), CTX);
-  check("the refusal says it is the caller's call and what to hand back", d !== null && "deny" in d && /caller's call/.test(d.deny) && /hand-back/.test(d.deny));
-  check("PowerShell: refused too", denied({ hook_event_name: "PreToolUse", cwd: "/proj", agent_type: AGENT, agent_id: "a1", tool_name: "PowerShell",
-    tool_input: { command: "node \"C:\\plugins\\designtwin\\scripts\\verify-screen.js\" --migrate --apply" } }));
-  check("not refused: another verify-screen mode, a mention of --migrate, another agent",
-    allowed(bash("node \"/plugins/designtwin/scripts/verify-screen.js\" --status Home__1_2 --phase done --run r1")) && allowed(bash("echo node verify-screen.js --migrate"))
-    && allowed(bash("bun --no-install --no-env-file \"/plugins/designtwin/scripts/verify-screen.js\" --status Home__1_2 --phase done --run r1")) && allowed(bash("echo bun verify-screen.js --migrate"))
-    && allowed(bash("grep -rn -- --migrate design/")) && allowed(bash("node /p/verify-screen.js --migrate", {}, "general-purpose")));
 }
 
 console.log("\nBash — dangerouslyDisableSandbox:");
