@@ -151,6 +151,33 @@ try {
     check("the old-daemon note gives a restart the parser takes", /`dtwin --stop` then `dtwin serve`/.test(staleRow));
   }
 
+  // \x60dtwin seed --help\x60 says where a mapping with only a node id gets its name. The places it names, in the order it
+  // names them, are the ones a run reads (#561: it named <outDir>/design-system.json alone, which is the fallback).
+  console.log("\ncli help \u2014 the seed page names the export a run reads:");
+  {
+    const page = HELP.seed ?? "";
+    const places = [...page.matchAll(/<outDir>\/((?:export\/)?design-system\.json)/g)].map((m) => m[1] ?? "");
+    check("the page names <outDir>/export/design-system.json first, then the flat layout's", places.join(" ") === "export/design-system.json design-system.json");
+    /** A project whose one Code Connect file has a node id and no component name, with a catalog at each of \x60at\x60. */
+    const seeded = (at: readonly string[]): string[] => {
+      const proj = fs.mkdtempSync(path.join(cwd, "seed-"));
+      fs.writeFileSync(path.join(proj, "card.figma.tsx"), "// url=https://figma.com/design/x?node-id=1-2\n// source=Card.tsx\n");
+      for (const rel of at) {
+        const file = path.join(proj, "design", rel);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, JSON.stringify({ components: [{ id: "1:2", name: "Named by " + rel }] }));
+      }
+      const r = run(["seed", proj, path.join(proj, "design")]);
+      const map = path.join(proj, "design", "components.json");
+      if (r.status !== 0) return ["exit " + String(r.status)];
+      if (!fs.existsSync(map)) return /1 mapping\(s\) skipped/.test(r.stderr) ? [] : ["nothing written, and no warning"];
+      return Object.keys(JSON.parse(fs.readFileSync(map, "utf8")) as Record<string, unknown>);
+    };
+    check("with both there, a run takes the name from the first place the page names", seeded(places).join() === "Named by " + String(places[0]));
+    check("with only the second, a run takes it from there", seeded(places.slice(1)).join() === "Named by " + String(places[1]));
+    check("with neither, the mapping is skipped with a warning, as the page says", seeded([]).length === 0 && /without it, such a mapping is\s+skipped/.test(page));
+  }
+
   // claude-plugin/build-scripts.ts takes the output dir as argv[2]; a flag must not be taken for it (`--help` would write
   // the bundles into ./--help). Run it with a temp cwd so a regression cannot litter the repo.
   console.log("\ncli help — build-scripts --help:");

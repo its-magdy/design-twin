@@ -283,9 +283,10 @@ export const SEED_HELP =
   "  a components.json that is not valid JSON, or not an object, is refused and left as it is. So is\n" +
   "  one where an entry it would fill is not an object, such as \"Button\": \"src/Button.tsx\"\n" +
   "  (null counts as not filled in yet). A mapping that carries only a node id is named through\n" +
-  "  <outDir>/design-system.json when one is there (export it first); without it, such a mapping is\n" +
-  "  skipped. A warning names each one, and each Code Connect file it could not read. Fill in each\n" +
-  "  entry's \"import\" and \"props\" by hand afterwards.";
+  "  <outDir>/export/design-system.json (or <outDir>/design-system.json on the older flat layout),\n" +
+  "  so export the design system first; without it, such a mapping is skipped. A warning names each\n" +
+  "  one, and each Code Connect file it could not read. Fill in each entry's \"import\" and \"props\"\n" +
+  "  by hand afterwards.";
 
 // `--help` must never be the thing that STARTS a server: `dtwin mcp --help` prints this and exits.
 export const MCP_HELP =
