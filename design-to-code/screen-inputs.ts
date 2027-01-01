@@ -116,6 +116,9 @@ export function readScreenInputs(files: readonly string[], flags: ScreenInputsFl
   const notes: string[] = [];
   if (ctx.variablesPath) notes.push(`variables: ${ctx.variablesPath}`);
   else notes.push("note  no variables: no variables.json at the export root or beside the screen (pass --variables)");
+  // A stale legacy-layout design/variables.json next to design/export/ is never auto-read, but it can carry a different,
+  // older set of slices than the one actually checked: say it exists and was NOT the file used.
+  if (ctx.staleLegacy) notes.push(`warn  ${ctx.staleLegacy} also exists and was NOT used (stale sibling of design/export/) — remove it or re-pull into design/export/.`);
   const screens: ScreenInput[] = files.map((f, i) => ({
     file: f, doc: readDocFile(f, "screen export", isScreenDoc), label: path.basename(f, ".json"),
     ...(ctx.own[i] ? { vars: ctx.own[i] } : {}),

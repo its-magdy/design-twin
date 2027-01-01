@@ -156,7 +156,6 @@ list of merged PRs.
   - A Stop hook record whose plan hash also covered `verification` no longer counts: the hook checks the plan again.
   - `auditGate.overridden` no longer takes a blocker by its position (`missing-font#0`). The Stop hook lists such a
     blocker as not overridden: name it by its `id` (`missing-font@1:2`).
-  - `audit` and `cross-check` no longer warn about a `design/variables.json` beside `design/export/`. It is still not read.
 
 ## [0.4.0] - 2026-12-30
 

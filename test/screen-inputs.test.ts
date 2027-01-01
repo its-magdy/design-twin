@@ -169,7 +169,8 @@ console.log("what is there but broken");
   const root = project();
   put(path.join(root, "design/variables.json"), slice);
   const ix = ok(read(root, [SCREEN]));
-  check("a design/variables.json above design/export/ is not read", ix.variablesPath === path.join(root, "design/export/variables.json"));
+  check("a stale design/variables.json above design/export/: not read, and warned about", ix.variablesPath === path.join(root, "design/export/variables.json")
+    && ix.notes.map(slash).some((n) => n !== null && /^warn {2}.*design\/variables\.json also exists and was NOT used/.test(n)));
 }
 
 console.log("the two CLIs read one context");

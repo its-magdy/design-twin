@@ -1427,6 +1427,7 @@ function readScreenInputs(files, flags = {}) {
   const notes = [];
   if (ctx.variablesPath) notes.push(`variables: ${ctx.variablesPath}`);
   else notes.push("note  no variables: no variables.json at the export root or beside the screen (pass --variables)");
+  if (ctx.staleLegacy) notes.push(`warn  ${ctx.staleLegacy} also exists and was NOT used (stale sibling of design/export/) \u2014 remove it or re-pull into design/export/.`);
   const screens = files.map((f, i) => ({
     file: f,
     doc: readDocFile(f, "screen export", isScreenDoc),
