@@ -4037,7 +4037,10 @@ function readExportIndex(exportRoot) {
 }
 
 // design-to-code/verify-locate.ts
-var exportDirOf = (cwd) => path17.join(cwd, EXPORT_DIR);
+function exportDirOf(cwd) {
+  const e = path17.join(cwd, EXPORT_DIR);
+  return fs17.existsSync(path17.join(e, "pages")) ? e : path17.join(cwd, DESIGN_DIR);
+}
 var locateCache = () => ({ reports: /* @__PURE__ */ new Map(), indexes: /* @__PURE__ */ new Map() });
 function exportIndexOf(exportDir, cache) {
   if (!cache) return readExportIndex(exportDir);

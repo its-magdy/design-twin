@@ -14,7 +14,8 @@ implementation gaps, and `/designtwin:build-screen` turns it into code for any s
 **`design/export/` is the only place a pull writes.** Everything beside it under `design/` —
 `target.json`, `codeconnect.local.json`, `plan/`, `audit/`, `verify/` — is decisions and evidence you
 own and cannot regenerate, so `rm -rf design/export && re-pull` is always safe. `dtwin init` drops a
-`design/README.md` saying so.
+`design/README.md` saying so. Projects created before this split keep their export directly in
+`design/`; everything still finds it, and `dtwin doctor` reports which layout it found.
 
 **Your job when this skill is invoked: figure out what the user is trying to do and give them the
 exact next step.** Orientation → this file. Something broken → read

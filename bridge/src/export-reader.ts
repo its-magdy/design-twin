@@ -2,7 +2,8 @@
 // modules that WRITE it (pages-layout.ts the pages/ tree, design-system-layout.ts the design-system split, both written
 // by write-out.ts). It owns six things, and no reader re-derives any of them:
 //
-//   1) WHICH export: exportRoot(dir) — the dir given, else FIGMA_EXPORT_DIR, else design/export. write-out.ts writes where this reads. A
+//   1) WHICH export: exportRoot(dir) — the dir given, else FIGMA_EXPORT_DIR, else this project's export (project-layout
+//      findExportDir: design/export, or design/ on the older flat layout). write-out.ts writes where this reads. A
 //      reader handed the design dir instead asks exportInDesignDir.
 //   2) EVERY SCREEN: readExportIndex(root). An export indexes its screens twice: the root pages/index.json (`layers`,
 //      flattened across pages, plus `pageDirs`) and each page's own pages/<dir>/index.json. A walk now merges into
@@ -50,7 +51,7 @@
 // Nothing here throws: a missing or unreadable file adds nothing, and a reader that reports it gets the reason.
 import fs from "node:fs";
 import path from "node:path";
-import { EXPORT_DIR, EXPORT_SUBDIR } from "./project-layout.ts";
+import { EXPORT_DIR, EXPORT_SUBDIR, findExportDir, looksLikeExportDir } from "./project-layout.ts";
 import { sameFigmaFile, sameScreenRow } from "./pages-layout.ts";
 import { DESIGN_SYSTEM_DIR, DESIGN_SYSTEM_FILES } from "./design-system-layout.ts";
 import { isRecord } from "./json-util.ts";
@@ -62,14 +63,17 @@ import type { DesignSystemManifest, DesignSystemStamp, IndexRow, PageDirEntry, P
 const PAGES = "pages";
 const INDEX = "index.json";
 
-/** The export root a reader reads: `dir` when given, else FIGMA_EXPORT_DIR, else design/export — absolute, resolved against `cwd`. */
+/** The export root a reader reads: `dir` when given, else FIGMA_EXPORT_DIR, else this project's export (project-layout
+ *  findExportDir: design/export, or design/ on the older flat layout) — absolute, resolved against `cwd`. */
 export function exportRoot(dir?: string | null, cwd: string = process.cwd()): string {
-  return path.resolve(cwd, dir || process.env.FIGMA_EXPORT_DIR || EXPORT_DIR);
+  return path.resolve(cwd, dir || process.env.FIGMA_EXPORT_DIR || findExportDir(cwd).rel);
 }
 
-/** The export a design dir holds, `<designDir>/export`. For a reader handed the design dir rather than the export. */
+/** The export a design dir holds, by findExportDir's rule one level down: `<designDir>/export`, else `<designDir>`
+ *  itself when that is an export (the older flat layout). For a reader handed the design dir rather than the export. */
 export function exportInDesignDir(designDir: string): string {
-  return path.resolve(designDir, EXPORT_SUBDIR);
+  const sub = path.join(designDir, EXPORT_SUBDIR);
+  return !looksLikeExportDir(sub) && looksLikeExportDir(designDir) ? path.resolve(designDir) : path.resolve(sub);
 }
 
 /** `base` joined with a "/"-separated relative path, resolved, when it lies strictly inside `within` (default `base`) —

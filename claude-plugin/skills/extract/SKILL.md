@@ -41,6 +41,9 @@ That boundary is the point: `rm -rf design/export && re-pull` is the natural way
 bad export, and it does not take the hand-mapped component map with it. `design/README.md` (written by
 `dtwin init`) says the same thing where someone deleting files will actually see it.
 
+A project created before this split keeps its export directly in `design/`; every tool still finds
+it, and `dtwin doctor` says which layout it found.
+
 ## Pick a path
 
 Three ways to get data out: click the plugin's export buttons (manual), run the `dtwin` CLI (one-shot,

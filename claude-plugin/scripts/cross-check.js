@@ -42,6 +42,7 @@ function findExportDir(cwd) {
   const modernExists = looksLikeExportDir(modern);
   const legacyExists = looksLikeExportDir(legacy2);
   if (modernExists) return { dir: modern, layout: "export-subdir", rel: EXPORT_DIR, parallelLegacy: legacyExists };
+  if (legacyExists) return { dir: legacy2, layout: "legacy-flat", rel: DESIGN_DIR };
   return { dir: modern, layout: "none", rel: EXPORT_DIR };
 }
 function findMapFile(cwd) {

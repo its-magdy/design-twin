@@ -76,7 +76,8 @@ export interface ChangeReport {
 // second kind. One subdirectory draws the line where it can be seen: everything dtwin writes is under
 // design/export/, and nothing else is.
 //
-// The precedence is export-reader.ts exportRoot's — the one every reader reads by.
+// The precedence is export-reader.ts exportRoot's — the one every reader reads by — so a project still on the older
+// flat layout (its export directly in design/) is written where it is read, as the CLI's positional default always did.
 function resolveOutDir(outDir?: string | null): string {
   return exportRoot(outDir);
 }

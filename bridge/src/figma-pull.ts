@@ -496,12 +496,14 @@ function readArgs(args: string[]) {
   // claimed. Doing this AFTER parsing every value-taking flag is what keeps e.g. `--children 131:1879`
   // (no outDir given) from being misread as `outDir = "131:1879"`.
   // Default: design/export — dtwin writes only there, so `rm -rf design/export && re-pull` cannot take
-  // the component map, the plan or the audit with it.
+  // the component map, the plan or the audit with it. A project created under the older flat layout
+  // keeps working: its export is still found (bridge/src/project-layout.ts findExportDir).
   // An empty one (`dtwin "$OUT"`, unset) names nothing. What else is not a folder is argConflict's to refuse.
   const positionals = args.filter((a, i) => a !== "" && !a.startsWith("--") && !consumedIdx.has(i));
   const userOutDir = positionals[0];
   // FIGMA_EXPORT_DIR moves that default, as it does for the MCP tools and every reader (export-reader.ts exportRoot).
-  const outDir = userOutDir || process.env.FIGMA_EXPORT_DIR || LAYOUT.EXPORT_DIR;
+  const outDir = userOutDir || process.env.FIGMA_EXPORT_DIR ||
+    (LAYOUT.findExportDir(process.cwd()).layout === "legacy-flat" ? LAYOUT.DESIGN_DIR : LAYOUT.EXPORT_DIR);
 
   const json = args.includes("--json");
   // --list is pages + their top-level layers; --list-pages is depth 1, page names only (no page load).

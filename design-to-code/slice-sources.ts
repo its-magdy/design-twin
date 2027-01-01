@@ -70,7 +70,7 @@ function sourcesOf(doc: TokensDoc | null | undefined, docPath: string | null | u
 //   own[i]        the screen's own slice, <Screen>.vars.json beside it (null if absent)
 //   variablesPath the file used as `variables`: --variables if given, else the export root's merged
 //                 variables.json (screen at design/export/pages/<Page>/<Screen>.json → two levels up),
-//                 else a variables.json beside the screen (both saved by hand from the plugin); never a stale design/variables.json
+//                 else a legacy variables.json beside the screen; never a stale design/variables.json
 //                 above design/export/. A lone screen's own slice stands in
 //                 when there is no union at all (collection provenance still has something to read).
 //   sliceSources  Map(key -> [screen]) for the union, for attributing its collisions

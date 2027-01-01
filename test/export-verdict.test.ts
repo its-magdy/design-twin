@@ -170,12 +170,12 @@ console.log("unusable files");
   check("a broken manifest AND a broken root index: the manifest's is the one named", !!both && "error" in both && /^design-system\.json /.test(both.error) && both.problems.length === 2);
 }
 
-console.log("a screen saved by hand from the plugin: a top-level screen doc");
+console.log("the older flat layout: a top-level screen doc");
 {
   const dir = tmp("flat");
   put(path.join(dir, "Skills_list.json"), { exportedAt: ago(2), screen: "Skills list", nodes: [{ id: "1:2" }], manifest: {} });
   const v = readExportVerdict(dir, NOW);
-  check("a single saved screen IS an export: its stamp, its `screen` label", v.newest?.kind === "screen-doc" && v.newest.ageMs === 2 * HOUR && v.newest.sourceFile === "Skills list");
+  check("a single-screen pull IS an export: its stamp, its `screen` label", v.newest?.kind === "screen-doc" && v.newest.ageMs === 2 * HOUR && v.newest.sourceFile === "Skills list");
   check("…and a screen's label is not a Figma file: not mixed", !v.mixed);
   put(path.join(dir, "target.json"), { profile: "web" });
   put(path.join(dir, "tokens.resolver.json"), { name: "r", sets: [] });

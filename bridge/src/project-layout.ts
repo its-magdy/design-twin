@@ -26,6 +26,10 @@
 //     verify/<Screen>.{expected,report}.json  <- verify's machine-readable evidence
 //     .sync/                   <- design-diff --snapshot's pre-re-pull copies (tool-owned)
 //     changes/<name>.md        <- sync-design's diff reports
+//
+// Projects created before this split have their export directly in design/. Nothing rewrites them:
+// findExportDir() recognises the old shape and every consumer keeps working, while doctor says which
+// layout it found so the difference is never a silent surprise.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -72,7 +76,9 @@ const slashed = (p: string): string => p.split(path.sep).join("/");
 export const VERIFY_GITIGNORE_NOTE =
   `${slashed(VERIFY_DIR)}/ is regenerated on every verify run (measurements, screenshots, reports) — consider adding \`${slashed(VERIFY_DIR)}/\` to .gitignore; decisions live in ${slashed(PLAN_DIR)}/ and are not affected`;
 
-// The marks of an export directory, in the order a pull creates them.
+// The marks of an export directory, in the order a pull creates them. Used to tell "this project uses
+// the old flat layout" from "this project has no export yet", which are different problems with
+// different fixes.
 const EXPORT_MARKERS = ["pages", "design-system", "design-system.json", MERGED_VARIABLES_FILE, "assets", "libraries"];
 
 export function looksLikeExportDir(dir: string): boolean {
@@ -95,20 +101,26 @@ export function isDesignTwinDir(dir: string): boolean {
   return has(path.basename(TARGET_FILE)) || has(path.basename(MAP_FILE)) || holdsExport(EXPORT_SUBDIR) || has(EXPORT_SUBDIR, MERGED_VARIABLES_FILE) || has(EXPORT_SUBDIR, "libraries") || holdsExport() || holdsPlan();
 }
 
-/** Where findExportDir found (or would put) the export. `parallelLegacy` only when there is one. */
+// Where THIS project's export actually is. Prefers the current layout; falls back to the legacy one
+// only when that directory really holds an export, so a fresh `design/` with nothing but target.json
+// in it is reported as "no export yet" rather than as a legacy project.
+/** Where findExportDir found (or would put) the export. `parallelLegacy` only on the modern layout. */
 export type ExportDirInfo =
   | { dir: string; layout: "export-subdir"; rel: string; parallelLegacy: boolean }
-  | { dir: string; layout: "none"; rel: string; parallelLegacy?: undefined };
+  | { dir: string; layout: "legacy-flat" | "none"; rel: string; parallelLegacy?: undefined };
 
 export function findExportDir(cwd: string): ExportDirInfo {
   const modern = path.join(cwd, EXPORT_DIR);
   const legacy = path.join(cwd, DESIGN_DIR);
   const modernExists = looksLikeExportDir(modern);
   const legacyExists = looksLikeExportDir(legacy);
-  // A stray `dtwin pull design …` wrote a second, parallel export tree directly in design/ beside the
-  // real design/export/. That one is where every tool looks, but the caller must be told the other
-  // exists too, since the two trees can disagree (e.g. two different `variables.json`).
+  // Both layouts present at once: a stray `dtwin pull design …` wrote a
+  // second, parallel export tree directly in design/ beside the real design/export/. The modern one
+  // still wins (it is where every tool looks), but the caller must be told the legacy one exists too
+  // — picking one silently is exactly what a project in this state cannot afford, since the two trees
+  // can disagree (e.g. two different `variables.json`).
   if (modernExists) return { dir: modern, layout: "export-subdir", rel: EXPORT_DIR, parallelLegacy: legacyExists };
+  if (legacyExists) return { dir: legacy, layout: "legacy-flat", rel: DESIGN_DIR };
   return { dir: modern, layout: "none", rel: EXPORT_DIR };
 }
 

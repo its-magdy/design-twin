@@ -1273,7 +1273,7 @@ const exportDirShape = {
     .string()
     .optional()
     .describe(
-      "Directory holding the design export, relative to the directory this server was started in. Default: FIGMA_EXPORT_DIR, else design/export."
+      "Directory holding the design export, relative to the directory this server was started in. Default: FIGMA_EXPORT_DIR, else this project's export (design/export, or design/ on the older flat layout)."
     ),
 };
 

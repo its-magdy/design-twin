@@ -285,6 +285,10 @@ console.log("exportRoot: which export a reader reads (and write-out writes)");
     delete process.env.FIGMA_EXPORT_DIR;
     const modern = tmp("root-modern");
     check("nothing exported yet: design/export under the cwd", exportRoot(undefined, modern) === path.join(modern, "design", "export"));
+    put(path.join(modern, "design", "design-system.json"), {});
+    check("the older flat layout: design/ itself, when it holds an export", exportRoot(undefined, modern) === path.join(modern, "design"));
+    put(path.join(modern, "design", "export", "design-system.json"), {});
+    check("both: design/export wins", exportRoot(null, modern) === path.join(modern, "design", "export"));
     process.env.FIGMA_EXPORT_DIR = "elsewhere";
     check("FIGMA_EXPORT_DIR beats the layout, resolved against the cwd", exportRoot("", modern) === path.join(modern, "elsewhere"));
     check("a dir given beats both", exportRoot("mine", modern) === path.join(modern, "mine") && (() => { const abs = path.join(tmp("abs"), "x"); return exportRoot(abs, modern) === abs; })());
@@ -292,7 +296,11 @@ console.log("exportRoot: which export a reader reads (and write-out writes)");
     if (saved === undefined) delete process.env.FIGMA_EXPORT_DIR; else process.env.FIGMA_EXPORT_DIR = saved;
   }
   const design = path.join(tmp("design-dir"), "design");
-  check("exportInDesignDir: <design>/export", exportInDesignDir(design) === path.join(design, "export"));
+  check("exportInDesignDir: <design>/export when nothing is there yet", exportInDesignDir(design) === path.join(design, "export"));
+  put(path.join(design, "design-system.json"), {});
+  check("exportInDesignDir: the design dir itself on the older flat layout", exportInDesignDir(design) === design);
+  put(path.join(design, "export", "pages", "index.json"), { pageDirs: [] });
+  check("exportInDesignDir: <design>/export once it holds an export", exportInDesignDir(design) === path.join(design, "export"));
 }
 
 console.log("the design system: its stamp, and the manifest's pointers");

@@ -376,6 +376,9 @@ files through MCP.
   - `.sync/` is the exception: the sync-design skill's snapshot of the export taken before a re-pull. No pull
     writes it, and you can delete it any time; it only changes what the next diff compares against.
 
+Projects set up before `design/export/` existed keep their export directly in `design/`. Everything still finds
+it there, and `dtwin doctor` reports which layout it found.
+
 ---
 
 ## Contributing and tests

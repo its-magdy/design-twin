@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { nodeIdFromStem } from "../bridge/src/pages-layout.ts"; // the node id in a `<Layer>__<id>` stem (the exporter's own file naming)
-import { EXPORT_DIR, VERIFY_DIR } from "../bridge/src/project-layout.ts";
+import { DESIGN_DIR, EXPORT_DIR, VERIFY_DIR } from "../bridge/src/project-layout.ts";
 import { isProbeIdentity, isReportBehaviour, isVerifyReport } from "./doc-guards.ts";
 import { isLayerFile, isScreenDoc, screenExportOf, screenRoots } from "./export-shape.ts";
 import { readJsonOrNull } from "../bridge/src/read-json.ts";
@@ -16,7 +16,12 @@ import type { IndexRow, IrNode, Plan, ScreenDoc, VerifyDelta, VerifyReport } fro
 import { reportInputs } from "./report-freshness.ts";
 import type { MissingExport, ReportInputs } from "./report-freshness.ts";
 
-const exportDirOf = (cwd: string): string => path.join(cwd, EXPORT_DIR);
+// Stricter than project-layout's findExportDir (any export marker): the plan's screen is looked up in pages/,
+// so design/export counts only once it holds pages/ — else the pre-split design/ is tried.
+function exportDirOf(cwd: string): string {
+  const e = path.join(cwd, EXPORT_DIR);
+  return fs.existsSync(path.join(e, "pages")) ? e : path.join(cwd, DESIGN_DIR); // pre-split projects
+}
 
 /** One verify-dir report as every plan's lookup reads it: parsed once, its set's facts read once (on first need). */
 interface ReportEntry { f: string; abs: string; stem: string; r: VerifyReport; facts: SetFacts | null; mtimeMs: number | null }

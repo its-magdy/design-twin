@@ -1060,7 +1060,7 @@ console.log("cross-check — token pairs (unknown backdrops, the colour outside 
   ok("a 0-opacity border (#46464f00) is no row", pairs(scr("Form", [field("4:6", "#1d1d1f", "Bg/Input", "Border", "#46464f00")])).length === 0);
 }
 
-// ---------- no --design-system: the project's own design-system dir is found ----------
+// ---------- no --design-system: the project's own design-system dir is found, current or legacy layout ----------
 {
   const inst: NodeInput = { type: "INSTANCE", id: "1:2", name: "Card", props: {}, mainComponent: { name: "Card", key: "s-card" } };
   const doc = screenExport([{ type: "FRAME", id: "1:1", name: "A", children: [inst] }], { screen: "A", nodeId: "1:1" });
@@ -1075,8 +1075,10 @@ console.log("cross-check — token pairs (unknown backdrops, the colour outside 
     return { res: tryParse(r.stdout, isCrossCheckReport) };
   };
   const cur = project("design/export");
-  ok("[ds-default] no flag: design/export/design-system is read (the screen's instance matches the catalog entry)",
+  ok("[ds-default] current layout, no flag: design/export/design-system is read (the screen's instance matches the catalog entry)",
     cur.res?.coverage?.entries?.[0]?.catalogKey === "cat-card");
+  const leg = project("design");
+  ok("[ds-default] legacy flat layout, no flag: design/design-system is still read", leg.res?.coverage?.entries?.[0]?.catalogKey === "cat-card");
 }
 
 
