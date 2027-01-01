@@ -1,6 +1,6 @@
 ---
 name: help
-description: Orientation, connection, one-time setup and troubleshooting for Design Twin, the free-plan Figma ↔ code workflow. Use for discovery questions — "how does this work", "how do I connect Claude to Figma", "is there a CLI", "how do I set this up", which export path to use — when a Figma task has no connection set up yet, and whenever something is broken (plugin won't import, port 8787 / EADDRINUSE, bridge token / 401, plugin offline, MCP not connecting, empty library list, stale snapshot, scripts not found). Not for exporting (extract), reviewing a design (audit-design), writing code (build-screen), checking a build (verify), applying a design change (sync-design) or editing the Figma file (design-in-figma).
+description: Orientation, setup and troubleshooting for Design Twin, the free-plan Figma-to-code workflow. Use for discovery questions ("how does this work", "how do I connect Claude to Figma", "is there a CLI"), when a Figma task has no connection yet, and when something is broken (plugin won't import, port 8787 / EADDRINUSE, token / 401, plugin offline, MCP not connecting, empty library list, stale snapshot, scripts not found). Not for exporting (extract), reviewing (audit-design), building (build-screen), verifying (verify), syncing (sync-design) or editing Figma (design-in-figma).
 argument-hint: "[question or symptom]"
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: sync-design
-description: Updates already-built code after the Figma design changed, by patching only what moved instead of rebuilding the screen. Use this whenever a screen that exists in code needs to catch up with its design — "the designer changed the header", "the design was updated, update my code", "re-sync this screen with Figma", "what changed in the design since I built it?", "the primary color changed", "apply the new spacing" — or when the user re-pulled an export and asks what to do next. It snapshots the current export, re-pulls, diffs the two by node id, shows the change list, then edits only the affected code and re-verifies. For a screen that has never been built use build-screen; to just fetch a design use extract.
+description: Updates already-built code after the Figma design changed, patching only what moved instead of rebuilding. Use whenever a screen that exists in code must catch up with its design ("the designer changed the header", "the design was updated, update my code", "what changed in the design since I built it?"), or the user re-pulled an export and asks what to do next. For a screen never built use build-screen; to just fetch a design use extract.
 argument-hint: "[screen name | path to the screen's export]"
 hooks:
   Stop:

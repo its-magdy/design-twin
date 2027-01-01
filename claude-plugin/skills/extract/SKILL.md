@@ -1,12 +1,12 @@
 ---
 name: extract
-description: Gets a design out of Figma and onto disk as JSON + assets through the local "Design Twin" plugin (free Figma plan, no Figma API). Use whenever the user wants design data pulled, exported, refreshed or re-pulled — "pull the login screen", "export this frame", "get the design system", "get me the colors", "set up my theme from Figma" — or a build task needs files that are missing from design/export/ or stale. The step before any code; then hand off to build-screen. For an already-built screen whose design changed, use sync-design (it snapshots before re-pulling).
+description: Gets a design out of Figma onto disk as JSON + assets through the local "Design Twin" plugin (free plan, no Figma API). Use whenever the user wants design data pulled, exported or re-pulled ("pull the login screen", "get the design system", "get me the colors", "set up my theme from Figma"), or a build task needs files that are missing from design/export/ or stale. Runs before any code, then hands off to build-screen. For a built screen whose design changed, use sync-design (it snapshots before re-pulling).
 argument-hint: "[what to pull: page, frame name, node id or Figma URL]"
 ---
 
 # Extract a design from Figma
 
-Get design data onto disk. Nothing here writes code — that's `build-screen`.
+Get design data onto disk. Nothing here writes code: that's `build-screen`.
 
 **The export runs locally.** The Figma plugin's `allowedDomains` names only `ws://localhost`, so design data goes
 only to the local bridge: no Figma API key, no cloud service in between. What the coding agent then sends to its
@@ -14,9 +14,9 @@ model is up to the agent.
 
 ## Before anything: is the plugin running?
 
-Every path needs the **Figma file open with the "Design Twin" plugin running**. None of this is headless — the
+Every path needs the **Figma file open with the "Design Twin" plugin running**. None of this is headless: the
 plugin *is* the reader. Not started: Figma desktop → **Plugins → Development → Design Twin**. Not imported yet:
-that's one-time setup — `/designtwin:help`.
+one-time setup, `/designtwin:help`.
 
 ## References — load on demand
 
@@ -24,15 +24,15 @@ that's one-time setup — `/designtwin:help`.
 (Claude Code writes the real path here, not there).
 
 | File | Load it when |
-|------|--------------|
+|---|---|
 | `references/cli.md` | Pulling with the `dtwin` CLI. |
 | `references/mcp.md` | Pulling through the MCP tools. |
-| `references/pulls.md` | The pull is not one plain screen — the cases listed under "Discover, then scope". |
-| `references/what-landed.md` | Checking a pull past the short form below — the other `manifest` keys, what a page or design-system pull writes, `pages/index.json` rows, `variables.json`, a pull's `warn` lines, asset names. |
+| `references/pulls.md` | The pull is not one plain screen: the cases listed under "Discover, then scope". |
+| `references/what-landed.md` | Checking a pull past the short form below: the other `manifest` keys, what a page or design-system pull writes, `pages/index.json` rows, `variables.json`, a pull's `warn` lines, asset names. |
 | `references/resolve-screen.md` | Finding a pulled screen by the name the user types. |
-| `references/cross-check.md` | A pull produced a screen and a design system — what each cross-check finding means and what it changes. |
-| `references/theme-tokens.md` | Turning the variables into a theme file — which input, what `tokens.js` writes, `--check`, `--lookup`, its warnings. |
-| `${CLAUDE_PLUGIN_ROOT}/skills/help/references/troubleshooting.md` | Something failed — bridge offline, `EADDRINUSE`, empty library list, 401. Load it rather than debugging from memory. |
+| `references/cross-check.md` | A pull produced a screen and a design system: what each cross-check finding means and what it changes. |
+| `references/theme-tokens.md` | Turning the variables into a theme file: which input, what `tokens.js` writes, `--check`, `--lookup`, its warnings. |
+| `${CLAUDE_PLUGIN_ROOT}/skills/help/references/troubleshooting.md` | Something failed: bridge offline, `EADDRINUSE`, empty library list, 401. Load it rather than debugging from memory. |
 
 ## Where things land
 
@@ -53,8 +53,8 @@ Three ways to get data out, each with the same order and the same checks below:
   buttons.
 - **The `dtwin` CLI** — one-shot, or held open as a daemon with `dtwin serve` for several pulls in a row. Load
   `references/cli.md`: where `dtwin` comes from, `dtwin help`, what a run prints, a command that stalls or hangs.
-- **A registered MCP server** — load `references/mcp.md`: tool names, the call order, `writeToDisk: true` (the
-  simplest way to get files in an MCP session), inline caps, `.prev` copies.
+- **A registered MCP server** — load `references/mcp.md`: tool names, the call order, and `writeToDisk: true`, the
+  simplest way to get files in an MCP session.
 
 What each is and how a connection gets opened is the **help** skill's job — use it if the user hasn't got a
 connection working yet. **Port 8787 has one owner at a time, and the owner shares**: while the MCP server, a
@@ -62,8 +62,8 @@ connection working yet. **Port 8787 has one owner at a time, and the owner share
 
 ## Discover, then scope — never open with a whole-file pull
 
-A full pull on a real design file is enormous and most of it is irrelevant to the task. Spend two cheap calls to
-find the one frame you actually need:
+A full pull on a real design file is enormous and mostly irrelevant to the task. Spend two cheap calls to find the
+one frame you need:
 
 ```
 dtwin list                    # pages + their top-level LAYERS, with ids

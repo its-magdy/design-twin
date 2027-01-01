@@ -1,15 +1,15 @@
 # Pulling through the MCP tools
 
-Loaded from the `extract` skill when the session pulls with the MCP server, not the CLI. The order (discover, then
-scope) and the checks after a pull are the skill's; this file is what differs.
+Loaded from the `extract` skill. The order (discover, then scope) and the checks after a pull are the skill's; this
+file is what differs over MCP.
 
 ## Tool names
 
 A server registered as `designtwin` in the project's `.mcp.json` (what `dtwin init --mcp` writes) names its
-tools `mcp__designtwin__<tool>` (e.g. `mcp__designtwin__figma_list_pages`) — call it by that name if the
+tools `mcp__designtwin__<tool>` (e.g. `mcp__designtwin__figma_list_pages`): call it by that name if the
 short one isn't found; under another registration the prefix differs.
 
-## The calls, in the same order as the CLI
+## The calls, in order
 
 `figma_status` (which files; pass a row's connId as `client`) → `figma_list_pages {depth:1}` →
 `figma_list_children {nodeId:<page or section id>}` → (`figma_screenshot {nodeId, scale:0.25, writeToDisk:true}`
@@ -25,14 +25,14 @@ for look-alikes) → `figma_export_url {url:"<node id>", writeToDisk:true}` for 
 ## Pass `writeToDisk: true` on any export past a quick look
 
 - Without it, `figma_export_url` / `figma_export_selection` answer with a screen **outline** (one line per node,
-  repeated styles hoisted), good for a quick look. Too big, it falls back to layout only, then a section list; the
+  repeated styles hoisted). Too big, it falls back to layout only, then a section list; the
   first line says which level you got and how to get more. `format: "json"` gets the raw node JSON inline when it
   fits. To build a screen, use the files on disk, not the outline.
 - Inline results are capped (25k tokens by default, and never above 48,000 characters). An export too large to
   return is written to disk on its own and the result's `note` says so, but asking for it up front is cheaper than
-  discovering it — and asset bytes are never returned inline at all, so it's the only way to get `assets/`.
+  discovering it, and asset bytes are never returned inline at all, so it's the only way to get `assets/`.
 - With `writeToDisk`/`outDir`, a bad `outDir` is refused before the export runs.
-- Every export result carries `durationMs`. `sourceFile` — the Figma file it came from — is on an inline JSON result
+- Every export result carries `durationMs`. `sourceFile` (the Figma file it came from) is on an inline JSON result
   (`file="…"` in an outline's first line) and in the screen files written to disk.
 - `figma_status` shows `lastScreenExport` and `lastWrite`.
 
