@@ -12,6 +12,7 @@ import { must } from "./fixtures.ts";
 import { PLUGIN_REDIAL_MS } from "../bridge/src/timeouts.ts";
 import { UI_HTML, renderUiHtml } from "../figma-plugin/build-options.ts";
 import type { ReviewCardLine } from "../figma-plugin/src/messages.ts";
+import { REVIEW_LAYER_LIMIT, reviewDecision, type ReviewFacts } from "../bridge/src/review-policy.ts";
 
 // The window as build.ts makes it from the current ui.template.html + src/relay.ts, so a stale committed ui.html
 // cannot pass here; the freshness check below fails on one instead.
@@ -615,6 +616,27 @@ check("the review card and its controls are in the markup, hidden until a write 
     && /<input id="review-writes" type="checkbox" disabled/.test(html) && html.indexOf('id="review-writes"') > html.indexOf('id="allow-edits"')
     && html.indexOf('id="review-writes"') < connectAt && /Review each change first/.test(html);
 })());
+// The hint under the two checkboxes lists what waits with the box clear. It is checked against review-policy.ts, which
+// decides it: each fact that alone makes a batch wait has its words here, and a fact added to ReviewFacts does not
+// compile until it has a row (#561: the hint left out a locked layer, a change by rule and a delete).
+{
+  const hint = (/<div class="hint" id="edits-hint"[^>]*>([^<]*)<\/div>/.exec(html)?.[1] ?? "");
+  const quiet: ReviewFacts = { checkbox: false, sourceEdits: 0, bulkByRule: false, lockedLayers: 0, existingDeletes: 0, layers: 0, sinceApproval: 0 };
+  const WAITS: Record<Exclude<keyof ReviewFacts, "checkbox">, { alone: Partial<ReviewFacts>; said: RegExp }> = {
+    sourceEdits: { alone: { sourceEdits: 1 }, said: /a variable, a style or a main component/ },
+    bulkByRule: { alone: { bulkByRule: true }, said: /picked by a rule/ },
+    lockedLayers: { alone: { lockedLayers: 1 }, said: /a locked layer/ },
+    existingDeletes: { alone: { existingDeletes: 1 }, said: /a delete of a layer Claude Code did not make/ },
+    layers: { alone: { layers: REVIEW_LAYER_LIMIT + 1 }, said: new RegExp("since your last approval over " + REVIEW_LAYER_LIMIT + "\\b") },
+    sinceApproval: { alone: { sinceApproval: REVIEW_LAYER_LIMIT, layers: 1 }, said: new RegExp("since your last approval over " + REVIEW_LAYER_LIMIT + "\\b") },
+  };
+  check("the hint under the checkboxes was found, and nothing waits with the box clear and no such fact", hint.length > 100 && !reviewDecision(quiet).wait);
+  for (const [fact, w] of Object.entries(WAITS)) {
+    check(`with the box clear a batch waits for ${fact} alone, and the hint says so`, reviewDecision({ ...quiet, ...w.alone }).wait && w.said.test(hint));
+  }
+  const listed = (/Even with it off, these wait: (.*)\.$/.exec(hint)?.[1] ?? "").split(/, (?:and )?(?=a (?:change|delete) )/);
+  check(`the hint lists one thing per reason the policy has, no more (${listed.length})`, listed.length === new Set(Object.values(WAITS).map((w) => w.said.source)).size);
+}
 check("the window asks for the saved Review setting on load; the main thread's answer drives the box; clearing it posts set-review-writes", (() => {
   const w = boot();
   const asked = w.posted.some((p) => p.type === "get-review-writes");
