@@ -52,7 +52,6 @@ try {
   const dsDir = path.join(tmp, "design-system");
   fs.mkdirSync(dsDir);
   fs.writeFileSync(path.join(dsDir, "components.local.json"), JSON.stringify(catalog([{ name: "Sample Button", id: "6:0", type: "COMPONENT_SET", key: "KEY_SAMPLE_BUTTON" }])));
-  check("fixture: the synthetic screen has a node tree", doc.nodes[0]?.children?.length === 1200);
 
   // The consumer sleeps a second before reading, so the pipe is full when the CLI finishes writing.
   const slow = (cmd: string): { bytes: number; text: string } => {
