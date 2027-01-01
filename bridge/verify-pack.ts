@@ -24,7 +24,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 const stringMap = (v: unknown): Record<string, string> => isRecord(v) ? Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === "string")) : {};
 const readJson = (p: string): unknown => JSON.parse(fs.readFileSync(p, "utf8")) as unknown;
 
-function run(cmd: string[], cwd: string, env: Record<string, string | undefined> = process.env): { code: number; out: string; err: string } {
+function run(cmd: string[], cwd: string, env: Record<string, string | undefined> = process.env): { code: number | null; out: string; err: string } {
   const r = Bun.spawnSync(cmd, { cwd, env, stdout: "pipe", stderr: "pipe" });
   return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
 }
