@@ -91,7 +91,7 @@ console.log("hook / open — the Stop hook's record against the plan and its cod
   const edited = hooked(p.root, asPlan({ ...base, verification: { ...STATIC, recorded: { note: "by hand" } } }));
   const e = ps.hook(edited);
   check("[hook] passed, then verification.recorded edited by hand (planHash leaves verification out) → edited, open",
-    e.kind === "edited" && has(e.edits, /verification\.recorded holds only `note`/) && ps.open(edited));
+    e.kind === "edited" && has(e.edits, /verification\.recorded\.note is tool-owned and was edited/) && ps.open(edited));
   const noFiles = asPlan({ ...passed, verification: { ...passed.verification, hook: { ...passed.verification?.hook, files: undefined } } });
   const nf = ps.hook(noFiles);
   check("[hook] a passed record with no code hashes (or no planHash) is passed but incomplete: open, the hook records it",
@@ -197,7 +197,7 @@ console.log("status — precedence over the lifecycle, the hook's state and the 
   const bl = at(hooked(p.root, base, { result: "blocked", blocking: ["raw #5B5FC7 in src/A.tsx"] }));
   check("[4] the hook's last check blocked → blocked, its block first", bl.status === "blocked" && bl.reasons[0] === "raw #5B5FC7 in src/A.tsx");
   const ed = at(hooked(p.root, asPlan({ ...base, verification: { mode: "rendered", recorded: { note: "x" } } })));
-  check("[4] passed, then the record edited by hand → blocked, the edit first", ed.status === "blocked" && /verification\.recorded holds only `note`/.test(ed.reasons[0] ?? ""));
+  check("[4] passed, then the record edited by hand → blocked, the edit first", ed.status === "blocked" && /verification\.recorded\.note is tool-owned and was edited/.test(ed.reasons[0] ?? ""));
 
   putReport(base, "pass");
   const closed = hooked(p.root, base);

@@ -368,23 +368,6 @@ const RECORD_FIELDS = {
 };
 /** Every key a recorded@2 block may hold (plan-record.ts drops any other, with a note). */
 export const RECORD_KEYS: readonly string[] = Object.keys(RECORD_FIELDS);
-// What the first record (recorded@1, no `schema`) ever held — the report's facts only
-export const RECORD_V1_KEYS: readonly string[] = ["by", "at", "report", "reportSha256", "verdict", "headline", "behaviourHeadline", "counts"];
-/** The keys of a recorded block that only a @2 record writes (schema, mode, artifacts, deltas, a11y, …). */
-export function recordV2OnlyKeys(rec: JsonObject): string[] {
-  return Object.keys(rec).filter((k) => !RECORD_V1_KEYS.includes(k) && RECORD_KEYS.includes(k));
-}
-/** A recorded block to read and check as @2: it has a `schema`, or a key only @2 writes (mode, artifacts, deltas,
- *  a11y, … — a @2 block whose schema was removed by hand is still a @2 block, and its edit still blocks). A key no
- *  record writes does not make a block @2: see recordV1HandKeys. */
-export function isRecordV2Shaped(rec: JsonObject): boolean {
-  return rec.schema !== undefined || recordV2OnlyKeys(rec).length > 0;
-}
-/** The keys a person added to a recorded@1 block (no `schema`, no key only @2 writes) that no record ever writes
- *  (`residuals`, `note`, …); [] for a @2 block or an untouched recorded@1. */
-export function recordV1HandKeys(rec: JsonObject): string[] {
-  return isRecordV2Shaped(rec) ? [] : Object.keys(rec).filter((k) => !RECORD_KEYS.includes(k));
-}
 /** The keys (dotted: `counts.high`, `deltas[2].note`, `a11y.tool`) of a recorded@2 block that are outside its
  *  closed set or hold the wrong kind of value; [] = the block is the tool's shape. */
 export function recordProblems(rec: JsonObject): string[] {
@@ -394,9 +377,9 @@ export function recordProblems(rec: JsonObject): string[] {
   if (isJsonObject(rec.a11y)) out.push(...recClosed(rec.a11y, "a11y.", RECORD_A11Y));
   return out;
 }
-/** A recorded block in the @2 shape with no problem (a block with only the first record's keys is a recorded@1, read the older way). */
+/** A recorded block in the @2 shape with no problem. */
 export function isVerificationRecord(x: unknown): x is PlanVerificationRecord {
-  return isJsonObject(x) && isRecordV2Shaped(x) && recordProblems(x).length === 0;
+  return isJsonObject(x) && recordProblems(x).length === 0;
 }
 
 // plan.waivers[] / plan.descopes[] rows. The plan guard only asks for objects (a hand-edited row must

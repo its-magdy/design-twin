@@ -21,7 +21,7 @@ write `coverage`:{rendered:[…], notChecked:[{what, why}]}** (and any notes). N
 decides — verdict, headline, counts, mode, reason, renderer, the deltas, a11y — that is not what that report says;
 the edit reopens a plan the hook had closed, and `--status` then reads blocked (or failed, when a report says fail —
 that comes first). Re-run `--compare --record-plan` (or restore the block); a residual you chose to keep goes in
-`deviations[]`, with its reason. A plan recorded before the block held all of this keeps `mode`, `artifacts`,
+`deviations[]`, with its reason. A plan filled by hand keeps `mode`, `artifacts`,
 `deltas`, `a11y`… at the top level of `verification`: the first `--record-plan` removes the ones the new record
 holds (the record has its own, written from the report; with a note) — a hand `a11y`, or a `reason` (static-only) or
 `renderer` (rendered) this report does not give, stays at the top level and is still read from there; after that, a

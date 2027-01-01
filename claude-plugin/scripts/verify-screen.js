@@ -598,13 +598,6 @@ var RECORD_FIELDS = {
   a11y: recOpt(isJsonObject)
 };
 var RECORD_KEYS = Object.keys(RECORD_FIELDS);
-var RECORD_V1_KEYS = ["by", "at", "report", "reportSha256", "verdict", "headline", "behaviourHeadline", "counts"];
-function recordV2OnlyKeys(rec) {
-  return Object.keys(rec).filter((k) => !RECORD_V1_KEYS.includes(k) && RECORD_KEYS.includes(k));
-}
-function isRecordV2Shaped(rec) {
-  return rec.schema !== void 0 || recordV2OnlyKeys(rec).length > 0;
-}
 function recordProblems(rec) {
   const out = recClosed(rec, "", RECORD_FIELDS);
   if (isJsonObject(rec.counts)) out.push(...recClosed(rec.counts, "counts.", RECORD_COUNTS));
@@ -613,7 +606,7 @@ function recordProblems(rec) {
   return out;
 }
 function isVerificationRecord(x) {
-  return isJsonObject(x) && isRecordV2Shaped(x) && recordProblems(x).length === 0;
+  return isJsonObject(x) && recordProblems(x).length === 0;
 }
 var reqStr = (v) => typeof v === "string" && v.trim() !== "";
 function isPlanWaiver(x) {
@@ -1419,7 +1412,7 @@ function variantsOf(verifyDir, stem) {
 function verificationFacts(v) {
   const top = v && typeof v === "object" ? v : {};
   const rec = top.recorded;
-  if (!isJsonObject(rec) || !isRecordV2Shaped(rec)) {
+  if (!isJsonObject(rec)) {
     return { at: "verification", a11yAt: "verification", record: null, mode: top.mode, reason: top.reason, renderer: top.renderer, artifacts: top.artifacts, deltas: top.deltas, a11y: top.a11y };
   }
   const r = rec;
@@ -11477,7 +11470,7 @@ function main(argv) {
       delta stays listed but leaves the counts; with nothing else open the verdict is 'pass-with-deviations' (exit 0).
       --record-plan: then writes that plan's verification.recorded from the report, whole \u2014 report sha, verdict,
       counts, mode, renderer, artifacts, open high/medium deltas, a11y; hand keys (coverage, notes) stay. Of the
-      record's keys at verification's top level (an older record, a hand-written plan), one the new record holds is
+      record's keys at verification's top level (a hand-written plan), one the new record holds is
       removed (the record has its own, from the report); one it lacks stays \u2014 an a11y, or the reason of a static-only
       or the renderer of a rendered report that gives none.
       No plan, or several and no --plan: exit 2 before comparing. A failed record \u2014 e.g. a report outside the project

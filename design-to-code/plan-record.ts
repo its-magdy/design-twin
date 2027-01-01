@@ -9,9 +9,9 @@
 // report.behaviour.summary, when the behaviour checks ran. A key in it that the tool does not write is dropped with a
 // note. The rest of verification (coverage, notes, a hand headline) is the agent's and is left as it was, and so is the
 // rest of the plan — never deviations[] (a deviation needs a person's why; a residual goes there), waivers[], descopes[]
-// or status. One exception: mode/reason/renderer/artifacts/deltas/a11y at verification's top level — where the first
-// record (recorded@1, no schema) and hand-written plans keep them — are removed when the record holds them (it writes its
-// own from the report; one note): the first record of such a plan migrates it. One the record lacks (a hand a11y when
+// or status. One exception: mode/reason/renderer/artifacts/deltas/a11y at verification's top level — where
+// hand-written plans keep them — are removed when the record holds them (it writes its
+// own from the report; one note). One the record lacks (a hand a11y when
 // the behaviour checks did not run, a hand reason the measured file did not give, a hand renderer the rendered report
 // did not give) stays, and is read from there; a renderer beside a static-only record or a reason beside a rendered one
 // no longer holds and is removed. verify-build reads each key from the record
@@ -31,14 +31,14 @@ import { sha256Hex } from "../bridge/src/hash.ts";
 import { updateJsonLike } from "../bridge/src/json-file.ts";
 import { canonical, ifDefined } from "../bridge/src/json-util.ts";
 import type { UpdateJsonOpts } from "../bridge/src/json-file.ts";
-import { RECORD_KEYS, RECORD_V1_KEYS, isRecordV2Shaped, isVerificationRecord, isVerifyReport, parsePlan, recordProblems, recordV1HandKeys, recordV2OnlyKeys } from "./doc-guards.ts";
+import { RECORD_KEYS, isVerificationRecord, isVerifyReport, parsePlan, recordProblems } from "./doc-guards.ts";
 import { recordedRel, reportRecordNames, verificationFacts } from "./verification-evidence.ts";
 import { siblingFile } from "./verify-sets.ts";
 import { hookHashOf, planHash } from "./content-hash.ts";
 import { PLAN_VERIFICATION_RECORD_SCHEMA, isJsonObject } from "./types.ts";
 import { planLockFile, planLockRefused } from "./run-cache.ts";
 import type {
-  JsonObject, Plan, PlanRecordCounts, PlanRecordedDelta, PlanVerification, PlanVerificationRecord, VerifyReport, VerifyReportV2,
+  Plan, PlanRecordCounts, PlanRecordedDelta, PlanVerification, PlanVerificationRecord, VerifyReport, VerifyReportV2,
 } from "./types.ts";
 
 export interface RecordPlanResult { written: boolean; notes: string[] }
@@ -63,7 +63,7 @@ function parsePlanText(raw: string, file: string): Plan {
   return pp.plan;
 }
 
-// The record's keys that the first record (and a hand-written plan) kept at verification's top level
+// The record's keys that a hand-written plan keeps at verification's top level
 const TOOL_KEYS = ["mode", "reason", "renderer", "artifacts", "deltas", "a11y"] as const;
 type ToolKey = typeof TOOL_KEYS[number];
 
@@ -185,7 +185,7 @@ function recordPlan(planFile: string, report: VerifyReportV2, reportRel: string,
     const foreign = isJsonObject(prev) ? Object.keys(prev).filter((k) => !RECORD_KEYS.includes(k)) : [];
     if (foreign.length) notes.push(`verification.recorded held ${foreign.map((k) => `\`${k}\``).join(", ")}, which --record-plan does not write — dropped (the block is the tool's): put a residual in deviations[] (with the why), anything else in notes`);
     if (!b.ran && before.a11y !== undefined) notes.push(`behaviour/a11y checks did not run (${b.why || "no reason recorded"}) — this record has no a11y`);
-    // The record's keys at the top level (a recorded@1 plan, a hand-written one): one the record now holds is removed —
+    // The record's keys at the top level (a hand-written plan): one the record now holds is removed —
     // the record holds its own, written from the report, not the top-level value; a renderer beside a static-only record,
     // or a reason beside a rendered one, no longer holds and is removed; one the record lacks (a hand a11y when the
     // behaviour checks did not run, a hand reason the measured file did not give, a hand renderer the rendered report did
@@ -214,64 +214,19 @@ function recordPlan(planFile: string, report: VerifyReportV2, reportRel: string,
 // deltas, a11y; not artifacts, which depend on the disk) that is not what the report says, was edited by hand. The one
 // verification check that BLOCKS in verify-build: a hand edit there would pass for the tool's record, and re-recording
 // repairs it. It also reopens a plan the hook had closed (plan-status.ts open), and --status then reads "blocked" — or
-// "failed" when a report says fail, which comes first (plan-status.ts status). A recorded block with only the first record's keys (recorded@1) is read the
-// older way, and only what that record held is compared: verdict, headline, behaviourHeadline and counts (recordedV1Edits);
-// one with a key only @2 writes is a @2 block, `schema` or not (doc-guards.ts
-// isRecordV2Shaped). A recorded@1 a person added keys to that no record writes (doc-guards.ts recordV1HandKeys) blocks
-// with ONE message naming them — not one per @2 key it lacks (one holding nothing but such keys is not a record, and
-// says so). A schema-less block that holds a @2-only key still blocks, with ONE message for the keys it lacks (plus one
-// per key it holds that was edited). These messages are saved in the plan (verification.hook.blocking): scripts are
-// named in words. Each is a fact and its repair advice (RecordedEdit; recordedEdits joins them with " — "): the advice
-// re-records, which only a canonical set can — verify-screen --migrate prints the facts with its own advice
-// (verify-migrate.ts planBlocks).
-/** One finding about a recorded block: what is wrong, and how verify-build says to repair it. */
-export interface RecordedEdit { fact: string; advice: string }
+// "failed" when a report says fail, which comes first (plan-status.ts status).
+// A block with no `schema` still blocks, with ONE message for the keys it lacks (plus one per key it holds that was
+// edited). These messages are saved in the plan (verification.hook.blocking): scripts are named in words.
 const COUNT_KEYS: ReadonlyArray<keyof PlanRecordCounts> = ["high", "medium", "low", "accepted", "notMeasured", "inferred"];
 const RECORD_FACT_KEYS = ["verdict", "headline", "behaviourHeadline", "mode", "reason", "renderer", "deltas", "a11y"] as const;
 // (the report a record's reportSha256 still names: verification-evidence.ts reportRecordNames)
-// A recorded@1 block (the first record's keys only) whose reportSha256 still names the report on disk: its verdict,
-// headline, behaviourHeadline and counts that are not what that report says were edited by hand. The first writer took
-// each of them from the report as recordFacts does now — verdict and headline copied as they are (the headline is the
-// report's own text, never rebuilt), behaviourHeadline only when the report has one, counts from summary with the same
-// fallbacks (accepted from the accepted deltas, notMeasured from coverage or notMeasured[], inferred from inferred[]) —
-// so an untouched old record of that report matches, and a difference is a hand edit: it BLOCKS like the @2 compare.
-// One old record can differ untouched: the first writer hashed the file on disk, so a --compare that rewrote the same
-// report meanwhile left that run's sha beside this run's facts. The message names both causes; re-recording, which
-// rewrites the block in the current format, settles either.
-function recordedV1Edits(rec: JsonObject, cwd: string): RecordedEdit[] {
-  const report = reportRecordNames(rec.report, rec.reportSha256, cwd);
-  if (!report || typeof rec.report !== "string") return [];
-  const said = recordFacts(report, recordedRel(rec.report, cwd) ?? rec.report);
-  const edited: string[] = [];
-  for (const k of ["verdict", "headline", "behaviourHeadline"] as const) if ((rec[k] === undefined) !== (said[k] === undefined) || canonical(rec[k]) !== canonical(said[k])) edited.push(k);
-  const counts = rec.counts;
-  if (!isJsonObject(counts)) edited.push("counts");
-  else for (const k of COUNT_KEYS) if (counts[k] !== said.counts[k]) edited.push(`counts.${k}`);
-  return edited.map((k) => ({ fact: `verification.recorded.${k} is not what the report its reportSha256 names says (a hand edit, or an older record of a report another --compare rewrote)`,
-    advice: "re-run verify-screen --compare --record-plan (it rewrites the block in the current format), or restore the block; residuals go in deviations[]" }));
-}
-/** The blocking findings about a plan's recorded block, as verify-build says them (fact — advice). */
+/** The blocking findings about a plan's recorded block, as verify-build says them ([] when the block is the tool's,
+ *  untouched). */
 function recordedEdits(plan: Plan, cwd: string): string[] {
-  return recordedEditFacts(plan, cwd).map((e) => `${e.fact} — ${e.advice}`);
-}
-/** The same findings, each its fact and verify-build's advice apart ([] when the block is the tool's, untouched). */
-function recordedEditFacts(plan: Plan, cwd: string): RecordedEdit[] {
   const rec: unknown = plan.verification && typeof plan.verification === "object" ? plan.verification.recorded : undefined;
   if (!isJsonObject(rec)) return [];
-  const added = recordV1HandKeys(rec);
-  if (added.length) {
-    const named = added.map((k) => `\`${k}\``).join(", ");
-    const them = added.length > 1 ? "them" : "it";
-    // (no first-format key at all: the block is not a record, so it is not "a record with keys added")
-    if (!Object.keys(rec).some((k) => RECORD_V1_KEYS.includes(k)))
-      return [{ fact: `verification.recorded holds only ${named}, which no record writes`,
-        advice: `remove ${them}, or re-run verify-screen --compare --record-plan (it writes the block); residuals go in deviations[], anything else in notes` }];
-    return [{ fact: `verification.recorded is a record in the first format (no schema) with ${named} added by hand, which verify-screen --compare --record-plan never writes`,
-      advice: `remove ${them}, or re-run verify-screen --compare --record-plan (it rewrites the block in the current format and drops ${them}); residuals go in deviations[], anything else in notes` }];
-  }
-  if (!isRecordV2Shaped(rec)) return recordedV1Edits(rec, cwd);
   const all = recordProblems(rec);
-  // (no schema, yet a key only @2 writes: the keys @2 needs and the block lacks are missing, not edited — one message)
+  // (no schema: the keys a record needs and the block lacks are missing, not edited — one message)
   const lacks = rec.schema === undefined ? all.filter((k) => RECORD_KEYS.includes(k) && rec[k] === undefined) : [];
   const edited = all.filter((k) => !lacks.includes(k));
   if (!edited.length && isVerificationRecord(rec)) {
@@ -289,12 +244,9 @@ function recordedEditFacts(plan: Plan, cwd: string): RecordedEdit[] {
     }
   }
   const advice = "re-run verify-screen --compare --record-plan (or restore the block); residuals go in deviations[]";
-  const out = edited.map((k): RecordedEdit => ({ fact: `verification.recorded.${k} is tool-owned and was edited`, advice }));
-  if (lacks.length) {
-    const held = recordV2OnlyKeys(rec).map((k) => `\`${k}\``).join(", ");
-    out.push({ fact: `verification.recorded has no schema but holds ${held}, which only a @2 record writes; it lacks ${lacks.map((k) => `\`${k}\``).join(", ")}`, advice });
-  }
+  const out = edited.map((k) => `verification.recorded.${k} is tool-owned and was edited — ${advice}`);
+  if (lacks.length) out.push(`verification.recorded is not a record as --record-plan writes it; it lacks ${lacks.map((k) => `\`${k}\``).join(", ")} — ${advice}`);
   return out;
 }
 
-export { COUNT_KEYS, RECORD_FACT_KEYS, parsePlanText, recordFacts, recordPlan, recordedEditFacts, recordedEdits, recordedV1Edits, reportFileText, updatePlan };
+export { COUNT_KEYS, RECORD_FACT_KEYS, parsePlanText, recordFacts, recordPlan, recordedEdits, reportFileText, updatePlan };

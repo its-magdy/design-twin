@@ -672,16 +672,6 @@ var RECORD_FIELDS = {
   a11y: recOpt(isJsonObject)
 };
 var RECORD_KEYS = Object.keys(RECORD_FIELDS);
-var RECORD_V1_KEYS = ["by", "at", "report", "reportSha256", "verdict", "headline", "behaviourHeadline", "counts"];
-function recordV2OnlyKeys(rec) {
-  return Object.keys(rec).filter((k) => !RECORD_V1_KEYS.includes(k) && RECORD_KEYS.includes(k));
-}
-function isRecordV2Shaped(rec) {
-  return rec.schema !== void 0 || recordV2OnlyKeys(rec).length > 0;
-}
-function recordV1HandKeys(rec) {
-  return isRecordV2Shaped(rec) ? [] : Object.keys(rec).filter((k) => !RECORD_KEYS.includes(k));
-}
 function recordProblems(rec) {
   const out = recClosed(rec, "", RECORD_FIELDS);
   if (isJsonObject(rec.counts)) out.push(...recClosed(rec.counts, "counts.", RECORD_COUNTS));
@@ -690,7 +680,7 @@ function recordProblems(rec) {
   return out;
 }
 function isVerificationRecord(x) {
-  return isJsonObject(x) && isRecordV2Shaped(x) && recordProblems(x).length === 0;
+  return isJsonObject(x) && recordProblems(x).length === 0;
 }
 var reqStr = (v) => typeof v === "string" && v.trim() !== "";
 function isPlanWaiver(x) {
@@ -1874,7 +1864,7 @@ var TOOL_KEYS = ["mode", "reason", "renderer", "artifacts", "deltas", "a11y"];
 function verificationFacts(v) {
   const top = v && typeof v === "object" ? v : {};
   const rec = top.recorded;
-  if (!isJsonObject(rec) || !isRecordV2Shaped(rec)) {
+  if (!isJsonObject(rec)) {
     return { at: "verification", a11yAt: "verification", record: null, mode: top.mode, reason: top.reason, renderer: top.renderer, artifacts: top.artifacts, deltas: top.deltas, a11y: top.a11y };
   }
   const r = rec;
@@ -2016,10 +2006,9 @@ function recordedShadowWarnings(plan) {
   const v = plan.verification;
   const rec = v && typeof v === "object" ? v.recorded : void 0;
   if (!v || !isJsonObject(rec)) return [];
-  const v2 = isRecordV2Shaped(rec);
-  if (v2 && !isVerificationRecord(rec)) return [];
+  if (!isVerificationRecord(rec)) return [];
   const top = Object.keys(v);
-  const keys = [...v2 ? TOOL_KEYS.filter((k) => top.includes(k) && rec[k] !== void 0) : [], ...HAND_VERDICT_KEYS.filter((k) => top.includes(k))];
+  const keys = [...TOOL_KEYS.filter((k) => top.includes(k) && rec[k] !== void 0), ...HAND_VERDICT_KEYS.filter((k) => top.includes(k))];
   return keys.length ? [`verification.${keys.join(", verification.")} ${keys.length > 1 ? "are" : "is"} ignored \u2014 verification.recorded is the record (${scriptCmd("verify-screen")} --compare --record-plan writes it); remove ` + (keys.length > 1 ? "them" : "it") + " from the top level: a residual goes in deviations[] (with the why), anything else in notes"] : [];
 }
 var A11Y = /\b(a11y|axe|accessib)/i;
@@ -3421,41 +3410,9 @@ function recordFacts(report, reportAt) {
 }
 var COUNT_KEYS = ["high", "medium", "low", "accepted", "notMeasured", "inferred"];
 var RECORD_FACT_KEYS = ["verdict", "headline", "behaviourHeadline", "mode", "reason", "renderer", "deltas", "a11y"];
-function recordedV1Edits(rec, cwd) {
-  const report = reportRecordNames(rec.report, rec.reportSha256, cwd);
-  if (!report || typeof rec.report !== "string") return [];
-  const said = recordFacts(report, recordedRel(rec.report, cwd) ?? rec.report);
-  const edited = [];
-  for (const k of ["verdict", "headline", "behaviourHeadline"]) if (rec[k] === void 0 !== (said[k] === void 0) || canonical(rec[k]) !== canonical(said[k])) edited.push(k);
-  const counts = rec.counts;
-  if (!isJsonObject(counts)) edited.push("counts");
-  else for (const k of COUNT_KEYS) if (counts[k] !== said.counts[k]) edited.push(`counts.${k}`);
-  return edited.map((k) => ({
-    fact: `verification.recorded.${k} is not what the report its reportSha256 names says (a hand edit, or an older record of a report another --compare rewrote)`,
-    advice: "re-run verify-screen --compare --record-plan (it rewrites the block in the current format), or restore the block; residuals go in deviations[]"
-  }));
-}
 function recordedEdits(plan, cwd) {
-  return recordedEditFacts(plan, cwd).map((e) => `${e.fact} \u2014 ${e.advice}`);
-}
-function recordedEditFacts(plan, cwd) {
   const rec = plan.verification && typeof plan.verification === "object" ? plan.verification.recorded : void 0;
   if (!isJsonObject(rec)) return [];
-  const added = recordV1HandKeys(rec);
-  if (added.length) {
-    const named = added.map((k) => `\`${k}\``).join(", ");
-    const them = added.length > 1 ? "them" : "it";
-    if (!Object.keys(rec).some((k) => RECORD_V1_KEYS.includes(k)))
-      return [{
-        fact: `verification.recorded holds only ${named}, which no record writes`,
-        advice: `remove ${them}, or re-run verify-screen --compare --record-plan (it writes the block); residuals go in deviations[], anything else in notes`
-      }];
-    return [{
-      fact: `verification.recorded is a record in the first format (no schema) with ${named} added by hand, which verify-screen --compare --record-plan never writes`,
-      advice: `remove ${them}, or re-run verify-screen --compare --record-plan (it rewrites the block in the current format and drops ${them}); residuals go in deviations[], anything else in notes`
-    }];
-  }
-  if (!isRecordV2Shaped(rec)) return recordedV1Edits(rec, cwd);
   const all = recordProblems(rec);
   const lacks = rec.schema === void 0 ? all.filter((k) => RECORD_KEYS.includes(k) && rec[k] === void 0) : [];
   const edited = all.filter((k) => !lacks.includes(k));
@@ -3470,11 +3427,8 @@ function recordedEditFacts(plan, cwd) {
     }
   }
   const advice = "re-run verify-screen --compare --record-plan (or restore the block); residuals go in deviations[]";
-  const out = edited.map((k) => ({ fact: `verification.recorded.${k} is tool-owned and was edited`, advice }));
-  if (lacks.length) {
-    const held = recordV2OnlyKeys(rec).map((k) => `\`${k}\``).join(", ");
-    out.push({ fact: `verification.recorded has no schema but holds ${held}, which only a @2 record writes; it lacks ${lacks.map((k) => `\`${k}\``).join(", ")}`, advice });
-  }
+  const out = edited.map((k) => `verification.recorded.${k} is tool-owned and was edited \u2014 ${advice}`);
+  if (lacks.length) out.push(`verification.recorded is not a record as --record-plan writes it; it lacks ${lacks.map((k) => `\`${k}\``).join(", ")} \u2014 ${advice}`);
   return out;
 }
 

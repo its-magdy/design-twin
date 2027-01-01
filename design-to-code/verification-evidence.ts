@@ -25,7 +25,7 @@ import { sha256Hex } from "../bridge/src/hash.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { readRegularFile } from "../bridge/src/read-json.ts";
 import { scriptCmd } from "./cli-args.ts";
-import { isRecordV2Shaped, isVerificationRecord, isVerifyReport } from "./doc-guards.ts";
+import { isVerificationRecord, isVerifyReport } from "./doc-guards.ts";
 import { isJsonObject, isPassingVerdict } from "./types.ts";
 import type { JsonObject, JsonValue, Plan, PlanA11yRecord, PlanVerification, PlanVerificationRecord, VerifyReport } from "./types.ts";
 import type { ReportRef } from "./verify-locate.ts";
@@ -33,11 +33,11 @@ import { siblingFile } from "./verify-sets.ts";
 
 // ---------------------------------------------------------------- the block's facts
 
-/** mode … a11y as every reader takes them. A recorded@2 block (doc-guards.ts isRecordV2Shaped; `record` is that block
+/** mode … a11y as every reader takes them. A recorded@2 block (`record` is that block
  *  when it is the tool's shape) speaks for each key it holds — `at` "verification.recorded"; a key it lacks (a11y when
  *  the report's behaviour checks did not run, reason when the measured file gave none) is read from verification's top
- *  level, where the agent may have written it (`a11yAt` says where a11y came from). Without a recorded@2 — a
- *  hand-written or native plan, a recorded@1 one — every key is the top level's (`at` "verification"). */
+ *  level, where the agent may have written it (`a11yAt` says where a11y came from). Without one — a
+ *  hand-written or native plan — every key is the top level's (`at` "verification"). */
 export interface VerificationFacts {
   at: "verification.recorded" | "verification";
   a11yAt: "verification.recorded" | "verification";
@@ -49,7 +49,7 @@ const TOOL_KEYS = ["mode", "reason", "renderer", "artifacts", "deltas", "a11y"] 
 export function verificationFacts(v: PlanVerification | null | undefined): VerificationFacts {
   const top: PlanVerification = v && typeof v === "object" ? v : {};
   const rec: unknown = top.recorded;
-  if (!isJsonObject(rec) || !isRecordV2Shaped(rec)) {
+  if (!isJsonObject(rec)) {
     return { at: "verification", a11yAt: "verification", record: null, mode: top.mode, reason: top.reason, renderer: top.renderer, artifacts: top.artifacts, deltas: top.deltas, a11y: top.a11y };
   }
   const r: JsonObject = rec;
@@ -246,18 +246,16 @@ function recordWarnings(plan: Plan, located: readonly ReportRef[], cwd: string):
 }
 
 // Beside a recorded block (the record), the record's own keys at verification's top level — and a hand-written
-// headline/verdict — are read by nothing: say so, once. The tool keys only beside a recorded@2, and only the ones it
-// holds (one it lacks is read from the top level — verificationFacts; beside a recorded@1 they are all still the
-// record's); the hand verdicts beside either.
+// headline/verdict — are read by nothing: say so, once. Of the tool keys only the ones it
+// holds (one it lacks is read from the top level — verificationFacts).
 const HAND_VERDICT_KEYS = ["headline", "verdict", "verifyScreenVerdict"] as const;
 function recordedShadowWarnings(plan: Plan): string[] {
   const v = plan.verification;
   const rec: unknown = v && typeof v === "object" ? v.recorded : undefined;
   if (!v || !isJsonObject(rec)) return [];
-  const v2 = isRecordV2Shaped(rec);
-  if (v2 && !isVerificationRecord(rec)) return []; // (an edited record blocks; its message comes first)
+  if (!isVerificationRecord(rec)) return []; // (an edited record blocks; its message comes first)
   const top = Object.keys(v);
-  const keys = [...(v2 ? TOOL_KEYS.filter((k) => top.includes(k) && rec[k] !== undefined) : []), ...HAND_VERDICT_KEYS.filter((k) => top.includes(k))];
+  const keys = [...TOOL_KEYS.filter((k) => top.includes(k) && rec[k] !== undefined), ...HAND_VERDICT_KEYS.filter((k) => top.includes(k))];
   return keys.length ? [`verification.${keys.join(", verification.")} ${keys.length > 1 ? "are" : "is"} ignored — verification.recorded is the record (${scriptCmd("verify-screen")} --compare --record-plan writes it); ` +
     "remove " + (keys.length > 1 ? "them" : "it") + " from the top level: a residual goes in deviations[] (with the why), anything else in notes"] : [];
 }
