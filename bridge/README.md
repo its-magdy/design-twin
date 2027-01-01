@@ -1591,10 +1591,8 @@ result into while the batch runs, a layer the batch has just built included: not
 fails, and the update is one Cmd-Z step. `page` and `section` must be left out or name the page and section the result is in (an update never moves it, nor makes a page or section). One key may appear
 once per batch. If the result was deleted, the key builds a new one.
 
-The reply lists only what changed: `{id, key, changed: [{id, handle?, fields}], created, removed, notRemoved, reordered, handles}`
-(each part only when there is any; `handles` only for nodes built now or newly given a handle; `notRemoved`: the ids
-of dropped nodes an earlier plugin version stamped without their own id, left in place since they cannot be told from a
-copy the designer made, for the designer to remove), or
+The reply lists only what changed: `{id, key, changed: [{id, handle?, fields}], created, removed, reordered, handles}`
+(each part only when there is any; `handles` only for nodes built now or newly given a handle), or
 `{id, key, unchanged: true}` when the spec is the one sent last time. A fix round of one text is a reply of about 25
 tokens.
 

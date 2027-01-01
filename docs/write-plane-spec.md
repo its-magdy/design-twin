@@ -353,9 +353,7 @@ screens.
 11. **Re-send updates in place.** The spec root carries a key the plugin stores on the node. The same key
     sent again updates the earlier result and reports only what changed. Each node a keyed spec builds is stamped
     with the key and with its own node id: a copy the designer makes of one (Duplicate, copy and paste) carries the
-    stamp but not its own id, so it is the designer's, never matched to the spec nor removed by a re-send. A stamp an
-    earlier build left with no id cannot be told from such a copy: a re-send that drops it leaves it in place and lists
-    it in `notRemoved` (one it would build anew refuses the op), and stamps the ids on the nodes it keeps.
+    stamp but not its own id, so it is the designer's, never matched to the spec nor removed by a re-send.
     Which child is which (#285, `bridge/src/tree-match.ts`): by `handle`, by a name only one child on each side has, by an
     identical spec, then between those by the in-order pairing with the most in common — words first, fields where there
     are none; place alone decides only when nothing else does. Each layer is read once per re-send, and a whole subtree is
