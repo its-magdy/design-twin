@@ -143,6 +143,18 @@ console.log("verify docs (pass-with-deviations and waivers):");
         && !/tells the user which open plans went unchecked/.test(hook) && !/emits a systemMessage naming the open plans/.test(desc)
         && /A plan you wrote that cannot be read .* is yours too: the hook blocks on it/.test(hook) && /a plan it wrote that cannot be read is its claim and blocks/.test(desc);
     })());
+  // build-screen's verify step drives the project's own Playwright (references/verify.md), so a first-time reader is
+  // told before the build step, not after it (#296): in the README's quickstart and in the setup guide's prerequisites.
+  {
+    const readme = read("README.md");
+    const quick = readme.slice(readme.indexOf("## First screen in 5 minutes"));
+    const setup = read("docs/setup.md");
+    const needs = setup.slice(setup.indexOf("## Prerequisites"), setup.indexOf("## Install the CLI"));
+    check("the build's verify step uses the project's Playwright, and the README says so before its build step; the setup guide lists it as a prerequisite",
+      /drives the project's Playwright/.test(flat(read("claude-plugin/skills/build-screen/references/verify.md")))
+      && quick.indexOf("Playwright") > 0 && quick.indexOf("Playwright") < quick.indexOf("/designtwin:build-screen")
+      && /Playwright/.test(needs) && /build-screen/.test(needs));
+  }
   // What the hook blocks on, against verify-build.ts: every place its plan check adds a block is one of the reasons
   // below, and each text that lists them names every one (#561: the hooks.json description left out the hand edit of
   // verification.recorded). A block added to the code fails here until the texts say it.

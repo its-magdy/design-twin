@@ -134,6 +134,8 @@ list of merged PRs.
   is set (#560). They named the saved token, or `FIGMA_BRIDGE_TOKEN`, while the bridge read the file. The status JSON has
   a new `tokenFile`. A token file that is missing, unreadable or empty stops every bridge: status now says so (`problem`,
   no fingerprint) and doctor fails its token line, where both reported the next source as in use.
+- The README's quickstart and the setup guide's prerequisites say before the first build that a web build is measured
+  in a browser, which needs the project's dev server and Playwright (#296). The README said it after the build step.
 - Hints and help texts that said what the code no longer does (#561):
   - The note about a daemon from before plugin versions said to restart it with `dtwin serve --stop`, which the CLI
     refuses. It says `dtwin --stop`.
