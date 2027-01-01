@@ -142,7 +142,8 @@ list of merged PRs.
   stacked upside down. Those lists are now in reverse of Figma's, as in `tokens.css`; run `tokens --native react-native`
   again to get them. The Compose, SwiftUI and Flutter files keep Figma's order.
 - A text style whose weight is a number beside a slant (`350 Italic`) keeps that weight in the native token files and
-  in what `verify` expects. It was read as the regular weight, 400; `tokens.css` already had 350.
+  in what `verify` expects. It was read as the regular weight, 400. A number under 100 beside a slant is still no
+  weight: in a numbered family (`55 Roman`, `56 Italic`) it is the code of the cut, so `56 Italic` stays 400.
 - The README's quickstart and the setup guide's prerequisites say before the first build that a web build is measured
   in a browser, which needs the project's dev server and Playwright (#296). The README said it after the build step.
 - Hints and help texts that said what the code no longer does (#561):

@@ -1430,7 +1430,7 @@ function normWeight(v) {
   const NUMBER = /^\d+(?:\.\d+)?$/;
   if (NUMBER.test(s)) return Number(s);
   const upright = s.replace(/\b(?:italic|oblique)\b/gi, "").trim();
-  if (NUMBER.test(upright)) return Number(upright);
+  if (NUMBER.test(upright) && Number(upright) >= 100 && Number(upright) <= 1e3) return Number(upright);
   const name = s.toLowerCase().replace(/[^a-z]/g, "");
   const key = name === "italic" || name === "oblique" ? "regular" : name.replace(/(italic|oblique)$/, "");
   return WEIGHTS[key] != null ? WEIGHTS[key] : null;

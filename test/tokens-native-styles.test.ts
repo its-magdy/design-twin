@@ -88,6 +88,13 @@ console.log("native token files — text styles, per value:");
   check(`[text] "350 Italic" has the weight of "350" on every platform, and is italic (Compose ${weightOf(slanted.compose.text)})`,
     slanted.compose.text.includes("FontWeight(350)") && slanted.compose.text.includes("FontStyle.Italic")
     && PLATFORMS.every((p) => weightOf(slanted[p].text) === weightOf(upright[p].text) && weightOf(slanted[p].text) !== "none" && slanted[p].warnings.length === 0));
+  // A numbered family ("55 Roman", "56 Italic"): the number is the cut's code, so the slanted regular cut has the weight of a bare "Italic".
+  for (const name of ["56 Italic", "55 Oblique"]) {
+    const coded = one({ name: "N", size: 14, weight: name });
+    check(`[text] "${name}" is the regular weight, italic, on every platform (Compose ${weightOf(coded.compose.text)})`,
+      coded.compose.text.includes("FontWeight(400)") && coded.compose.text.includes("FontStyle.Italic")
+      && PLATFORMS.every((p) => weightOf(coded[p].text) === weightOf(it[p].text) && weightOf(coded[p].text) !== "none" && coded[p].warnings.length === 0));
+  }
 }
 {
   const up = one({ name: "Up", size: 12, case: "upper" }), title = one({ name: "T", size: 12, case: "title" }), sc = one({ name: "Sc", size: 12, case: "small_caps_forced" });

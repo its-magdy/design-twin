@@ -73,9 +73,11 @@ export function normWeight(v: unknown): number | null {
   const NUMBER = /^\d+(?:\.\d+)?$/;
   if (NUMBER.test(s)) return Number(s); // a computed weight may be fractional ("650.5" — CSS Fonts 4 §2.2)
   // a style name carries the slant beside the weight ("Semibold Italic", "Bold Oblique"); a bare "Italic" is the regular weight's
-  // A weight given as a number keeps it beside the slant ("350 Italic" is 350, not the regular weight's 400).
+  // A weight given as a number keeps it beside the slant ("350 Italic" is 350, not the regular weight's 400). Only a
+  // number from 100 to 1000 is one: a numbered family names its cuts by a code ("55 Roman", "56 Italic"), and there the
+  // slanted cut of the regular weight is 400, which the letters below give.
   const upright = s.replace(/\b(?:italic|oblique)\b/gi, "").trim();
-  if (NUMBER.test(upright)) return Number(upright);
+  if (NUMBER.test(upright) && Number(upright) >= 100 && Number(upright) <= 1000) return Number(upright);
   const name = s.toLowerCase().replace(/[^a-z]/g, "");
   const key = name === "italic" || name === "oblique" ? "regular" : name.replace(/(italic|oblique)$/, "");
   return WEIGHTS[key] != null ? WEIGHTS[key] : null;
