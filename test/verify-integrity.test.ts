@@ -356,10 +356,6 @@ safe("…the same delta in a clean run is selectable", () => {
   const sel = acceptSel(clean, "2:1", "font-size");
   return "deltas" in sel && sel.deltas.length === 1;
 });
-safe("an older v1 status is never trusted nor judged: pass, with a note", () => {
-  const r = run(measure({}, { expectationSha256: SHA_E }), { expectationSha256: SHA_E, measuredSha256: SHA_M, status: { file: "Garden.status.json", status: "v1" } });
-  return r.verdict === "pass" && (r.probe.inputNotes || []).some((n) => /older hand-written status/.test(n));
-});
 
 // a measured file that names NO run (written by hand on a native stack, or by an older probe) is judged by the run whose
 // status is beside it: that run records it by its sha (--status … --phase measured), or it is not that run's file.

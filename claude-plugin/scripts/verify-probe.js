@@ -12909,7 +12909,7 @@ function readStatusFile(file) {
     };
     if (isVerifyStatusV2(kept)) return kept;
   }
-  return isJsonObject(r.doc) && r.doc.schema === void 0 && typeof r.doc.phase === "string" ? "v1" : null;
+  return null;
 }
 function runCommands(base, open) {
   const vs = scriptCmd("verify-screen"), S = shellArg(path8.basename(base)), id = shellArg(open.runId), dir = shellArg(path8.resolve(path8.dirname(base)));
@@ -12924,7 +12924,7 @@ function openRunSets(verifyDir) {
   }
   return files.filter((e) => e.isFile() && setBaseOf(e.name, "status") !== null).map((e) => setBaseOf(e.name, "status") ?? e.name).filter((name) => {
     const st = readStatusFile(liveStatusFile(path8.join(verifyDir, name)));
-    return st !== null && st !== "v1" && !TERMINAL_PHASES.includes(st.phase);
+    return st !== null && !TERMINAL_PHASES.includes(st.phase);
   }).sort();
 }
 
@@ -13057,7 +13057,7 @@ function stemHolders(verifyDir, stems, open) {
   return stems.map((stem) => {
     const set = onDisk.has(stem) ? void 0 : open.find((n) => parseSetName(n)?.stem === stem);
     const st = set !== void 0 ? readStatusFile(liveStatusFile(path9.join(verifyDir, set))) : null;
-    if (set === void 0 || st === null || st === "v1") return stem;
+    if (set === void 0 || st === null) return stem;
     return `an open run ${st.runId} under ${set} (no file of it yet; end it: ${runCommands(path9.join(verifyDir, set), st).endIt})`;
   }).join(", ");
 }
@@ -13695,7 +13695,7 @@ var RunEnded = class extends Error {
   }
 };
 function endedRun(prev, runId) {
-  return prev && prev !== "v1" && prev.runId === runId && TERMINAL_PHASES.includes(prev.phase) ? new RunEnded(prev.runId, prev.phase, prev.detail) : null;
+  return prev && prev.runId === runId && TERMINAL_PHASES.includes(prev.phase) ? new RunEnded(prev.runId, prev.phase, prev.detail) : null;
 }
 var RunOpen = class extends Error {
   constructor(base, open) {
@@ -13718,13 +13718,13 @@ var RunReplaced = class extends Error {
   }
 };
 function replacedRun(prev, runId) {
-  return prev && prev !== "v1" && prev.runId !== runId ? new RunReplaced(runId, prev) : null;
+  return prev && prev.runId !== runId ? new RunReplaced(runId, prev) : null;
 }
 function abandonedRun(prev, runId) {
-  return prev && prev !== "v1" && prev.runId !== runId && !TERMINAL_PHASES.includes(prev.phase) && prev.ownRun && (processState(prev.ownRun) === "gone" || overdue(prev.ownRun)) ? prev : null;
+  return prev && prev.runId !== runId && !TERMINAL_PHASES.includes(prev.phase) && prev.ownRun && (processState(prev.ownRun) === "gone" || overdue(prev.ownRun)) ? prev : null;
 }
 function otherOpenRun(prev, runId) {
-  return prev && prev !== "v1" && prev.runId !== runId && !TERMINAL_PHASES.includes(prev.phase) ? prev : null;
+  return prev && prev.runId !== runId && !TERMINAL_PHASES.includes(prev.phase) ? prev : null;
 }
 function openRun(base, prev, runId) {
   const open = otherOpenRun(prev, runId);
@@ -13775,7 +13775,7 @@ function writeStatus(base, p, hooks = {}) {
       put(endDoc);
       hooks.abandoned?.(endDoc);
     }
-    const same = prev && prev !== "v1" && prev.runId === p.runId ? prev : null;
+    const same = prev && prev.runId === p.runId ? prev : null;
     lock.assertMine();
     const w = hooks.before ? { ...p, ...hooks.before() } : p;
     const pick = (k) => {
@@ -13790,7 +13790,7 @@ function writeStatus(base, p, hooks = {}) {
     const phase = w.probeFailed !== void 0 && failures !== void 0 && failures >= PROBE_ATTEMPTS ? "failed" : w.phase;
     const detail = w.probeFailed !== void 0 && failures !== void 0 ? `${w.detail ?? ""} (${probeAttemptNote(failures, w.probeFailed)})` : w.detail ?? "";
     const ownRun = w.ownRun ?? (same && (writer.run === "own" || TERMINAL_PHASES.includes(phase)) ? same.ownRun : void 0);
-    const over = writer.run === "named" && prev && prev !== "v1" && prev.runId !== p.runId ? { runId: prev.runId, phase: prev.phase, at: prev.at } : same?.replaced;
+    const over = writer.run === "named" && prev && prev.runId !== p.runId ? { runId: prev.runId, phase: prev.phase, at: prev.at } : same?.replaced;
     const doc = {
       schema: STATUS_SCHEMA,
       screen: path15.basename(base),

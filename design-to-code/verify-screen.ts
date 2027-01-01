@@ -68,13 +68,12 @@ import { endsInSep, formatSetName, outBaseOf, setBaseOf, setFile, trimSep, varia
 
 // what the last verify run of <base> says about the artefacts beside an expectation — for --expect's notes.
 // failed/blocked: its measured/report files are partial (a probe's own run that failed recorded no measured file); a non-terminal phase older than --wait's stall (300 s): it never
-// finished; younger: a run is measuring right now; v1: a hand-written status, not checked. done (or none): nothing to say.
+// finished; younger: a run is measuring right now. done (or none): nothing to say.
 const STATUS_STALL_MS = 300_000;
 function runStatusNote(base: string, now = Date.now()): string | null {
   const found = readStatusAt(base);
   if (!found) return null;
   const st = found.status, name = path.basename(base);
-  if (st === "v1") return `${found.file} is a hand-written status (no run id) — not checked`;
   const detail = st.detail ? ` (${st.detail})` : "";
   // a probe's own run (no --run) that failed recorded no measured file (its record is the `done` write)
   if (st.phase === "failed" && st.ownRun) return `the last run of ${name} (run ${st.runId}) was a probe's own run (no --run) that ended failed${detail} — it recorded no measured file; ` +
@@ -432,7 +431,7 @@ function expectMain(files: string[], flags: { out?: string | undefined; plan?: s
   // only exportedAt changed: the file is left as it is — its sha256 is what the measured file and the report were bound
   // to (report-freshness.ts), and rewriting the timestamp alone would unbind both from the same design
   if (!onlyExportedAt) write(true, outBase, doc);
-  // what the last run beside this expectation says (failed/blocked, never finished, in progress, hand-written)
+  // what the last run beside this expectation says (failed/blocked, never finished, in progress)
   const runNote = runStatusNote(outBase);
   if (runNote) console.error(`note  ${runNote}`);
   if (prev !== null && prev === next) console.error(`note  ${target} is byte-identical to the expectation on disk (same export inputs, sha256 ${h.slice(0, 12)}…) — unchanged; ` +

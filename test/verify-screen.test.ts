@@ -1407,7 +1407,7 @@ console.log("verify-screen — an unmeasured expectation is not a passed one:");
   statusAt("Orders__5_6", "measuring", { at: new Date(Date.now() - 3_600_000).toISOString() });
   okOuter("a non-terminal phase older than the stall (300 s) → 'never finished'", /the last run of Orders__5_6 \(run r-7f3a\) never finished — still at phase measuring/.test(run("--expect", screenFile).stderr));
   fs.writeFileSync(path.join(vdir, "Orders__5_6.status.json"), JSON.stringify({ phase: "done" }));
-  okOuter("a v1 (hand-written) status → 'hand-written status … not checked'", /Orders__5_6\.status\.json is a hand-written status \(no run id\) — not checked/.test(run("--expect", screenFile).stderr));
+  okOuter("a hand-written status (no schema, no run id) is no status → no status note", !/note {2}(the last run|a run of)/.test(run("--expect", screenFile).stderr));
   statusAt("Orders__5_6", "done");
   okOuter("a done run → no status note", !/note {2}(the last run|a run of)/.test(run("--expect", screenFile).stderr));
   // same export content, different bytes → the generator changed; the old bytes are kept, one generation

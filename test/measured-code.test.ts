@@ -409,7 +409,7 @@ console.log("a measured file written by hand (a native stack): the run's status 
   const named = p.compare("--plan", "scratch/flow.json");
   check(`…named with --plan on --status: pass (got ${named.verdict}: ${integrity(named)})`, named.verdict === "pass");
   const status = readStatus(path.join(p.root, "design/verify", S));
-  check("…the live status holds the code with the file it was recorded for", status !== null && status !== "v1" && Object.keys(status.code?.files ?? {}).join() === "src/A.tsx");
+  check("…the live status holds the code with the file it was recorded for", status !== null && Object.keys(status.code?.files ?? {}).join() === "src/A.tsx");
   p.done();
 }
 

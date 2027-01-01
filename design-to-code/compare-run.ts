@@ -141,7 +141,7 @@ export function gatherCompareRun(expFile: string, measuredFile: string, flags: C
   // the code that was measured (report-freshness.ts stamp): the chosen plan's files[] and every module its
   // anchors/components map (a shared shell), as the measured file recorded them — or, for one written by hand, as the run
   // status that recorded this very file did — and git HEAD (the waivers/descopes hash is the plan binding's, in compare)
-  const st = found && found.status !== "v1" && found.status.measuredSha256 === measuredSha ? found.status : null;
+  const st = found && found.status.measuredSha256 === measuredSha ? found.status : null;
   const measuredCode = measured.code ?? (measuredByHand(measured) ? st?.code : undefined);
   const stamped = reportFreshness(root).stamp(planHit, { code: measuredCode, staticOnly: measured.mode === "static-only", frames: flowFrames(expectation),
     expectation: at(expFile), report: at(setFile(outBase, "report")) });

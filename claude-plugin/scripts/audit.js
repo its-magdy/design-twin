@@ -3500,7 +3500,7 @@ function readStatusFile(file) {
     };
     if (isVerifyStatusV2(kept)) return kept;
   }
-  return isJsonObject(r.doc) && r.doc.schema === void 0 && typeof r.doc.phase === "string" ? "v1" : null;
+  return null;
 }
 function runCommands(base, open) {
   const vs = scriptCmd("verify-screen"), S = shellArg(path8.basename(base)), id = shellArg(open.runId), dir = shellArg(path8.resolve(path8.dirname(base)));
@@ -3515,7 +3515,7 @@ function openRunSets(verifyDir) {
   }
   return files.filter((e) => e.isFile() && setBaseOf(e.name, "status") !== null).map((e) => setBaseOf(e.name, "status") ?? e.name).filter((name) => {
     const st = readStatusFile(liveStatusFile(path8.join(verifyDir, name)));
-    return st !== null && st !== "v1" && !TERMINAL_PHASES.includes(st.phase);
+    return st !== null && !TERMINAL_PHASES.includes(st.phase);
   }).sort();
 }
 
@@ -3604,7 +3604,7 @@ function stemHolders(verifyDir, stems, open) {
   return stems.map((stem) => {
     const set = onDisk.has(stem) ? void 0 : open.find((n) => parseSetName(n)?.stem === stem);
     const st = set !== void 0 ? readStatusFile(liveStatusFile(path9.join(verifyDir, set))) : null;
-    if (set === void 0 || st === null || st === "v1") return stem;
+    if (set === void 0 || st === null) return stem;
     return `an open run ${st.runId} under ${set} (no file of it yet; end it: ${runCommands(path9.join(verifyDir, set), st).endIt})`;
   }).join(", ");
 }

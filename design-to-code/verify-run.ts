@@ -20,7 +20,7 @@
 //     text file under design/ is what made Vite (with Tailwind v4 source detection) reload the page being
 //     measured; `done` publishes the final status into design/verify/<S>.status.json — the durable record,
 //     written once, with every page closed. Readers (--wait, --compare, the next write) prefer the live file and
-//     fall back to the published one (or an older v1 file there);
+//     fall back to the published one;
 //   - writeFileAtomic (bridge/src/atomic-write.ts): a tmp file BESIDE the target, then rename (same directory → same
 //     filesystem → atomic);
 //   - one status writer at a time: writeStatus holds `<live status>.lock` (bridge/src/file-lock.ts) from its read to
@@ -105,8 +105,8 @@ export function newRunId(): string {
 }
 
 /** The status of `<base>` and the file it was read from: the live one first, else the published
- *  `<base>.status.json` (a v2 `done`, or an older hand-written "v1" — read, never trusted for shas); null when neither. */
-export function readStatusAt(base: string): { file: string; status: VerifyStatusV2 | "v1" } | null {
+ *  `<base>.status.json` (a v2 `done`); null when neither. */
+export function readStatusAt(base: string): { file: string; status: VerifyStatusV2 } | null {
   for (const file of [liveStatusFile(base), statusFile(base)]) {
     const status = readStatusFile(file);
     if (status !== null) return { file, status };
@@ -114,7 +114,7 @@ export function readStatusAt(base: string): { file: string; status: VerifyStatus
   return null;
 }
 /** readStatusAt() without the file name. */
-export function readStatus(base: string): VerifyStatusV2 | "v1" | null {
+export function readStatus(base: string): VerifyStatusV2 | null {
   const r = readStatusAt(base);
   return r ? r.status : null;
 }
@@ -150,9 +150,9 @@ export class RunEnded extends Error {
   }
 }
 /** The refusal for a write of run `runId` over the status `prev` (readStatus's), or null when that run has not ended
- *  (another run, a v1 file, no status). The one place the "already ended" sentence is built. */
-function endedRun(prev: VerifyStatusV2 | "v1" | null, runId: string): RunEnded | null {
-  return prev && prev !== "v1" && prev.runId === runId && TERMINAL_PHASES.includes(prev.phase) ? new RunEnded(prev.runId, prev.phase, prev.detail) : null;
+ *  (another run, no status). The one place the "already ended" sentence is built. */
+function endedRun(prev: VerifyStatusV2 | null, runId: string): RunEnded | null {
+  return prev && prev.runId === runId && TERMINAL_PHASES.includes(prev.phase) ? new RunEnded(prev.runId, prev.phase, prev.detail) : null;
 }
 /** A write of a run the probe started itself (no --run) while ANOTHER run of the screen is open: a verifier's live run
  *  writes the same files, so the probe measures nothing beside it. Refused by writeStatus itself (admitWrite), so a run
@@ -193,24 +193,24 @@ export class RunReplaced extends Error {
   }
 }
 /** The refusal for a continuing write of run `runId` over the status `prev` (readStatus's), or null while the status still
- *  names that run (or there is none, or only a v1 file). The one place that sentence is built. */
-function replacedRun(prev: VerifyStatusV2 | "v1" | null, runId: string): RunReplaced | null {
-  return prev && prev !== "v1" && prev.runId !== runId ? new RunReplaced(runId, prev) : null;
+ *  names that run (or there is none). The one place that sentence is built. */
+function replacedRun(prev: VerifyStatusV2 | null, runId: string): RunReplaced | null {
+  return prev && prev.runId !== runId ? new RunReplaced(runId, prev) : null;
 }
 /** Another open run over `prev` (readStatus's) that a probe without --run left behind: its own run, whose probe is
  *  provably gone (same machine, the pid no longer exists — file-lock.ts processState) or that is past its deadline
  *  (a reused pid). The next own run ends it. */
-function abandonedRun(prev: VerifyStatusV2 | "v1" | null, runId: string): VerifyStatusV2 | null {
-  return prev && prev !== "v1" && prev.runId !== runId && !TERMINAL_PHASES.includes(prev.phase) && prev.ownRun && (processState(prev.ownRun) === "gone" || overdue(prev.ownRun)) ? prev : null;
+function abandonedRun(prev: VerifyStatusV2 | null, runId: string): VerifyStatusV2 | null {
+  return prev && prev.runId !== runId && !TERMINAL_PHASES.includes(prev.phase) && prev.ownRun && (processState(prev.ownRun) === "gone" || overdue(prev.ownRun)) ? prev : null;
 }
 /** Another v2 run over `prev` (readStatus's) that has not ended — open, abandoned or not. */
-function otherOpenRun(prev: VerifyStatusV2 | "v1" | null, runId: string): VerifyStatusV2 | null {
-  return prev && prev !== "v1" && prev.runId !== runId && !TERMINAL_PHASES.includes(prev.phase) ? prev : null;
+function otherOpenRun(prev: VerifyStatusV2 | null, runId: string): VerifyStatusV2 | null {
+  return prev && prev.runId !== runId && !TERMINAL_PHASES.includes(prev.phase) ? prev : null;
 }
 /** The refusal for a write of run `runId` that must be the screen's only open run, over the status `prev` (readStatus's):
- *  null when no other v2 run is open (none, a v1 file, an ended run, `runId` itself) or the open one is abandoned
+ *  null when no other v2 run is open (none, an ended run, `runId` itself) or the open one is abandoned
  *  (abandonedRun: the write ends it). The one place that sentence is built. */
-function openRun(base: string, prev: VerifyStatusV2 | "v1" | null, runId: string): RunOpen | null {
+function openRun(base: string, prev: VerifyStatusV2 | null, runId: string): RunOpen | null {
   const open = otherOpenRun(prev, runId);
   return open && !abandonedRun(open, runId) ? new RunOpen(base, open) : null;
 }
@@ -233,10 +233,10 @@ export class RunNotCurrent extends Error {
   }
 }
 /** The refusal for a `--status` write, or a write of the probe's --run, of run `runId` over the status `prev`
- *  (readStatus's): null when no other v2 run is open (none, a v1 file, an ended run, `runId` itself). openRun's test
+ *  (readStatus's): null when no other v2 run is open (none, an ended run, `runId` itself). openRun's test
  *  without its abandoned-run exemption — only a probe's own run ends an abandoned one. The one place that sentence is
  *  built. */
-function notCurrentRun(base: string, prev: VerifyStatusV2 | "v1" | null, runId: string): RunNotCurrent | null {
+function notCurrentRun(base: string, prev: VerifyStatusV2 | null, runId: string): RunNotCurrent | null {
   const open = otherOpenRun(prev, runId);
   return open ? new RunNotCurrent(base, runId, open) : null;
 }
@@ -267,7 +267,7 @@ export type Admission = { refused: RunRefusal } | { ends: VerifyStatusV2 } | nul
  * checks before it starts (verify-screen --status, the probe's start and its re-check after a refused write) applies the same
  * rule to its own read, without the lock.
  */
-export function admitWrite(base: string, prev: VerifyStatusV2 | "v1" | null, runId: string, writer: RunWriter): Admission {
+export function admitWrite(base: string, prev: VerifyStatusV2 | null, runId: string, writer: RunWriter): Admission {
   const refusal = endedRun(prev, runId)
     ?? (writer.run === "own" ? openRun(base, prev, runId) : null)
     ?? (writer.run === "named" ? notCurrentRun(base, prev, runId) : null)
@@ -326,7 +326,7 @@ export function writeStatus(base: string, p: StatusWrite, hooks: StatusWriteHook
       put(endDoc);
       hooks.abandoned?.(endDoc);
     }
-    const same = prev && prev !== "v1" && prev.runId === p.runId ? prev : null;
+    const same = prev && prev.runId === p.runId ? prev : null;
     lock.assertMine();
     const w: StatusWrite = hooks.before ? { ...p, ...hooks.before() } : p;
     const pick = (k: "expectationSha256" | "measuredSha256" | "evidenceSha256"): { [K in typeof k]?: string } => {
@@ -350,7 +350,7 @@ export function writeStatus(base: string, p: StatusWrite, hooks: StatusWriteHook
     const ownRun = w.ownRun ?? (same && (writer.run === "own" || TERMINAL_PHASES.includes(phase)) ? same.ownRun : undefined);
     // a run its writer names written over ANOTHER run — one that has ended, the checks above refused any
     // other — says so in its record: a late record of an older run never replaces a newer one silently
-    const over: ReplacedRun | undefined = writer.run === "named" && prev && prev !== "v1" && prev.runId !== p.runId ? { runId: prev.runId, phase: prev.phase, at: prev.at } : same?.replaced;
+    const over: ReplacedRun | undefined = writer.run === "named" && prev && prev.runId !== p.runId ? { runId: prev.runId, phase: prev.phase, at: prev.at } : same?.replaced;
     const doc: VerifyStatusV2 = {
       schema: STATUS_SCHEMA, screen: path.basename(base), runId: w.runId, rev: same ? same.rev + 1 : 1, phase, detail, at: new Date().toISOString(), by: w.by,
       ...pick("expectationSha256"), ...pick("measuredSha256"), ...pick("evidenceSha256"),
@@ -435,7 +435,7 @@ export interface JoinOptions {
   by: StatusWriter;
   choice: RunChoice;
   /** the status the caller already read (readStatus's); default: read now */
-  status?: VerifyStatusV2 | "v1" | null;
+  status?: VerifyStatusV2 | null;
   /** carried on each of the probe's own records (measuring, finish, fail, stop) */
   expectationSha256?: string;
   stops?: StopHook;
@@ -638,7 +638,7 @@ function runBase(screen: string, dir: string | undefined, at: RunAt): { base: st
     // there — the command a refusal that names the run prints (stemHolders); the run id is checked again under the lock
     const name = asPath ? path.basename(screen) : screen;
     const own = at.kind === "status" && !at.newRun && TERMINAL_PHASES.includes(at.phase) && opts.openSets.includes(name) ? readStatus(path.join(verifyDir, name)) : null;
-    if (own !== null && own !== "v1" && own.runId === at.run) {
+    if (own !== null && own.runId === at.run) {
       return { base: path.join(verifyDir, name), notes: [`note  another verify set holds ${name}'s node — only run ${own.runId}'s end is written under ${name}`] };
     }
     return { error: [`'${screen}' names no verify set: ${k.why}`, ...k.candidates.map((c) => `  ${c.id}  ${c.name}${c.title ? ` (title: "${c.title}")` : ""}`)].join("\n") };
@@ -691,7 +691,7 @@ function codeOfHandMeasured(base: string, measured: JsonObject, sha: string, bef
   if (!measuredByHand(measured) || isMeasuredCode(measured.code)) return undefined;
   for (const file of [liveStatusFile(base), statusFile(base)]) {
     const st = readStatusFile(file);
-    if (st !== null && st !== "v1" && st.measuredSha256 === sha) return st.code;
+    if (st !== null && st.measuredSha256 === sha) return st.code;
   }
   const rep = readJson(setFile(base, "report"), isVerifyReport);
   if ("doc" in rep && rep.doc.inputs?.measuredSha256 === sha) return undefined;
@@ -731,15 +731,14 @@ function statusRun(screen: string | undefined, f: StatusFlags, usage: string): n
   const base = key.base;
   const phase = f.phase;
   const prev = readStatus(base);
-  const prevV2 = prev && prev !== "v1" ? prev : null;
   // no --run: continue the run in progress — only a v2 run that has not ended; anything else is ambiguous
   let choice: RunChoice;
   if (f.run !== undefined) choice = { run: "named", id: f.run };
   else if (f["new-run"]) choice = { run: "new" };
-  else if (prevV2 && !TERMINAL_PHASES.includes(prevV2.phase)) choice = { run: "named", id: prevV2.runId };
+  else if (prev && !TERMINAL_PHASES.includes(prev.phase)) choice = { run: "named", id: prev.runId };
   else {
     console.error(`pass --run <id> or --new-run — ` +
-      `${prevV2 ? `the last run (${prevV2.runId}) ended at ${prevV2.phase}` : prev === "v1" ? "the status on disk is an older hand-written one" : "there is no run in progress"}, ` +
+      `${prev ? `the last run (${prev.runId}) ended at ${prev.phase}` : "there is no run in progress"}, ` +
       `so there is nothing to continue\n` + usage);
     return 2;
   }
@@ -753,7 +752,7 @@ function statusRun(screen: string | undefined, f: StatusFlags, usage: string): n
   const joined = joinRun(base, { by, choice, status: prev });
   if (joined.kind === "over") return joined.exit;
   const run = joined.participant, runId = run.runId;
-  const sameRun = prevV2 && prevV2.runId === runId ? prevV2 : null;
+  const sameRun = prev && prev.runId === runId ? prev : null;
   const S = path.basename(base), dir = path.dirname(base);
   // the run cache must take a write BEFORE anything is checked or published (a `done` that publishes, then cannot
   // record itself, would leave design/verify changed and the run unfinished)
@@ -781,7 +780,7 @@ function statusRun(screen: string | undefined, f: StatusFlags, usage: string): n
     // stage dir first (a probe --out there), done the --publish dir; else the verify dir.
     const staged = phase === "done" ? (f.publish !== undefined ? setFile(path.join(f.publish, S), "measured") : null) : setFile(path.join(stageDirOf(base, runId), S), "measured");
     const measFile = staged !== null && fs.existsSync(staged) ? staged : setFile(base, "measured");
-    const checked = checkMeasured(base, measFile, runId, sameRun, prevV2);
+    const checked = checkMeasured(base, measFile, runId, sameRun, prev);
     if ("refused" in checked) { console.error(`refused  ${checked.refused}`); return 1; }
     shas.expectationSha256 = checked.expectationSha256;
     shas.measuredSha256 = checked.measuredSha256;
@@ -852,9 +851,9 @@ export async function waitMain(screen: string | undefined, f: WaitFlags, usage: 
     if (unreadable) { console.error(unreadable.message); return EXIT_RUN_CACHE; }
     const at = readStatusAt(base);
     const st = at ? at.status : null;
-    const key = st && st !== "v1" ? `${st.runId}#${st.rev}` : String(st);
+    const key = st ? `${st.runId}#${st.rev}` : String(st);
     if (key !== lastKey) { lastKey = key; lastChange = Date.now(); }
-    if (st && st !== "v1" && st.runId === f.run) {
+    if (st && st.runId === f.run) {
       if (st.phase === "failed" || st.phase === "blocked") { console.error(`run ${st.runId} ${st.phase} (rev ${st.rev}, ${st.at})${st.detail ? `: ${st.detail}` : ""}`); return 1; }
       if (st.phase === "done") {
         // done is written before --publish moves its files in: a file it names that is not on disk yet is still waited for
@@ -872,7 +871,7 @@ export async function waitMain(screen: string | undefined, f: WaitFlags, usage: 
         const why = `run ${st.runId} says done, but ${base}${file} ${sha ? `is not the file it names (sha ${sha.slice(0, 12)}… vs ${(named || "none").slice(0, 12)}…)` : "does not exist"} — still waiting`;
         if (why !== noted) { console.error(`note  ${why}`); noted = why; }
       }
-    } else if (st && st !== "v1" && noted !== st.runId) {
+    } else if (st && noted !== st.runId) {
       console.error(`note  ${at ? at.file : liveStatusFile(base)} is run ${st.runId} (${st.phase}), not ${f.run} — waiting for run ${f.run}`);
       noted = st.runId;
     }
@@ -896,5 +895,5 @@ function cacheUnreadable(base: string): RunCacheUnwritable | null {
   }
   return null;
 }
-const describe = (st: VerifyStatusV2 | "v1" | null): string =>
-  st === null ? "no status file" : st === "v1" ? "an older v1 status file, not written by the tools" : `last: run ${st.runId} rev ${st.rev} ${st.phase} at ${st.at}`;
+const describe = (st: VerifyStatusV2 | null): string =>
+  st === null ? "no status file" : `last: run ${st.runId} rev ${st.rev} ${st.phase} at ${st.at}`;

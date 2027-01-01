@@ -98,7 +98,7 @@ export interface DriveFixture {
   froze: string[];
   /** a path inside the temp project, and the run status the probe left for a verify dir base (the run cache's live file) */
   abs: (rel: string) => string;
-  status: (base: string) => VerifyStatusV2 | "v1" | null;
+  status: (base: string) => VerifyStatusV2 | null;
   /** a verify dir of a run's own under design/verify, holding a copy of `src` (EXPECTED or QUIET): pool.ts verifyCase */
   verifyCase: (name: string, src: string) => VerifyCase;
   /** the expectation from the real --expect, and the same without interactions (nothing to drive) */
@@ -244,6 +244,6 @@ export async function startDriveFixture(tmpPrefix: string, title: string): Promi
   if (full !== null) { const { interactions: _drop, ...quiet } = full; fs.writeFileSync(path.join(proj, QUIET), JSON.stringify(quiet, null, 2) + "\n"); }
 
   const abs = (rel: string): string => path.join(proj, rel);
-  const status = (base: string): VerifyStatusV2 | "v1" | null => readStatus(abs(base));
+  const status = (base: string): VerifyStatusV2 | null => readStatus(abs(base));
   return { url, edge, probe, vs, read, readReport, written, writes, writesOf, froze, abs, status, verifyCase: (name, src) => verifyCase(proj, name, src), EXPECTED, QUIET, finish };
 }

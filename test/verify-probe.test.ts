@@ -508,7 +508,7 @@ const project = (name: string, pkgs: Array<[string, string, string]>, files: Rec
   const goneSt = readStatus(path.join(goneProj, "design", "verify", "Orders__1_1"));
   const goneId = /^run {4}(\S+) — this probe's own \(no --run\)/m.exec(goneRun.stderr)?.[1] ?? "";
   t("…run without --run, that exit 4 ends the probe's own run: `failed` rev 2 'probe exit 4 — nothing written', the run the stderr named; no durable status published", () =>
-    goneId !== "" && goneSt !== null && goneSt !== "v1" && goneSt.runId === goneId && goneSt.phase === "failed" && goneSt.rev === 2 && goneSt.detail === "probe exit 4 — nothing written"
+    goneId !== "" && goneSt !== null && goneSt.runId === goneId && goneSt.phase === "failed" && goneSt.rev === 2 && goneSt.detail === "probe exit 4 — nothing written"
     && !fs.existsSync(path.join(goneProj, "design", "verify", "Orders__1_1.status.json")));
   const usage = runSync(process.execPath, [PROBE_CLI, "--url", "http://127.0.0.1:1/"]);
   t("[CLI] --url without --expected → exit 2 (usage)", () => usage.status === 2);
@@ -544,7 +544,7 @@ const project = (name: string, pkgs: Array<[string, string, string]>, files: Rec
   const staged = probeOut(outExp, "--out", path.join(outProj, "stage") + path.sep);
   const stagedSt = readStatus(path.join(outVerify, "Orders__1_1"));
   t("[out] --out <a new dir>/ goes on (exit 4 from the stub); the run's status is the expectation's set's (design/verify/Orders__1_1), not the out dir's", () =>
-    staged.status === 4 && stagedSt !== null && stagedSt !== "v1" && stagedSt.phase === "failed" && stagedSt.runId === (/^run {4}(\S+)/m.exec(staged.stderr)?.[1] ?? "")
+    staged.status === 4 && stagedSt !== null && stagedSt.phase === "failed" && stagedSt.runId === (/^run {4}(\S+)/m.exec(staged.stderr)?.[1] ?? "")
     && readStatus(path.join(outProj, "stage", "Orders__1_1")) === null);
 
   // --ready defaults to the frame's tag; --ready none opts out; a probe of that stubbed project ends at exit 4 after it

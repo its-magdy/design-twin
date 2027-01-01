@@ -1220,7 +1220,7 @@ function readStatusFile(file) {
     };
     if (isVerifyStatusV2(kept)) return kept;
   }
-  return isJsonObject(r.doc) && r.doc.schema === void 0 && typeof r.doc.phase === "string" ? "v1" : null;
+  return null;
 }
 function runCommands(base, open) {
   const vs = scriptCmd("verify-screen"), S = shellArg(path7.basename(base)), id = shellArg(open.runId), dir = shellArg(path7.resolve(path7.dirname(base)));
@@ -1235,7 +1235,7 @@ function openRunSets(verifyDir) {
   }
   return files.filter((e) => e.isFile() && setBaseOf(e.name, "status") !== null).map((e) => setBaseOf(e.name, "status") ?? e.name).filter((name) => {
     const st = readStatusFile(liveStatusFile(path7.join(verifyDir, name)));
-    return st !== null && st !== "v1" && !TERMINAL_PHASES.includes(st.phase);
+    return st !== null && !TERMINAL_PHASES.includes(st.phase);
   }).sort();
 }
 
@@ -1397,7 +1397,7 @@ function stemHolders(verifyDir, stems, open) {
   return stems.map((stem) => {
     const set = onDisk.has(stem) ? void 0 : open.find((n) => parseSetName(n)?.stem === stem);
     const st = set !== void 0 ? readStatusFile(liveStatusFile(path8.join(verifyDir, set))) : null;
-    if (set === void 0 || st === null || st === "v1") return stem;
+    if (set === void 0 || st === null) return stem;
     return `an open run ${st.runId} under ${set} (no file of it yet; end it: ${runCommands(path8.join(verifyDir, set), st).endIt})`;
   }).join(", ");
 }
@@ -3639,7 +3639,7 @@ var RunEnded = class extends Error {
   }
 };
 function endedRun(prev, runId) {
-  return prev && prev !== "v1" && prev.runId === runId && TERMINAL_PHASES.includes(prev.phase) ? new RunEnded(prev.runId, prev.phase, prev.detail) : null;
+  return prev && prev.runId === runId && TERMINAL_PHASES.includes(prev.phase) ? new RunEnded(prev.runId, prev.phase, prev.detail) : null;
 }
 var RunOpen = class extends Error {
   constructor(base, open) {
@@ -3662,13 +3662,13 @@ var RunReplaced = class extends Error {
   }
 };
 function replacedRun(prev, runId) {
-  return prev && prev !== "v1" && prev.runId !== runId ? new RunReplaced(runId, prev) : null;
+  return prev && prev.runId !== runId ? new RunReplaced(runId, prev) : null;
 }
 function abandonedRun(prev, runId) {
-  return prev && prev !== "v1" && prev.runId !== runId && !TERMINAL_PHASES.includes(prev.phase) && prev.ownRun && (processState(prev.ownRun) === "gone" || overdue(prev.ownRun)) ? prev : null;
+  return prev && prev.runId !== runId && !TERMINAL_PHASES.includes(prev.phase) && prev.ownRun && (processState(prev.ownRun) === "gone" || overdue(prev.ownRun)) ? prev : null;
 }
 function otherOpenRun(prev, runId) {
-  return prev && prev !== "v1" && prev.runId !== runId && !TERMINAL_PHASES.includes(prev.phase) ? prev : null;
+  return prev && prev.runId !== runId && !TERMINAL_PHASES.includes(prev.phase) ? prev : null;
 }
 function openRun(base, prev, runId) {
   const open = otherOpenRun(prev, runId);
@@ -3719,7 +3719,7 @@ function writeStatus(base, p, hooks = {}) {
       put(endDoc);
       hooks.abandoned?.(endDoc);
     }
-    const same = prev && prev !== "v1" && prev.runId === p.runId ? prev : null;
+    const same = prev && prev.runId === p.runId ? prev : null;
     lock.assertMine();
     const w = hooks.before ? { ...p, ...hooks.before() } : p;
     const pick = (k) => {
@@ -3734,7 +3734,7 @@ function writeStatus(base, p, hooks = {}) {
     const phase = w.probeFailed !== void 0 && failures !== void 0 && failures >= PROBE_ATTEMPTS ? "failed" : w.phase;
     const detail = w.probeFailed !== void 0 && failures !== void 0 ? `${w.detail ?? ""} (${probeAttemptNote(failures, w.probeFailed)})` : w.detail ?? "";
     const ownRun = w.ownRun ?? (same && (writer.run === "own" || TERMINAL_PHASES.includes(phase)) ? same.ownRun : void 0);
-    const over = writer.run === "named" && prev && prev !== "v1" && prev.runId !== p.runId ? { runId: prev.runId, phase: prev.phase, at: prev.at } : same?.replaced;
+    const over = writer.run === "named" && prev && prev.runId !== p.runId ? { runId: prev.runId, phase: prev.phase, at: prev.at } : same?.replaced;
     const doc = {
       schema: STATUS_SCHEMA,
       screen: path17.basename(base),
@@ -3943,7 +3943,7 @@ function runBase(screen, dir, at) {
   if (k.status === "unresolved") {
     const name = asPath ? path17.basename(screen) : screen;
     const own = at.kind === "status" && !at.newRun && TERMINAL_PHASES.includes(at.phase) && opts.openSets.includes(name) ? readStatus(path17.join(verifyDir, name)) : null;
-    if (own !== null && own !== "v1" && own.runId === at.run) {
+    if (own !== null && own.runId === at.run) {
       return { base: path17.join(verifyDir, name), notes: [`note  another verify set holds ${name}'s node \u2014 only run ${own.runId}'s end is written under ${name}`] };
     }
     return { error: [`'${screen}' names no verify set: ${k.why}`, ...k.candidates.map((c) => `  ${c.id}  ${c.name}${c.title ? ` (title: "${c.title}")` : ""}`)].join("\n") };
@@ -3979,7 +3979,7 @@ function codeOfHandMeasured(base, measured, sha, before, foreign) {
   if (!measuredByHand(measured) || isMeasuredCode(measured.code)) return void 0;
   for (const file of [liveStatusFile(base), statusFile(base)]) {
     const st = readStatusFile(file);
-    if (st !== null && st !== "v1" && st.measuredSha256 === sha) return st.code;
+    if (st !== null && st.measuredSha256 === sha) return st.code;
   }
   const rep = readJson(setFile(base, "report"), isVerifyReport);
   if ("doc" in rep && rep.doc.inputs?.measuredSha256 === sha) return void 0;
@@ -4031,20 +4031,19 @@ function statusRun(screen, f, usage) {
   const base = key.base;
   const phase = f.phase;
   const prev = readStatus(base);
-  const prevV2 = prev && prev !== "v1" ? prev : null;
   let choice;
   if (f.run !== void 0) choice = { run: "named", id: f.run };
   else if (f["new-run"]) choice = { run: "new" };
-  else if (prevV2 && !TERMINAL_PHASES.includes(prevV2.phase)) choice = { run: "named", id: prevV2.runId };
+  else if (prev && !TERMINAL_PHASES.includes(prev.phase)) choice = { run: "named", id: prev.runId };
   else {
-    console.error(`pass --run <id> or --new-run \u2014 ${prevV2 ? `the last run (${prevV2.runId}) ended at ${prevV2.phase}` : prev === "v1" ? "the status on disk is an older hand-written one" : "there is no run in progress"}, so there is nothing to continue
+    console.error(`pass --run <id> or --new-run \u2014 ${prev ? `the last run (${prev.runId}) ended at ${prev.phase}` : "there is no run in progress"}, so there is nothing to continue
 ` + usage);
     return 2;
   }
   const joined = joinRun(base, { by, choice, status: prev });
   if (joined.kind === "over") return joined.exit;
   const run = joined.participant, runId = run.runId;
-  const sameRun = prevV2 && prevV2.runId === runId ? prevV2 : null;
+  const sameRun = prev && prev.runId === runId ? prev : null;
   const S = path17.basename(base), dir = path17.dirname(base);
   const cache = runCacheDir(dir);
   inRunCache(dir, () => {
@@ -4064,7 +4063,7 @@ function statusRun(screen, f, usage) {
   if (phase === "done" || phase === "measured") {
     const staged = phase === "done" ? f.publish !== void 0 ? setFile(path17.join(f.publish, S), "measured") : null : setFile(path17.join(stageDirOf(base, runId), S), "measured");
     const measFile = staged !== null && fs16.existsSync(staged) ? staged : setFile(base, "measured");
-    const checked = checkMeasured(base, measFile, runId, sameRun, prevV2);
+    const checked = checkMeasured(base, measFile, runId, sameRun, prev);
     if ("refused" in checked) {
       console.error(`refused  ${checked.refused}`);
       return 1;
@@ -4150,12 +4149,12 @@ async function waitMain(screen, f, usage) {
     }
     const at = readStatusAt(base);
     const st = at ? at.status : null;
-    const key2 = st && st !== "v1" ? `${st.runId}#${st.rev}` : String(st);
+    const key2 = st ? `${st.runId}#${st.rev}` : String(st);
     if (key2 !== lastKey) {
       lastKey = key2;
       lastChange = Date.now();
     }
-    if (st && st !== "v1" && st.runId === f.run) {
+    if (st && st.runId === f.run) {
       if (st.phase === "failed" || st.phase === "blocked") {
         console.error(`run ${st.runId} ${st.phase} (rev ${st.rev}, ${st.at})${st.detail ? `: ${st.detail}` : ""}`);
         return 1;
@@ -4176,7 +4175,7 @@ async function waitMain(screen, f, usage) {
           noted = why;
         }
       }
-    } else if (st && st !== "v1" && noted !== st.runId) {
+    } else if (st && noted !== st.runId) {
       console.error(`note  ${at ? at.file : liveStatusFile(base)} is run ${st.runId} (${st.phase}), not ${f.run} \u2014 waiting for run ${f.run}`);
       noted = st.runId;
     }
@@ -4205,7 +4204,7 @@ function cacheUnreadable(base) {
   }
   return null;
 }
-var describe2 = (st) => st === null ? "no status file" : st === "v1" ? "an older v1 status file, not written by the tools" : `last: run ${st.runId} rev ${st.rev} ${st.phase} at ${st.at}`;
+var describe2 = (st) => st === null ? "no status file" : `last: run ${st.runId} rev ${st.rev} ${st.phase} at ${st.at}`;
 
 // design-to-code/verify-screen.ts
 import { parseArgs as parseArgs2 } from "node:util";
@@ -5891,7 +5890,7 @@ function gatherCompareRun(expFile, measuredFile, flags, root) {
   }
   const planHit = plan.now;
   if (flags.recordPlan && !planHit) return refuse2(`--record-plan: no plan in design/plan/ describes this frame${idlessNote(chosen.idless)} (run from the project root) \u2014 pass --plan <plan.json>`);
-  const st = found && found.status !== "v1" && found.status.measuredSha256 === measuredSha ? found.status : null;
+  const st = found && found.status.measuredSha256 === measuredSha ? found.status : null;
   const measuredCode2 = measured.code ?? (measuredByHand(measured) ? st?.code : void 0);
   const stamped = reportFreshness(root).stamp(planHit, {
     code: measuredCode2,
@@ -10254,7 +10253,7 @@ function componentsAbsentOf(g) {
 }
 function runIntegrity(cx) {
   const { measured, opts } = cx;
-  const st = opts.status && opts.status.status !== "v1" ? opts.status.status : null;
+  const st = opts.status ? opts.status.status : null;
   const bound = bindMeasured({ expectationSha256: opts.expectationSha256, measured, measuredSha256: opts.measuredSha256, run: st });
   const has = (k) => bound.find((r) => r.kind === k);
   const integrity = [];
@@ -10269,7 +10268,7 @@ function runIntegrity(cx) {
   const screen = opts.status?.screen;
   const S = screen !== void 0 ? shellArg(screen) : "<Layer>__<id>";
   if (measuredRun !== void 0 && opts.status !== void 0 && (st === null || has("other-run"))) {
-    integrity.push(`the measured file was taken in run ${measuredRun}, but ${st ? `${opts.status ? opts.status.file : "the status"} is run ${st.runId}` : opts.status && opts.status.status === "v1" ? `${opts.status.file} is an older hand-written status` : "no status file was found"} \u2014 ${INTEGRITY_PHRASES.unrecorded}; ${!st ? `record it with --status ${S} --phase measured --run ${measuredRun}, or re-measure` : st.phase === "done" ? "measure again" : TERMINAL_PHASES.includes(st.phase) ? `measure again (a record of run ${measuredRun} now would hide run ${st.runId}'s ${st.phase} outcome)` : `run ${st.runId} is the current run \u2014 re-measure in it (never record run ${measuredRun} over it)`}`);
+    integrity.push(`the measured file was taken in run ${measuredRun}, but ${st ? `${opts.status ? opts.status.file : "the status"} is run ${st.runId}` : "no status file was found"} \u2014 ${INTEGRITY_PHRASES.unrecorded}; ${!st ? `record it with --status ${S} --phase measured --run ${measuredRun}, or re-measure` : st.phase === "done" ? "measure again" : TERMINAL_PHASES.includes(st.phase) ? `measure again (a record of run ${measuredRun} now would hide run ${st.runId}'s ${st.phase} outcome)` : `run ${st.runId} is the current run \u2014 re-measure in it (never record run ${measuredRun} over it)`}`);
   } else if (st) {
     const stFile = opts.status ? opts.status.file : "status.json";
     const record = measuredRun === void 0 && TERMINAL_PHASES.includes(st.phase) ? ` \u2014 a measured file that names no run is tied to a run by recording it: --status ${S} --phase starting --new-run, then --status ${S} --phase measured --run <id>` : "";
@@ -10583,7 +10582,6 @@ function evidenceInputs(cx, g) {
   const buildRaw = measured.build;
   const buildNow = isBuildIdentity(buildRaw) ? buildRaw : void 0;
   if (buildRaw !== void 0 && !buildNow && !inputNotes.some((n) => n.startsWith("measured.build "))) inputNotes.push("measured.build is not a build identity; ignored (build: unknown)");
-  if (opts.status && opts.status.status === "v1") inputNotes.push(`${opts.status.file} is an older hand-written status (no run id, no shas) \u2014 not checked; write it with verify-screen --status`);
   const runId = measuredRun ?? (st && st.measuredSha256 !== void 0 && st.measuredSha256 === opts.measuredSha256 ? st.runId : void 0);
   if (probeRaw !== void 0 && !probeIdentity && !inputNotes.some((n) => n.startsWith("measured.probe "))) inputNotes.push("measured.probe is not the shipped probe's identity; ignored (probe: unknown)");
   const inputs = {
@@ -11381,7 +11379,6 @@ function runStatusNote(base, now = Date.now()) {
   const found = readStatusAt(base);
   if (!found) return null;
   const st = found.status, name = path20.basename(base);
-  if (st === "v1") return `${found.file} is a hand-written status (no run id) \u2014 not checked`;
   const detail = st.detail ? ` (${st.detail})` : "";
   if (st.phase === "failed" && st.ownRun) return `the last run of ${name} (run ${st.runId}) was a probe's own run (no --run) that ended failed${detail} \u2014 it recorded no measured file; this expectation is safe to re-measure against`;
   if (st.phase === "failed" || st.phase === "blocked") return `the last run of ${name} (run ${st.runId}) ended at phase ${st.phase}${detail} \u2014 its measured/report files are partial; this expectation is safe to re-measure against`;
