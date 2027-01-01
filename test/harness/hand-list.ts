@@ -113,6 +113,14 @@ export const cases: Case[] = [{
       const { dry, r, row } = await both(w, page(text("T", { ...was, ...now })));
       ok(`[HAND-LIST] ${what}: ${want} (${said(row?.handEdits)}; dry ${said(dry?.handEdits)}; ${String(r.error)})`, r.ok && said(row?.handEdits) === want && said(dry?.handEdits) === want);
     }
+    // An instance's own: one the spec now makes too is not listed, another value is.
+    for (const [to, want] of [[0.5, "none"], [0.8, "Go: replaces opacity"]] as const) {
+      const v = await file(), inst = (more: Spec): Spec => page({ component: "Button", name: "Go", handle: "go", props: { Label: "Go" }, ...more });
+      await build(v, inst({}));
+      named(v, "Go").opacity = 0.5;
+      const x = await both(v, inst({ opacity: to }));
+      ok(`[HAND-LIST] an instance's opacity, ${to} in the spec: ${want} (${said(x.row?.handEdits)}; dry ${said(x.dry?.handEdits)})`, x.r.ok && said(x.row?.handEdits) === want && said(x.dry?.handEdits) === want);
+    }
     // A frame's, an instance's, and a layer that goes: dropped, or inside a frame built anew.
     const w = await file();
     const frame = (more: Spec, kids: Spec[]): Spec => ({ name: "Box", handle: "box", box: { w: 200, h: 100 }, ...more, children: kids });

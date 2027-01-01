@@ -275,9 +275,11 @@ async function handsOf(old: OldNode<SceneNode>, plan: Plan<SceneNode>, carried: 
       else {
         let after: string[] | null = null, first: string[] | null = null;
         for (const e of edits) {
-          if (setsWord(u, e) || (n.type === "INSTANCE" && e === "words" && u.set && u.set.props)) {
+          // Words typed in an instance, under the values its `props` set: read from its overrides, never against the spec.
+          if (n.type === "INSTANCE" && e === "words" && u.set && u.set.props) replaces.push(e);
+          else if (setsWord(u, e)) {
             if (!after) after = editsSaid(n, u.spec, styleOf, held, true);
-            if (n.type === "INSTANCE" || after.indexOf(e) >= 0) replaces.push(e);
+            if (after.indexOf(e) >= 0) replaces.push(e);
           } else if (n.type === "TEXT" && u.set && u.set.text !== undefined && (e === "colour" || e === "link" || e === "list" || e === "text style" || TYPE_WORDS[e])) {
             if (!first) first = firstEdits(n, o.spec, styleOf, held);
             (first.indexOf(e) >= 0 ? keeps : gone).push(e);

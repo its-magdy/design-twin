@@ -18601,9 +18601,10 @@
         else {
           let after = null, first2 = null;
           for (const e of edits) {
-            if (setsWord(u, e) || n.type === "INSTANCE" && e === "words" && u.set && u.set.props) {
+            if (n.type === "INSTANCE" && e === "words" && u.set && u.set.props) replaces.push(e);
+            else if (setsWord(u, e)) {
               if (!after) after = editsSaid(n, u.spec, styleOf2, held2, true);
-              if (n.type === "INSTANCE" || after.indexOf(e) >= 0) replaces.push(e);
+              if (after.indexOf(e) >= 0) replaces.push(e);
             } else if (n.type === "TEXT" && u.set && u.set.text !== void 0 && (e === "colour" || e === "link" || e === "list" || e === "text style" || TYPE_WORDS[e])) {
               if (!first2) first2 = firstEdits(n, o.spec, styleOf2, held2);
               (first2.indexOf(e) >= 0 ? keeps : gone).push(e);
