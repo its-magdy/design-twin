@@ -6,7 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { check, report } from "./assert.ts";
 import { bunSync, dtwinSync } from "./children.ts";
-import { HELP, OWN_HELP_ROUTED, VERBS, dtwinPortWarning, verbHelp } from "../bridge/src/verbs.ts";
+import { HELP, OWN_HELP_ROUTED, VERBS, VerbError, dtwinPortWarning, translate, verbHelp } from "../bridge/src/verbs.ts";
+import { daemonRowStalenessNote } from "../bridge/src/staleness.ts";
 import { UsageError, parseArgs } from "../bridge/src/figma-pull.ts";
 import { COMMAND_ROWS, COMMAND_SUMMARY, MODIFIERS, VERB_DEFS } from "../bridge/src/cli-commands.ts";
 import { checkPort } from "../bridge/src/doctor.ts";
@@ -20,6 +21,11 @@ const run = (args: string[], extra: Record<string, string> = {}) => {
 };
 const usageError = (fn: () => unknown): string | null => {
   try { fn(); return null; } catch (e) { return e instanceof UsageError ? e.message : "not a UsageError: " + String(e); }
+};
+
+/** Why the CLI refuses a command line (the parser's or the verb table's message), or null when it takes it. */
+const usageErrorOf = (fn: () => unknown): string | null => {
+  try { fn(); return null; } catch (e) { if (e instanceof UsageError || e instanceof VerbError) return e.message; throw e; }
 };
 
 try {
@@ -95,6 +101,80 @@ try {
   check("…and says the pull is not the library's catalog, with the --as-library route (no \"fewer of them\")", /never the library's catalog/.test(dsTool) && /--as-library/.test(dsTool) && !/fewer of them/.test(dsTool));
   check("the pull help page says the same for --design-system", /CONSUMES a library/.test(HELP.pull ?? "") && /never the library's\s+catalog/.test(HELP.pull ?? ""));
   check("the list page documents children's childCount and `title`; the screenshot page says \"at the default scale\"", /childCount/.test(pageList) && /`title`/.test(pageList) && /at the default scale it leaves no duplicate/.test(HELP.screenshot ?? ""));
+
+  // A command a hint, a help page or a guide tells the user to run must be one the CLI takes (#561: a hint said
+  // `dtwin serve --stop`, a pair the parser refuses). Every `dtwin …` between backticks in the sources and the docs is
+  // run through the real parser; one with a placeholder in it (<id>, [flags], …) or built from a variable is not read.
+  console.log("\ncli help — every quoted `dtwin …` command is one the CLI takes:");
+  {
+    const ROOT = path.join(import.meta.dirname, "..");
+    const WHERE = ["bridge/src", "design-to-code", "figma-plugin/src", "figma-plugin/ui.template.html", "claude-plugin/hooks", "claude-plugin/skills", "claude-plugin/agents",
+      "docs", "README.md", "ARCHITECTURE.md", "bridge/README.md", "claude-plugin/README.md"];
+    // Named in a sentence, not given to run: a command without its value, and the ones shown as what the CLI refuses
+    // (verbs.ts, and the README on a word that is not a folder).
+    const NAMED_NOT_RUN = ["dtwin list children", "dtwin screenshot", "dtwin pull --as-library", "dtwin export", "dtwin whomai",
+      "dtwin ls", "dtwin check", "dtwin lst", "dtwin lsit", "dtwin LIST", "dtwin whoami x"];
+    const routed = new Set<string>(VERB_DEFS.filter((v) => v.to === "routed").map((v) => v.word));
+    const files = WHERE.flatMap((w) => {
+      const at = path.join(ROOT, w);
+      if (!fs.existsSync(at)) return [];
+      if (fs.statSync(at).isFile()) return [w];
+      return (fs.readdirSync(at, { recursive: true }) as string[]).map((f) => path.join(w, f)).filter((f) => /\.(ts|md|html)$/.test(f) && !f.includes("node_modules") && !/[\\/]evals[\\/]/.test(f));
+    });
+    const refused: string[] = [];
+    const named = new Set<string>();
+    let read = 0;
+    for (const f of files) {
+      const src = fs.readFileSync(path.join(ROOT, f), "utf8");
+      for (const m of src.matchAll(/\\?`((?:FIGMA_BRIDGE_PORT=\d+ )?dtwin(?: [^`\\\n]*)?)\\?`/g)) {
+        const cmd = (m[1] ?? "").replace(/^FIGMA_BRIDGE_PORT=\d+ /, "").trim();
+        if (/[<>…$[\]|{}"'+]|\.\.\./.test(cmd)) continue;
+        const argv = cmd.split(/\s+/).slice(1);
+        read++;
+        // doctor, init, plugin, … answer through their own entry points; --help and the version never reach the parser.
+        if ((argv[0] !== undefined && routed.has(argv[0])) || argv.includes("--help") || argv[0] === "version" || argv[0] === "--version") continue;
+        const why = usageErrorOf(() => parseArgs(translate(argv)));
+        if (why === null) continue;
+        if (NAMED_NOT_RUN.includes(cmd)) named.add(cmd);
+        else refused.push(`${f}: \`${cmd}\` — ${why}`);
+      }
+    }
+    for (const r of refused) console.log("      refused: " + r);
+    check(`the sources and docs were read (${files.length} files, ${read} commands)`, files.length > 100 && read > 300);
+    check("none of them is refused by the parser", refused.length === 0);
+    check("the list of commands that are only named is not stale", NAMED_NOT_RUN.every((c) => named.has(c)));
+    check("`dtwin serve --stop` is what the parser refuses, and `dtwin --stop` / `dtwin stop` what it takes",
+      /different commands/.test(usageErrorOf(() => parseArgs(translate(["serve", "--stop"]))) ?? "") && usageErrorOf(() => parseArgs(["--stop"])) === null && usageErrorOf(() => parseArgs(translate(["stop"]))) === null);
+    const staleRow = daemonRowStalenessNote({ connId: "c1" }) ?? "";
+    check("the old-daemon note gives a restart the parser takes", /`dtwin --stop` then `dtwin serve`/.test(staleRow));
+  }
+
+  // \x60dtwin seed --help\x60 says where a mapping with only a node id gets its name. The places it names, in the order it
+  // names them, are the ones a run reads (#561: it named <outDir>/design-system.json alone, which is the fallback).
+  console.log("\ncli help \u2014 the seed page names the export a run reads:");
+  {
+    const page = HELP.seed ?? "";
+    const places = [...page.matchAll(/<outDir>\/((?:export\/)?design-system\.json)/g)].map((m) => m[1] ?? "");
+    check("the page names <outDir>/export/design-system.json first, then the flat layout's", places.join(" ") === "export/design-system.json design-system.json");
+    /** A project whose one Code Connect file has a node id and no component name, with a catalog at each of \x60at\x60. */
+    const seeded = (at: readonly string[]): string[] => {
+      const proj = fs.mkdtempSync(path.join(cwd, "seed-"));
+      fs.writeFileSync(path.join(proj, "card.figma.tsx"), "// url=https://figma.com/design/x?node-id=1-2\n// source=Card.tsx\n");
+      for (const rel of at) {
+        const file = path.join(proj, "design", rel);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, JSON.stringify({ components: [{ id: "1:2", name: "Named by " + rel }] }));
+      }
+      const r = run(["seed", proj, path.join(proj, "design")]);
+      const map = path.join(proj, "design", "components.json");
+      if (r.status !== 0) return ["exit " + String(r.status)];
+      if (!fs.existsSync(map)) return /1 mapping\(s\) skipped/.test(r.stderr) ? [] : ["nothing written, and no warning"];
+      return Object.keys(JSON.parse(fs.readFileSync(map, "utf8")) as Record<string, unknown>);
+    };
+    check("with both there, a run takes the name from the first place the page names", seeded(places).join() === "Named by " + String(places[0]));
+    check("with only the second, a run takes it from there", seeded(places.slice(1)).join() === "Named by " + String(places[1]));
+    check("with neither, the mapping is skipped with a warning, as the page says", seeded([]).length === 0 && /without it, such a mapping is\s+skipped/.test(page));
+  }
 
   // claude-plugin/build-scripts.ts takes the output dir as argv[2]; a flag must not be taken for it (`--help` would write
   // the bundles into ./--help). Run it with a temp cwd so a regression cannot litter the repo.

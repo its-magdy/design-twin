@@ -122,7 +122,8 @@ interface NativeText {
 }
 /** One shadow of an effect style, its colour a validated hex. */
 interface NativeShadow { color: string; x: number; y: number; radius: number; spread: number; inner: boolean }
-/** One member of the effects type: a style's drop or inner shadows (in Figma's order), or one of its blurs. */
+/** One member of the effects type: a style's drop or inner shadows (in Figma's order: its last is on top; React Native's
+ *  emitter reverses them, the others write them as they are), or one of its blurs. */
 interface EffectRow { id: string; source: string; key?: string }
 type NativeEffect = (EffectRow & { kind: "drop" | "inner"; shadows: NativeShadow[] }) | (EffectRow & { kind: "blur" | "backgroundBlur"; radius: number });
 /** What the files carry beside the variable collections, and the warnings the emitters add (one list with toNative's). */
@@ -956,11 +957,14 @@ function reactNative(cols: NativeCollection[], styles: NativeStyles): string {
 function rnEffects(L: string[], effects: NativeEffect[], type: string): void {
   const v = type.charAt(0).toLowerCase() + type.slice(1);
   L.push("", "/** Figma effect styles. A shadow list is the boxShadow style (React Native 0.76+, New Architecture); blurRadius is Figma's",
-    " *  radius. A blur (…Blur, …BackgroundBlur) is Figma's value: the blur filter takes half of it. */", `export const ${v} = {`);
+    " *  radius. Several shadows are in reverse of Figma's list: boxShadow paints its first on top, as CSS does, and Figma its last.",
+    " *  A blur (…Blur, …BackgroundBlur) is Figma's value: the blur filter takes half of it. */", `export const ${v} = {`);
   for (const e of effects) {
     L.push(`  /** ${commentText(e.source)} — ${EFFECT_LABEL[e.kind]} */`);
     if (!("shadows" in e)) { L.push(`  ${e.id}: ${num(e.radius)},`); continue; }
-    L.push(`  ${e.id}: [${e.shadows.map((x) => `{ offsetX: ${num(x.x)}, offsetY: ${num(x.y)}, blurRadius: ${num(x.radius)}, spreadDistance: ${num(x.spread)}, color: ${str(hexOf(x.color))}${x.inner ? ", inset: true" : ""} }`).join(", ")}],`);
+    // boxShadow is CSS's box-shadow: the first of the list is painted on top (React Native's RCTBoxShadow.mm and
+    // BackgroundStyleApplicator.kt both say so). Figma paints its last effect on top, so the list is reversed, as in tokens.css.
+    L.push(`  ${e.id}: [${[...e.shadows].reverse().map((x) => `{ offsetX: ${num(x.x)}, offsetY: ${num(x.y)}, blurRadius: ${num(x.radius)}, spreadDistance: ${num(x.spread)}, color: ${str(hexOf(x.color))}${x.inner ? ", inset: true" : ""} }`).join(", ")}],`);
   }
   L.push("} as const;");
 }
@@ -1048,6 +1052,8 @@ export function nativeNames(designSystem: TokensDoc | null | undefined, platform
   });
   const textType = freeTypeName("Typography", taken), effectType = freeTypeName("Effect", taken);
   const text = textModel(opts && opts.textStyles, designSystem, textType, quiet);
+  // The styles' types have a name a collection can have had (token-renames.ts NameRow.inUse), whether there are styles or not.
+  for (const [type, what] of [[textType, "text styles"], [effectType, "effect styles"]] as const) for (const name of new Set([of(type), type])) rows.push({ figma: what, name, inUse: true });
   for (const t of text) member(textType, t.source, t.id);
   if (p === "compose") for (const [family, id] of familyIds(text)) rows.push({ figma: `font ${family}`, name: id });
   for (const e of effectModel(opts && opts.effectStyles, designSystem, effectType, quiet)) member(effectType, e.source, e.id);

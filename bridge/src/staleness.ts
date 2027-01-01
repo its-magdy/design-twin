@@ -81,7 +81,7 @@ export function otherAgeNote(pluginVersion: unknown): string {
 // which reloading the Figma plugin alone will not fix, since the daemon in front of it is what's stale.
 export function daemonRowStalenessNote(row: unknown): string | null {
   if (row && typeof row === "object" && !("pluginVersion" in row)) {
-    return "the `dtwin serve` daemon in front of this connection predates plugin-version reporting — restart it (`dtwin serve --stop` then `dtwin serve`) to pick up recent fixes";
+    return "the `dtwin serve` daemon in front of this connection predates plugin-version reporting — restart it (`dtwin --stop` then `dtwin serve`) to pick up recent fixes";
   }
   return null;
 }

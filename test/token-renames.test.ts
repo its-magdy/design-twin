@@ -140,6 +140,43 @@ console.log("a file that holds no old name:");
   check(`…natively, a renamed one that met an English name, by its comment (${both.join(" | ")})`, both.includes("KitTokens.grE -> KitTokens.grosse  ('Größe')") && both.includes("KitTokens.brand_aaaa0002 -> KitTokens.u989c8272Brand  ('颜色/Brand')"));
 }
 {
+  // A collection whose earlier type name is the name the styles' type has: 'Effect é' was EffectTokens, and is
+  // EffectETokens beside the effect styles' EffectTokens in a file of this version. A style removed since (another
+  // catalog) must not make that file's EffectTokens read as the collection's old name: renaming it breaks the styles.
+  const shadow = [{ type: "drop_shadow", radius: 4, color: "#000000", offset: { x: 0, y: 1 } }];
+  const styleOf: Record<"effect" | "text", (name: string) => unknown> = { effect: (name) => ({ name, key: "s" + name.codePointAt(0), effects: shadow }), text: (name) => ({ name, key: "s" + name.codePointAt(0), font: "Inter", size: 12 }) };
+  const removed = (kind: "effect" | "text", collection: string, flags: string[], old: boolean): string[] => {
+    const vars = [{ name: "Grosse", collection, key: "v1", values: { M: 1 } }, { name: "正文", collection, key: "v2", values: { M: 2 } }];
+    const p = project(vars, flags, { collections: [{ name: collection, modes: ["M"], default: "M" }], styles: { [kind]: ["é", "正文"].map(styleOf[kind]) } });
+    fs.rmSync(p.out, { recursive: true });
+    if (old) withNamesBefore(p.run); else p.run();
+    fs.writeFileSync(path.join(path.dirname(p.input), `styles.${kind}.json`), JSON.stringify({ styles: ["正文"].map(styleOf[kind]) }));
+    return p.run().err.split("\n").filter((l) => / changed:|->| was one name/.test(l)).map((l) => l.trim().replace(/^note .* changed: .*$/, "note"));
+  };
+  for (const [platform, type] of [["compose", "EffectTokens"], ["swiftui", "EffectTokens"], ["flutter", "EffectTokens"], ["react-native", "effectTokens"]] as const) {
+    const flags = ["--native", platform], to = type.replace("Tokens", "ETokens");
+    // Not for React Native: its file never had the wrong line, so the two checks would say nothing there.
+    if (platform !== "react-native") {
+      const fresh = removed("effect", "Effect é", flags, false);
+      check(`${platform}: a collection named like the effect styles' type, a style removed since: this version's file has no renamed name (${fresh.join(" | ")})`, fresh.length === 0);
+      const text = removed("text", "Typography é", flags, false);
+      check(`${platform}: …nor one named like the text styles' type (${text.join(" | ")})`, text.length === 0);
+    }
+    const real = removed("effect", "Effect é", flags, true);
+    check(`${platform}: …and the earlier version's file still gives the collection's type and its token (${real.join(" | ")})`,
+      same(real, ["note", `${type}.token -> ${to}.u6b636587  ('正文')`, `${type} -> ${to}  ('Effect é')`]));
+  }
+  // The other way round: two collections, and the second has the name now that the first had. The earlier file has that
+  // name, which does not make it a file of this version: the second one's type is still listed (its earlier name,
+  // TypographyTokens2, is the text styles' type now).
+  const two = [{ name: "Typography é", modes: ["M"], default: "M" }, { name: "Typography", modes: ["M"], default: "M" }];
+  const p = project([{ name: "★", collection: "Typography é", key: "v1", values: { M: 1 } }, { name: "正文", collection: "Typography", key: "v2", values: { M: 2 } }], ["--native", "swiftui"],
+    { collections: two, styles: { effect: ["Card"].map(styleOf.effect) }, thenStyles: { effect: ["Card", "Card 2"].map(styleOf.effect) } });
+  const lines = noteOn(p.now.err, "DesignTokens.swift");
+  check(`a collection that takes the name another had is still listed over the earlier version's file (${lines.join(" | ")})`,
+    lines.includes("TypographyTokens -> TypographyETokens  ('Typography é')") && lines.includes("TypographyTokens2 -> TypographyTokens  ('Typography')"));
+}
+{
   const p = project([colour("(a)", "#111111", "k1"), colour("a", "#111111", "k2"), colour("é/a", "#111111", "k3")], ["--web", "tailwind"]);
   check("a name that stood for several gives every one of them, also two that have one new name", same(noteOn(p.now.err, "theme.css"), ["--color-figma-a was one name for 3 tokens, so it cannot be found and replaced. Look at each place that uses it, and take the one Figma has there:", "'(a)' is --color-figma-a", "'a' is --color-figma-a", "'é/a' is --color-figma-e-a"]) && /note {2}3 name\(s\)/.test(p.now.err));
   const twins = project([colour("é/a", "#111111", "k1"), colour("é-a", "#111111", "k2")], ["--web", "tailwind"]);

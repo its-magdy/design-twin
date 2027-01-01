@@ -12,8 +12,10 @@ import { CUSTOM_PROPERTY, isRespelled } from "./token-naming.ts";
 
 /** What one thing is called in a file. `word`: how the file spells it, where the code reads it through something else
  *  (`farbenTokens.primary` is `primary` in the file). `also`: other spellings an earlier run may have given it, best first
- *  (another set of names can have met there). `commented`: its line in the file says its Figma name. */
-export interface NameRow { figma: string; name: string; word?: string; also?: readonly string[]; commented?: boolean }
+ *  (another set of names can have met there). `commented`: its line in the file says its Figma name. `inUse`: a name this
+ *  version keeps for something the list never renames (the type the text or effect styles are in, with or without
+ *  styles): it is no rename itself, and only says that the name is another thing's now. */
+export interface NameRow { figma: string; name: string; word?: string; also?: readonly string[]; commented?: boolean; inUse?: boolean }
 /** The rows of one file, one per thing, in an order that no name decides; null: the file has none for it. */
 export type NameRows = ReadonlyArray<NameRow | null>;
 export type NamesFile = "css" | "native" | "resolver";
@@ -76,7 +78,12 @@ const typesAround = (x: NameRow): string[] => {
 /** What `before` calls the things of the file `old` that `now` calls otherwise in `text`. `sameCatalog`: `old` was made from the
  *  catalog the rows are of, so it has the names of one set or of the other. */
 export function renamesOf(before: NameRows, now: NameRows, old: FileNames, text: FileNames, sameCatalog = false): Renames {
-  const rows = now.flatMap((n, i) => { const b = before[i]; return n && b && text.has(wordOf(n)) ? [{ b, n, changed: b.name !== n.name }] : []; });
+  const rows = now.flatMap((n, i) => { const b = before[i]; return n && b && !n.inUse && text.has(wordOf(n)) ? [{ b, n, changed: b.name !== n.name }] : []; });
+  // Names that are things' with no row of their own (NameRow.inUse), in the file or not: a file of this version whose
+  // styles are all gone since had its styles' type under that name all the same.
+  const inUse = new Set(now.flatMap((n) => (n && n.inUse ? [wordOf(n)] : [])));
+  /** Every name the earlier version gave: a file that has one of them need not be a file of this version. */
+  const earlierWords = new Set(before.flatMap((b) => (b ? [wordOf(b)] : [])));
   type Row = (typeof rows)[number];
   const changed = rows.filter((r) => r.changed);
   /** Does the old file say of `word` what is true of this row's thing? */
@@ -129,7 +136,13 @@ export function renamesOf(before: NameRows, now: NameRows, old: FileNames, text:
     if (word === wordOf(r.n)) return !mine && another() ? "no" : "maybe"; // its name now: another's before, when the file has that one's value
     const others = owners.get(word) ?? [];
     if (others.length && others.every((o) => wasElsewhere(o, word))) return "yes";
-    if (old.has(wordOf(r.n)) && (others.length > 0 || (isOf(r, wordOf(r.n)) && !mine))) return "no"; // it had its new name already
+    // It had its new name already. `word` is then another thing's in that file: a row's, or the styles' type's (a collection
+    // 'Effect é' was EffectTokens before; in a file of this version that name is the effect styles' type, beside
+    // EffectETokens). The styles' type counts only when the new name is one the earlier version gave to nothing: a file
+    // that has it is then a file of this version. (With collections 'Typography é' and 'Typography' the second is
+    // TypographyTokens now, which the first was: the earlier file has that name, and the second is still renamed.)
+    const stylesType = inUse.has(word) && !earlierWords.has(wordOf(r.n));
+    if (old.has(wordOf(r.n)) && (others.length > 0 || stylesType || (isOf(r, wordOf(r.n)) && !mine))) return "no";
     if (another() && !mine) return "no";
     return isRespelled(r.n.figma) && (!others.length || mine !== another()) ? "yes" : "maybe";
   };

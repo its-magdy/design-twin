@@ -23,6 +23,9 @@ the bridge token and the daemon are covered in [`bridge/README.md`](../bridge/RE
   CLI, the MCP server, the plugin's scripts and hooks; Node is not supported. Install: `curl -fsSL https://bun.sh/install | bash`
   (macOS, Linux) or `powershell -c "irm bun.sh/install.ps1 | iex"` (Windows).
 - **Claude Code**, for the skills.
+- For a web app, **Playwright** in the project and a dev server you can start. `/designtwin:build-screen` ends by
+  measuring the built screen in a browser, and `/designtwin:verify` does that on its own; pulling a design needs
+  neither. Claude asks before it installs anything.
 - **git**, only if you install from a clone.
 
 ---

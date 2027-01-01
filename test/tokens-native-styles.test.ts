@@ -82,6 +82,19 @@ console.log("native token files — text styles, per value:");
     !r.compose.text.includes("FontWeight(") && !r.flutter.text.includes("FontWeight.w") && r.swiftui.text.includes("weight: .regular") && r.compose.warnings.some((w) => /"Odd": font style "Condensed"/.test(w)));
   const it = one({ name: "It", size: 14, weight: "Italic" });
   check("[text] a bare \"Italic\" style is the regular weight, italic", it.compose.text.includes("FontWeight(400)") && it.compose.text.includes("FontStyle.Italic"));
+  // A weight named by its number: the slant beside it does not change the weight (it was written as 400).
+  const upright = one({ name: "N", size: 14, weight: "350" }), slanted = one({ name: "N", size: 14, weight: "350 Italic" });
+  const weightOf = (text: string): string => /FontWeight\((\d+)\)|FontWeight\.w(\d+)|fontWeight: "(\d+)"|weight: \.([a-zA-Z]+)/.exec(text)?.slice(1).find((g) => g !== undefined) ?? "none";
+  check(`[text] "350 Italic" has the weight of "350" on every platform, and is italic (Compose ${weightOf(slanted.compose.text)})`,
+    slanted.compose.text.includes("FontWeight(350)") && slanted.compose.text.includes("FontStyle.Italic")
+    && PLATFORMS.every((p) => weightOf(slanted[p].text) === weightOf(upright[p].text) && weightOf(slanted[p].text) !== "none" && slanted[p].warnings.length === 0));
+  // A numbered family ("55 Roman", "56 Italic"): the number is the cut's code, so the slanted regular cut has the weight of a bare "Italic".
+  for (const name of ["56 Italic", "55 Oblique"]) {
+    const coded = one({ name: "N", size: 14, weight: name });
+    check(`[text] "${name}" is the regular weight, italic, on every platform (Compose ${weightOf(coded.compose.text)})`,
+      coded.compose.text.includes("FontWeight(400)") && coded.compose.text.includes("FontStyle.Italic")
+      && PLATFORMS.every((p) => weightOf(coded[p].text) === weightOf(it[p].text) && weightOf(coded[p].text) !== "none" && coded[p].warnings.length === 0));
+  }
 }
 {
   const up = one({ name: "Up", size: 12, case: "upper" }), title = one({ name: "T", size: 12, case: "title" }), sc = one({ name: "Sc", size: 12, case: "small_caps_forced" });
@@ -186,6 +199,25 @@ const fx = (styles: EffectStyle[], extra: Partial<TokensDoc> = {}): Record<(type
     r["react-native"].text.includes(`card: [{ offsetX: 2, offsetY: 4, blurRadius: 8, spreadDistance: -1, color: "#00000040" }],`)
     && r["react-native"].text.includes(`cardInner: [{ offsetX: 0, offsetY: 1, blurRadius: 0, spreadDistance: 0, color: "#ffffff", inset: true }],`));
   check("[fx] no warnings for plain shadows", PLATFORMS.every((p) => r[p].warnings.length === 0));
+  // Several shadows: Figma paints its last effect on top. React Native's boxShadow paints its first on top, as CSS
+  // does, so that list is reversed (drop and inner each); the other files keep Figma's order.
+  const two = fx([{ name: "Lift", effects: [
+    { type: "drop_shadow", color: "#111111", radius: 1 }, { type: "inner_shadow", color: "#333333", radius: 3 },
+    { type: "drop_shadow", color: "#222222", radius: 2 }, { type: "inner_shadow", color: "#444444", radius: 4 }] }]);
+  /** The order the shadows of the member that starts at `member` are written in, by their blur radius (1 to 4). */
+  const orderOf = (text: string, member: RegExp): string => {
+    const at = member.exec(text);
+    if (!at) return "no such member";
+    const rest = text.slice(at.index + at[0].length);
+    const end = rest.search(/\n\s*(?:\/\*\*|\/\/|\}|\)\s*$|val |static |public )/m);
+    return [...rest.slice(0, end < 0 ? undefined : end).matchAll(/(?:blurRadius: |radius = |radius: )(\d)/g)].map((m) => m[1] ?? "?").join("");
+  };
+  const rn = two["react-native"].text;
+  check(`[fx] react-native: two drop shadows are written last first, and two inner ones too (${orderOf(rn, /\blift: \[/)} / ${orderOf(rn, /\bliftInner: \[/)})`,
+    orderOf(rn, /\blift: \[/) === "21" && orderOf(rn, /\bliftInner: \[/) === "43" && /in reverse of Figma's list/.test(rn));
+  check(`[fx] compose and flutter keep Figma's order, last on top (${orderOf(two.compose.text, /val lift: List<Shadow> = listOf\(/)} / ${orderOf(two.flutter.text, /List<BoxShadow> lift = \[/)})`,
+    orderOf(two.compose.text, /val lift: List<Shadow> = listOf\(/) === "12" && orderOf(two.compose.text, /val liftInner: List<Shadow> = listOf\(/) === "34" && orderOf(two.flutter.text, /List<BoxShadow> lift = \[/) === "12");
+  check(`[fx] swiftui keeps Figma's order too (${orderOf(two.swiftui.text, /static let lift: \[ShadowToken\] = \[/)})`, orderOf(two.swiftui.text, /static let lift: \[ShadowToken\] = \[/) === "12");
 }
 {
   const r = fx([{ name: "Glass", effects: [{ type: "background_blur", radius: 30 }, { type: "layer_blur", radius: 4 }, { type: "layer_blur", radius: 9 }] }]);

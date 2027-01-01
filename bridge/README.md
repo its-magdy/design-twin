@@ -124,7 +124,7 @@ directory outright — for a container, a CI runner, or a test.
 
 **Precedence** — first match wins:
 
-1. `--token-file <path>`, or the path in `FIGMA_BRIDGE_TOKEN_FILE`
+1. `--token-file <path>`, else the path in `FIGMA_BRIDGE_TOKEN_FILE`
 2. `FIGMA_BRIDGE_TOKEN` (the CI / ephemeral escape hatch)
 3. the saved file
 4. otherwise: generate one, save it, print it once
@@ -137,6 +137,19 @@ machine for as long as the command runs. A *path* is not a secret; the file it p
 propagate to every child process and leak into logs, and it has to be re-exported in every shell.
 When both are present and differ, `--token-status` says so explicitly — a saved token silently shadowed by an
 env var is otherwise a genuinely confusing state to debug.
+
+`--token-status` and the token line of `dtwin doctor` report the token a bridge would use, by the precedence above:
+with `FIGMA_BRIDGE_TOKEN_FILE` set they name that file (`tokenFile` in the JSON, `activeSource: "token-file"`). A
+token file that is set but missing, unreadable or empty stops every bridge (nothing falls back to the next source):
+`--token-status` then prints `problem` and no fingerprint, and doctor fails its token line.
+Where a setting is in the way (that file, or a token that wins over the saved one), both give the step that takes it
+away and the source a bridge uses after it, which is the next one set in the list above (`next` in the JSON).
+
+`dtwin --token-status --token-file <path>` answers for a run that is given that file, as `--show-token` does.
+`tokenFileSetting` in the JSON is what named the file, `--token-file` or `FIGMA_BRIDGE_TOKEN_FILE`, and `problem` and
+a bridge's own error name the same one. The line `saved token:` gives the file of the saved token (`path` in the
+JSON); "the token file" is always the one a setting points at. `--rotate-token` and `--forget-token` change the saved
+token only, so they refuse `--token-file`; `dtwin doctor` does not take it (set `FIGMA_BRIDGE_TOKEN_FILE`).
 
 **How the plugin uses it.** It never sends it. The plugin dials ports 8787–8789 in turn, and any program on
 the computer could be listening on one, so each connection starts with a handshake in which both sides prove
@@ -1523,7 +1536,7 @@ its key, else its id, else its name), its props read back through the map's `pro
 (`<name>.capture.json`) adds per width `instances {count, byComponent, warnings}`, `namedUnmapped` (code components the
 map does not name, with counts) and `candidates [{name, count, nodes, paths, specFile}]`: each part repeated with no
 component, written as a `COMPONENT` spec (a TEXT property per text that differs) under
-`design/capture/<name>@<width>.candidates/`; making one does not replace its occurrences (map it, then capture again).
+`design/capture/<name>@<width>.candidates/`; making one does not replace its occurrences (swap them for instances with `replaceWithInstance`, or map it, then capture again).
 Each width also gets a page map, `<name>@<width>.paths.json` (which element each node of the spec was made from). Once
 the screen is written, `capture-page.js --verify <export>` checks it against the page — the export being the root read
 with `figma_export_url {url: "<root id>", writeToDisk: true}` — with the verify step's own `verify-screen --expect`,

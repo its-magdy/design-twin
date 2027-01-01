@@ -155,6 +155,40 @@ list of merged PRs.
 - **The docs and the skills say what 0.4.0 does.** Every guide, reference and skill was checked against the code.
   About a hundred statements were corrected or completed: which writes wait for review, what a dry run returns, the
   files a pull writes, the `display_p3` colour profile value, audit finding codes, quoted error messages and limits.
+- `dtwin token status` and the token line of `dtwin doctor` name the token the bridge uses when `FIGMA_BRIDGE_TOKEN_FILE`
+  is set (#560). They named the saved token, or `FIGMA_BRIDGE_TOKEN`, while the bridge read the file. The status JSON has
+  a new `tokenFile`. A token file that is missing, unreadable or empty stops every bridge: status now says so (`problem`,
+  no fingerprint) and doctor fails its token line, where both reported the next source as in use.
+  - `dtwin token status --token-file <path>` answers for a run that is given that file. It was refused.
+  - The status JSON's new `tokenFileSetting` is what named the file, `--token-file` or `FIGMA_BRIDGE_TOKEN_FILE`. The
+    error for a token file that cannot be read names that one; it said `--token-file` for both.
+  - The first line beside the JSON is `saved token: <path>`. It was `token file: <path>`, the name the other lines use
+    for the file a setting points at.
+  - The step both give for a setting that is in the way (drop `--token-file`, unset `FIGMA_BRIDGE_TOKEN_FILE` or
+    `FIGMA_BRIDGE_TOKEN`) names the source a bridge uses after it: the other token file, `FIGMA_BRIDGE_TOKEN`, the saved
+    token, or a new one. It named the saved token whatever else was set. The status JSON has it as `next`.
+- The React Native token file lists a style's several shadows in the order `boxShadow` needs. React Native paints the
+  first of the list on top, as CSS does, and Figma the last, so a style with two or more drop (or inner) shadows was
+  stacked upside down. Those lists are now in reverse of Figma's, as in `tokens.css`; run `tokens --native react-native`
+  again to get them. The Compose, SwiftUI and Flutter files keep Figma's order.
+- A text style whose weight is a number beside a slant (`350 Italic`) keeps that weight in the native token files and
+  in what `verify` expects. It was read as the regular weight, 400. A number under 100 beside a slant is still no
+  weight: in a numbered family (`55 Roman`, `56 Italic`) it is the code of the cut, so `56 Italic` stays 400.
+- The README's quickstart and the setup guide's prerequisites say before the first build that a web build is measured
+  in a browser, which needs the project's dev server and Playwright (#296). The README said it after the build step.
+- Hints and help texts that said what the code no longer does (#561):
+  - The note about a daemon from before plugin versions said to restart it with `dtwin serve --stop`, which the CLI
+    refuses. It says `dtwin --stop`.
+  - The plugin window's hint under **Review each change first** lists everything that waits with the box clear. A
+    change to a locked layer or one inside it, a change by rule and a delete of a layer Claude Code did not make were
+    missing.
+  - `dtwin seed --help` names `<outDir>/export/design-system.json`, which a run reads first, before the flat layout's.
+  - `capture-page --help`, the capture report's `candidatesNote` and the README say a candidate's copies can be swapped
+    in place with `replaceWithInstance`. They gave only mapping the component and capturing again.
+  - The hooks description names the fourth thing the `screen-builder` gate blocks on, a hand edit of
+    `verification.recorded`.
+  - The audit-design skill sent the reader to a comment in `audit.js` for the report's schema. The shipped script has
+    no comments; the skill's own list is complete.
 
 ## [0.4.0] - 2026-12-30
 

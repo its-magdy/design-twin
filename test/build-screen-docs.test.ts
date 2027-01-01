@@ -140,6 +140,44 @@ console.log("verify docs (pass-with-deviations and waivers):");
         && !/tells the user which open plans went unchecked/.test(hook) && !/emits a systemMessage naming the open plans/.test(desc)
         && /A plan you wrote that cannot be read .* is yours too: the hook blocks on it/.test(hook) && /a plan it wrote that cannot be read is its claim and blocks/.test(desc);
     })());
+  // build-screen's verify step drives the project's own Playwright (references/verify.md), so a first-time reader is
+  // told before the build step, not after it (#296): in the README's quickstart and in the setup guide's prerequisites.
+  {
+    const readme = read("README.md");
+    const quick = readme.slice(readme.indexOf("## First screen in 5 minutes"));
+    const setup = read("docs/setup.md");
+    const needs = setup.slice(setup.indexOf("## Prerequisites"), setup.indexOf("## Install the CLI"));
+    check("the build's verify step uses the project's Playwright, and the README says so before its build step; the setup guide lists it as a prerequisite",
+      /drives the project's Playwright/.test(flat(read("claude-plugin/skills/build-screen/references/verify.md")))
+      && quick.indexOf("Playwright") > 0 && quick.indexOf("Playwright") < quick.indexOf("/designtwin:build-screen")
+      && /Playwright/.test(needs) && /build-screen/.test(needs));
+  }
+  // What the hook blocks on, against verify-build.ts: every place its plan check adds a block is one of the reasons
+  // below, and each text that lists them names every one (#561: the hooks.json description left out the hand edit of
+  // verification.recorded). A block added to the code fails here until the texts say it.
+  {
+    const src = read("design-to-code/verify-build.ts");
+    const pushes = [...src.matchAll(/\bblocking\.push\(([^\n]{0,60})/g)].map((m) => m[1] ?? "");
+    const REASONS: Array<{ code: RegExp; said: RegExp }> = [
+      { code: /^\x60raw colour /, said: /colour literal|raw colour/ },
+      { code: /visible design node\(s\) have no anchor/, said: /unanchored visible (design )?node|visible (design )?node with no anchor/ },
+      { code: /^\x60web build with no data-dt-node tags/, said: /no \x60?data-dt-node\x60? tag/ },
+      { code: /^\.\.\.recordedEdits\(/, said: /hand edit of (the tool's )?\x60?verification\.recorded\x60?/ },
+    ];
+    check("verify-build's plan check blocks in " + pushes.length + " places, each a reason the docs know",
+      pushes.length === REASONS.length && REASONS.every((r) => pushes.filter((p) => r.code.test(p)).length === 1));
+    const texts: Record<string, string> = {
+      "hooks.json": flat(read("claude-plugin/hooks/hooks.json")),
+      "the screen-builder": builder,
+      "hook-and-status.md": flat(read("claude-plugin/skills/build-screen/references/hook-and-status.md")),
+      "verify.md": flat(read("claude-plugin/skills/build-screen/references/verify.md")),
+      "verify-build --help": flat(src.slice(src.indexOf("const USAGE = ["))),
+    };
+    for (const [name, text] of Object.entries(texts)) {
+      const missing = REASONS.filter((r) => !r.said.test(text)).map((r) => r.said.source);
+      check(name + " names every reason the hook blocks on" + (missing.length ? " \u2014 missing: " + missing.join(" | ") : ""), missing.length === 0);
+    }
+  }
   // The hook does not check the stop that follows its own block (stop_hook_active): after a block the builder and the
   // main session re-run verify-build by hand until it passes; no text still promises a re-check on every stop.
   check("the screen-builder and build-screen: after a block, re-run verify-build by hand until it passes — no 're-runs on every stop'; the orchestrator runs --status after its builders",

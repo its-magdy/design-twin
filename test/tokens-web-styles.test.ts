@@ -77,7 +77,9 @@ console.log("web styles — text styles:");
     o.theme.includes("\n   Heading/Large: text-figma-heading-large font-figma-heading-large italic uppercase underline [text-indent:12px] text-balance\n"));
   check("…and one warning says so", o.warnings.filter((w) => /no Tailwind theme key holds \('Heading\/Large'\)/.test(w)).length === 1 && o.warnings.length === 1);
 }
-for (const [weight, want] of [["Regular", "400"], ["Medium", "500"], ["Semi Bold", "600"], ["Bold", "700"], ["Black", "900"], ["350", "350"], ["Italic", "400"], ["350 Italic", "350"], ["Bold Oblique", "700"]] as const) {
+for (const [weight, want] of [["Regular", "400"], ["Medium", "500"], ["Semi Bold", "600"], ["Bold", "700"], ["Black", "900"], ["350", "350"], ["Italic", "400"], ["350 Italic", "350"], ["Bold Oblique", "700"],
+  // a numbered family: the number is the cut's code, not a weight, so the slanted regular cut is 400
+  ["56 Italic", "400"], ["55 Oblique", "400"], ["46 Light Italic", "300"]] as const) {
   const o = text({ size: 10, weight }), slanted = /italic|oblique/i.test(weight);
   same(`weight "${weight}" is ${want}${slanted ? ", italic" : ""}`, o.root, ["--text-T-font-size: 10px;", `--text-T-font-weight: ${want};`, ...(slanted ? ["--text-T-font-style: italic;"] : [])]);
 }

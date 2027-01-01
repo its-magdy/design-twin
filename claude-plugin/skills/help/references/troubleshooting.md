@@ -112,7 +112,7 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
   `--port`: set `FIGMA_BRIDGE_PORT` (`DTWIN_PORT` is not read; `dtwin doctor` warns about it).
 - **Token rejected / 401** → token mismatch: the plugin's **Bridge token** field doesn't equal
   the bridge's. Run `dtwin --token-status` (says which source is winning — a saved token *shadowed* by
-  a `FIGMA_BRIDGE_TOKEN` export is the usual surprise), then `dtwin --show-token` and re-paste + Save.
+  a `FIGMA_BRIDGE_TOKEN` export or a `FIGMA_BRIDGE_TOKEN_FILE` is the usual surprise), then `dtwin --show-token` and re-paste + Save.
   The bridge also logs the mismatch itself, with both fingerprints. Most common cause: someone ran
   `--rotate-token` and the plugin still has the old one cached in `clientStorage`. A running MCP server
   takes the new token on its next tool call; only one started with `FIGMA_BRIDGE_TOKEN` or a token file needs a restart.
