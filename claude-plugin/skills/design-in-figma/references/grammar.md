@@ -11,29 +11,32 @@ file or the spec instead. A hex colour is `#rgb`, `#rgba`, `#rrggbb` or `#rrggbb
 ## Contents
 
 This file is what every write needs. The rest is one file per topic, beside this one: read a topic's file before you
-compose an op of it, and no other.
+compose an op of it.
 
 | File | What is in it |
 |---|---|
-| [tree.md](tree.md) | `createTree`: every spec field, naming components, variables and styles, images, copies (`clone`), `rows`, `fragments`, `treeFile` |
-| [pages.md](pages.md) | `page`, `section`, `createPage`, `createSection` |
-| [resend.md](resend.md) | a root `key`: the same spec sent again updates the screen in place |
-| [components.md](components.md) | a `COMPONENT` or `COMPONENT_SET` root, its properties and `propRefs`, and how a batch with one is undone |
-| [rich-text.md](rich-text.md) | `runs`: mixed formatting, links and lists in one text |
-| [gradients.md](gradients.md) | a gradient paint |
-| [svg.md](svg.md) | an `SVG` node: an icon or a drawing from markup or an .svg file |
-| [binding.md](binding.md) | `bind: true` |
-| [patch.md](patch.md) | `patch` |
-| [patch-where.md](patch-where.md) | `patchWhere` |
-| [sources.md](sources.md) | `setVariable`, `setStyle`, a change of a main component |
-| [create-tables.md](create-tables.md) | `createVariables`, `createStyles` |
-| [seed-tokens.md](seed-tokens.md) | `seedTokens` |
-| [variable-modes.md](variable-modes.md) | `setVariableMode`, `clearVariableMode` |
-| [prototype.md](prototype.md) | `setReactions`, `setFlowStart`, `clearFlowStart` |
-| [move-delete.md](move-delete.md) | `move`, `delete` |
-| [swap.md](swap.md) | `replaceWithInstance` |
-| [locked-layers.md](locked-layers.md) | what a write does to a layer the designer locked |
-| [capture.md](capture.md) | `capture-page`: a rendered page as a Figma screen |
+| `tree.md` | `createTree`: every spec field, naming components, variables and styles, `treeFile` |
+| `copies-rows.md` | a copy (`clone`), `rows`, `fragments` |
+| `pages.md` | `page`, `section`, `createPage`, `createSection` |
+| `resend.md` | a root `key`: the same spec sent again updates the screen in place |
+| `components.md` | a `COMPONENT` or `COMPONENT_SET` root, its properties and `propRefs`, and how a batch with one is undone |
+| `rich-text.md` | `runs`: mixed formatting, links and lists in one text |
+| `gradients.md` | a gradient paint |
+| `images.md` | an image paint |
+| `effects.md` | `effects`: shadows and blurs |
+| `svg.md` | an `SVG` node: an icon or a drawing from markup or an .svg file |
+| `binding.md` | `bind: true` |
+| `patch.md` | `patch` |
+| `patch-where.md` | `patchWhere` |
+| `sources.md` | `setVariable`, `setStyle`, a change of a main component |
+| `create-tables.md` | `createVariables`, `createStyles` |
+| `seed-tokens.md` | `seedTokens` |
+| `variable-modes.md` | `setVariableMode`, `clearVariableMode` |
+| `prototype.md` | `setReactions`, `setFlowStart`, `clearFlowStart` |
+| `move-delete.md` | `move`, `delete` |
+| `swap.md` | `replaceWithInstance` |
+| `locked-layers.md` | what a write does to a layer the designer locked |
+| `capture.md` | `capture-page`: a rendered page as a Figma screen |
 
 ## The call
 
@@ -85,13 +88,8 @@ calls and can bind variables. A create with no `parentId` lands on the current p
 - A batch that landed: `{ok: true, applied: [...], warnings?, undoSteps?, undoNote?, images?}`, one entry per op; `undoSteps`
   and `undoNote` only when Figma split it into several undo steps ([components.md](components.md), Undo); `images`: each image
   made from a file, `{file, hash, w, h}`. What each op's entry holds is under Replies (or Reply) in the op's own file.
-- Refused whole, nothing changed (bar a library item already imported for it, which stays): an error saying why (Allow
-  edits off, rejected with the designer's reason, withdrawn or not reviewed in time, another write still waiting, Dev Mode, or every problem of the batch with its
-  path and up to three candidates).
-- Failed partway: `Write failed at op N`, with what was put back (`restored`) and what stays (`applied`). Not all of it
-  may come back: with Allow edits turned off mid-batch nothing is put back; a value that cannot be restored is named in
-  the error; a node already deleted stays deleted; an imported library item stays, and is not listed in `applied`.
-  Read `applied` before a retry, so nothing is made twice.
+- Refused whole (an error saying why), or failed partway (`Write failed at op N`, with what was put back, `restored`,
+  and what stays, `applied`): SKILL.md, When a write is refused, has each case and what to do.
 - A reply too long to return whole is cut: `shortened` comes first, counts what each list is missing and names a file with
   all of it.
 - A dry run: `{dryRun: true, applied: false, creates, overwrites, moves?, deletes?, invalid, refusedByFile?, locked?, steps, editsAllowed,
@@ -106,7 +104,7 @@ calls and can bind variables. A create with no `parentId` lands on the current p
 ## What a write cannot set yet
 
 Refused by name, each with the reason: grid layout, a shadow's blend mode, a progressive blur or another kind of
-effect (noise, texture, glass), a gradient on a stroke or a run or one with a stop bound to a variable, an image's crop, rotation or filters (an image is a fill, [tree.md](tree.md)),
+effect (noise, texture, glass), a gradient on a stroke or a run or one with a stop bound to a variable, an image's crop, rotation or filters (an image is a fill, [images.md](images.md)),
 a text bound to a variable (`textTokens`), a property bound to a variable (`propTokens`), rotation, blend modes,
 masks, vector geometry, prototype reactions inside a spec or a patch (`setReactions` sets them), a frame's overlay
 settings (read-only to plugins), annotations, SLOT component properties, a variable value that is a colour with a separate
@@ -116,16 +114,7 @@ mode inside a spec (`variableModes`) is a `setVariableMode` op after the tree la
 ## Limits
 
 - 50 ops per call; a larger job is several calls.
-- 500 nodes per spec once its rows and fragments are expanded, nested at most 40 deep; a bigger screen is several
-  trees.
-- 500 `runs` per text.
-- `treeFile` at most 2 MB; `key` at most 200 characters.
-- An image file at most 8 MB and 4096 px a side (PNG, JPEG or GIF); a batch's images at most 32 MB together.
-- An SVG node's markup at most 262,144 characters, 5,000 elements as written and 5,000 drawn with every `<use>` expanded
-  (50,000 with its patterns, masks, clips and markers followed too; an `svgFile` at most 1 MB); a batch's markup at most 2,097,152
-  characters together.
-- A call holds 45 s for the designer; a waiting card is withdrawn 2 min after the last poll, 15 min at most; a
-  rejection reason is cut at 500 characters.
-- Names resolve against the file as it was before the batch, except what the batch's create tables make (a component
-  the batch makes is used in a later call).
-- A create table takes at most 1,000 rows.
+- A rejection reason is cut at 500 characters. The waits are under [The call](#the-call).
+- The limits of one topic are under Limits in its file: a spec's nodes and depth, `treeFile` and `key` in
+  [tree.md](tree.md), images in [images.md](images.md), `runs` in [rich-text.md](rich-text.md), SVG markup in [svg.md](svg.md), a create table's rows in
+  [create-tables.md](create-tables.md).

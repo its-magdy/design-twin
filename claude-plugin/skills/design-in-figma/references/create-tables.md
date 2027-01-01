@@ -25,7 +25,7 @@ local one is made beside it.
   `setVariable`; `{aliasOf}` names a row of the same table (before or after), a row of an earlier table of the batch, or
   a variable the file has. A name with `.`, `{` or `}`, an empty part (`a//b`, `/a`) or a part that starts with `$` is refused before anything runs: group with `/`. Same type only; a loop is refused; a variable's type cannot change. A new variable takes
   its first value in an existing mode the table leaves out.
-- A row of `createStyles`: `{name, kind, set}`, `set` as in `setStyle` for that kind, without `name`. A paint bound to a
+- A row of `createStyles`: `{name, kind, set}`, `set` as in `setStyle` for that kind ([sources.md](sources.md) lists each kind's fields), without `name`. A paint bound to a
   variable is `{type: "solid", tokens: {color}}`. A new text style starts as Inter Regular.
 - A new name that another collection of the file has too (or two tables make) is refused for the op naming it: it
   would match two. A mode past the file plan's limit is refused by Figma, naming the plan.
@@ -37,3 +37,5 @@ local one is made beside it.
 `createVariables` `{id, result, modesAdded?, rows}` (the collection, `created` / `updated` / `unchanged`, then per
 row `[id, "created" | "updated" | "unchanged"]` in table order) · `createStyles` `{rows}` (per row `[id, …]`). The
 dry run's step has `plan: {create, update}`: the names it would make, and the ones the file has, updated in place.
+
+Limit: a create table takes at most 1,000 rows.

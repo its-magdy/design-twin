@@ -30,3 +30,5 @@ A TEXT's `runs` are the read's own: each run is `{text}` and what differs on tho
 {"runs": [{"text": "Read the "}, {"text": "terms", "font": {"weight": "Bold"}},
           {"text": " here", "href": "https://example.com/terms", "font": {"decoration": "underline", "color": "#2255ff"}}]}
 ```
+
+Limit: 500 `runs` per text.

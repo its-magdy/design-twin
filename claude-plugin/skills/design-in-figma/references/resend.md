@@ -43,15 +43,12 @@ instead of building a second one:
 A keyed re-send overwrites: it changes the existing screen's nodes in place (a designer's hand edit to a field the new
 spec changes is lost, any other stays) and removes every node the new spec drops. Its dry run does not list
 those: the step counts as a `creates`, its `change` describes the whole spec and says that an existing result of that
-key is updated in place instead, and with a plugin connected its `changedLayers` counts the file's layers it would change. Tell the user plainly which screen it updates and what your spec adds, changes and
+key is updated in place instead. With a plugin connected it has `changedLayers` (how many of the file's layers it
+would change, this plugin session's own left out), and `refusedByFile` when it would remove a locked layer, add or reorder one
+inside a locked layer, or lose a hand edit on a layer moved to another frame. Tell the user plainly which screen it updates and what your spec adds, changes and
 drops against the one you sent last time; the real reply then lists `changed`, `created` and `removed`.
 
 ## Replies
 
 A keyed re-send: `{id, key, changed?: [{id, handle?, fields}], created?, removed?, reordered?, handles?}`, or
 `{id, key, unchanged: true}`.
-
-Its dry run: a keyed `createTree` is a `creates` step whose `change` says an existing result of that key would be updated in place, without
-listing what would change or be removed; with a plugin connected it has `changedLayers` (how many of the file's layers it
-would change, this plugin session's own left out), and `refusedByFile` when it would remove a locked layer, add or reorder one
-inside a locked layer, or lose a hand edit on a layer moved to another frame.

@@ -47,20 +47,17 @@ bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/capture-page.js" -
   shows; a `<select>`'s arrow, a text area's resize handle or a check box's picture is listed as not checked. It takes a minute or two (the probe also runs its behaviour checks, which are about the page, not the write).
   A screen renamed since: `--name <the capture's name> --width <its width>`; the page moved: `--url`. Layers the
   designer added, removed, retyped or renamed since are not paired: the line says where, and it is no pass (exit 1).
-- With `bind: true` the plugin binds, before anything resolves, every raw colour, gap, padding side, corner radius and text
-  font that equals exactly one of the file's variables (in its collection's default mode, through aliases) or text
-  styles — or one a create table earlier in the batch makes, so `seedTokens` first in the same `figma_write` works. When
-  several match, a variable whose scopes leave the field out goes, then one whose name says another kind of field, then
-  a primitive another candidate aliases; still several: the value stays raw and the reply lists it under
-  `bind.ambiguous`. The reply's `bind: {bound, instanced, unbound}` says what happened; report the counts and every
-  ambiguous value. Sizes, opacity, stroke weights and pictures stay raw.
+- With `bind: true` the plugin binds, before anything resolves, each raw value that equals exactly one of the file's
+  variables or styles ([binding.md](binding.md) says which values, and what happens when several match) — or one a
+  create table earlier in the batch makes, so `seedTokens` first in the same `figma_write` works. The reply's
+  `bind: {bound, instanced, unbound}` says what happened; report the counts and every ambiguous value (`bind.ambiguous`).
 - An element the component map names (its `data-component="Export"` or `"module#Export"` with `data-props` JSON, else
   the component a React development build rendered it with) lands as an instance of the map's Figma component, its
   props read back through the map; the report's `instances` counts them by component and says which props could not be
   translated, `namedUnmapped` lists the code components the map does not name. A component the file does not have
   refuses the batch, naming it — the map is wrong or the library is not enabled; tell the user. An instance's slot (an instance-swap property the map gives `kind: "instance"`) is filled with the component the map names for the code component in it (a component element passed as its `codeProp`, else its `slot`, or a `data-props` string naming one); a slot the code leaves empty, or fills with a component the map does not name, keeps its default: the report's instance warnings name it, and the dry run's `slotsLeft` counts every slot left so (a library component's instances are counted as `unread`: their slots are read once it is imported).
 - A part repeated with no component (a card, a list row) is a **candidate component**: the report's `candidates` lists
-  each (how often, how big, where) with a spec under `design/capture/<name>@<width>.candidates/` — a `COMPONENT` with
+  each (how often, how big, where) with a spec under `design/capture/<name>@<width>.candidates/` (`*.tree.json`, sent as a `treeFile`) — a `COMPONENT` with
   a text property per text that differs. Offer them; sending one makes the component, but does not replace its copies
   in the captured screen. To replace them, read the captured screen's outline for the copies' ids, confirm with the user
   which frames are copies, then swap them in a later call with `replaceWithInstance` (dry run first). Or map the

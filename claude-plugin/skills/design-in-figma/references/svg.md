@@ -28,3 +28,7 @@ it as a frame of vectors, inside the frame (or the component) the node is in.
 - A keyed re-send compares the markup (by a digest the plugin stores): the same markup is unchanged, a rename or move is
   patched in place, and new markup, a new colour or a new size draws it anew. A patch does not change a drawing.
 - The dry run counts the drawings and lists each file read (`svgs`); the reply counts them in `created.svgs`.
+
+Limits: an SVG node's markup at most 262,144 characters, 5,000 elements as written and 5,000 drawn with every `<use>` expanded
+(50,000 with its patterns, masks, clips and markers followed too; an `svgFile` at most 1 MB); a batch's markup at most 2,097,152
+characters together.

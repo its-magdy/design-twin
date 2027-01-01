@@ -1,7 +1,10 @@
 # Patch
 
 `{op: "patch", nodeId, set}` changes an existing node; only the fields in `set` change, each checked by the tree spec's
-rule for that field.
+rule for that field. Where a row says "as in a tree spec", the field's shape is its row in [tree.md](tree.md): read
+that file before you set `layout`, `strokes`, `tokens` or `props`. A solid paint is
+`{type: "solid", color, opacity? (0–1), tokens?: {color: variable}}`; an image is in [images.md](images.md), a gradient in
+[gradients.md](gradients.md), `effects` in [effects.md](effects.md), `runs` in [rich-text.md](rich-text.md).
 
 | Field | Value |
 |---|---|
@@ -12,7 +15,7 @@ rule for that field.
 | `autoResize` | `width_and_height` \| `height` \| `truncate` \| `none` |
 | `fills` | replaces the paints (`[]` for none); paints as in a tree spec |
 | `strokes` | any of `colors`, `weight`, `weights`, `align` (as in a tree spec); only those change (`colors: []` removes them) |
-| `effects` | replaces the shadows and blurs (`[]` for none); effects as in a tree spec |
+| `effects` | replaces the shadows and blurs (`[]` for none); effects as in [effects.md](effects.md) |
 | `radius` | a number, or any of `{tl, tr, br, bl}` |
 | `layout` | any tree-spec `layout` field but `width`/`height` (a size is `box`), only those change; `flexWrap: "nowrap"`, `alignContent: "auto"`, `reverseZ: false` turn them off; `{mode: "absolute"}` removes auto-layout |
 | `box` | `{w, h}` or either: a fixed size |
