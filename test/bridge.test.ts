@@ -3760,7 +3760,7 @@ void (async () => {
     doctor.checkBun("1.4.1", ">=1.4.2").status === "fail" && doctor.checkBun("v1.5.0", "^1.4.2").status === "ok" && doctor.checkBun("2.0.0", "^1.4.2").status === "fail");
   ok("[doctor] bun: the running Bun satisfies this package's own engines.bun (the check run() makes)",
     doctor.checkBun(Bun.version, (JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, "../bridge/package.json"), "utf8")) as { engines: { bun: string } }).engines.bun).status === "ok");
-  const tokS: TokenStatus = { path: "/x/bridge-token", stored: true, envSet: false, tokenFile: null, tokenFileSetting: null, activeSource: "file", fingerprint: "abcd1234", loosePerms: false, shadowed: false };
+  const tokS: TokenStatus = { path: "/x/bridge-token", stored: true, envSet: false, tokenFile: null, tokenFileSetting: null, activeSource: "file", fingerprint: "abcd1234", loosePerms: false, shadowed: false, next: null };
   ok("[doctor] token: saved is ok and shows the fingerprint, never a token", doctor.checkToken(tokS).status === "ok" && doctor.checkToken(tokS).detail.includes("abcd1234"));
   ok("[doctor] token: none saved is a note pointing at init", doctor.checkToken({ ...tokS, stored: false, activeSource: "ephemeral", fingerprint: null }).status === "warn");
   ok("[doctor] token: env shadowing a saved token is named", /OVERRIDES/.test(doctor.checkToken({ ...tokS, envSet: true, activeSource: "env", shadowed: true }).detail));

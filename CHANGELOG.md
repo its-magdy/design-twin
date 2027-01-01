@@ -139,6 +139,9 @@ list of merged PRs.
     error for a token file that cannot be read names that one; it said `--token-file` for both.
   - The first line beside the JSON is `saved token: <path>`. It was `token file: <path>`, the name the other lines use
     for the file a setting points at.
+  - The step both give for a setting that is in the way (drop `--token-file`, unset `FIGMA_BRIDGE_TOKEN_FILE` or
+    `FIGMA_BRIDGE_TOKEN`) names the source a bridge uses after it: the other token file, `FIGMA_BRIDGE_TOKEN`, the saved
+    token, or a new one. It named the saved token whatever else was set. The status JSON has it as `next`.
 - The React Native token file lists a style's several shadows in the order `boxShadow` needs. React Native paints the
   first of the list on top, as CSS does, and Figma the last, so a style with two or more drop (or inner) shadows was
   stacked upside down. Those lists are now in reverse of Figma's, as in `tokens.css`; run `tokens --native react-native`

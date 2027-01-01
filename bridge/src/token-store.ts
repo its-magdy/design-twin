@@ -51,10 +51,23 @@ export interface ResolveOptions {
   /** the setting `tokenFile` came from (the flag when not given) */
   tokenFileSetting?: TokenFileSetting;
   persist?: boolean;
+  /** false: as if FIGMA_BRIDGE_TOKEN were not set (what comes after it) */
+  envToken?: boolean;
 }
 
-/** The token a bridge would use, or why none could be resolved (settings.ts tokenSetting makes it). */
-export type TokenSetting = { ok: true; resolved: ResolvedToken } | { ok: false; error: unknown };
+/** The token a bridge would use, or why none could be resolved (settings.ts tokenSetting makes it). `next` is what
+ *  the same resolution gives with the setting now in use taken away (null: there is none to take away). */
+export type TokenSetting = ({ ok: true; resolved: ResolvedToken } | { ok: false; error: unknown }) & { next?: NextToken | null };
+
+/** A source of the token, without the token: which one, the token file it reads, and why it cannot be read. */
+export interface NextToken {
+  source: TokenSource;
+  /** the token file it reads (--token-file or FIGMA_BRIDGE_TOKEN_FILE), null for the other sources */
+  tokenFile: string | null;
+  tokenFileSetting: TokenFileSetting | null;
+  /** why no bridge could start on it: its token file is missing, unreadable or empty */
+  problem?: string;
+}
 
 /** A token file (--token-file / FIGMA_BRIDGE_TOKEN_FILE) that is missing, unreadable or empty. */
 export class TokenFileError extends Error {
@@ -87,6 +100,9 @@ export interface TokenStatus {
   shadowed: boolean;
   /** why no bridge can start: the token file is set but missing, unreadable or empty */
   problem?: string;
+  /** what a bridge would use with the setting now in use (the token file's, or FIGMA_BRIDGE_TOKEN) taken away;
+   *  null when the saved token or none is in use */
+  next: NextToken | null;
 }
 
 const APP = "design-twin";
@@ -229,14 +245,14 @@ export function remove(file: string = tokenPath()): boolean {
 //
 // `persist: false` lets a caller ask "what WOULD be used" without creating a file as a side effect —
 // which is what --token-status needs.
-export function resolve({ tokenFile = null, tokenFileSetting = "--token-file", persist = true }: ResolveOptions = {}): ResolvedToken {
+export function resolve({ tokenFile = null, tokenFileSetting = "--token-file", persist = true, envToken = true }: ResolveOptions = {}): ResolvedToken {
   if (tokenFile) {
     const tok = readFrom(tokenFile);
     if (!tok) throw new TokenFileError(tokenFile, tokenFileSetting);
     return { token: tok, source: "token-file", path: tokenFile, setting: tokenFileSetting, created: false };
   }
 
-  const fromEnv = (process.env.FIGMA_BRIDGE_TOKEN || "").trim();
+  const fromEnv = envToken ? (process.env.FIGMA_BRIDGE_TOKEN || "").trim() : "";
   if (fromEnv) return { token: fromEnv, source: "env", path: null, created: false };
 
   const file = tokenPath();
@@ -318,18 +334,16 @@ export function status(active: TokenSetting): TokenStatus {
   const stored = readFrom(file);
   const envTok = (process.env.FIGMA_BRIDGE_TOKEN || "").trim();
   const used = active.ok ? active.resolved : null;
-  const failed = !active.ok && active.error instanceof TokenFileError ? active.error : null;
-  const failedFile = failed ? failed.file : null;
-  const viaFile = used?.source === "token-file";
+  const at = sourceOf(active);
   return {
     path: file,
     stored: !!stored,
     envSet: !!envTok,
-    tokenFile: viaFile ? used.path : failedFile,
-    tokenFileSetting: viaFile ? used.setting ?? "--token-file" : failed ? failed.setting : null,
+    tokenFile: at.tokenFile,
+    tokenFileSetting: at.tokenFileSetting,
     // Which source actually wins right now — the point of the whole command is that "there is a file"
     // and "the file is what the bridge uses" are different questions when another source is also set.
-    activeSource: used ? used.source : failedFile !== null ? "token-file" : "ephemeral",
+    activeSource: at.source,
     // No fingerprint for an ephemeral token. It is resolved without persisting, so the
     // "ephemeral" branch mints a THROWAWAY that nothing will ever use and that differs on every
     // call — printing its fingerprint invites the user to compare it against the plugin's, which is
@@ -340,6 +354,32 @@ export function status(active: TokenSetting): TokenStatus {
     // confusing case worth naming — a project that always exports FIGMA_BRIDGE_TOKEN set to the SAME value as
     // the saved file has nothing to fix, and warning on every run just trains the user to ignore the note.
     shadowed: !!stored && !!used && (used.source === "env" || used.source === "token-file") && stored !== used.token,
-    ...(active.ok ? {} : { problem: errMsg(active.error) }),
+    ...(at.problem !== undefined ? { problem: at.problem } : {}),
+    next: active.next ?? null,
   };
+}
+
+/** The source a resolution landed on, without its token. A token file that could not be read is still the source. */
+export function sourceOf(t: TokenSetting): NextToken {
+  if (t.ok) {
+    const viaFile = t.resolved.source === "token-file";
+    return { source: t.resolved.source, tokenFile: viaFile ? t.resolved.path : null, tokenFileSetting: viaFile ? t.resolved.setting ?? "--token-file" : null };
+  }
+  const failed = t.error instanceof TokenFileError ? t.error : null;
+  return { source: failed ? "token-file" : "ephemeral", tokenFile: failed ? failed.file : null, tokenFileSetting: failed ? failed.setting : null, problem: errMsg(t.error) };
+}
+
+/** The step that takes the setting in use away, and the source a bridge uses then: "unset FIGMA_BRIDGE_TOKEN_FILE to
+ *  use FIGMA_BRIDGE_TOKEN". What comes next is `st.next`, which the settings resolved (settings.ts tokenSetting), so
+ *  this never names a source a bridge would not pick. null when no setting is in use. */
+export function fallbackStep(st: TokenStatus): string | null {
+  const n = st.next;
+  if (!n) return null;
+  const step = st.tokenFileSetting === "--token-file" ? "drop --token-file" : st.tokenFile !== null ? "unset FIGMA_BRIDGE_TOKEN_FILE" : "unset FIGMA_BRIDGE_TOKEN";
+  const nextFile = `the token file ${n.tokenFile} (${n.tokenFileSetting})`;
+  if (n.problem !== undefined) return `${step} and fix ${nextFile}, which comes next and is missing, not readable, or empty too`;
+  return step + (n.source === "token-file" ? ` to use ${nextFile}`
+    : n.source === "env" ? " to use FIGMA_BRIDGE_TOKEN"
+    : n.source === "file" ? " to use the saved token"
+    : " to start with a new token (none is saved)");
 }

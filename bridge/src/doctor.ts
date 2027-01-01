@@ -123,14 +123,15 @@ function checkBun(version: string, range: string | null | undefined): Check {
 // (`list clients` works and `doctor` says ok:true with a bogus token).
 // Only a connection THIS process itself negotiated (no daemon in front) is real evidence either way.
 function checkToken(s: TokenStatus, pluginCheck?: Check, viaDaemon?: boolean): Check {
-  // What overrides the saved token, and the variable to unset to go back to it.
+  // What overrides the saved token, and the step that takes it away with the source a bridge uses then.
   const viaFile = s.activeSource === "token-file";
   const over = viaFile ? `the token file ${s.tokenFile}` : "FIGMA_BRIDGE_TOKEN";
-  const unset = viaFile ? "FIGMA_BRIDGE_TOKEN_FILE" : "FIGMA_BRIDGE_TOKEN";
+  const setting = s.tokenFileSetting ?? "FIGMA_BRIDGE_TOKEN_FILE";
+  const step = tokenStore.fallbackStep(s) ?? `unset ${viaFile ? "FIGMA_BRIDGE_TOKEN_FILE" : "FIGMA_BRIDGE_TOKEN"}`;
   if (s.problem !== undefined) {
     // A bridge fails on a token file it cannot read: it never falls back to FIGMA_BRIDGE_TOKEN or the saved token.
     return s.tokenFile !== null
-      ? fail("token", "Bridge token", `the token file ${s.tokenFile} (FIGMA_BRIDGE_TOKEN_FILE) is missing, not readable, or empty — no bridge can start`, "fix the path or the file, or unset FIGMA_BRIDGE_TOKEN_FILE to use the next source (FIGMA_BRIDGE_TOKEN, then the saved token)")
+      ? fail("token", "Bridge token", `the token file ${s.tokenFile} (${setting}) is missing, not readable, or empty — no bridge can start`, `fix the path or the file, or ${step}`)
       : fail("token", "Bridge token", `no token could be read — ${s.problem}`);
   }
   if (s.activeSource === "ephemeral") {
@@ -141,15 +142,15 @@ function checkToken(s: TokenStatus, pluginCheck?: Check, viaDaemon?: boolean): C
       return ok("token", "Bridge token", `${over} (${s.fingerprint}) OVERRIDES the saved token in ${s.path} — the plugin connected using it, so the override is working as intended`);
     }
     if (pluginCheck && pluginCheck.status === "fail" && /different token/.test(pluginCheck.detail || "")) {
-      return fail("token", "Bridge token", `${over} (${s.fingerprint}) OVERRIDES the saved token in ${s.path}, and the connected plugin rejected it`, `paste \`dtwin --show-token\`'s value into the plugin, or unset ${unset} to go back to the saved token`);
+      return fail("token", "Bridge token", `${over} (${s.fingerprint}) OVERRIDES the saved token in ${s.path}, and the connected plugin rejected it`, `paste \`dtwin --show-token\`'s value into the plugin, or ${step}`);
     }
     const why = viaDaemon
       ? "a running daemon already holds an authenticated connection, so this override was not exercised by this check"
       : pluginCheck && pluginCheck.detail ? `plugin: ${pluginCheck.detail}` : "no daemon/plugin reachable";
-    return warn("token", "Bridge token", `${over} (${s.fingerprint}) OVERRIDES the saved token in ${s.path} — whether the plugin accepts it could not be checked (${why})`, `make sure the plugin has ${viaFile ? "that file's" : "the env var's"} token — or unset ${unset} to go back to the saved one`);
+    return warn("token", "Bridge token", `${over} (${s.fingerprint}) OVERRIDES the saved token in ${s.path} — whether the plugin accepts it could not be checked (${why})`, `make sure the plugin has ${viaFile ? "that file's" : "the env var's"} token — or ${step}`);
   }
   if (s.activeSource === "env") return ok("token", "Bridge token", `from FIGMA_BRIDGE_TOKEN (fingerprint ${s.fingerprint})`);
-  if (viaFile) return ok("token", "Bridge token", `from the token file ${s.tokenFile} (FIGMA_BRIDGE_TOKEN_FILE, fingerprint ${s.fingerprint})`);
+  if (viaFile) return ok("token", "Bridge token", `from the token file ${s.tokenFile} (${setting}, fingerprint ${s.fingerprint})`);
   if (s.loosePerms) return warn("token", "Bridge token", `saved in ${s.path} (fingerprint ${s.fingerprint}), but the file is readable by other users`, `chmod 600 ${s.path}`);
   return ok("token", "Bridge token", `saved in ${s.path} (fingerprint ${s.fingerprint})`);
 }

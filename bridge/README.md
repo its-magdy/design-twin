@@ -142,6 +142,8 @@ env var is otherwise a genuinely confusing state to debug.
 with `FIGMA_BRIDGE_TOKEN_FILE` set they name that file (`tokenFile` in the JSON, `activeSource: "token-file"`). A
 token file that is set but missing, unreadable or empty stops every bridge (nothing falls back to the next source):
 `--token-status` then prints `problem` and no fingerprint, and doctor fails its token line.
+Where a setting is in the way (that file, or a token that wins over the saved one), both give the step that takes it
+away and the source a bridge uses after it, which is the next one set in the list above (`next` in the JSON).
 
 `dtwin --token-status --token-file <path>` answers for a run that is given that file, as `--show-token` does.
 `tokenFileSetting` in the JSON is what named the file, `--token-file` or `FIGMA_BRIDGE_TOKEN_FILE`, and `problem` and

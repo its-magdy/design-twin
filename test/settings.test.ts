@@ -203,6 +203,10 @@ console.log("\ntoken status names the token a bridge uses:");
     { name: "--token-file beside another FIGMA_BRIDGE_TOKEN_FILE and FIGMA_BRIDGE_TOKEN", saved: true, set: { FIGMA_BRIDGE_TOKEN_FILE: second, FIGMA_BRIDGE_TOKEN: "from-the-variable" }, flag: other, source: "token-file", shadowed: true },
     { name: "--token-file with nothing saved", saved: false, set: {}, flag: other, source: "token-file", shadowed: false },
     { name: "--token-file that is missing, beside a good FIGMA_BRIDGE_TOKEN_FILE", saved: true, set: { FIGMA_BRIDGE_TOKEN_FILE: second }, flag: path.join(home, "nope"), source: null, shadowed: false },
+    { name: "--token-file beside FIGMA_BRIDGE_TOKEN and a saved token", saved: true, set: { FIGMA_BRIDGE_TOKEN: "from-the-variable" }, flag: other, source: "token-file", shadowed: true },
+    { name: "--token-file beside a FIGMA_BRIDGE_TOKEN_FILE that is missing", saved: true, set: { FIGMA_BRIDGE_TOKEN_FILE: path.join(home, "nope"), FIGMA_BRIDGE_TOKEN: "from-the-variable" }, flag: other, source: "token-file", shadowed: true },
+    { name: "--token-file and FIGMA_BRIDGE_TOKEN_FILE both missing", saved: true, set: { FIGMA_BRIDGE_TOKEN_FILE: path.join(home, "nope") }, flag: path.join(home, "nope-too"), source: null, shadowed: false },
+    { name: "a token file that is missing, beside FIGMA_BRIDGE_TOKEN with nothing saved", saved: false, set: { FIGMA_BRIDGE_TOKEN_FILE: path.join(home, "nope"), FIGMA_BRIDGE_TOKEN: "from-the-variable" }, source: null, shadowed: false },
   ];
   for (const c of cases) {
     const savedFile = path.join(home, "bridge-token");
@@ -235,12 +239,38 @@ console.log("\ntoken status names the token a bridge uses:");
       const other2 = setting === "--token-file" ? "FIGMA_BRIDGE_TOKEN_FILE" : "--token-file";
       told(`…and both name ${setting}, which set the path, and not ${other2}`, `${said} | ${shown.stderr.trim()}`,
         json !== null && json.tokenFileSetting === setting && (json.problem ?? "").startsWith(setting) && !(json.problem ?? "").includes(other2)
-        && shown.stderr.trim().startsWith("[dtwin] error: " + json.problem) && st.stderr.includes(`(${setting}) is missing`) && !st.stderr.includes(other2));
+        && shown.stderr.trim().startsWith("[dtwin] error: " + json.problem) && st.stderr.includes(`(${setting}) is missing`)
+        // Up to the step: the step names the other setting when that one comes next.
+        && !st.stderr.split(" Fix the file, or ")[0]!.includes(other2));
+    }
+    // The step status gives is followed: the setting it names is taken away, and --show-token must then print the token
+    // of the source status said comes next (it named the saved token whatever else was set).
+    const advice = /(drop --token-file|unset FIGMA_BRIDGE_TOKEN_FILE|unset FIGMA_BRIDGE_TOKEN)\b(?: to use (the saved token|FIGMA_BRIDGE_TOKEN|the token file (\S+) \((\S+)\))| to (start with a new token) \(none is saved\)| and fix the token file (\S+) \((\S+)\), which comes next and is missing)/i.exec(st.stderr);
+    if (c.shadowed || c.source === null) told(`…and it gives a step, with the source that comes next`, said, advice !== null && json?.next != null);
+    else check("…and no step where no setting is in use to take away", advice === null && json !== null && (json.next === null) === (c.source === "file"));
+    if (advice) {
+      const dropsFlag = /^drop /i.test(advice[1]!);
+      const setAfter = { ...c.set };
+      if (!dropsFlag) delete setAfter[advice[1]!.slice("unset ".length)];
+      const givenAfter = dropsFlag ? [] : given;
+      const after = cli(["--show-token", ...givenAfter], setAfter);
+      const stAfter = cli(["token", "status", ...givenAfter], setAfter);
+      let jsonAfter: TokenStatus | null = null;
+      try { jsonAfter = JSON.parse(stAfter.stdout) as TokenStatus; } catch { /* reported below */ }
+      const got = after.stdout.trim();
+      const kept = advice[2] === "the saved token" ? got === "the-saved-token"
+        : advice[2] === "FIGMA_BRIDGE_TOKEN" ? got === "from-the-variable"
+        : advice[3] !== undefined ? got === fs.readFileSync(advice[3], "utf8").trim() && advice[4] === (givenAfter.length ? "--token-file" : "FIGMA_BRIDGE_TOKEN_FILE")
+        : advice[5] !== undefined ? after.status === 0 && /nothing is saved yet/.test(after.stderr)
+        : after.status === 1 && after.stderr.includes(`${advice[7]}=${advice[6]}: not readable, or empty`);
+      told(`…and after "${advice[0]}", --show-token gives what the step said`, `${said} | then: ${after.status} ${after.stderr.trim()} ${JSON.stringify(jsonAfter)}`,
+        kept && json?.next != null && jsonAfter !== null && json.next.source === jsonAfter.activeSource && json.next.tokenFile === jsonAfter.tokenFile
+        && json.next.tokenFileSetting === jsonAfter.tokenFileSetting && json.next.problem === jsonAfter.problem);
     }
     // Two files, two names: the saved token's file is never called a "token file", which is what the setting points at.
     const lines = st.stderr.split("\n");
     told("…and the saved token's file is named as that, on a line apart from any token file", said,
-      lines.some((l) => l.startsWith("[dtwin] saved token: " + savedFile)) && lines.every((l) => !/token file/.test(l) || (!l.includes(savedFile) && named !== undefined && l.includes(named))));
+      lines.some((l) => l.startsWith("[dtwin] saved token: " + savedFile)) && lines.every((l) => !/token file/.test(l) || (!l.includes(savedFile) && [named, json?.next?.tokenFile].some((f) => typeof f === "string" && l.includes(f)))));
     check("…and the tokens themselves are never printed by status", !/the-saved-token|from-the-token-file|from-the-second-file|from-the-variable/.test(st.stdout + st.stderr));
   }
   fs.rmSync(home, { recursive: true, force: true });

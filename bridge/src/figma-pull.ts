@@ -786,12 +786,14 @@ function tokenStatus(token: TokenSetting): void {
 function tokenStatusLines(st: tokenStore.TokenStatus): string[] {
   // "saved token", never "token file": that name is for the file --token-file or FIGMA_BRIDGE_TOKEN_FILE points at.
   const lines = ["saved token: " + st.path + (st.stored ? "" : " (none saved yet)")];
-  const byFlag = st.tokenFileSetting === "--token-file";
   const viaFile = `the token file ${st.tokenFile} (${st.tokenFileSetting ?? "FIGMA_BRIDGE_TOKEN_FILE"})`;
+  // The step that takes the setting in use away, and what a bridge uses then (token-store.ts fallbackStep).
+  const step = tokenStore.fallbackStep(st);
+  const Step = step ? " " + step[0]!.toUpperCase() + step.slice(1) + "." : "";
   if (st.problem !== undefined) {
     // A bridge does not fall back to the next source here, so neither does this line.
     lines.push(st.tokenFile !== null
-      ? `in use: none — ${viaFile} is missing, not readable, or empty, so no bridge can start. Fix the file, or ${byFlag ? "drop --token-file" : "unset FIGMA_BRIDGE_TOKEN_FILE"}.`
+      ? `in use: none — ${viaFile} is missing, not readable, or empty, so no bridge can start. Fix the file${step ? ", or " + step : ""}.`
       : `in use: none — ${st.problem}`);
   } else {
     lines.push("in use: " + (
@@ -804,9 +806,9 @@ function tokenStatusLines(st: tokenStore.TokenStatus): string[] {
   // The genuinely confusing state: a saved token exists, but another source overrides it, so editing
   // the saved file changes nothing and the user has no way to see why.
   if (st.shadowed) {
-    lines.push(st.activeSource !== "token-file" ? "note: FIGMA_BRIDGE_TOKEN is set, so it WINS over the saved token. Unset it to use the saved one."
-      : byFlag ? "note: --token-file is given, so its token WINS over the saved token. Drop it to use the saved one."
-      : "note: FIGMA_BRIDGE_TOKEN_FILE is set, so its token WINS over the saved token. Unset it to use the saved one.");
+    lines.push((st.activeSource !== "token-file" ? "note: FIGMA_BRIDGE_TOKEN is set, so it WINS over the saved token."
+      : st.tokenFileSetting === "--token-file" ? "note: --token-file is given, so its token WINS over the saved token."
+      : "note: FIGMA_BRIDGE_TOKEN_FILE is set, so its token WINS over the saved token.") + Step);
   }
   if (st.loosePerms) lines.push("warning: " + st.path + " is readable by other users — chmod 600 it.");
   return lines;

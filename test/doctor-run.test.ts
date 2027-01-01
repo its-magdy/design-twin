@@ -33,7 +33,7 @@ const settings = (source: "file" | "ephemeral" = "file"): BridgeSettings => ({
   idleRaw: undefined,
   ephemeralPort: false,
 });
-const tokS: TokenStatus = { path: TOKEN_FILE, stored: true, envSet: false, tokenFile: null, tokenFileSetting: null, activeSource: "file", fingerprint: "abcd1234", loosePerms: false, shadowed: false };
+const tokS: TokenStatus = { path: TOKEN_FILE, stored: true, envSet: false, tokenFile: null, tokenFileSetting: null, activeSource: "file", fingerprint: "abcd1234", loosePerms: false, shadowed: false, next: null };
 
 /** A fake observer that says `holding`, `own` when watched and `daemon` when a daemon is waited on — recording what it was asked. */
 function fake(holding: Holding, own: OwnView = { via: "own", clients: [], badToken: null, expected: "ffff0000" }, daemon: DaemonWait = { status: { daemon: true, pluginConnected: false, clients: [], ...(BRIDGE_VERSION ? { version: BRIDGE_VERSION } : {}) } }) {
@@ -294,7 +294,49 @@ console.log("\ndoctor.run — the token line names the token the settings resolv
       viaFile.token?.status === "ok" && viaFile.token.detail.startsWith(`the token file ${other} (${fp}) OVERRIDES the saved token`) && !viaFile.token.detail.includes(String(fingerprint("the-saved-token"))));
     const unchecked = await tokenLine({ FIGMA_BRIDGE_TOKEN_FILE: other }, { via: "own", clients: [], badToken: null, expected: "ffff0000" });
     check("…with no plugin to prove it: a note whose step unsets FIGMA_BRIDGE_TOKEN_FILE, not FIGMA_BRIDGE_TOKEN",
-      unchecked.token?.status === "warn" && /could not be checked/.test(unchecked.token.detail) && /unset FIGMA_BRIDGE_TOKEN_FILE to go back/.test(unchecked.token.next ?? "") && !/FIGMA_BRIDGE_TOKEN(?!_FILE)/.test(unchecked.token.detail + (unchecked.token.next ?? "")));
+      unchecked.token?.status === "warn" && /could not be checked/.test(unchecked.token.detail) && /unset FIGMA_BRIDGE_TOKEN_FILE to use the saved token/.test(unchecked.token.next ?? "") && !/FIGMA_BRIDGE_TOKEN(?!_FILE)/.test(unchecked.token.detail + (unchecked.token.next ?? "")));
+
+    // The step on the token line is followed: the setting it names is taken away, and the settings a bridge reads must
+    // then resolve the source the step named (it named the saved token whatever else was set).
+    const noPlugin: OwnView = { via: "own", clients: [], badToken: null, expected: "ffff0000" };
+    const refused: OwnView = { via: "own", clients: [], badToken: { at: 1, fingerprint: "11111111" }, expected: "22222222" };
+    const nope = path.join(home, "nope");
+    const mixes: Array<{ name: string; env: NodeJS.ProcessEnv; variable?: true; flag?: string; own: OwnView; status: string }> = [
+      { name: "a token file beside FIGMA_BRIDGE_TOKEN, unchecked", env: { FIGMA_BRIDGE_TOKEN_FILE: other }, variable: true, own: noPlugin, status: "warn" },
+      { name: "a token file beside FIGMA_BRIDGE_TOKEN, refused by the plugin", env: { FIGMA_BRIDGE_TOKEN_FILE: other }, variable: true, own: refused, status: "fail" },
+      { name: "a token file alone, refused by the plugin", env: { FIGMA_BRIDGE_TOKEN_FILE: other }, own: refused, status: "fail" },
+      { name: "FIGMA_BRIDGE_TOKEN alone", env: {}, variable: true, own: noPlugin, status: "warn" },
+      { name: "--token-file beside FIGMA_BRIDGE_TOKEN_FILE", env: { FIGMA_BRIDGE_TOKEN_FILE: other }, flag: path.join(home, "flag-token"), own: noPlugin, status: "warn" },
+      { name: "--token-file beside FIGMA_BRIDGE_TOKEN", env: {}, variable: true, flag: path.join(home, "flag-token"), own: noPlugin, status: "warn" },
+      { name: "--token-file beside a missing FIGMA_BRIDGE_TOKEN_FILE", env: { FIGMA_BRIDGE_TOKEN_FILE: nope }, flag: path.join(home, "flag-token"), own: noPlugin, status: "warn" },
+      { name: "a missing token file beside FIGMA_BRIDGE_TOKEN", env: { FIGMA_BRIDGE_TOKEN_FILE: nope }, variable: true, own: noPlugin, status: "fail" },
+      { name: "a missing token file alone", env: { FIGMA_BRIDGE_TOKEN_FILE: nope }, own: noPlugin, status: "fail" },
+      { name: "a missing --token-file beside FIGMA_BRIDGE_TOKEN_FILE", env: { FIGMA_BRIDGE_TOKEN_FILE: other }, flag: nope, own: noPlugin, status: "fail" },
+    ];
+    fs.writeFileSync(path.join(home, "flag-token"), "from-the-flag-file\n", { mode: 0o600 });
+    for (const m of mixes) {
+      if (m.variable) process.env.FIGMA_BRIDGE_TOKEN = "from-the-variable"; else delete process.env.FIGMA_BRIDGE_TOKEN;
+      const line = (await tokenLine(m.env, m.own, readSettings({ env: m.env, ...(m.flag !== undefined ? { tokenFile: m.flag } : {}) }))).token;
+      const step = /(drop --token-file|unset FIGMA_BRIDGE_TOKEN_FILE|unset FIGMA_BRIDGE_TOKEN)\b(?: to use (the saved token|FIGMA_BRIDGE_TOKEN|the token file (\S+) \((\S+)\))| and fix the token file (\S+) \((\S+)\), which comes next)/.exec(line?.next ?? "");
+      const envAfter = { ...m.env };
+      let flagAfter = m.flag;
+      if (step?.[1] === "drop --token-file") flagAfter = undefined;
+      else if (step?.[1] === "unset FIGMA_BRIDGE_TOKEN_FILE") delete envAfter.FIGMA_BRIDGE_TOKEN_FILE;
+      else if (step) delete process.env.FIGMA_BRIDGE_TOKEN;
+      const then = readSettings({ env: envAfter, ...(flagAfter !== undefined ? { tokenFile: flagAfter } : {}) });
+      const t = then.ok ? then.settings.token : null;
+      const kept = !step || !t ? false
+        : step[2] === "the saved token" ? t.ok && t.resolved.token === "the-saved-token"
+        : step[2] === "FIGMA_BRIDGE_TOKEN" ? t.ok && t.resolved.token === "from-the-variable"
+        : step[3] !== undefined ? t.ok && t.resolved.path === step[3] && t.resolved.setting === step[4]
+        : !t.ok && String(t.error).includes(`${step[6]}=${step[5]}: not readable`);
+      const setting = m.flag !== undefined ? "--token-file" : "FIGMA_BRIDGE_TOKEN_FILE";
+      check(`${m.name}: the step is followed, and a bridge then uses the source it named (${JSON.stringify(line)})`,
+        line?.status === m.status && kept && (!(m.flag ?? m.env.FIGMA_BRIDGE_TOKEN_FILE) || step?.[1] === (m.flag !== undefined ? "drop --token-file" : "unset FIGMA_BRIDGE_TOKEN_FILE"))
+        && (m.status !== "fail" || m.own === refused || line.detail.includes(`(${setting}) is missing`)));
+    }
+    delete process.env.FIGMA_BRIDGE_TOKEN;
+
     fs.rmSync(path.join(home, "bridge-token"));
     const alone = await tokenLine({ FIGMA_BRIDGE_TOKEN_FILE: other }, connected);
     check("a token file with nothing saved: ok, from the file — not \"none saved yet\"",
