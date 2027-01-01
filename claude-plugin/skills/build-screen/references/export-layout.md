@@ -59,7 +59,7 @@ space after the colon, and a hit prints that node's line (keys written after `ch
 - **`design/codeconnect.local.json`** — Figma component → code component, keyed by the stable publish
   **`key`**. Scaffold with `bun --no-install --no-env-file "<scripts>/map-bootstrap.js"
   design/export/design-system/components.local.json --out design/codeconnect.local.json` (re-running
-  merges, never overwrites your edits).
+  merges, never overwrites your edits). *(Older projects keep it at the repo root; `dtwin doctor` finds either. Prefer the `design/` location.)*
 - **`design/tokens.dtcg.json`** (`bun --no-install --no-env-file "<scripts>/tokens.js" <variables file> design/`)
   plus **`design/tokens.json`** overrides — Figma value → your token. The input you feed `tokens.js` changes the
   values (a pulled library's catalog, the defining file's design system, the screen's own `.vars.json`, the merged
@@ -329,7 +329,7 @@ open `design/export/<file>` verbatim, whichever layout you're looking at. Either
   unmap it. Scaffold from the Figma side with `bun --no-install --no-env-file "<scripts>/map-bootstrap.js" design/export/design-system/components.local.json --out design/codeconnect.local.json`, or, from **Code Connect files** in the repo,
   `dtwin seed` writes the legacy name-keyed `design/components.json` (below). Check it with
   the **`design_drift_lint`** MCP tool before building. If it's missing/thin, offer to run those.
-  *(A
+  *(Older projects keep this file at the repo ROOT; `dtwin doctor` finds either and says which. A
   legacy `design/components.json` keyed by component NAME also exists in some projects; it cannot
   detect drift, so prefer `design/codeconnect.local.json` where both are present.)*
 - `design/export/variables.json` — full Figma variable snapshot (for the drift check).
