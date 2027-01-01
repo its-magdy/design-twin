@@ -140,7 +140,7 @@ The plugin only reads until you tick **Allow edits** in its window. Tick it only
 the file through `figma_write`. The setting is per user and covers every file, so untick it when you are done.
 **Review each change first** is on by default: each change waits in the window until you press Apply or Reject (a
 reason you type goes back to Claude), with Show me and, for big or far-reaching changes, Preview on canvas. Untick it to
-let small changes through; a change to a variable, style, main component or locked layer, a change by rule, a delete
+let small changes through; a change to a variable, style, main component or locked layer, a change by rule, a new annotation, a delete
 of a layer it did not create, or one past 25 layers since your last approval, still waits.
 
 ### 3. Check everything

@@ -917,7 +917,7 @@ function previewWrites(ops: WriteOp[], settings: PluginWriteSettings, impact: Im
     });
     // A bulk change by rule always waits, whatever it matches.
     const bulkByRule = ops.some((o) => o.op === "patchWhere");
-    return reviewDecision({ checkbox: review.checkbox, sourceEdits, bulkByRule, lockedLayers: locked ? locked.count : 0, existingDeletes, layers: ids.size + follows, sinceApproval: review.layers });
+    return reviewDecision({ checkbox: review.checkbox, sourceEdits, bulkByRule, annotations: ops.filter((o) => o.op === "annotate").length, lockedLayers: locked ? locked.count : 0, existingDeletes, layers: ids.size + follows, sinceApproval: review.layers });
   })() : null;
   // What a count means is said only when a step has it: a note on every dry run about fields that are not there is paid for each time.
   const has = (k: keyof (typeof steps)[number]): boolean => steps.some((s) => s[k] !== undefined);
@@ -1100,21 +1100,22 @@ registerTool(
       // Kept short on purpose (spec decision 19): every listing of the tools pays for it. The spec, patch and style
       // fields, the replies and the limits are the designtwin plugin's design-in-figma skill (references/grammar.md),
       // and a field this summary leaves out is still checked: the refusal names it by path.
-      "Apply a batch of typed ops to the open Figma file (≤50, in order), checked whole before anything runs. One Cmd-Z undoes a batch (the reply's `undoSteps` when more); a failure partway lists what was put back (`restored`) and what stays (`applied`). Ops: " +
+      "Apply typed ops to the open Figma file (≤50, in order), checked whole first. One Cmd-Z undoes a batch (the reply's `undoSteps` when more); a failure partway lists what went back (`restored`) and what stays (`applied`). Ops: " +
       "createTree {tree|treeFile, page?, section?, createPage?, createSection?, bind?}: a screen as one nested spec in the read export's field names (component+props, variables, text styles). A root `key` makes a re-send update it in place; bind:true binds raw values to the one variable or text style equal to each; a node {type:\"SVG\", svg|svgFile, color?} draws an icon; a COMPONENT root, or COMPONENT_SET with a variant table, makes a local component later specs use by name | " +
       "patch {nodeId, set}: change a node's fields (`font` too); an image is a fill {type:\"image\", file|hash} | " +
       "patchWhere {where:{text|fill|variable|instanceOf|name}, scope?, set, token?}: that patch on every layer a rule matches (scope selection|page|file|[pages]); its dry run counts the matches and gives the token needed over " + RULE_TOKEN_MIN + " | " +
-      "setVariable {variable, values|value} / setStyle {style, set}: edit a local variable or style; its users follow | " +
+      "setVariable {variable, values|value} / setStyle {style, set}: edit a local one; its users follow | " +
       "createVariables {collection, modes?, variables:[[name, type, …a value per mode]]} / createStyles {styles:[{name, kind, set}]}: one table, first in a batch; a name the file has updates in place | " +
       "seedTokens {file, collection?}: those tables from tokens.dtcg.json, tokens.resolver.json or tokens.css | " +
       "setVariableMode {nodeId, collection, mode} / clearVariableMode {nodeId, collection} | " +
       "setReactions {nodeId, reactions} / setFlowStart {nodeId, name} / clearFlowStart {nodeId}: prototype links (read form, replaced whole), flow starts | " +
+      "annotate {nodeId, text}: one more note on a layer, only if the user asks | " +
       "move {nodeId, parentId, index?} / delete {nodeId}: not a locked layer or one inside an instance | " +
       "replaceWithInstance {nodeId, component, props?}: swap a hand-built copy for an instance; alone in its batch | " +
       "createFrame, createText, setFill, setText: one node or property. " +
-      "A refusal names each offending field by path; the full grammar is the designtwin plugin's design-in-figma skill. " +
-      "Unless a batch only creates new things (a re-sent keyed createTree, component or create table does not), dry-run it first (dryRun:true) and apply once the user agrees to the preview. " +
-      "The designer must tick the plugin's 'Allow edits' (a dry run reports editsAllowed). A write may wait for their review (dry run: wouldWait): on {pending, ticket}, call figma_write {ticket} (not the ops) until it answers; cancel:true withdraws it.",
+      "A refusal names each bad field by path; the grammar is the designtwin plugin's design-in-figma skill. " +
+      "Unless a batch only creates new things (a re-sent keyed createTree, component or create table does not), dry-run it first (dryRun:true) and apply once the user agrees. " +
+      "The designer must tick the plugin's 'Allow edits' (dry run: editsAllowed). A write may wait for their review (dry run: wouldWait): on {pending, ticket}, call figma_write {ticket} (not the ops) until it answers; cancel:true withdraws it.",
     inputSchema: {
       ...clientShape,
       // Constrain `op` to the ops the plugin actually implements (writeOpsSchema). Optional only for a ticket poll.

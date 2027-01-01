@@ -18,6 +18,7 @@ import type { PatchTarget } from "./patch";
 import type { RuleTarget } from "./rules";
 import type { ModeTarget } from "./variable-modes";
 import type { ProtoTarget } from "./reactions";
+import { isNoted, type NoteTarget } from "./annotations";
 import type { DeleteTarget, MoveTarget } from "./structure";
 import { createdThisSession } from "./session";
 import { componentHolding, layersDeletedWith, movedComponents } from "./structure";
@@ -38,6 +39,7 @@ export interface ResolvedTargets {
   rules: ReadonlyMap<number, RuleTarget>;
   modes: ReadonlyMap<number, ModeTarget>;
   protos: ReadonlyMap<number, ProtoTarget>;
+  notes: ReadonlyMap<number, NoteTarget>;
   moves: ReadonlyMap<number, MoveTarget>;
   deletes: ReadonlyMap<number, DeleteTarget>;
   variables: ReadonlyMap<number, VariableTarget>;
@@ -408,6 +410,17 @@ export async function readBatch(list: readonly WriteOp[], t: ResolvedTargets): P
           // An instance has its main component's interactions; a flow is its page's, which no instance reads.
           if (p.kind === "reactions") { sets(p.node); await followMainOf(p.node); read.old = { prototype: p.node.reactions.length }; read.destinations = p.destNames.slice(); }
           else read.old = { flow: p.was };
+          break;
+        }
+        // One it has already changes nothing: no lock, no follower.
+        case "annotate": {
+          const a = t.notes.get(i);
+          if (!a) break;
+          read.name = a.node.name;
+          ids.push(a.node.id);
+          if (isNoted(a.node, a.text)) { read.noted = true; counted = []; answered = true; break; }
+          sets(a.node);
+          await followMainOf(a.node);
           break;
         }
         case "setVariable": {

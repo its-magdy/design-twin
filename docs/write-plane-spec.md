@@ -32,7 +32,8 @@ create, within limits and with a delete of one always reviewed (decision 24), is
 written against the page it came from — `capture-page --verify`, the verify step's own expect, probe and compare
 (decision 25) — is built; raw SVG input — a tree spec node `{type: "SVG", svg | svgFile}` drawn by Figma's SVG import,
 its markup checked as untrusted (decision 12) — is built; swapping a layer built by hand as a copy of a component for an
-instance of it — `replaceWithInstance` (#239) — is built)
+instance of it — `replaceWithInstance` (#239) — is built; pinning a question to its layer as an annotation — `annotate`
+(decision 28) — is built)
 Date: 2026-11-11
 
 This document records the design agreed for letting an agent write to a Figma file at the lowest token
@@ -323,6 +324,7 @@ screens.
 | Colour or brand update | change the variable or style once | one op; Figma propagates |
 | Fault in a repeated part | patch the local main component once | one op; instances follow |
 | Wire screens into a prototype | `setReactions` on each layer that reacts, `setFlowStart` on a flow's first frame | one op per layer, after the screens exist |
+| Pin a question to its layer | `annotate`, only when the user asked | one op per question |
 
 6. **Clone and patch.** A spec node may say "copy this node, with these overrides": `{clone: id, edits}`, the
    node's own fields a patch of the copy and each edit a patch of one of its layers (by id, or a name unique in the
@@ -747,7 +749,7 @@ screens.
       component this session made — a `createVariables` / `createStyles` row — `seedTokens` included — that gives a variable or style the file
       has a value other than the one it holds: a change other layers follow; each op's answer is its row's `source` in
       `WRITE_OPS`, and an op whose layer cannot be read then waits), or it is a
-      bulk change by rule (a `patchWhere` sets `bulkByRule`), or it changes a locked layer (decision 27), or it deletes a layer this plugin session did not create
+      bulk change by rule (a `patchWhere` sets `bulkByRule`), or it changes a locked layer (decision 27), or it adds an annotation (decision 28), or it deletes a layer this plugin session did not create
       (decision 24), or the existing layers changed since the
       designer's last approval exceed 25 (fixed). Counted: existing layers a batch patches, moves or deletes (a delete:
       every layer it takes, an instance as one; a keyed
@@ -1286,6 +1288,22 @@ screens.
     - **Dry run.** `writeImpact` gives the locked layers (`locked`), `wouldWait` counts them, and the refusals above are
       `refusedByFile`. A `bind: true` re-send is bound to the file first (`figma-plugin/src/bind.ts`, which only reads), as the
       write does, so both plan the same update: a locked text whose new font no longer binds its style, say, is refused in both.
+28. **An annotation is added, never replaced (#300).** `{op: "annotate", nodeId, text}` puts one Figma annotation on a
+    layer, so a question of `audit-design` can sit where the designer works. (`figma-plugin/src/annotations.ts`)
+    - **Always waits**, whatever "Review each change first" says: everyone who can open the file can read it. The card
+      shows the whole text (at most 1,000 characters). `audit-design` never sends it; an agent does when the user asks.
+    - **The others stay.** Figma sets the list whole, and an annotation can be read with its text twice (`label`,
+      `labelMarkdown`). Each one there goes back with one of them, the markdown when it has it, and with its properties
+      and category. The list is read again: one that came back other fails the op and the list is set as it was. The new
+      one is a `label`: a question can hold `*`, `_` or `#`, which markdown would take for formatting.
+    - **Once.** A text the layer has already, whoever wrote it, is not added again (spaces and line breaks count as one
+      space). The dry run, the card and the reply say so, and the layer then counts as neither locked nor followed.
+    - **Refused** before anything changes: an empty text, a layer whose kind has no annotations (a group, a section, a
+      boolean operation), a layer of a library's component.
+    - **Put back:** an annotation has no id, so the one added is found by its content and only it goes. One the designer
+      added meanwhile stays; the added one, reworded by them, stays and is named. An annotation they add while the card
+      is up does not bring the card up anew, as nothing of it is overwritten.
+    - A layer in a main component is a source edit, as for every op that sets a layer's values.
 
 ## Build order
 

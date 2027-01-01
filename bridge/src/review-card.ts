@@ -70,6 +70,8 @@ export interface OpRead {
   mixed?: string[];
   /** setReactions: each node action's destination by the name the file has, in the op's order */
   destinations?: string[];
+  /** annotate: the layer has this text already, so nothing changes */
+  noted?: true;
   /** replaceWithInstance: what the swap carries over and loses (the layer is `name`) */
   swap?: SwapPlan;
 }
@@ -387,6 +389,12 @@ export function cardLines(ops: readonly WriteOp[], reads: ReadonlyArray<OpRead |
         const was = r && r.old && "flow" in r.old ? r.old.flow : undefined;
         const from = was === undefined ? undefined : typeof was === "string" ? "'" + was + "'" : "none";
         lines.push({ head: named("Frame", r), rows: [{ field: "flow start", to, ...(from !== undefined ? { from } : {}) }], ops: [i] });
+        return;
+      }
+      // The whole text, never cut: it is what everyone with the file will read.
+      case "annotate": {
+        const tail = r && r.noted ? "already there, so nothing changes" : r && r.component !== undefined ? followTail(r) : undefined;
+        lines.push({ head: (r && r.component !== undefined ? mainHead(r) : named("Layer", r)) + ": " + (r && r.noted ? "annotation" : "new annotation") + " “" + String(o.text) + "”", rows: [], ...(tail ? { tail } : {}), ops: [i] });
         return;
       }
       case "setVariable": {

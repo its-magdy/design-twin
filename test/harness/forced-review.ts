@@ -113,6 +113,7 @@ const ON_SOURCE: { [K in WriteOpName]: { names: string; ops(w: World): Promise<W
   setReactions: { names: "Card", ops: (w) => ({ op: "setReactions", nodeId: id(w.n.card), reactions: BACK }) },
   setFlowStart: { names: "", ops: (w) => ({ op: "setFlowStart", nodeId: id(w.n.card), name: "Second" }) },
   clearFlowStart: { names: "", ops: async (w) => { await write(w, [{ op: "setFlowStart", nodeId: id(w.n.card), name: "Second" }]); return { op: "clearFlowStart", nodeId: id(w.n.card) }; } },
+  annotate: { names: "Card", ops: (w) => ({ op: "annotate", nodeId: id(w.n.row), text: "Which icon?" }) },
   createTree: { names: "Card", ops: (w) => keyedInside(w, w.n.body) },
   patch: { names: "Card", ops: (w) => ({ op: "patch", nodeId: id(w.n.row), set: { opacity: 0.5 } }) },
   patchWhere: { names: "", ops: () => ({ op: "patchWhere", where: { name: "*ow" }, set: { opacity: 0.5 } }) },
@@ -135,6 +136,7 @@ const OFF_SOURCE: { [K in WriteOpName]: ((w: World) => Promise<WriteOp> | WriteO
   setReactions: (w) => ({ op: "setReactions", nodeId: id(w.n.inner), reactions: BACK }),
   setFlowStart: (w) => ({ op: "setFlowStart", nodeId: id(w.n.plain), name: "First" }),
   clearFlowStart: (w) => ({ op: "clearFlowStart", nodeId: id(w.n.plain) }),
+  annotate: null, // always waits, as everyone with the file reads it
   createTree: (w) => keyedInside(w, w.n.plain),
   patch: (w) => ({ op: "patch", nodeId: id(w.n.inner), set: { opacity: 0.5 } }),
   patchWhere: null, // always waits, as a bulk change
@@ -169,7 +171,7 @@ export const cases: Case[] = [{
   async run() {
     for (const op of WRITE_OP_NAMES) {
       const f = OFF_SOURCE[op];
-      ok(`[FORCED-NOT] ${op}: a case where nothing follows, unless its row says it always is a source edit (or it always waits by its rule)`, (f === null) === (WRITE_OPS[op].source === "always" || op === "patchWhere"));
+      ok(`[FORCED-NOT] ${op}: a case where nothing follows, unless its row says it always is a source edit (or it always waits by its rule)`, (f === null) === (WRITE_OPS[op].source === "always" || op === "patchWhere" || op === "annotate"));
       if (!f) continue;
       const w = await world();
       const x = await both(w, [await f(w)]);
@@ -197,9 +199,9 @@ export const cases: Case[] = [{
     ok(`[FORCED] in a batch, the component's line stands apart from the ordinary layers' (${mixed.text})`, FORCED.test(mixed.why) && mixed.text.includes(`"head":"Main component 'Card'"`) && mixed.text.includes(`"head":"2 layers"`));
   },
 }, {
-  name: "a library's component: a patch, a mode and interactions are refused up front, and the dry run says so",
+  name: "a library's component: a patch, a mode, interactions and an annotation are refused up front, and the dry run says so",
   async run() {
-    for (const op of ["patch", "setVariableMode", "clearVariableMode", "setReactions"] as const) {
+    for (const op of ["patch", "setVariableMode", "clearVariableMode", "setReactions", "annotate"] as const) {
       const w = await world();
       w.n.card.remote = true;
       const list = [await ON_SOURCE[op].ops(w)];

@@ -187,7 +187,7 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
   remind them to untick it when they are done. Reads and exports work either way.
 - **`figma_write` returns `{pending: true, ticket}`** (or a dry run says `wouldWait: true`) → the write waits for the
   designer's review in the plugin window: **Review each change first** is on (the default), or it edits a variable,
-  style or main component, changes layers by a rule (`patchWhere`), changes a locked layer, deletes a layer this
+  style or main component, changes layers by a rule (`patchWhere`), changes a locked layer, adds an annotation, deletes a layer this
   plugin session did not create, or would take the layers changed since their last approval over 25 (`waitReason` says
   which). Call `figma_write {ticket}` again — not the ops — until it answers, and tell the user it waits for them; with
   no call for 2 min the card is withdrawn. `{ticket, cancel: true}` withdraws it.

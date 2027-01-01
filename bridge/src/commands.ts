@@ -33,6 +33,7 @@ import { checkTree } from "./tree-check.ts";
 import { componentRootOf } from "./component-spec.ts";
 import { imageTableError, type ImageTable } from "./image-spec.ts";
 import { describePlace, placeError } from "./place-spec.ts";
+import { annotationTextError, describeAnnotation } from "./annotation-spec.ts";
 import { checkReactions, describeFlow, describeReactions, flowNameError, isReactionList, reactionRefusal, type WriteReaction } from "./reaction-spec.ts";
 import type { BindCounts } from "./bind-values.ts";
 import { describeSwap, swapBatchError, swapFieldError, type SwapPlan } from "./swap-spec.ts";
@@ -86,7 +87,7 @@ export interface ScreenshotArgs extends NodeArgs {
 }
 
 /** The write ops figma-plugin/src/writes.ts implements (figma_write's Zod enum reads this list). */
-export const WRITE_OP_NAMES = ["createFrame", "createText", "setFill", "setText", "setVariableMode", "clearVariableMode", "setReactions", "setFlowStart", "clearFlowStart", "createTree", "patch", "patchWhere", "move", "delete", "setVariable", "setStyle", "createVariables", "createStyles", "replaceWithInstance"] as const;
+export const WRITE_OP_NAMES = ["createFrame", "createText", "setFill", "setText", "setVariableMode", "clearVariableMode", "setReactions", "setFlowStart", "clearFlowStart", "annotate", "createTree", "patch", "patchWhere", "move", "delete", "setVariable", "setStyle", "createVariables", "createStyles", "replaceWithInstance"] as const;
 export type WriteOpName = (typeof WRITE_OP_NAMES)[number];
 /** One write op (writes.ts applyWrite imports it): only the fields each op actually reads. Every optional
  *  field admits `undefined` because figma_write hands over its Zod-parsed ops as-is, and Zod types an
@@ -222,6 +223,8 @@ export const WRITE_OPS: { readonly [K in WriteOpName]: WriteOpRow } = {
   // A flow is an entry in its page's list, which no instance reads: never a source edit.
   setFlowStart: { effect: "overwrites", required: ["nodeId", "name"], shows: {}, source: "never" },
   clearFlowStart: { effect: "overwrites", required: ["nodeId"], shows: {}, source: "never" },
+  // One annotation more on a layer (annotation-spec.ts). Everyone who can open the file reads it: it always waits.
+  annotate: { effect: "overwrites", required: ["nodeId", "text"], shows: {}, source: "file" },
   createTree: { effect: "creates", required: ["tree"], shows: {}, source: "file" },
   patch: { effect: "overwrites", required: ["nodeId", "set"], shows: {}, source: "file" },
   // A bulk patch by rule (rule-spec.ts): the same `set` on every layer the rule matches within its scope.
@@ -320,6 +323,10 @@ function opPreview(o: WriteOp, index: number): WritePreviewStep {
   if (o.op === "patchWhere") return rulePreview(o, index, missing);
   if (o.op === "move" || o.op === "delete") return structurePreview(o, index, missing);
   if (o.op === "setReactions" || o.op === "setFlowStart" || o.op === "clearFlowStart") return prototypePreview(o, index, missing);
+  if (o.op === "annotate") {
+    const base = { index, op: o.op, effect: row.effect, target: o.nodeId || null };
+    return missing.length ? { ...base, invalid: `missing ${missing.join(", ")}` } : { ...base, change: describeAnnotation(o.nodeId) };
+  }
   if (o.op === "setVariable" || o.op === "setStyle") return sourcePreview(o, index, missing);
   if (o.op === "createVariables" || o.op === "createStyles") return createPreview(o, index, missing);
   if (o.op === "replaceWithInstance") {
@@ -650,7 +657,7 @@ export interface AppliedWrite {
   removed?: number;
   /** createTree, a keyed re-send: how many frames had their layers put in a new order (and gained none) */
   reordered?: number;
-  /** createTree, a keyed re-send: the spec is the one sent last time, so nothing changed */
+  /** createTree, a keyed re-send: the spec is the one sent last time, so nothing changed; annotate: as `annotations` says */
   unchanged?: true;
   /** createTree, a keyed re-send: each layer built anew that a warning names, its old id → its new one */
   rebuilt?: Record<string, string>;
@@ -676,6 +683,8 @@ export interface AppliedWrite {
   /** setFlowStart: the flow the frame starts now (`from`: its old name, when it started one already); clearFlowStart:
    *  `from` is the flow it no longer starts */
   flow?: string;
+  /** annotate: how many annotations the layer has now (with `unchanged`: it had this text already, so none was added) */
+  annotations?: number;
   /** setVariable: the modes it changed, by name */
   modes?: string[];
   /** createVariables: what happened to the collection itself — made, given modes it lacked, or neither */
@@ -849,7 +858,7 @@ export interface WriteImpactStep {
   /** createVariables / createStyles: what it would create and what it would update in place; a component spec: the
    *  component, under create or update */
   plan?: CreatePlan;
-  /** a component spec: what the write would do, in a sentence ("would update component 'Button' in place (3 instances follow)") */
+  /** annotate: that the layer has this text already; a component spec: what the write would do, in a sentence ("would update component 'Button' in place (3 instances follow)") */
   change?: string;
   /** a createTree with `bind`: what the file would bind */
   bind?: BindCounts;
@@ -1135,6 +1144,10 @@ export function writeOpError(o: unknown, i: number): string | null {
   }
   if (op === "setFlowStart") {
     const bad = flowNameError(o.name, at);
+    if (bad !== null) return bad;
+  }
+  if (op === "annotate") {
+    const bad = annotationTextError(o.text, at);
     if (bad !== null) return bad;
   }
   const badSwap = swapFieldError(o, at);

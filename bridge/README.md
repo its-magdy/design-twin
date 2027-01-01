@@ -1224,7 +1224,7 @@ Tools (16): `figma_status`, `figma_list_clients`, `figma_whoami`, `figma_get_sel
 `figma_list_pages`, `figma_list_children`, `figma_export_full`, `figma_export_design_system`, `figma_export_selection`, `figma_export_url`,
 `figma_screenshot` (an on-demand PNG of ONE node — the single-node visual-validation counterpart to the
 export tools' whole-frame reference PNG; see `--screenshot` above),
-`figma_write` (batch of safe ops — createTree (a whole screen in one op, a copy of one with only its differences, rows of instances, named fragments; or a component, or a set of variants from a table, used by name later and updated in place when sent again) / patch (change an existing node by id) / patchWhere (the same patch on every layer a rule matches) / move / delete / replaceWithInstance (a hand-built copy of a component swapped for an instance of it) / setVariable / setStyle (change a local variable or style once, and everything using it follows) / createVariables / createStyles (a design system from nothing: a table of variables or styles in one op, updated in place when sent again) / seedTokens (those tables read from the project's token file on disk) / createFrame / createText / setFill / setText / setVariableMode / clearVariableMode / setReactions / setFlowStart / clearFlowStart (a prototype: what a layer does when tapped, and where a flow starts); **no arbitrary code
+`figma_write` (batch of safe ops — createTree (a whole screen in one op, a copy of one with only its differences, rows of instances, named fragments; or a component, or a set of variants from a table, used by name later and updated in place when sent again) / patch (change an existing node by id) / patchWhere (the same patch on every layer a rule matches) / move / delete / replaceWithInstance (a hand-built copy of a component swapped for an instance of it) / setVariable / setStyle (change a local variable or style once, and everything using it follows) / createVariables / createStyles (a design system from nothing: a table of variables or styles in one op, updated in place when sent again) / seedTokens (those tables read from the project's token file on disk) / createFrame / createText / setFill / setText / setVariableMode / clearVariableMode / setReactions / setFlowStart / clearFlowStart (a prototype: what a layer does when tapped, and where a flow starts) / annotate (one more annotation on a layer); **no arbitrary code
 execution**, unlike some community servers; a `fill` / `color` must be a hex colour — `#rgb`, `#rgba`,
 `#rrggbb` or `#rrggbbaa` with the `#`, never a name like `red` — and anything else is refused (by the
 schema here, and by the plugin for a write from another client) instead of painted as a wrong colour; `dryRun: true` returns a preview of what each op would
@@ -1277,6 +1277,7 @@ the current page):
 | `setReactions` | `nodeId`, `reactions` (the layer's prototype interactions in the read export's form, below) | — |
 | `setFlowStart` | `nodeId` (a frame at the top of its page or in a section), `name` (the flow's) | — |
 | `clearFlowStart` | `nodeId` | — |
+| `annotate` | `nodeId` (a layer), `text` (at most 1,000 characters, below) | — |
 | `createTree` | `tree` (one nested node spec, below), or `treeFile` (a path to the same spec as a JSON file) | `page` (a page's exact name or id; the current page when absent), `section` (a section's exact name on that page, or its id: with no `page`, on whichever page holds it), `createPage` / `createSection` (`true`: make the page or section when the file has none of that name; below), `bind` (`true`: the spec's raw values bound to the file's variables, text styles and paint and effect styles, below) |
 | `patch` | `nodeId`, `set` (the fields to change, below) | — |
 | `patchWhere` | `where` (a rule: `text`, `fill`, `variable`, `instanceOf`, `name`; every one given must hold), `set` (as a patch's) | `scope` (`"selection"`, `"page"` — the current page, the default — `"file"`, or page names or ids), `token` (the dry run's, needed above 25 matches; below) |
@@ -1365,6 +1366,12 @@ a batch that fails; a destination the same batch deletes, moves or drops from a 
 flow ops of one batch are checked in order against each other. Not written yet, each refused by name:
 variable, conditional and media actions, and media triggers. A frame's overlay settings (position, background) are
 read-only to plugins in Figma's API. The full grammar is in the skill's `references/prototype.md`.
+
+`annotate` adds one Figma annotation to a layer, a design question for example. The annotations already on it stay as they
+are; a text it has already is not added again (`unchanged` in the reply, which also counts the layer's `annotations`).
+Everyone who can open the file can read it, so it always waits for the designer's review, and the card shows the whole
+text. It is plain text: markdown signs are kept as typed. A group, a section or a boolean operation has no annotations in
+Figma, and is refused. A put-back removes only the annotation it added. It sets no category, and changes or removes none.
 
 `createTree` creates a whole screen in one op. `tree` is the root frame, written the way the read export writes a
 node: the same field names and values, defaults left out, no ids and no parent references. A node is a `FRAME`, a
@@ -1985,6 +1992,7 @@ resolves against the file then waits on a card in the window instead of running.
 - is a bulk change by rule (`patchWhere`); on Apply its matches are counted again, and the batch is refused when they
   are not the ones the card showed;
 - changes a locked layer, or one inside a locked layer: the card's first line names them;
+- adds an annotation (`annotate`);
 - deletes a layer this plugin session did not create (with everything inside it): only the designer's Undo in Figma
   brings it back, so the card says how many layers go and how many are theirs;
 - takes the existing layers changed since the designer's last approval over **25** (patched, moved, deleted or changed by a keyed re-send — a delete counts every layer it takes — plus the

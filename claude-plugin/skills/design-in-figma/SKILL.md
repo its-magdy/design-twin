@@ -53,6 +53,7 @@ The last column: the files under `references/` to read before composing that job
 | A fault in a repeated part | `patch` the local main component (or a layer inside it) once: its instances follow. | `patch.md`, `sources.md` |
 | A dark or brand version of a frame | `setVariableMode` on the frame (`clearVariableMode` puts it back on the inherited mode). | `variable-modes.md` |
 | Wire screens into a prototype (what a tap opens, an overlay, back, a flow's first screen) | Once the screens exist, `setReactions` on each layer that reacts, and `setFlowStart` on a flow's first frame. Several layers in one call. | `prototype.md` |
+| Pin a question or a note to its layer, **only when the user asked for it** | `annotate {nodeId, text}`, one op per question. It always waits for the designer's review. | `annotate.md` |
 | Move or delete | `move` / `delete` by id, one op per layer, whatever it holds. A delete that takes a layer the designer made always waits for their review (only their Undo brings it back): dry-run it, say what goes, send it on its own. | `move-delete.md` |
 | The project has tokens in code (`tokens.dtcg.json`, `tokens.resolver.json` with its set files, or CSS custom properties in a `.css` file) | `seedTokens {file}`: the MCP server reads the file into variable and style tables, so no value passes through you. Dry-run it first; its `unmapped` lists the tokens it could not seed, and `partly` the ones seeded only in part, each with why. Seed again after the code changes: the reply lists only what changed. Sass, Less and native (Swift, Kotlin, Dart) token files are not read. | `seed-tokens.md` |
 | A file with no design system | Tokens first, as one table: `createVariables` (a collection, its modes — Light, Dark — and every variable, primitives and the semantic names aliasing them), and `createStyles` for the paint, text and effect styles that name those variables. Then a small kit, once: each part a `createTree` whose root is `type: "COMPONENT"` (an icon: one SVG node, its colour bound with `tokens.color`; an input; a card) or `"COMPONENT_SET"` (a button by size × state). The tables and the kit can share one call, but a component that uses another of the kit (a button's icon) goes in the next. Then the screens, composed of the kit's instances by name. | `create-tables.md`, `sources.md`, then `tree.md`, `components.md`, `svg.md` |
@@ -77,7 +78,7 @@ Not available yet — say so to the user instead of improvising one:
 ## The dry-run rule
 
 **Every batch that overwrites — `patch`, `patchWhere`, `setFill`, `setText`, `setVariableMode`, `clearVariableMode`, `setReactions`, `setFlowStart`,
-`clearFlowStart`, `setVariable`,
+`clearFlowStart`, `annotate`, `setVariable`,
 `setStyle`, a `move`, a `delete`, a `replaceWithInstance`, a `createTree` re-sending a `key` (or a component's name) whose result is already in the file, or a `createVariables` /
 `createStyles` / `seedTokens` table into a file that has a design system already — is sent once with `dryRun: true` first. Show the user the preview, and apply only after they agree.** A batch that has landed is undone only by the
 designer's Cmd-Z in Figma.

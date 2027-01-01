@@ -7968,7 +7968,7 @@ var NODE_RULES = {
   reactions: refuse("wire a layer's prototype with a setReactions op once the tree lands (the reply's `handles` give the ids)"),
   variableModes: refuse("set a frame's mode with a setVariableMode op after the tree lands"),
   resolvedModes: refuse("it is read-only (what the frame inherits)"),
-  annotations: NOT_YET,
+  annotations: refuse("add one to the layer with an `annotate` op"),
   devStatus: NOT_YET,
   devStatusNote: NOT_YET,
   css: refuse("it is read-only"),

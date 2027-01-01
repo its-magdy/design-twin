@@ -453,8 +453,8 @@ void (async () => {
         : a.ops[0]?.op === "createTree"
         // A component spec: whether the file makes it or updates its own (figma-plugin/src/component-build.ts componentImpact).
         ? { steps: [{ index: 0, op: "createTree", plan: { create: [], update: ["component set 'Button'"] }, affects: { instances: 3 }, change: "would update component set 'Button' in place (3 instances follow)" }] }
-        : a.ops[0]?.op === "setVariableMode" || a.ops[0]?.op === "setReactions" || a.ops[0]?.op === "clearVariableMode"
-        // A mode or interactions: a source edit only on a main component's layer ("c:2" here; sources.ts writeImpact).
+        : a.ops[0]?.op === "setVariableMode" || a.ops[0]?.op === "setReactions" || a.ops[0]?.op === "clearVariableMode" || a.ops[0]?.op === "annotate"
+        // A mode, interactions or an annotation: a source edit only on a main component's layer ("c:2" here; sources.ts writeImpact).
         ? { steps: a.ops.flatMap((o, index) => (o.nodeId === "c:2" ? [{ index, op: o.op, affects: { instances: 2 } }] : [])) }
         : a.ops[0]?.op === "setFill"
         // A legacy setFill: a source edit only on a main component's layer ("c:2" here; sources.ts writeImpact). "k:1" is
@@ -639,6 +639,9 @@ void (async () => {
       ok(`[REVIEW] …${op.op} asks the plugin: one in a main component waits, one outside does not (${String(inMain.waitReason)})`,
         editsPlugin.commands("writeImpact").length === asked + 2 && inMain.wouldWait === true && /other layers follow/.test(inMain.waitReason ?? "") && inMain.steps[0]?.affects?.instances === 2 && outside.wouldWait === false);
     }
+    const dryNote = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "annotate", nodeId: "c:3", text: "Which icon?" }, { op: "annotate", nodeId: "c:3", text: " " }] } }))) as WritePreview;
+    ok(`[REVIEW] …an annotation always waits, counted as an overwrite; an empty one is invalid (${String(dryNote.waitReason)}; ${JSON.stringify(dryNote.steps)})`,
+      dryNote.wouldWait === true && /^it adds 2 annotations/.test(dryNote.waitReason ?? "") && dryNote.overwrites === 2 && dryNote.invalid === 1 && /^node c:3: one annotation more/.test(dryNote.steps[0]?.change ?? "") && /needs a text/.test(dryNote.steps[1]?.invalid ?? ""));
     const reason = "Use the spacing token instead.";
     const rejectedText = await failText({ ok: false, applied: [], refused: "rejected", reason, error: rejectedMessage(reason) });
     ok(`[REVIEW] a rejected write is an error carrying the designer's reason, not a generic failure (got ${JSON.stringify(rejectedText)})`,

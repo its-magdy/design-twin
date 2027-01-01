@@ -18,6 +18,7 @@ import { readBatch, SHOW_CAP } from "./review-reads";
 import { queueWork } from "./state";
 import { toast } from "./toast";
 import { applyMode, resolveModeOps, type ModeTarget } from "./variable-modes";
+import { applyNote, isNoted, resolveNoteOps, type NoteTarget } from "./annotations";
 import { applyFlow, applyReactions, destinationIds, resolvePrototypeOps, type ProtoTarget } from "./reactions";
 import { buildTree, resolveTreeOps, treeGone, type TreeTarget } from "./tree";
 import { destGone, intoLockedProblems, makeDest, pageHolding } from "./places";
@@ -112,7 +113,7 @@ function consent(): void {
 // resolvePatchOps), a move's node and new parent (structure.ts).
 interface Resolved {
   mode?: ModeTarget | undefined; proto?: ProtoTarget | undefined; tree?: TreeTarget | undefined; patch?: PatchTarget | undefined; move?: MoveTarget | undefined;
-  variable?: VariableTarget | undefined; style?: StyleTarget | undefined; rule?: RuleTarget | undefined; swap?: SwapTarget | undefined;
+  variable?: VariableTarget | undefined; style?: StyleTarget | undefined; rule?: RuleTarget | undefined; swap?: SwapTarget | undefined; note?: NoteTarget | undefined;
 }
 
 /** A node an op just created, as a Change whose undo removes it. */
@@ -147,7 +148,7 @@ async function reachOf(op: WriteOp, r: Resolved, mayGoBack: boolean): Promise<Re
 
 // Every op that changes the file pushes the Change it made onto `changes` (a node created, a value overwritten, a mode
 // set, a tree built, a node moved), so a later failure can undo all of them.
-async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variable, style, rule, swap }: Resolved, changes: Change[]): Promise<AppliedWrite> {
+async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variable, style, rule, swap, note }: Resolved, changes: Change[]): Promise<AppliedWrite> {
   switch (op.op) {
     case "createFrame": {
       const parent = await resolveParent(op.parentId); // before createFrame — no orphan on a bad parent
@@ -320,6 +321,16 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
       asLeft(proto.node);
       changes.push(change);
       return change.applied;
+    }
+    // Resolved up front: the layer exists and can have annotations (annotations.ts).
+    case "annotate": {
+      if (!note) throw new Error("annotate: the op was not resolved before the batch ran");
+      consent();
+      stillAsShown(note.node);
+      if (!isNoted(note.node, note.text)) stillUnlocked(note.node); // one it has already changes nothing
+      const applied = applyNote(note, changes);
+      asLeft(note.node);
+      return applied;
     }
     // Resolved up front: its page exists, its fonts are loaded and its names resolved, so the build makes every node
     // without an await; only setting text styles awaits, and consent is checked after each (tree.ts buildTree). The
@@ -681,6 +692,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     setBatchPlan(creates.plan);
     const modes = await resolveModeOps(list);
     const protos = await resolvePrototypeOps(list);
+    const notes = await resolveNoteOps(list);
     // A `bind: true` spec is bound to the file's variables and text styles (and what the create tables make) first: the
     // bound spec is what resolves, builds and, for a keyed re-send, is compared with the last one (bind.ts).
     const trees = await resolveTreeOps(list, await bindTreeOps(list, creates));
@@ -696,12 +708,12 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     const swaps = await resolveSwapOps(list);
     // A new layer into a locked parent or section (locks.ts); an update in place lands nowhere.
     const locked = await intoLockedProblems(list, (i) => { const t = trees.targets.get(i); return t && !t.update && !keyed.problems.some((p) => p.index === i) ? t.dest : null; });
-    const problems = [...swaps.problems, ...locked, ...imgs.problems, ...creates.problems, ...modes.problems, ...protos.problems, ...trees.problems, ...keyed.problems, ...patches.problems, ...rules.problems, ...structure.problems, ...sources.problems, ...deleteConflicts(list, structure.deletes, structure.moves, protos.targets), ...nestedDeletes(list, structure.deletes, structure.moves),
+    const problems = [...swaps.problems, ...locked, ...imgs.problems, ...creates.problems, ...modes.problems, ...protos.problems, ...notes.problems, ...trees.problems, ...keyed.problems, ...patches.problems, ...rules.problems, ...structure.problems, ...sources.problems, ...deleteConflicts(list, structure.deletes, structure.moves, protos.targets), ...nestedDeletes(list, structure.deletes, structure.moves),
       ...removalConflicts(list, trees.targets, structure.moves, protos.targets), ...moveConflicts(list, protos.targets, structure.moves), ...keyedDeleteConflicts(trees.targets, structure.deletes, structure.moves), ...sectionDeleteConflicts(trees.targets, structure.deletes, structure.moves),
       ...ruleConflicts(rules.targets, trees.targets, structure.deletes, structure.moves)].sort((a, b) => a.index - b.index);
-    return { creates, modes, protos, trees, patches, rules, structure, sources, swaps, problems };
+    return { creates, modes, protos, notes, trees, patches, rules, structure, sources, swaps, problems };
   };
-  const { creates, modes, protos, trees, patches, rules, structure, sources, swaps, problems } = await resolveBatch();
+  const { creates, modes, protos, notes, trees, patches, rules, structure, sources, swaps, problems } = await resolveBatch();
   const firstProblem = problems[0];
   if (firstProblem) {
     // Approved (or previewed) after a wait: the designer may have changed the file while the card was up, so the batch
@@ -721,13 +733,13 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   // now (resolveRuleOps with the card's tokens), and a batch whose matches drifted from the card's was refused above.
   // The designer's review (review.ts, spec decision 18): decided here, once the whole batch resolved (a batch that would
   // be refused never puts a card up) and before anything touches the file (the images and library imports below included).
-  const targets = { trees: trees.targets, patches: patches.targets, rules: rules.targets, modes: modes.targets, protos: protos.targets, moves: structure.moves, deletes: structure.deletes, variables: sources.variables, styles: sources.styles, creates, swaps: swaps.targets };
+  const targets = { trees: trees.targets, patches: patches.targets, rules: rules.targets, modes: modes.targets, protos: protos.targets, notes: notes.targets, moves: structure.moves, deletes: structure.deletes, variables: sources.variables, styles: sources.styles, creates, swaps: swaps.targets };
   const bulkByRule = rules.targets.size > 0;
   /** The batch as a card shows it, read from the file as it is now, and whether it waits. */
   const readCard = async (): Promise<{ view: CardView; wait: boolean; locks: ReadonlySet<string> }> => {
     const reads = await readBatch(list, targets);
     out.layers = reads.layers;
-    const decision = reviewDecision({ checkbox: await reviewWrites(), sourceEdits: reads.sourceEdits, bulkByRule, lockedLayers: reads.locked.length, existingDeletes: existingDeleteCount(structure.deletes.values(), structure.moves), layers: reads.layers, sinceApproval: layersSinceApproval() });
+    const decision = reviewDecision({ checkbox: await reviewWrites(), sourceEdits: reads.sourceEdits, bulkByRule, annotations: notes.targets.size, lockedLayers: reads.locked.length, existingDeletes: existingDeleteCount(structure.deletes.values(), structure.moves), layers: reads.layers, sinceApproval: layersSinceApproval() });
     const lines = cardLines(list, reads.ops.map((o) => o.read));
     const shows: CardView["shows"] = lines.map((l) => {
       const ids: string[] = [];
@@ -995,7 +1007,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   takeRunWarnings(); // none left from an earlier batch that failed
   const resolvedOf = (i: number): Resolved => ({
     mode: modes.targets.get(i), proto: protos.targets.get(i), tree: trees.targets.get(i), patch: patches.targets.get(i), move: structure.moves.get(i),
-    variable: sources.variables.get(i), style: sources.styles.get(i), rule: rules.targets.get(i), swap: swaps.targets.get(i),
+    variable: sources.variables.get(i), style: sources.styles.get(i), rule: rules.targets.get(i), swap: swaps.targets.get(i), note: notes.targets.get(i),
   });
   const running = [...list.entries()].filter(([, op]) => op.op !== "delete" && !isCreateOp(op));
   if (running.length > 1) {

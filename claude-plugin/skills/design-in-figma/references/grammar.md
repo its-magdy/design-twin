@@ -33,6 +33,7 @@ compose an op of it.
 | `seed-tokens.md` | `seedTokens` |
 | `variable-modes.md` | `setVariableMode`, `clearVariableMode` |
 | `prototype.md` | `setReactions`, `setFlowStart`, `clearFlowStart` |
+| `annotate.md` | `annotate` |
 | `move-delete.md` | `move`, `delete` |
 | `swap.md` | `replaceWithInstance` |
 | `locked-layers.md` | what a write does to a layer the designer locked |
@@ -44,7 +45,7 @@ compose an op of it.
 the file; `client` names the file when several are connected (a connId, fileKey or part of the file name).
 
 A write may wait for the designer's review in the plugin window: always while **Review each change first** is on (the
-default), and even with it off for a source edit (`setVariable`, `setStyle`, a create table that changes a variable or style the file has, any op that changes a main component or a layer inside one), a `patchWhere`, a change of a locked layer ([locked-layers.md](locked-layers.md)), a
+default), and even with it off for a source edit (`setVariable`, `setStyle`, a create table that changes a variable or style the file has, any op that changes a main component or a layer inside one), a `patchWhere`, a change of a locked layer ([locked-layers.md](locked-layers.md)), an `annotate`, a
 `delete` or a `replaceWithInstance` that takes a layer this plugin session did not create, or when the layers changed since their last approval would pass 25. The dry run says so (`wouldWait`, `waitReason`). A call holds
 at most 45 s; if they have not answered by then it returns `{pending: true, ticket, why, waited, note}`:
 
@@ -72,6 +73,7 @@ at most 45 s; if they have not answered by then it returns `{pending: true, tick
 | `setReactions` | `nodeId`, `reactions` (the layer's prototype interactions, [prototype.md](prototype.md); they replace the ones it has, `[]` removes them) | — |
 | `setFlowStart` | `nodeId` (a frame at the top of its page), `name` (the flow's) | — |
 | `clearFlowStart` | `nodeId` | — |
+| `annotate` | `nodeId`, `text` (at most 1,000 characters, [annotate.md](annotate.md)) | — |
 | `move` | `nodeId`, `parentId` | `index` (0 first; last when absent) |
 | `delete` | `nodeId` | — |
 | `replaceWithInstance` | `nodeId` (a frame or group built as a copy of a component), `component` (its exact name, key or id; a set or a variant) | `props` (property values by name, as an instance spec's: they win over what is carried over) |
@@ -107,7 +109,7 @@ Refused by name, each with the reason: grid layout, a shadow's blend mode, a pro
 effect (noise, texture, glass), a gradient on a stroke or a run or one with a stop bound to a variable, an image's crop, rotation or filters (an image is a fill, [images.md](images.md)),
 a text bound to a variable (`textTokens`), a property bound to a variable (`propTokens`), rotation, blend modes,
 masks, vector geometry, prototype reactions inside a spec or a patch (`setReactions` sets them), a frame's overlay
-settings (read-only to plugins), annotations, SLOT component properties, a variable value that is a colour with a separate
+settings (read-only to plugins), annotations inside a spec or a patch (`annotate` adds one), SLOT component properties, a variable value that is a colour with a separate
 opacity (`composed`), and a variable's scopes or code syntax. A frame's
 mode inside a spec (`variableModes`) is a `setVariableMode` op after the tree lands.
 

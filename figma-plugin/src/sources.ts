@@ -41,6 +41,7 @@ import { lockedAround } from "./locks";
 import { changesBefore, fontProblems } from "./patch";
 import { isPatchSet } from "../../bridge/src/patch-spec.ts";
 import { replaceProblem } from "./reactions";
+import { isNoted, noteProblem } from "./annotations";
 import { componentHolding, layerNodesDeletedWith, layersDeletedWith, mainsAmong, movedComponents, resolveStructureOps, type DeleteTarget, type MoveTarget } from "./structure";
 
 /** A setVariable whose variable, modes and values resolved. */
@@ -187,7 +188,7 @@ function layerChanged(op: WriteOp): string | undefined {
   return LAYER_OPS.indexOf(op.op) >= 0 ? op.nodeId || undefined : undefined;
 }
 /** The ops that set a layer's own values, named by `nodeId`. */
-export const LAYER_OPS: ReadonlyArray<WriteOp["op"]> = ["patch", "setVariableMode", "clearVariableMode", "setReactions", "setFill", "setText"];
+export const LAYER_OPS: ReadonlyArray<WriteOp["op"]> = ["patch", "setVariableMode", "clearVariableMode", "setReactions", "annotate", "setFill", "setText"];
 /** Why a change to `node` would change a library's component (refused), or null. */
 export function libraryComponentProblem(node: BaseNode): string | null {
   const c = componentOf(node);
@@ -333,7 +334,7 @@ export async function resolveSourceOps(ops: readonly WriteOp[], lookups: Lookups
     const bad = (message: string): void => { problems.push({ index, op: op.op, message }); };
     // A change to a layer of a library's component is refused here, as the dry run says (writeImpact); it cannot be changed
     // in this file. (A legacy setFill / setText fails as it runs: Figma refuses it.)
-    if ((op.op === "patch" || op.op === "setVariableMode" || op.op === "clearVariableMode" || op.op === "setReactions") && op.nodeId) {
+    if ((op.op === "patch" || op.op === "setVariableMode" || op.op === "clearVariableMode" || op.op === "setReactions" || op.op === "annotate") && op.nodeId) {
       let nd: BaseNode | null = null;
       try { nd = await nodeById(op.nodeId); } catch { nd = null; }
       const lib = nd ? libraryComponentProblem(nd) : null;
@@ -922,8 +923,9 @@ export async function writeImpact(ops: readonly WriteOp[]): Promise<WriteImpactR
           steps.push({ index, op: op.op, affects: { instances: 0 } });
           continue;
         }
-        const fixed = nd && op.op === "setReactions" ? replaceProblem(nd) : null; // as the write refuses it
+        const fixed = nd && op.op === "setReactions" ? replaceProblem(nd) : nd && op.op === "annotate" ? noteProblem(nd) : null; // as the write refuses it
         if (fixed !== null) { steps.push({ index, op: op.op, problem: fixed }); continue; }
+        if (nd && op.op === "annotate" && isNoted(nd, op.text)) { steps.push({ index, op: op.op, change: "it has this annotation already, so nothing changes" }); continue; }
         const font = nd && nd.type === "TEXT" && op.op === "patch" && isPatchSet(op.set) ? await fontProblems(nd, op.set.font, loadFont) : [];
         if (font.length) { steps.push({ index, op: op.op, problem: font.join("; ") }); continue; }
         const c = nd ? componentOf(nd) : null;

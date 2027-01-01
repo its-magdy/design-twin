@@ -290,6 +290,8 @@ report the pair once, not once per screen.
    other questions — not the whole report. Then list **every command you ran**, in order, marking any
    that reached Figma (there should be none without `--live`) — the caller sees none of this skill's
    work otherwise. Offer to build with the stated defaults (`/designtwin:build-screen`) or wait for answers.
+   Say in a sentence that the questions can also be pinned to their layers in Figma, where everyone with the file can
+   read them, if the user asks: `/designtwin:design-in-figma` does that (`annotate`). Never do it from here.
 
 ## Rules
 

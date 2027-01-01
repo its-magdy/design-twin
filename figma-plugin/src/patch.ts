@@ -187,13 +187,13 @@ export async function checkBeforeApply(t: PatchTarget): Promise<void> {
 }
 
 /** An op before `index` in the batch can change the layout, parents, child lists or variants the checks of a later op
- *  read (everything but a variable-mode op, a prototype op and a delete, which runs last). */
+ *  read (everything but a variable-mode op, a prototype op, an annotation and a delete, which runs last). */
 export function changesBefore(ops: readonly WriteOp[], index: number): boolean {
   return ops.slice(0, index).some((o) => !leavesLayout(o));
 }
-/** An op that changes no layer's layout, parent, children or variant: a variable mode, a prototype interaction, a flow. */
+/** An op that changes no layer's layout, parent, children or variant: a variable mode, a prototype interaction, a flow, an annotation. */
 export function leavesLayout(o: WriteOp): boolean {
-  return o.op === "setVariableMode" || o.op === "clearVariableMode" || o.op === "setReactions" || o.op === "setFlowStart" || o.op === "clearFlowStart" || o.op === "delete";
+  return o.op === "setVariableMode" || o.op === "clearVariableMode" || o.op === "setReactions" || o.op === "setFlowStart" || o.op === "clearFlowStart" || o.op === "annotate" || o.op === "delete";
 }
 
 /** The text style a whole text has now (null when it has none, or several). */
