@@ -13,6 +13,7 @@ import { PLUGIN_REDIAL_MS } from "../bridge/src/timeouts.ts";
 import { UI_HTML, renderUiHtml } from "../figma-plugin/build-options.ts";
 import type { ReviewCardLine } from "../figma-plugin/src/messages.ts";
 import { REVIEW_LAYER_LIMIT, reviewDecision, type ReviewFacts } from "../bridge/src/review-policy.ts";
+import { lockedLayers, lockedLine } from "../bridge/src/lock-spec.ts";
 
 // The window as build.ts makes it from the current ui.template.html + src/relay.ts, so a stale committed ui.html
 // cannot pass here; the freshness check below fails on one instead.
@@ -625,7 +626,7 @@ check("the review card and its controls are in the markup, hidden until a write 
   const WAITS: Record<Exclude<keyof ReviewFacts, "checkbox">, { alone: Partial<ReviewFacts>; said: RegExp }> = {
     sourceEdits: { alone: { sourceEdits: 1 }, said: /a variable, a style or a main component/ },
     bulkByRule: { alone: { bulkByRule: true }, said: /picked by a rule/ },
-    lockedLayers: { alone: { lockedLayers: 1 }, said: /a locked layer/ },
+    lockedLayers: { alone: { lockedLayers: 1 }, said: /a change to a locked layer or one inside it,/ },
     existingDeletes: { alone: { existingDeletes: 1 }, said: /a delete of a layer Claude Code did not make/ },
     layers: { alone: { layers: REVIEW_LAYER_LIMIT + 1 }, said: new RegExp("since your last approval over " + REVIEW_LAYER_LIMIT + "\\b") },
     sinceApproval: { alone: { sinceApproval: REVIEW_LAYER_LIMIT, layers: 1 }, said: new RegExp("since your last approval over " + REVIEW_LAYER_LIMIT + "\\b") },
@@ -634,6 +635,9 @@ check("the review card and its controls are in the markup, hidden until a write 
   for (const [fact, w] of Object.entries(WAITS)) {
     check(`with the box clear a batch waits for ${fact} alone, and the hint says so`, reviewDecision({ ...quiet, ...w.alone }).wait && w.said.test(hint));
   }
+  // A layer inside a locked layer is one of the locked layers the policy counts (lock-spec.ts `inside`), so the hint names it.
+  check("a layer inside a locked layer counts as locked, and the hint names it",
+    /^Changes 1 locked layer: .* \(inside the locked /.test(lockedLine(lockedLayers([{ id: "1:2", name: "Title", inside: "Header" }]))) && / or one inside it\b/.test(hint));
   const listed = (/Even with it off, these wait: (.*)\.$/.exec(hint)?.[1] ?? "").split(/, (?:and )?(?=a (?:change|delete) )/);
   check(`the hint lists one thing per reason the policy has, no more (${listed.length})`, listed.length === new Set(Object.values(WAITS).map((w) => w.said.source)).size);
 }

@@ -155,7 +155,8 @@ list of merged PRs.
   - The note about a daemon from before plugin versions said to restart it with `dtwin serve --stop`, which the CLI
     refuses. It says `dtwin --stop`.
   - The plugin window's hint under **Review each change first** lists everything that waits with the box clear. A
-    change to a locked layer, a change by rule and a delete of a layer Claude Code did not make were missing.
+    change to a locked layer or one inside it, a change by rule and a delete of a layer Claude Code did not make were
+    missing.
   - `dtwin seed --help` names `<outDir>/export/design-system.json`, which a run reads first, before the flat layout's.
   - `capture-page --help`, the capture report's `candidatesNote` and the README say a candidate's copies can be swapped
     in place with `replaceWithInstance`. They gave only mapping the component and capturing again.
