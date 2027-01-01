@@ -88,7 +88,7 @@ bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/capture-page.js" -
 - `--width` takes one width or several (one screen each); `--height` is the viewport's (800), and the whole document's
   height is captured. `--root "<css selector>"` captures one part (a section, the main column) at that element's box.
   `--ready "<selector>"` waits for an element to show before reading the page; `--name` sets the files' slug.
-  `--map <file>` names the component map (default `design/codeconnect.local.json`, then a root `codeconnect.local.json`;
+  `--map <file>` names the component map (default `design/codeconnect.local.json`;
   none: no instances), `--no-instances` reads no component, `--no-bind` leaves `bind` off the printed ops.
 - It writes `design/capture/<name>@<width>.json` (a tree spec per width), `design/capture/images/` (every picture: a
   PNG, JPEG or GIF as the page loaded it, anything else — WebP, SVG, an inline `<svg>`, a `<canvas>` — as a PNG of that

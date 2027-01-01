@@ -1334,7 +1334,7 @@ registerTool(
     description:
       "Check a codeconnect.local.json map against the design export for DRIFT, and report snapshot staleness. Joins on the stable publish `key`, so it catches the case Figma's own Code Connect ships silently (its node-id join misses renamed/republished components — issue #337): orphaned map entries, unmapped components, stale or uncovered props, kind/enum mismatches. Also warns when the export on disk is older than --max-age. Run it before building a screen (so you find out the map is wrong BEFORE generating code against it) and in CI/pre-commit. Needs NO Figma connection.",
     inputSchema: {
-      map: z.string().optional().describe("Path to the map, relative to the server's start directory. Default: design/codeconnect.local.json (or a root codeconnect.local.json an older project still has)."),
+      map: z.string().optional().describe("Path to the map, relative to the server's start directory. Default: design/codeconnect.local.json."),
       maxAgeHours: z.number().optional().describe("Warn if the export snapshot is older than this many hours. Omit for the built-in default."),
       catalogs: tolerantStringArray().optional().describe("More component catalog file(s) the map may point into, relative to the server's start directory — the CLI's --catalog (e.g. a library's components.json kept outside the export). components.library.json and every pulled library are read without it."),
       screens: tolerantStringArray().optional().describe("Screen export JSON file(s) (e.g. design/export/pages/<Page>/<Screen>__<id>.json), relative to the server's start directory — the CLI's --screen. Adds `screenCoverage`: how many of the component sets placed on THOSE screens your map covers (by key), with the same warnings the CLI prints. The number that matters before building a screen."),
@@ -1345,7 +1345,7 @@ registerTool(
   guarded(async (a) => {
     // Every path is held inside the server's start directory; reading, checking and linting them is the CLI's
     // own run (design-to-code/drift-lint.ts runDriftLint), so the two cannot disagree on what a file means.
-    // The project layout's map (design/codeconnect.local.json), or the root copy an older project still has.
+    // The project layout's map (design/codeconnect.local.json).
     const mapFile = assertInsideCwd(a.map || findMapFile(process.cwd()).rel, "map");
     const catalogFile = componentCatalogFile(a.exportDir);
     const run = (await driftLintLayer()).runDriftLint({

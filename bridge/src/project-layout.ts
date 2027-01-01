@@ -35,7 +35,6 @@ export const EXPORT_SUBDIR = "export";
 export const EXPORT_DIR = path.join(DESIGN_DIR, EXPORT_SUBDIR);
 export const TARGET_FILE = path.join(DESIGN_DIR, "target.json");
 export const MAP_FILE = path.join(DESIGN_DIR, "codeconnect.local.json");
-export const LEGACY_MAP_FILE = "codeconnect.local.json"; // the repo-root map of projects that predate design/
 export const PLAN_DIR = path.join(DESIGN_DIR, "plan");
 export const AUDIT_DIR = path.join(DESIGN_DIR, "audit");
 export const VERIFY_DIR = path.join(DESIGN_DIR, "verify");
@@ -112,22 +111,17 @@ export function findExportDir(cwd: string): ExportDirInfo {
   return { dir: modern, layout: "none", rel: EXPORT_DIR };
 }
 
-// The component map moved from the repo root into design/. An existing project's root copy is still
-// the real one — finding it and saying so beats writing a second map beside it and linting the wrong one.
 export interface MapFileInfo {
   file: string;
   rel: string;
-  legacy: boolean;
-  /** Present (true) only when neither location holds a map; `file` is then where a new one goes. */
+  /** Present (true) only when there is no map; `file` is then where a new one goes. */
   missing?: true;
 }
 
 export function findMapFile(cwd: string): MapFileInfo {
   const modern = path.join(cwd, MAP_FILE);
-  if (fs.existsSync(modern)) return { file: modern, rel: MAP_FILE, legacy: false };
-  const legacy = path.join(cwd, LEGACY_MAP_FILE);
-  if (fs.existsSync(legacy)) return { file: legacy, rel: LEGACY_MAP_FILE, legacy: true };
-  return { file: modern, rel: MAP_FILE, legacy: false, missing: true };
+  if (fs.existsSync(modern)) return { file: modern, rel: MAP_FILE };
+  return { file: modern, rel: MAP_FILE, missing: true };
 }
 
 // The plan files in a plan directory (PLAN_DIR, or one a caller names): every `*.json` name, sorted so every

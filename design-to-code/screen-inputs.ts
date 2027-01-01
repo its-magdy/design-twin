@@ -11,7 +11,7 @@
 //   - design system: --design-system, else the design-system/ of the export the first screen sits in, else — for a screen
 //     in no export at all — that of the cwd's export (project-layout.ts findExportDir); never another export's beside a
 //     screen whose own has none. Read in either layout (design-system-dir.ts readDesignSystemDir).
-//   - map: --map (read fail-loud), else design/codeconnect.local.json or ./codeconnect.local.json; a found map that is
+//   - map: --map (read fail-loud), else design/codeconnect.local.json; a found map that is
 //     broken only labels nothing (a warning), since it labels proposals and decides nothing.
 //   - siblings: every other screen the export indexes (bridge/src/export-reader.ts), read only when a report has proposals.
 //
