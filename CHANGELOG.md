@@ -67,6 +67,17 @@ list of merged PRs.
     and an export whose `truncated` is `true` or whose colours are `{r, g, b, a}` objects.
 - The reply of a keyed re-send has no `notRemoved`. It listed layers stamped without their own id, and no released plugin
   made any.
+- **What was kept for formats older than 0.1.0 is gone.** No release wrote them, so a project that started with a
+  released version has none.
+  - `verify-screen --migrate` (and `--apply`), which renamed verify sets from before sets were named by node. An
+    expectation that is not named `<Layer>__<id>` is still refused: re-run `--expect`, or rename the set's files by hand.
+    `--status`, `--expect`, `resolve-screen` and the Stop hook no longer mention such sets.
+  - A `verification.recorded` block with no `schema` is no longer read as an older record. The Stop hook blocks on it, and
+    `--compare --record-plan` writes it anew.
+  - A `<set>.status.json` with no `schema`, written by hand, is read as no status.
+  - A Stop hook record whose plan hash also covered `verification` no longer counts: the hook checks the plan again.
+  - `auditGate.overridden` no longer takes a blocker by its position (`missing-font#0`). The Stop hook lists such a
+    blocker as not overridden: name it by its `id` (`missing-font@1:2`).
 
 ### Added
 
@@ -142,20 +153,6 @@ list of merged PRs.
 - **The docs and the skills say what 0.4.0 does.** Every guide, reference and skill was checked against the code.
   About a hundred statements were corrected or completed: which writes wait for review, what a dry run returns, the
   files a pull writes, the `display_p3` colour profile value, audit finding codes, quoted error messages and limits.
-
-### Removed
-
-- **What was kept for formats older than 0.1.0 is gone.** No release wrote them, so a project that started with a
-  released version has none.
-  - `verify-screen --migrate` (and `--apply`), which renamed verify sets from before sets were named by node. An
-    expectation that is not named `<Layer>__<id>` is still refused: re-run `--expect`, or rename the set's files by hand.
-    `--status`, `--expect`, `resolve-screen` and the Stop hook no longer mention such sets.
-  - A `verification.recorded` block with no `schema` is no longer read as an older record. The Stop hook blocks on it, and
-    `--compare --record-plan` writes it anew.
-  - A `<set>.status.json` with no `schema`, written by hand, is read as no status.
-  - A Stop hook record whose plan hash also covered `verification` no longer counts: the hook checks the plan again.
-  - `auditGate.overridden` no longer takes a blocker by its position (`missing-font#0`). The Stop hook lists such a
-    blocker as not overridden: name it by its `id` (`missing-font@1:2`).
 
 ## [0.4.0] - 2026-12-30
 
