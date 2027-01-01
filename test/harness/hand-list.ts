@@ -333,6 +333,40 @@ export const cases: Case[] = [{
     ok(`[LATE-EDIT] an older edit, a component's new default and a frame laid out anew in the same batch: lands (${String(x.error)}; ${said(x.applied[1]?.handEdits)})`, x.ok && said(x.applied[1]?.handEdits) === "T: loses font size | Gone: loses words");
   },
 }, {
+  name: "re-send: auto-layout turned on or off leaves a frame the size a fresh build gives it, so nothing is listed (#558)",
+  async run() {
+    const flex = { layout: { display: "flex" } }, box = { box: { w: 120, h: 80 } };
+    const design = (f: Spec, more: Spec = {}): Spec => ({ key: "k", name: "S", box: { w: 400, h: 400 }, ...flex, ...more, children: [{ name: "F", handle: "f", children: [{ text: "Hi", name: "T" }], ...f }] });
+    const size = (n: FakeNode): string => [n.width, n.height, n.layoutSizingHorizontal, n.layoutSizingVertical].join(" ");
+    const world = (): Promise<World> => treeWorld({ kit: true, rich: true, grows: true, layout: true, extra: { clientStorage: { reviewWrites: false } } });
+    type Row = readonly [what: string, was: Spec, now: Spec, edit: ((n: FakeNode) => void) | null, want: string, list: string];
+    const ROWS: readonly Row[] = [
+      ["turned on", box, { ...box, ...flex }, null, "120 80 FIXED FIXED", "none"],
+      ["turned on, with a width that hugs", box, { ...box, ...flex, widthMode: "hug" }, null, "12 80 HUG FIXED", "none"],
+      ["turned on, with a width that fills", { ...box, widthMode: "fill" }, { ...box, ...flex, widthMode: "fill" }, null, "400 80 FILL FIXED", "none"],
+      ["turned off", { ...box, ...flex }, box, null, "120 80 FIXED FIXED", "none"],
+      ["turned off, with a width that fills", { ...box, ...flex, widthMode: "fill" }, { ...box, widthMode: "fill" }, null, "400 80 FILL FIXED", "none"],
+      ["turned on, resized by hand", box, { ...box, ...flex }, (n) => { call(n, "resize", 150, 90); }, "150 90 FIXED FIXED", "F: keeps size"],
+      ["turned off, resized by hand", { ...box, ...flex }, box, (n) => { call(n, "resize", 150, 90); }, "150 90 FIXED FIXED", "F: keeps size"],
+    ];
+    for (const [what, was, now, edit, want, list] of ROWS) {
+      const w = await world(), f = await world();
+      await build(w, design(was)); await build(f, design(now));
+      if (edit) edit(named(w, "F"));
+      const r = await send(w, [tree(design(now))]), n = named(w, "F"), again = await send(w, [tree(design(now, { opacity: 0.5 }))]);
+      ok(`[HAND-LAYOUT] ${what}: ${want} (${size(n)}; fresh ${size(named(f, "F"))}; ${String(r.error)})`, r.ok && size(n) === want && (edit !== null || size(named(f, "F")) === want));
+      ok(`[HAND-LAYOUT] …and the next re-send lists ${list} (${said(again.applied[0]?.handEdits)})`, again.ok && said(again.applied[0]?.handEdits) === list);
+    }
+    // Put back with its batch, and a plain patch still hugs as Figma does.
+    const w = await world();
+    await build(w, design(box));
+    w.trap.add("opacity=0.13");
+    const gone = await send(w, [tree(design({ ...box, ...flex })), { op: "patch", nodeId: String(named(w, "T").id), set: { opacity: 0.13 } }]);
+    ok(`[HAND-LAYOUT] a batch that fails leaves it as it was (${size(named(w, "F"))}, ${String(named(w, "F").layoutMode)})`, !gone.ok && (gone.restored ?? []).length > 0 && size(named(w, "F")) === "120 80 FIXED FIXED" && named(w, "F").layoutMode === "NONE");
+    const r = await send(w, [{ op: "patch", nodeId: String(named(w, "F").id), set: { layout: { display: "flex" } } }]);
+    ok(`[HAND-LAYOUT] a plain \`patch\` still hugs (${size(named(w, "F"))})`, r.ok && size(named(w, "F")) === "12 20 HUG HUG");
+  },
+}, {
   name: "re-send: a long layer name is cut in the list and in every sentence alike (#558)",
   async run() {
     const w = await file(), long = "A paragraph of body copy that names its own layer", cut = long.slice(0, 39) + "…";

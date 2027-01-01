@@ -666,6 +666,7 @@ export async function resolveKeyed(ops: readonly WriteOp[], targets: ReadonlyMap
       // the frames above it.
       const p = await resolvePatchNode(u.ref, u.set, true, loadFont, say, false, true);
       if (!p) continue;
+      if (u.set.layout) p.sized = [u.spec.widthMode, u.spec.heightMode];
       p.refs = t.refs; // every name the update uses is in the new spec, which resolveTreeOps resolved
       patches.set(i, p);
     }

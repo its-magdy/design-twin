@@ -161,6 +161,8 @@ list of merged PRs.
 
 ### Fixed
 
+- Sending a keyed design again with auto-layout turned on for a frame no longer shrinks the frame to its content, and
+  turning it off no longer fixes a side that fills: the frame keeps its size, as in a fresh build (#558).
 - `capture-page` no longer loses a shadow beside a ring without saying so (#298). It was neither written nor counted.
 - The Stop hook no longer blocks a build for a colour in the generated `tokens.css` whose token has a Chinese, Arabic or
   other non-Latin name, and no longer reports such a token as declared nowhere. The plan skeleton joins those tokens to the

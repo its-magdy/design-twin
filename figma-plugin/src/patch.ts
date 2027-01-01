@@ -67,6 +67,9 @@ export interface PatchTarget {
    *  the paints and the effects, as a shadow's spread depends on it (Figma draws one only on a frame that clips and has a
    *  visible fill) */
   clipWas?: boolean;
+  /** a keyed update's frame: its sizing modes in the spec. Turning auto-layout on makes Figma hug the frame both ways, and
+   *  turning it off fixes a side that fills; here it keeps the size and the sides that fill, as a fresh build has them */
+  sized?: readonly [width: string | undefined, height: string | undefined];
 }
 
 /** A node field by name: read as unknown and written through its setter. The fields a patch keeps and puts back are
@@ -1101,6 +1104,7 @@ async function setFields(t: PatchTarget, consent: () => void, kept?: Restore): P
   if (set.opacity !== undefined) setF(n, "opacity", set.opacity);
   const l = set.layout;
   if (l && "layoutMode" in n) {
+    const flexed = isFlex(n), width = n.width, height = n.height, was = [n.layoutSizingHorizontal, n.layoutSizingVertical];
     if (l.mode === "absolute") n.layoutMode = "NONE";
     else {
       const dir = directionAfter(n, set);
@@ -1120,6 +1124,13 @@ async function setFields(t: PatchTarget, consent: () => void, kept?: Restore): P
       if (track !== undefined) setF(n, "counterAxisSpacing", track);
       if (l.alignContent) setF(n, "counterAxisAlignContent", l.alignContent === "space-between" ? "SPACE_BETWEEN" : "AUTO");
       if (l.reverseZ !== undefined) setF(n, "itemReverseZIndex", l.reverseZ);
+    }
+    if (t.sized && flexed !== isFlex(n)) {
+      if (!flexed) n.resize(width, height);
+      (["layoutSizingHorizontal", "layoutSizingVertical"] as const).forEach((k, i) => {
+        const want = was[i] === "FILL" && isFlex(n.parent) ? "FILL" : !flexed && t.sized && t.sized[i] === "hug" ? "HUG" : "FIXED";
+        if (n[k] !== want) n[k] = want;
+      });
     }
   }
   const box = set.box;

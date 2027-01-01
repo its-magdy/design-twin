@@ -13985,6 +13985,7 @@
     if (set.opacity !== void 0) setF(n, "opacity", set.opacity);
     const l = set.layout;
     if (l && "layoutMode" in n) {
+      const flexed = isFlex2(n), width = n.width, height = n.height, was = [n.layoutSizingHorizontal, n.layoutSizingVertical];
       if (l.mode === "absolute") n.layoutMode = "NONE";
       else {
         const dir = directionAfter(n, set);
@@ -14004,6 +14005,13 @@
         if (track !== void 0) setF(n, "counterAxisSpacing", track);
         if (l.alignContent) setF(n, "counterAxisAlignContent", l.alignContent === "space-between" ? "SPACE_BETWEEN" : "AUTO");
         if (l.reverseZ !== void 0) setF(n, "itemReverseZIndex", l.reverseZ);
+      }
+      if (t.sized && flexed !== isFlex2(n)) {
+        if (!flexed) n.resize(width, height);
+        ["layoutSizingHorizontal", "layoutSizingVertical"].forEach((k, i) => {
+          const want = was[i] === "FILL" && isFlex2(n.parent) ? "FILL" : !flexed && t.sized && t.sized[i] === "hug" ? "HUG" : "FIXED";
+          if (n[k] !== want) n[k] = want;
+        });
       }
     }
     const box = set.box;
@@ -19183,6 +19191,7 @@
         }
         const p = await resolvePatchNode(u.ref, u.set, true, loadFont, say2, false, true);
         if (!p) continue;
+        if (u.set.layout) p.sized = [u.spec.widthMode, u.spec.heightMode];
         p.refs = t.refs;
         patches.set(i, p);
       }
