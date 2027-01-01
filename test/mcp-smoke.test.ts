@@ -508,7 +508,7 @@ void (async () => {
     const drySource = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: sourceOps } }))) as WritePreview;
     ok("[SOURCE] a source edit's dry run carries the plugin's count and the file's refusal, and says a count may be low",
       drySource.steps[0]?.affects?.nodes === 24 && drySource.steps[0].affects.variables === 1 && /another library file/.test(drySource.steps[1]?.refusedByFile ?? "")
-      && drySource.refusedByFile === 1 && /`affects` counts what follows/.test(drySource.note) && /page 'Old' could not be read/.test(drySource.note)
+      && drySource.refusedByFile === 1 && /`affects` counts what follows/.test(drySource.note) && !/`(match|plan|bind|slotsLeft|changedLayers)`/.test(drySource.note) && /page 'Old' could not be read/.test(drySource.note)
       && JSON.stringify(editsPlugin.commands("writeImpact").at(-1)?.args).includes('"variable":"color/brand","value":"#2563eb"') && editsPlugin.commands("write").length === writesBeforeDry);
     const createOps = [{ op: "createVariables", collection: "Tokens", modes: ["Light", "Dark"], variables: [["color/bg", "color", "#ffffff", "#111111"]] },
       { op: "createStyles", styles: [{ name: "Card", kind: "effect", set: { effects: [{ type: "drop_shadow", color: "#00000040", offset: { x: 0, y: 2 }, radius: 8 }] } }] }];
@@ -516,9 +516,10 @@ void (async () => {
     ok("[CREATE] a create table's dry run: its sentence, the plugin's plan of what it makes and what it updates, through the tool",
       dryCreate.creates === 2 && dryCreate.invalid === 0 && /^collection 'Tokens' \(modes 'Light', 'Dark'\): 1 variable \(1 color\)/.test(dryCreate.steps[0]?.change ?? "")
       && JSON.stringify(dryCreate.steps[0]?.plan) === JSON.stringify({ create: ["collection 'Tokens'", "color/bg"], update: [] }) && JSON.stringify(dryCreate.steps[1]?.plan?.update) === JSON.stringify(["Card"])
-      && /a create table's `plan` lists the names/.test(dryCreate.note) && editsPlugin.commands("write").length === writesBeforeDry);
+      && /`plan` lists the names it would create, and the ones the file has, updated in place/.test(dryCreate.note) && !/`(match|bind|slotsLeft|changedLayers)`/.test(dryCreate.note) && editsPlugin.commands("write").length === writesBeforeDry);
     const dryBadTable = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "createVariables", collection: "T", modes: ["A", "B"], variables: [["x", "color", "#fff"]] }] } }))) as WritePreview;
     ok("[CREATE] a table short of a mode's value is invalid in the dry run, naming the row", dryBadTable.invalid === 1 && /variables\[0\]: 'x' has 1 value, and `modes` lists 2/.test(dryBadTable.steps[0]?.invalid ?? ""));
+    ok(`[CREATE] …said once, on the step: the note neither repeats it nor says no plugin answered (got ${JSON.stringify(dryBadTable.note)})`, !dryBadTable.note.includes("has 1 value") && !/connect it/.test(dryBadTable.note));
     const componentOps = [{ op: "createTree", tree: { type: "COMPONENT_SET", name: "Button", props: { Label: { type: "TEXT", default: "Button" } },
       variant: { children: [{ name: "Label", text: "Button", propRefs: { characters: "Label" } }] }, columns: ["Size"], rows: [["md"], ["sm"]] } }];
     const dryComponent = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: componentOps } }))) as WritePreview;
@@ -577,10 +578,10 @@ void (async () => {
     const putBackText = await failText({ ok: false, applied: [], failedAt: 1, failedOp: "setFill", error: "setFill: no node with id '9:9' (invalid or removed)", restored: [putBack] });
     ok(`[WRITE-FAIL] a put-back lists the restored mode changes and no empty applied section (got ${JSON.stringify(putBackText)})`,
       /^Write failed at op 1 \(setFill\): .*\n1 earlier change\(s\) were undone \(values put back, created nodes removed, moved nodes returned\):\n/.test(putBackText)
-      && putBackText.includes('"to": "Dark"') && !/stay applied/.test(putBackText));
+      && putBackText.endsWith("returned):\n" + JSON.stringify([putBack])) && !/stay applied/.test(putBackText));
     const partialText = await failText({ ok: false, applied: [{ id: "1:9" }], failedAt: 1, failedOp: "setFill", error: "setFill: no node with id '9:9' (invalid or removed)" });
     ok(`[WRITE-FAIL] ops that stay applied are still listed with their ids (got ${JSON.stringify(partialText)})`,
-      /\n1 earlier op\(s\) stay applied \(not undone\):\n/.test(partialText) && partialText.includes('"id": "1:9"') && !/were undone/.test(partialText));
+      partialText.endsWith('\n1 earlier op(s) stay applied (not undone):\n[{"id":"1:9"}]') && !/were undone/.test(partialText));
 
     // ---- The designer's review (figma-plugin/src/review.ts), as figma_write sees it: the dry run's wouldWait (the
     // plugin's rule, review-policy.ts, over what whoami reports), and the ticket the agent waits with. The fake plays the
@@ -588,7 +589,7 @@ void (async () => {
     reviewOn = true;
     const dryReview = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: card } }))) as WritePreview;
     ok("[REVIEW] dryRun with the box on: wouldWait, why, and how a real write answers (pending, then figma_write {ticket})",
-      dryReview.wouldWait === true && dryReview.waitReason === "'Review each change first' is on" && /returns \{pending, ticket\}/.test(dryReview.note) && /call figma_write \{ticket\}/.test(dryReview.note));
+      dryReview.wouldWait === true && dryReview.waitReason === "'Review each change first' is on" && /\(see waitReason\)/.test(dryReview.note) && /returns \{pending, ticket\}/.test(dryReview.note) && /call figma_write \{ticket\}/.test(dryReview.note));
     reviewOn = false;
     const dryNoReview = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: card } }))) as WritePreview;
     ok("[REVIEW] …with it clear a small batch would not wait, and the note says nothing of waiting", dryNoReview.wouldWait === false && dryNoReview.waitReason === undefined && !/WAITS/.test(dryNoReview.note));
@@ -644,7 +645,7 @@ void (async () => {
     ok("[TICKET] a write that waits answers {pending, ticket} with what to do next (not an error), held for the default hold",
       held.isError !== true && heldJson.pending === true && heldJson.ticket === TICKET && /do not re-send the ops/.test(heldJson.note ?? "") && holdNear(lastHold));
     const dryWaiting = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: card } }))) as WritePreview;
-    ok("[TICKET] the dry run names the write waiting now, and says a real write is refused until it ends", dryWaiting.waitingTicket === TICKET && /refused until it ends/.test(dryWaiting.note));
+    ok("[TICKET] the dry run names the write waiting now, and says a real write is refused until it ends", dryWaiting.waitingTicket === TICKET && /\(waitingTicket\): a real write is refused until it ends/.test(dryWaiting.note));
     const second = await client.callTool({ name: "figma_write", arguments: { ops: [{ op: "createFrame", name: "Other" }] } });
     ok("[TICKET] a second batch while one waits is refused at once, naming the waiting ticket", second.isError === true && firstText(second) === waitingMessage(TICKET));
     const poll1 = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { ticket: TICKET } }))) as { pending?: boolean };

@@ -71,6 +71,12 @@ console.log("\nhoisting:");
   check("a repeated value is hoisted to one table row and referenced", text.includes("$C1 #112233{color:\"Brand/Primary color\"}") && lineOf(text, "1:2").includes("fill=$C1") && lineOf(text, "1:3").includes("fill=$C1"));
   check("a value used once stays on its line", lineOf(text, "1:4").includes("fill=#445566") && !text.includes("$C2"));
   check("`tokens.fills` that repeats the fill's own token is not said twice", !lineOf(text, "1:2").includes("tokens="));
+  const texts: IrNode[] = Array.from({ length: 3 }, (_, i) => ({ type: "TEXT", name: "T", id: "2:" + i, text: "Row " + i, grow: 1, autoResize: i < 2 ? "width_and_height" : "height" }));
+  const t = full(source(texts)).text;
+  check("a whole `key=value` field that repeats is hoisted too, and its row still names the field", t.split("\n").includes("$P1 autoResize=width_and_height")
+    && lineOf(t, "2:0") === '[TEXT] "T" #2:0 "Row 0" grow=1 $P1' && lineOf(t, "2:1") === '[TEXT] "T" #2:1 "Row 1" grow=1 $P1');
+  check("…one used once, and a short one that repeats, stay on the line", lineOf(t, "2:2") === '[TEXT] "T" #2:2 "Row 2" grow=1 autoResize=height');
+  check("the legend explains `$X` only when there is a table", t.includes("$X = a value in the table") && !full(source([{ type: "FRAME", name: "F", id: "3:1" }])).text.includes("$X"));
 }
 
 console.log("\nno silent loss:");

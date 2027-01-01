@@ -43,7 +43,7 @@ const D = await import("../bridge/src/delivery.ts").catch((e: unknown) => {
 console.log("\ndecideDelivery — inline, spill or refuse:");
 const LIMIT = 48000;
 const WHY = "this export is past the 48,000 characters (~17k tokens) the client accepts inline (Claude Code keeps larger results out of the conversation, and MAX_MCP_OUTPUT_TOKENS can only lower this)";
-const BASE = "Export written to disk; node payloads intentionally omitted from this result. Read the files under outDir (start with the index) to inspect them at your own granularity.";
+const BASE = "Export written to disk, its nodes not repeated here: read the files under outDir, the index first.";
 const SPILLED = `Written to disk WITHOUT being asked: ${WHY}, so returning it inline would have been cut off mid-JSON. `;
 {
   let measured: number[] = [];

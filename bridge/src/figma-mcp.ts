@@ -288,7 +288,7 @@ async function screenAnswer(tool: string, a: WriteArgs & { format?: "outline" | 
   const limit = inlineLimitChars();
   const source: OutlineSource = { screen: r.screen, screenName: r.screen.screen || r.screenName, sourceFile: r.sourceFile, variableCount: r.variables?.variables?.length, assetCount: r.assets?.length };
   const durationMs = run.durationMs().total;
-  const onward = `format:"json" returns the raw node JSON inline when it fits; writeToDisk:true writes the full JSON export, the source of truth, with its assets.`;
+  const onward = `format:"json" gives the raw node JSON inline if it fits; writeToDisk:true writes the full JSON (the source of truth) and its assets.`;
   const more = (level: OutlineLevel) => (level === "sections" ? `call ${tool === "figma_export_url" ? "this tool" : "figma_export_url"} with a section's id for its outline; ` : "") + onward;
   const fits = compactJsonWithin({ ...stripAssets(r), durationMs: run.durationMs() }, limit) !== null;
   if (fits || a.writeToDisk === false) {
@@ -383,10 +383,11 @@ const setHandler = server.server.setRequestHandler.bind(server.server);
 server.server.setRequestHandler = ((schema: typeof CallToolRequestSchema, handler: Parameters<typeof setHandler<typeof CallToolRequestSchema>>[1]) => {
   // The listing, which every session pays for: each input schema without the keywords that state a default (slim-schema.ts).
   if ((schema as unknown) === ListToolsRequestSchema) {
-    const list = handler as unknown as Parameters<typeof setHandler<typeof ListToolsRequestSchema>>[1];
     setHandler(ListToolsRequestSchema, async (req, extra) => {
-      const r = (await list(req, extra)) as ListToolsResult;
-      return { ...r, tools: r.tools.map((t) => ({ ...t, inputSchema: slimSchema(t.inputSchema) })) };
+      // `handler` is the SDK's own for this schema, whatever the parameter's type says; its answer is checked below.
+      const r = await handler(req as never, extra);
+      if (!("tools" in r) || !Array.isArray(r.tools)) return r;
+      return { ...r, tools: (r.tools as ListToolsResult["tools"]).map((t) => ({ ...t, inputSchema: slimSchema(t.inputSchema) })) };
     });
     return;
   }
@@ -915,11 +916,21 @@ function previewWrites(ops: WriteOp[], settings: PluginWriteSettings, impact: Im
     const bulkByRule = ops.some((o) => o.op === "patchWhere");
     return reviewDecision({ checkbox: review.checkbox, sourceEdits, bulkByRule, lockedLayers: locked ? locked.count : 0, existingDeletes, layers: ids.size + follows, sinceApproval: review.layers });
   })() : null;
+  // What a count means is said only when a step has it: a note on every dry run about fields that are not there is paid for each time.
+  const has = (k: keyof (typeof steps)[number]): boolean => steps.some((s) => s[k] !== undefined);
   const sourceNote = impact.asked
     ? impact.reply
-      ? "A patchWhere's `match` counts what its rule matches per page, with a few samples and the `token` a real run over " + RULE_TOKEN_MIN + " matches must send back. A source edit's `affects` counts what follows it: the layers that use the variable or style (directly or through an alias or a style), the instances of a main component; a create table's `plan` lists the names it would create and the ones the file has, updated in place; a `bind: true` spec's `bind` counts what the file would bind; a createTree's `slotsLeft` counts the slots (instance-swap properties) its instances give no component, so they keep their default; a keyed re-send's `changedLayers` counts the existing layers it would change. " +
+      ? (has("match") ? "`match` counts what the rule matches per page, with a few samples and the `token` a real run over " + RULE_TOKEN_MIN + " matches must send back. " : "") +
+        (has("affects") ? "`affects` counts what follows the edit: the layers that use the variable or style (directly or through an alias or a style), the instances of a main component. " : "") +
+        (has("plan") ? "`plan` lists the names it would create, and the ones the file has, updated in place. " : "") +
+        (has("bind") ? "`bind` counts what the file would bind. " : "") +
+        (has("slotsLeft") ? "`slotsLeft` counts the slots (instance-swap properties) given no component, so they keep their default. " : "") +
+        (has("changedLayers") ? "`changedLayers` counts the existing layers a keyed re-send would change. " : "") +
         (impact.reply.warnings && impact.reply.warnings.length ? "Some pages could not be read, so a count may be low: " + impact.reply.warnings.join("; ") + ". " : "")
-      : "How much a source edit carries to (which names of a create table the file has already, what a `bind: true` spec binds) is read by the plugin, and none answered (" + impact.why + "); connect it and dry-run again to see it. "
+      // Refused for a step this dry run already calls invalid: the refusal is on that step, and is not said again.
+      : steps.some((s) => s.invalid !== undefined) && impact.why.includes("bad writeImpact args")
+        ? "The plugin counts what a batch carries to only once every step is valid: fix each `invalid` and dry-run again. "
+        : "How much a source edit carries to (which names of a create table the file has already, what a `bind: true` spec binds) is read by the plugin, and none answered (" + impact.why + "); connect it and dry-run again to see it. "
     : "";
   return {
     dryRun: true,
@@ -936,9 +947,9 @@ function previewWrites(ops: WriteOp[], settings: PluginWriteSettings, impact: Im
     ...(editsAllowed === false ? { wouldRefuse: EDITS_OFF_MESSAGE } : {}),
     ...(wait ? { wouldWait: wait.wait, ...(wait.wait ? { waitReason: wait.reason } : {}) } : {}),
     ...(review && review.waiting ? { waitingTicket: review.waiting } : {}),
-    note: "Nothing was changed. Once applied, a batch is undone only by the designer's Cmd-Z in Figma (one step per batch, except that each component property it declares, edits or deletes ends a step: the reply's undoSteps says how many). " + sourceNote +
-      (wait && wait.wait ? "A real write WAITS for the designer's answer in the plugin window (" + wait.reason + "): the call returns {pending, ticket} if they have not answered within " + Math.round(REVIEW_HOLD / 1000) + " s — then call figma_write {ticket} until it answers, and tell the user it waits for them. " : "") +
-      (review && review.waiting ? "Another write is waiting for the designer now (ticket '" + review.waiting + "'): a real write is refused until it ends. " : "") +
+    note: "Nothing was changed. Once applied, only the designer's Cmd-Z in Figma undoes it (one step, but each component property it declares, edits or deletes ends a step: the reply's undoSteps says how many). " + sourceNote +
+      (wait && wait.wait ? "A real write WAITS for the designer's answer in the plugin window (see waitReason): the call returns {pending, ticket} if they have not answered within " + Math.round(REVIEW_HOLD / 1000) + " s — then call figma_write {ticket} until it answers, and tell the user it waits for them. " : "") +
+      (review && review.waiting ? "Another write is waiting for the designer now (waitingTicket): a real write is refused until it ends. " : "") +
       (editsAllowed === false
         ? "A real write would be REFUSED right now: 'Allow edits' is off in the Design Twin plugin window — ask the designer to tick it, then re-call without dryRun."
         : editsAllowed === null
@@ -1055,8 +1066,8 @@ function writeReply(sent: WriteResult, seeds: readonly SeedRecord[]) {
     // No op index when the batch stopped for no op of its own ('Allow edits' turned off once the create tables ran).
     const at = r.failedAt !== undefined ? ` at op ${r.failedAt}${r.failedOp ? " (" + r.failedOp + ")" : ""}` : "";
     const lines = [`Write failed${at}: ${r.error}`];
-    if (restored.length) lines.push(`${restored.length} earlier change(s) were undone (values put back, created nodes removed, moved nodes returned):\n` + JSON.stringify(restored, null, 2));
-    if (applied.length) lines.push(`${applied.length} earlier op(s) stay applied (not undone):\n` + JSON.stringify(applied, null, 2));
+    if (restored.length) lines.push(`${restored.length} earlier change(s) were undone (values put back, created nodes removed, moved nodes returned):\n` + JSON.stringify(restored));
+    if (applied.length) lines.push(`${applied.length} earlier op(s) stay applied (not undone):\n` + JSON.stringify(applied));
     const text = lines.join("\n");
     // Too long to go back whole: as JSON, whose lists can be cut without a list breaking off mid-entry (fit-reply.ts).
     if (text.length > inlineLimitChars()) return errorResult(JSON.stringify({ error: lines[0], applied, note: "`applied` stays in the file (not undone); `restored` was undone.", ...(r.warnings ? { warnings: r.warnings } : {}), restored }));

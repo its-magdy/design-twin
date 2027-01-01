@@ -51,7 +51,7 @@ export interface WriteNote {
   prevKept?: number;
 }
 
-const WRITTEN = "Export written to disk; node payloads intentionally omitted from this result. Read the files under outDir (start with the index) to inspect them at your own granularity.";
+const WRITTEN = "Export written to disk, its nodes not repeated here: read the files under outDir, the index first.";
 const ONE_LEVEL = "(one level — the next implicit spill replaces it)";
 
 export function describeWrite(d: WriteDelivery, w: Written): WriteNote {
