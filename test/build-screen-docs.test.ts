@@ -28,7 +28,7 @@ const extractRefs = ["claude-plugin/skills/extract/references/cross-check.md", "
 const skill = withRefs("claude-plugin/skills/build-screen/SKILL.md", [
   ...["gates", "names", "assets", "measurable", "hook-and-status", "plan", "export-layout", "verify", "motion"].map((n) => `claude-plugin/skills/build-screen/references/${n}.md`), ...extractRefs]);
 // The extract skill also links references of its own, which build-screen does not load.
-const extractDocs = withRefs("claude-plugin/skills/extract/SKILL.md", [...extractRefs,
+const extractDocs = withRefs("claude-plugin/skills/extract/SKILL.md", [...extractRefs, "claude-plugin/skills/extract/references/design-system.md",
   ...["cli", "mcp", "pulls", "what-landed", "resolve-screen"].map((n) => `claude-plugin/skills/extract/references/${n}.md`)]);
 // The help skill states a rule in its SKILL.md or in a reference it links (troubleshooting.md has checks of its own).
 const helpRefs = ["setup", "cli", "bridge-port", "pull-output"].map((n) => `claude-plugin/skills/help/references/${n}.md`);
@@ -1638,6 +1638,10 @@ console.log("skill sizes (what one job loads) and references (each reachable fro
   const largest = routes.reduce((a, b) => (sum(b.files) > sum(a.files) ? b : a), { job: "", cells: 3, files: [] as string[] });
   budget(`the largest write job ("${largest.job}")`, [...core, ...largest.files], 52_600);
   budget("a pull through MCP", ["extract/SKILL.md", "extract/references/mcp.md"], 15_000);
+  // These two read more than half of the old text, so their limits only hold them where they are: a design-system pull,
+  // and a kit whose parts also have shadows.
+  budget("a design-system pull through MCP", ["extract/SKILL.md", "extract/references/mcp.md", "extract/references/design-system.md"], 18_000);
+  budget("the largest write job, with effects", [...core, ...largest.files, `${refs}/effects.md`], 53_900);
   budget("help", ["help/SKILL.md"], 13_000);
 
   // A reference nobody names is never loaded: its SKILL.md names it, or a file its SKILL.md names does, or one of the

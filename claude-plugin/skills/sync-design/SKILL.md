@@ -165,7 +165,7 @@ writes the real path here, not there).
    dtwin list clients                                  # confirm the library file is connected
    dtwin pull --as-library "<library name>" --client "<the library file's name>"
    ```
-   (the extract skill's `references/pulls.md` says how to tell a consumed library from the screen file's own tokens). Skip this
+   (the extract skill's `references/design-system.md` says how to tell a consumed library from the screen file's own tokens). Skip this
    re-pull only when you have already confirmed nothing token/style/component-shaped changed.
 
 4. **Diff, and show it before editing.**

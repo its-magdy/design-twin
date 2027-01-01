@@ -583,6 +583,9 @@ void (async () => {
     ok(`[WRITE-FAIL] ops that stay applied are still listed with their ids (got ${JSON.stringify(partialText)})`,
       partialText.endsWith('\n1 earlier op(s) stay applied (not undone):\n[{"id":"1:9"}]') && !/were undone/.test(partialText));
 
+    const warnedText = await failText({ ok: false, applied: [{ id: "1:9" }], failedAt: 1, failedOp: "setFill", error: "no node", warnings: ["font kept"] });
+    ok(`[WRITE-FAIL] a failed write's warnings are in its text (got ${JSON.stringify(warnedText)})`, warnedText.endsWith('\nWarnings:\n["font kept"]'));
+
     // ---- The designer's review (figma-plugin/src/review.ts), as figma_write sees it: the dry run's wouldWait (the
     // plugin's rule, review-policy.ts, over what whoami reports), and the ticket the agent waits with. The fake plays the
     // plugin's side of the ticket: pending, pending again, then the result; a repeat; a withdrawal; one card at a time.

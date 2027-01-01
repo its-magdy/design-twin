@@ -25,11 +25,15 @@ function sameItems(s: Json): Json {
   return { ...rest, items: items[0] };
 }
 
+/** Keywords whose value is data, not a schema: kept as they are. */
+const LITERAL = new Set(["const", "enum", "default", "examples"]);
+
 function slim(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(slim);
   if (!isObj(v)) return v;
   const out: Json = {};
   for (const [k, x] of Object.entries(sameItems(v))) {
+    if (LITERAL.has(k)) { out[k] = x; continue; }
     if (k === "propertyNames" && onlyStrings(x)) continue;
     if (k === "additionalProperties" && isEmpty(x)) continue;
     // `properties` maps argument names to schemas: a name is never a keyword to drop.

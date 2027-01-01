@@ -102,6 +102,8 @@ again) says what to tell the user instead.
 ## Write, check, fix
 
 1. **Write.** The reply is small: the root id, counts, ids only for nodes the spec gave a `handle`, `unbound`, and `warnings` for what had no effect.
+   A variable or style name the file lacks refuses the batch, so a write that landed without a warning bound every one
+   you named: no extra read is needed to confirm it.
 2. **Check** with one outline read of the new root: `figma_export_url {url: "<root id>"}`. A screenshot
    (`figma_screenshot`) only when the user wants to see it. A captured page: after that look, check it against the
    page with `capture-page --verify` (`capture.md`).

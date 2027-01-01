@@ -553,8 +553,8 @@ registerTool(
     description:
       "What changed in the open file since the plugin started: {cursor, oldest, dropped, watching, summary, changes}. " +
       "`summary` lists nodes and styles created / deleted / changed (with the properties); `changes` are the records. " +
-      "Pass `cursor` as `since` next time; re-pull a changed node with figma_export_url (a created one: its parentId). " +
-      "Also re-pull what you depend on when dropped:true (records were missed), a page marked `partial` in `watching.pages`, " +
+      "Pass `cursor` as `since` next time; re-pull a changed node with figma_export_url (a created one: its parentId, or figma_export_full if that is a page). " +
+      "Also re-pull what you depend on when dropped:true (records missed), a page `partial` in or missing from `watching.pages`, " +
       "and every watched page when the reply has `omitted` (too big to inline; `dtwin changes` reads it all). " +
       "Only pages that have been the current page since the plugin started are watched; styles are this file's own; a delete names only the removed top node.",
     inputSchema: {
@@ -1068,6 +1068,7 @@ function writeReply(sent: WriteResult, seeds: readonly SeedRecord[]) {
     const lines = [`Write failed${at}: ${r.error}`];
     if (restored.length) lines.push(`${restored.length} earlier change(s) were undone (values put back, created nodes removed, moved nodes returned):\n` + JSON.stringify(restored));
     if (applied.length) lines.push(`${applied.length} earlier op(s) stay applied (not undone):\n` + JSON.stringify(applied));
+    if (r.warnings?.length) lines.push("Warnings:\n" + JSON.stringify(r.warnings));
     const text = lines.join("\n");
     // Too long to go back whole: as JSON, whose lists can be cut without a list breaking off mid-entry (fit-reply.ts).
     if (text.length > inlineLimitChars()) return errorResult(JSON.stringify({ error: lines[0], applied, note: "`applied` stays in the file (not undone); `restored` was undone.", ...(r.warnings ? { warnings: r.warnings } : {}), restored }));

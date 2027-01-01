@@ -1,6 +1,6 @@
 # Pulling through the MCP tools
 
-Loaded from the `extract` skill. The order (discover, then scope) and the checks after a pull are the skill's; this
+The order (discover, then scope) and the checks after a pull are the skill's; this
 file is what differs over MCP.
 
 ## Tool names
@@ -16,7 +16,7 @@ short one isn't found; under another registration the prefix differs.
 for look-alikes) → `figma_export_url {url:"<node id>", writeToDisk:true}` for one screen.
 
 - `figma_export_full({page:[id]})` is for a whole page only, and `figma_list_libraries` stays out of the default
-  sequence (it is the slow one). A design system: `figma_export_design_system {writeToDisk:true}`.
+  sequence (it is the slow one). A design system: `figma_export_design_system {writeToDisk:true}` (`design-system.md`).
 - More than one Figma file connected: pass `client: "<id|name>"` on every plugin-reaching tool.
 - An answer that starts with `shortened` is not the whole one: `leftOut` counts what is missing and `file` has
   everything. Read or search that file before you say that a page, frame or token is not there.

@@ -103,6 +103,8 @@ console.log("the tool listing's size:");
       closed: { type: "object", propertyNames: { pattern: "^x" }, additionalProperties: { type: "string" } },
       four: { type: "array", items: [{ type: "number" }, { type: "number" }], additionalItems: false, minItems: 2, maxItems: 2 },
       mixed: { type: "array", items: [{ type: "number" }, { type: "string" }], additionalItems: false, minItems: 2, maxItems: 2 },
+      // a literal is data, whatever its keys are called
+      literal: { const: { additionalProperties: {} }, enum: [{ $schema: "x", additionalProperties: {} }], default: { propertyNames: { type: "string" } } },
     },
   });
   check("slimSchema drops only what states a default, and keeps every restriction",
@@ -113,6 +115,7 @@ console.log("the tool listing's size:");
         closed: { type: "object", propertyNames: { pattern: "^x" }, additionalProperties: { type: "string" } },
         four: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 },
         mixed: { type: "array", items: [{ type: "number" }, { type: "string" }], additionalItems: false, minItems: 2, maxItems: 2 },
+        literal: { const: { additionalProperties: {} }, enum: [{ $schema: "x", additionalProperties: {} }], default: { propertyNames: { type: "string" } } },
       },
     }));
 }

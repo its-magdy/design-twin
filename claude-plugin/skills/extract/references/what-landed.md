@@ -46,16 +46,11 @@ Check for what your command actually produces:
   directory needs its own pull, and its absence here is normal, not a failed export.
 - `--page <id>` / `--all-pages` → the same `pages/` tree, one file per top-level layer, plus `design-system.json` and
   `design-system/`. Screens pulled before keep their rows in the indexes.
-- `--design-system` → `design/export/design-system.json` (a slim pointer manifest — every entry under `files`
-  resolves to something on disk) + `design/export/design-system/`: `tokens.json`, `components.local.json`,
-  `components.library.json` (components this file *consumes* from elsewhere),
-  `styles.{paint,text,effect,grid,animation}.json`, `hygiene.json`. No page walk, no assets.
+- `--design-system` → `design-system.json` and `design-system/` (`design-system.md`).
 
 The `reference` field holds a path relative to the export dir (`assets/<id>_ref.png`). Where it sits depends on the
 export: a single-screen pull puts it on each node (`nodes[0].reference`), a page-walk layer file puts it at the root
 beside `tree`.
-
-**One export directory holds one Figma file's design system**, so give a second file its own output directory.
 
 ## `pages/index.json` rows
 

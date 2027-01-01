@@ -28,10 +28,11 @@ one-time setup, `/designtwin:help`.
 | `references/cli.md` | Pulling with the `dtwin` CLI. |
 | `references/mcp.md` | Pulling through the MCP tools. |
 | `references/pulls.md` | The pull is not one plain screen: the cases listed under "Discover, then scope". |
-| `references/what-landed.md` | Checking a pull past the short form below: the other `manifest` keys, a warning that component properties could not be read, what a page or design-system pull writes, `pages/index.json` rows, `variables.json`, a pull's `warn` lines, asset names. |
+| `references/design-system.md` | Pulling a design system or a library, or asking which libraries the file uses. |
+| `references/what-landed.md` | Checking a pull past the short form below: the other `manifest` keys, a warning that component properties could not be read, what a page pull writes, `pages/index.json` rows, `variables.json`, a pull's `warn` lines, asset names. |
 | `references/resolve-screen.md` | Finding a pulled screen by the name the user types. |
 | `references/cross-check.md` | A pull produced a screen and a design system: what each cross-check finding means and what it changes. |
-| `references/theme-tokens.md` | Turning the variables into a theme file: which input, what `tokens.js` writes, `--check`, `--lookup`, its warnings. |
+| `references/theme-tokens.md` | Turning the variables into a theme file: which input, what `tokens.js` writes, `--check`, `--lookup`. |
 | `${CLAUDE_PLUGIN_ROOT}/skills/help/references/troubleshooting.md` | Something failed: bridge offline, `EADDRINUSE`, empty library list, 401. Load it rather than debugging from memory. |
 
 ## Where things land
@@ -78,7 +79,8 @@ dtwin pull --page <id>         # or a whole page
   see SECTIONs, `list children <section id>` is the next call, not a pull.
 - **The output directory is positional and defaults to `design/export`** (`FIGMA_EXPORT_DIR` moves that default).
   `dtwin pull` writes there; never `--out`, and never bare `design`, which makes a parallel export tree nothing else
-  reads. The port is chosen only by `FIGMA_BRIDGE_PORT` (8787/8788/8789).
+  reads. **One export directory holds one Figma file's design system**: give a second file its
+  own (`dtwin pull <dir>`; MCP `outDir`), or it replaces the first's. The port is chosen only by `FIGMA_BRIDGE_PORT` (8787/8788/8789).
 - **A state you need may be a sibling frame, not a missing design.** Before reporting "there is no
   populated/empty/error state", run `dtwin list children <the parent section>`. The populated state often sits
   beside the empty one, named for what it holds rather than for the screen beside it — a three-second sweep answers
@@ -94,7 +96,7 @@ dtwin pull --page <id>         # or a whole page
 - A re-pull after the designer edits: ask what changed first (`dtwin changes`).
 - Not a screen or a page: a design system (`dtwin pull --design-system`), a library's catalog
   (`--as-library "<name>"`), component variant looks (`--variant-visuals`), or which libraries the file draws on
-  (`dtwin list libraries` — the slowest read there is, never a warm-up).
+  (`dtwin list libraries` — the slowest read there is, never a warm-up) → `references/design-system.md`.
 
 ## Check what landed before declaring success
 
@@ -113,8 +115,8 @@ failure:
 `assetsHidden`, `hiddenNodes`, `assetsGeometryFaded` and `assetsSkippedInvisible` are normal, not failures; what
 each counts is in `references/what-landed.md`.
 
-**What a `--node` pull (or a selection) writes** — a page or design-system pull writes other files
-(`references/what-landed.md`):
+**What a `--node` pull (or a selection) writes** — a page (`references/what-landed.md`) or design-system pull
+(`references/design-system.md`) writes other files:
 
 - `design/export/pages/<Page>/<Screen>__<node-id>.json`, with `….vars.json` (the tokens this screen binds) and
   `….assets.json` (the assets it uses) beside it, and a row in the **root** `design/export/pages/index.json` — read
