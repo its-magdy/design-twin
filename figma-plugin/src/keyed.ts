@@ -284,7 +284,7 @@ const paintsOn = (n: TextNode): string => JSON.stringify(n.getStyledTextSegments
  *  already is carried over or said, and the batch's own ops change nothing on these layers, but for one they moved out (which
  *  stays) and the size of one that follows its frame's. */
 function lateEdit(old: OldNode<SceneNode>, plan: Plan<SceneNode>, reads: ReadonlyMap<number, BuildRead>, seen: ReadonlyMap<string, readonly string[]>, painted: ReadonlyMap<number, string>, styleOf: StyleOf, held: Held): string | null {
-  const olds = oldNodes(old);
+  const olds = oldNodes(old), byId = new Map([...olds.keys()].map((n) => [n.id, n] as const));
   const fresh = (n: SceneNode, now: readonly string[], was: readonly string[]): string[] => now.filter((e) => was.indexOf(e) < 0 && !(e === "size" && "constraints" in n && (n.constraints.horizontal !== "MIN" || n.constraints.vertical !== "MIN")));
   const more = (n: SceneNode, now: Gone, was: Gone | undefined): string[] => [...fresh(n, now.lost, was ? was.lost : []), ...(now.linked && !(was && was.linked) ? ["prototype links"] : []), ...(now.noted && !(was && was.noted) ? ["annotations"] : [])];
   const say = (n: SceneNode, what: readonly string[]): string => cut(n.name) + " (" + n.id + "): " + listed(what);
@@ -298,7 +298,7 @@ function lateEdit(old: OldNode<SceneNode>, plan: Plan<SceneNode>, reads: Readonl
     const on = other.concat(more(from, now.on, was.on).filter((e) => other.indexOf(e) < 0));
     if (on.length) return say(from, on);
     for (const [id, g] of now.below) {
-      const n = [...olds.keys()].filter((x) => x.id === id)[0], what = n && inside(n, from) ? more(n, g, was.below.get(id)) : [];
+      const n = byId.get(id), what = n && inside(n, from) ? more(n, g, was.below.get(id)) : [];
       if (n && what.length) return say(n, what);
     }
   }
@@ -344,7 +344,7 @@ function setsWord(u: Plan<SceneNode>["updates"][number], word: string): boolean 
 }
 /** How long the layers are read for the list before Figma gets a turn. */
 const READ_MS = 50;
-const NOT_READ = "changes inside a drawing (`svg`) or a copy (`clone`), and a layer's place and order in its frame";
+const NOT_READ = "changes inside a drawing (`svg`) or a copy (`clone`), an instance swapped for another component, and a layer's place and order in its frame";
 /** Every layer of a result that is other than the spec it was last built from, and what its update does with each change
  *  (#558): a kept layer's stays unless the update sets that field, one built anew has what it carries over, one that goes
  *  has nothing. One the new spec makes too is not listed. Null when there is none. Each layer is read once, and Figma gets

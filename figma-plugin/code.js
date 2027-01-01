@@ -18845,7 +18845,7 @@
   }
   var paintsOn = (n) => JSON.stringify(n.getStyledTextSegments(["fills", "fillStyleId"]));
   function lateEdit(old, plan, reads, seen, painted, styleOf2, held2) {
-    const olds = oldNodes(old);
+    const olds = oldNodes(old), byId = new Map([...olds.keys()].map((n) => [n.id, n]));
     const fresh = (n, now, was) => now.filter((e) => was.indexOf(e) < 0 && !(e === "size" && "constraints" in n && (n.constraints.horizontal !== "MIN" || n.constraints.vertical !== "MIN")));
     const more = (n, now, was) => [...fresh(n, now.lost, was ? was.lost : []), ...now.linked && !(was && was.linked) ? ["prototype links"] : [], ...now.noted && !(was && was.noted) ? ["annotations"] : []];
     const say2 = (n, what) => cut2(n.name) + " (" + n.id + "): " + listed3(what);
@@ -18863,7 +18863,7 @@
       const on = other.concat(more(from, now.on, was.on).filter((e) => other.indexOf(e) < 0));
       if (on.length) return say2(from, on);
       for (const [id, g] of now.below) {
-        const n = [...olds.keys()].filter((x) => x.id === id)[0], what = n && inside(n, from) ? more(n, g, was.below.get(id)) : [];
+        const n = byId.get(id), what = n && inside(n, from) ? more(n, g, was.below.get(id)) : [];
         if (n && what.length) return say2(n, what);
       }
     }
@@ -18923,7 +18923,7 @@
     return (SET_BY[word] || []).some((k) => set[k] !== void 0) || (TOKENS_BY[word] || []).some((k) => tokens[k] !== void 0) || style !== void 0 && styles[style] !== void 0 || extra !== void 0 && u.extras.indexOf(extra) >= 0;
   }
   var READ_MS = 50;
-  var NOT_READ = "changes inside a drawing (`svg`) or a copy (`clone`), and a layer's place and order in its frame";
+  var NOT_READ = "changes inside a drawing (`svg`) or a copy (`clone`), an instance swapped for another component, and a layer's place and order in its frame";
   async function handsOf(old, plan, carried, loses, goes, styleOf2, held2, seen) {
     const updates = new Map(plan.updates.map((u) => [u.ref, u]));
     const builds = /* @__PURE__ */ new Map();

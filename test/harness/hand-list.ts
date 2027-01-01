@@ -50,7 +50,7 @@ export const cases: Case[] = [{
     left.fontSize = 20; set.fills = solid("#ff0000"); anew.strokes = solid("#0000ff");
     const { dry, r, row } = await both(w, page(text("Left", { opacity: 0.5 }), text("Set", { fills: [{ type: "solid", color: "#222222" }] }), text("Anew", ANEW)));
     ok(`[HAND-LIST] the reply lists all three (${said(row?.handEdits)}; ${String(r.error)})`, r.ok && said(row?.handEdits) === "Left: keeps font size | Set: replaces colour | Anew: loses stroke");
-    ok(`[HAND-LIST] …by id, with what is not read beside them (${json(row?.handEdits)})`, json(row?.handEdits?.layers.map((l) => l.id)) === json([left.id, set.id, anew.id]) && /a drawing \(`svg`\) or a copy \(`clone`\), and a layer's place and order/.test(row?.handEdits?.notRead ?? ""));
+    ok(`[HAND-LIST] …by id, with what is not read beside them (${json(row?.handEdits)})`, json(row?.handEdits?.layers.map((l) => l.id)) === json([left.id, set.id, anew.id]) && /a drawing \(`svg`\) or a copy \(`clone`\), an instance swapped for another component, and a layer's place and order/.test(row?.handEdits?.notRead ?? ""));
     ok("[HAND-LIST] …the dry run listed the same", json(dry?.handEdits) === json(row?.handEdits));
     ok("[HAND-LIST] …and that is what happened", left.fontSize === 20 && json(set.fills).includes("0.13") && named(w, "Anew") !== anew && json(named(w, "Anew").strokes) === "[]");
     const again = await both(w, page(text("Left", { opacity: 0.5 }), text("Set", { fills: [{ type: "solid", color: "#222222" }] }), text("Anew", ANEW)));
@@ -325,12 +325,22 @@ export const cases: Case[] = [{
     ok(`[LATE-EDIT] a colour carried over, then changed: refused (${String(r.error)})`, !r.ok && /'Mine' \(n:\d+\): colour; nothing was removed/.test(r.error ?? "") && mine.removed === false);
     // What was there before, and what the batch itself moves, refuses nothing.
     const v = await file();
-    const comp = (label: string): WriteOp => tree({ type: "COMPONENT", name: "Fresh chip", box: { w: 80, h: 24 }, layout: { display: "flex" }, props: { Label: { type: "TEXT", default: label } }, children: [{ text: label, name: "Label", propRefs: { characters: "Label" } }] });
-    const chips = (component: string, flex: boolean): Spec => page({ name: "Row", handle: "row", box: { w: 300, h: 60 }, ...(flex ? { layout: { display: "flex" } } : {}), children: [{ component, name: "Chip", handle: "chip" }, text("T", flex ? ANEW : {})] }, ...(flex ? [] : [text("Gone")]));
-    for (const o of [comp("One"), tree(chips("Fresh chip", false))]) { const x = await send(v, [o]); if (!x.ok) throw new Error("not built: " + String(x.error)); }
+    const row = (flex: boolean): Spec => page({ name: "Row", handle: "row", box: { w: 300, h: 60 }, ...(flex ? { layout: { display: "flex" } } : {}), children: [{ component: flex ? "Badge" : "Button", name: "Go", handle: "go" }, text("T", flex ? ANEW : {})] }, ...(flex ? [] : [text("Gone")]));
+    await build(v, row(false));
     named(v, "T").fontSize = 20; named(v, "Gone").characters = "Typed"; named(v, "Gone").annotations = [{ label: "Why?" }];
-    const x = await send(v, [comp("Two"), tree(chips("Badge", true))]);
-    ok(`[LATE-EDIT] an older edit, a component's new default and a frame laid out anew in the same batch: lands (${String(x.error)}; ${said(x.applied[1]?.handEdits)})`, x.ok && said(x.applied[1]?.handEdits) === "T: loses font size | Gone: loses words");
+    const x = await send(v, [tree(row(true))]);
+    ok(`[LATE-EDIT] an older edit, in a frame laid out anew and on a layer that goes: lands (${String(x.error)}; ${said(x.applied[0]?.handEdits)})`, x.ok && said(x.applied[0]?.handEdits) === "T: loses font size | Gone: loses words");
+    // A layer pinned to both sides is resized with its frame, which the batch does: no edit of the designer's. One pinned to the top left is not.
+    for (const pinned of [true, false]) {
+      const u = await file();
+      const at = (w: number): Spec => page({ name: "Row", handle: "row", box: { w, h: 60 }, children: [text("In"), ...(w === 300 ? [text("Out")] : [])] });
+      await build(u, at(300));
+      const frame = named(u, "Row"), out = named(u, "Out"), resize = frame.resize as (w: number, h: number) => void;
+      out.constraints = { horizontal: pinned ? "STRETCH" : "MIN", vertical: "MIN" };
+      u.raw(frame).resize = (w: number, h: number) => { u.raw(out).width = Number(out.width) + w - Number(frame.width); resize(w, h); }; // as Figma's does, which the fake leaves out
+      const y = await send(u, [tree(at(400))]);
+      ok(`[LATE-EDIT] the size of a layer that goes, changed with its frame's, pinned to ${pinned ? "both sides: lands" : "the top left: refused"} (${String(y.error)})`, pinned ? y.ok && out.removed === true : !y.ok && /'Out' \(n:\d+\): size; nothing was removed/.test(y.error ?? ""));
+    }
   },
 }, {
   name: "re-send: auto-layout turned on or off leaves a frame the size a fresh build gives it, so nothing is listed (#558)",
