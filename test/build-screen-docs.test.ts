@@ -1005,8 +1005,8 @@ console.log("build-screen docs:");
   check("troubleshooting: a \"designtwin visual-verifier guard: …\" stop is the verifier's PreToolUse hook (verifier-guard.js), by design; installs are the user's, its own server stops by PID / group / pkill -P",
     /"designtwin visual-verifier guard: …"/.test(trouble) && /`scripts\/verifier-guard\.js`/.test(trouble) && /applies to that agent only/.test(trouble)
     && /`dangerouslyDisableSandbox`/.test(trouble) && /is the user's to run/.test(trouble) && /`kill -- -<pgid>`/.test(trouble) && /`pkill -P <pid>`/.test(trouble));
-  check("verify skill: recording never reopens a plan — a hook record from before the hash change is re-stamped in the same write",
-    /recording never reopens a plan \(the hook's hash does not cover `verification`; a hook record from before that change is re-stamped in the same write\)/.test(verifySkill));
+  check("verify skill: recording never reopens a plan",
+    /recording never reopens a plan \(the hook's hash does not cover `verification`\)/.test(verifySkill));
   check("build-screen: the hook hashes files[] and every mapped module (extensionless resolves like an import; an alias or package is not hashed — --status and the report name it once)",
     /and of every module the plan's anchors\/components map/.test(skill) && /resolves like an import, `\.tsx`\/`\.ts`\/`\.jsx`\/`\.js` then `\/index\.\*`/.test(skill) && /`--status` and the verify report name it once/.test(skill));
   check("verify skill: paintedBy's known miss — a sibling/overlay painting over the element may pass; children painting all of it → no painter",

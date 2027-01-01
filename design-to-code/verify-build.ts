@@ -596,8 +596,7 @@ const USAGE = [
   "     descopes[], by content hash (no report / a pre-@2 report / other design, code or waivers ->",
   "     unverified); verified-with-deviations when every report passes and >=1 says 'pass-with-deviations'.",
   "     A stored \"verified\" is ignored. waivers[]/descopes[] and verification{} are not part of the hook's",
-  "     planHash (a hook record with the older formula, which hashed verification, is still accepted); a hand",
-  "     edit of verification.recorded reopens the plan all the same.",
+  "     planHash; a hand edit of verification.recorded reopens the plan all the same.",
   "Every non-verified status carries a non-empty why: the hook's state AND what the report says (a",
   "report too old to trust is named with its schema). --json prints {plan, status, why, reasons, reports}.",
 ].join("\n");

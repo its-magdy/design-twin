@@ -415,24 +415,8 @@ function planHash(plan) {
   delete copy.verification;
   return sha256Hex(JSON.stringify(copy)).slice(0, 16);
 }
-function legacyPlanHash(plan) {
-  const copy = structuredClone({ ...plan || {} });
-  delete copy.status;
-  delete copy.waivers;
-  delete copy.descopes;
-  if (isRecord(copy.verification)) {
-    const v = { ...copy.verification };
-    delete v.hook;
-    if (Object.keys(v).length) copy.verification = v;
-    else delete copy.verification;
-  }
-  return sha256Hex(JSON.stringify(copy)).slice(0, 16);
-}
-function hookHashOf(hook, plan) {
-  const h = hook && typeof hook.planHash === "string" ? hook.planHash : null;
-  if (h === null) return null;
-  if (h === planHash(plan)) return "current";
-  return h === legacyPlanHash(plan) ? "legacy" : null;
+function hookHashMatches(hook, plan) {
+  return !!hook && typeof hook.planHash === "string" && hook.planHash === planHash(plan);
 }
 
 // design-to-code/audit-gate.ts
@@ -4343,7 +4327,7 @@ function planStatus(root, o = {}) {
   function hook(plan) {
     const h = plan.verification && plan.verification.hook;
     if (!h || !h.result) return { kind: "unchecked" };
-    const matches = hookHashOf(h, plan) !== null;
+    const matches = hookHashMatches(h, plan);
     if (h.planHash && !matches) return { kind: "plan-changed" };
     if (h.result !== "pass") return { kind: "blocked", blocking: h.blocking && h.blocking.length ? h.blocking : ["the hook's last check blocked"] };
     const d = h.files ? codeDiff(plan, h.files) : { changed: [], unhashed: [] };
@@ -5218,8 +5202,7 @@ var USAGE = [
   "     descopes[], by content hash (no report / a pre-@2 report / other design, code or waivers ->",
   "     unverified); verified-with-deviations when every report passes and >=1 says 'pass-with-deviations'.",
   `     A stored "verified" is ignored. waivers[]/descopes[] and verification{} are not part of the hook's`,
-  "     planHash (a hook record with the older formula, which hashed verification, is still accepted); a hand",
-  "     edit of verification.recorded reopens the plan all the same.",
+  "     planHash; a hand edit of verification.recorded reopens the plan all the same.",
   "Every non-verified status carries a non-empty why: the hook's state AND what the report says (a",
   "report too old to trust is named with its schema). --json prints {plan, status, why, reasons, reports}."
 ].join("\n");

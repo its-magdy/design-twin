@@ -17,9 +17,7 @@
 // no longer holds and is removed. verify-build reads each key from the record
 // first (verification-evidence.ts verificationFacts). The file keeps its indentation, key order and line endings (updatePlan, below — the
 // one plan writer, also used by --accept, plan-skeleton --out and the verify-build hook); it is written only when its bytes
-// change, and a re-record of the same report keeps the old `recorded.at`. verify-build's planHash leaves `verification` out, so recording never reopens a plan — and a hook
-// record still holding the older formula (which DID cover verification) is re-stamped with the current one in the
-// same write, only when it matched the plan as it was: what the hook checked is exactly what the new hash covers.
+// change, and a re-record of the same report keeps the old `recorded.at`. verify-build's planHash leaves `verification` out, so recording never reopens a plan.
 // Paths are written project-relative only: a report outside the project is refused (throws — the plan could not
 // name it), an artifact outside it is left out with a note.
 // Every tool write of a plan is a locked read-modify-write (updatePlan, below): two tool writers never lose each
@@ -34,7 +32,6 @@ import type { UpdateJsonOpts } from "../bridge/src/json-file.ts";
 import { RECORD_KEYS, isVerificationRecord, isVerifyReport, parsePlan, recordProblems } from "./doc-guards.ts";
 import { recordedRel, reportRecordNames, verificationFacts } from "./verification-evidence.ts";
 import { siblingFile } from "./verify-sets.ts";
-import { hookHashOf, planHash } from "./content-hash.ts";
 import { PLAN_VERIFICATION_RECORD_SCHEMA, isJsonObject } from "./types.ts";
 import { planLockFile, planLockRefused } from "./run-cache.ts";
 import type {
@@ -170,13 +167,6 @@ function recordPlan(planFile: string, report: VerifyReportV2, reportRel: string,
     };
 
     const v: PlanVerification = plan.verification ?? {}; // (parsePlan refuses a non-object verification)
-    // A hook record under the older formula matches only while verification is unchanged — re-stamp it (computed on
-    // the plan BEFORE this record touches verification) so this write does not send the plan back to pending
-    const hook = v.hook;
-    if (hook && hookHashOf(hook, plan) === "legacy") {
-      hook.planHash = planHash(plan);
-      notes.push("the hook's record held an older plan hash that also covered verification — re-stamped with the current one, so this record does not reopen the plan");
-    }
     const prev: unknown = v.recorded;
     const before = verificationFacts(v);
     // the same report recorded again: keep its time, so an unchanged plan is not rewritten (canonical: key order is not content)

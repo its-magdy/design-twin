@@ -1,6 +1,6 @@
 // Offline tests for design-to-code/plan-record.ts (`verify-screen --compare --record-plan` writes
 // plan.verification.recorded, the tool-owned block, whole) and the verify-build side of it: planHash does not cover
-// `verification` (the legacy formula is still accepted), the recorded-report sha warning, the block on a hand-edited
+// `verification`, the recorded-report sha warning, the block on a hand-edited
 // record and the warning on the record's keys left at the top level.
 //   bun test/plan-record.test.ts
 import fs from "node:fs";
@@ -15,7 +15,7 @@ import { planLockFile } from "../design-to-code/run-cache.ts";
 import { checkPlan } from "../design-to-code/verify-build.ts";
 import { planStatus } from "../design-to-code/plan-status.ts";
 import type { ReportRef } from "../design-to-code/verify-locate.ts";
-import { fileHashes, legacyPlanHash, planCodeFiles, planCodeSkipped, planHash } from "../design-to-code/content-hash.ts";
+import { fileHashes, planCodeFiles, planCodeSkipped } from "../design-to-code/content-hash.ts";
 import { compare } from "../design-to-code/verify-compare.ts";
 import { buildExpectation } from "../design-to-code/verify-expect.ts";
 import { STYLE_KEYS } from "../design-to-code/verify-shared.ts";
@@ -297,7 +297,7 @@ console.log("the record is replaced whole; a hand-filled plan; a static-only run
     r.written && JSON.stringify(Object.keys(v)) === JSON.stringify(["coverage", "hook", "recorded"]) && r.notes.length === 1
     && (r.notes[0] ?? "").startsWith("verification.mode, verification.renderer, verification.artifacts, verification.deltas, verification.a11y: the record's keys are kept in verification.recorded now")
     && isVerificationRecord(v.recorded) && v.recorded.mode === "rendered" && v.recorded.renderer === "playwright-chromium" && v.recorded.a11y?.violations === 1);
-  check("…and the plan stays closed (planHash leaves verification out; no re-stamp needed)", !openOf(root) && !r.notes.some((n) => /re-stamped/.test(n)));
+  check("…and the plan stays closed (planHash leaves verification out)", !openOf(root));
 }
 {
   // a static-only measured file → the report says so, and the record is static-only + the why, no renderer
@@ -351,35 +351,7 @@ console.log("the hook's record of a plan's code:");
   check("the hook records exactly these files (planCodeFiles)", JSON.stringify(c.verification?.hook?.files) === JSON.stringify(fileHashes(planCodeFiles(c), root)));
 }
 
-console.log("recording a plan the old hook closed, project-relative paths only:");
-{
-  // the hook closed this plan under the legacy formula (it covered verification); the first --record-plan after the
-  // upgrade rewrites verification — the record re-stamps the hook's hash in the same write, so the plan stays closed
-  const root = project();
-  runHook(root);
-  const p = planOf(root);
-  const hook = must(p.verification?.hook, "hook");
-  hook.planHash = legacyPlanHash(p);
-  fs.writeFileSync(path.join(root, REL), JSON.stringify(p, null, 2) + "\n");
-  check("setup: closed under the legacy hash", !openOf(root) && !statusOf(root).reasons.some((x) => /plan changed after the hook/.test(x)));
-  const r = recordPlan(REL, rep, REPORT, { cwd: root, now: NOW });
-  const after = planOf(root);
-  const st = statusOf(root);
-  check(`after the first --record-plan: still closed, not pending (got ${st.status}: ${st.reasons.join(" | ").slice(0, 160)})`,
-    r.written && !openOf(root) && !st.reasons.some((x) => /plan changed after the hook/.test(x)));
-  check("…the hook's planHash is now the current formula's, the rest of the hook record is untouched, and a note says so",
-    after.verification?.hook?.planHash === planHash(after) && after.verification.hook.result === "pass"
-    && JSON.stringify(after.verification.hook.files) === JSON.stringify(hook.files) && r.notes.some((n) => /an older plan hash that also covered verification/.test(n) && /re-stamped/.test(n)));
-  const quiet = runSync(process.execPath, [HOOK], { cwd: root, input: JSON.stringify({ cwd: root }) });
-  check("…and the Stop hook's fast path stays silent on it", quiet.status === 0 && quiet.stderr === "");
-  // a hash that matches NEITHER formula (the plan changed after the hook) is never re-stamped: the plan stays pending
-  const q = planOf(root);
-  must(q.verification?.hook, "hook").planHash = "0000000000000000";
-  fs.writeFileSync(path.join(root, REL), JSON.stringify(q, null, 2) + "\n");
-  const r2 = recordPlan(REL, { ...rep, headline: rep.headline + " (again)" }, REPORT, { cwd: root, now: NOW });
-  check("control: a hook hash matching neither formula is left alone (still pending, no re-stamp note)",
-    planOf(root).verification?.hook?.planHash === "0000000000000000" && openOf(root) && !r2.notes.some((n) => /re-stamped/.test(n)));
-}
+console.log("recording a plan, project-relative paths only:");
 {
   // a report or artifact outside the project — the plan records project-relative paths only
   const root = project();

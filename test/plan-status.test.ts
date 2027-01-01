@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { sha256Hex } from "../bridge/src/hash.ts";
-import { exportContentSha256, legacyPlanHash, planCodeFiles, planHash } from "../design-to-code/content-hash.ts";
+import { exportContentSha256, planCodeFiles, planHash } from "../design-to-code/content-hash.ts";
 import { parsePlan } from "../design-to-code/doc-guards.ts";
 import { lifecycleOf, planStatus, rootOfPlan, storedComputed } from "../design-to-code/plan-status.ts";
 import { waiversHash } from "../design-to-code/owner-decisions.ts";
@@ -83,8 +83,6 @@ console.log("hook / open — the Stop hook's record against the plan and its cod
   check("[hook] waivers[] are not the plan's substance: still passed", ps.hook(waived).kind === "passed" && !ps.open(waived));
   const covered = asPlan({ ...passed, verification: { ...passed.verification, coverage: { rendered: ["default", "hover"], notChecked: [] } } });
   check("[hook] a hand edit of verification (coverage) after the check: still passed — planHash leaves verification out", ps.hook(covered).kind === "passed" && !ps.open(covered));
-  const legacy = asPlan({ ...passed, verification: { ...passed.verification, hook: { ...passed.verification?.hook, planHash: legacyPlanHash(passed) } } });
-  check("[hook] a record under the older formula (legacyPlanHash) is still accepted: passed, closed", ps.hook(legacy).kind === "passed" && !ps.open(legacy));
   const blocked = hooked(p.root, base, { result: "blocked", blocking: ["raw #5B5FC7 in src/A.tsx"] });
   const b = ps.hook(blocked);
   check("[hook] the last check blocked → blocked, with what it blocked on; open", b.kind === "blocked" && b.blocking[0] === "raw #5B5FC7 in src/A.tsx" && ps.open(blocked));
