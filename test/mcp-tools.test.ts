@@ -192,7 +192,7 @@ console.log("a capture's candidates, and the op that swaps their copies:");
     "the capture report's candidatesNote": CANDIDATES_NOTE,
     "bridge/README.md": doc("bridge/README.md"),
     "docs/write-plane-spec.md": doc("docs/write-plane-spec.md"),
-    "the design-in-figma skill": doc("claude-plugin/skills/design-in-figma/SKILL.md"),
+    "the design-in-figma skill (references/capture.md)": doc("claude-plugin/skills/design-in-figma/references/capture.md"),
   };
   for (const [name, text] of Object.entries(texts)) {
     // From where it says that making the component leaves the copies: the next few sentences.
