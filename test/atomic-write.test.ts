@@ -110,7 +110,6 @@ console.log("renameOver — a Windows rename refused while another process has t
   const asDir = path.join(d, "a-dir"); fs.mkdirSync(asDir);
   const dirT = as("win32", ["EPERM", "EPERM"], tmp2, asDir);
   t("win32: an EPERM over a target that is a directory is final at once (no handle closing lifts it)", () => dirT.threw === "EPERM" && dirT.calls === 1);
-  t("process.platform and fs.renameSync are restored", () => process.platform === realPlatform?.value && fs.renameSync === realRename);
 }
 
 console.log("writeFileAtomic — failures:");

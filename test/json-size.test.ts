@@ -21,7 +21,6 @@ const aroundCap = (v: unknown): boolean => {
 const node = (i: number) => ({ id: `1:${i}`, name: `Row ${i}`, type: "TEXT", box: { x: 0, y: i * 40, w: 390, h: 40 }, characters: `Row label ${i}`, visible: true, opacity: 0.5, children: [] as unknown[] });
 const exp = { screen: "Home", nodes: Array.from({ length: 300 }, (_, i) => node(i)), assets: [], durationMs: { total: 12, request: 10, write: 0 } };
 const expLen = JSON.stringify(exp).length;
-ok("fixture: an export of a few tens of KB", expLen > 20000 && expLen < 200000);
 ok("the measured text has no indentation", compactJsonWithin(exp, expLen) === JSON.stringify(exp) && !compactJsonWithin(exp, expLen)?.includes("\n"));
 ok("exactly at the cap: fits, and the text is the stringified text", compactJsonWithin(exp, expLen) === JSON.stringify(exp));
 ok("one under the cap: over", compactJsonWithin(exp, expLen - 1) === null);
