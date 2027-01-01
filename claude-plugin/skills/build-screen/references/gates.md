@@ -96,8 +96,7 @@ decides. Open questions get the audit's stated default, recorded in the final re
 If `design/audit/<screen>.json` exists and is Blocked and the user has decided to build past it, record that
 decision in the plan's `auditGate: {auditFile, crossCheckFile, verdict, overridden: [<blocker ids>], reason,
 decidedBy, decidedAt}` — a blocker id is the finding's `id`: its `code`, or `code@nodeId` when it carries a node (a
-repeat gets `~2`); the legacy positional `code#i` is still accepted (with a warning mapping it to the stable id and
-naming stale ones "(drop it)"), and so, for a finding with no node, is its bare
+repeat gets `~2`); accepted too, for a finding with no node, is its bare
 code (which is its id). `crossCheckFile` is the cross-check report beside the audit (`<audit>.cross.json`), when
 there is one. `plan-skeleton.js` pre-fills it from the audit; the Stop hook warns (never blocks) if a current
 blocker id is missing from `overridden` or `reason` is empty.

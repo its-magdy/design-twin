@@ -518,9 +518,6 @@ function findingIds(findings) {
     return n === 1 ? base : `${base}~${n}`;
   });
 }
-function legacyBlockerIds(findings) {
-  return findings.filter((f) => f.severity === "blocker").map((f, i) => `${f.code || "blocker"}#${i}`);
-}
 
 // design-to-code/doc-guards.ts
 function optArrayOf(x, each) {
@@ -1777,7 +1774,6 @@ function screenAudit(cwd, screen) {
     status: "read",
     auditFile: rel,
     blockers: blockerIds(r.doc),
-    legacyBlockers: legacyBlockerIds(reportFindings(r.doc)),
     crossCheckFile: cross !== rel && fs8.existsSync(path8.join(cwd, cross)) ? cross : null
   };
 }
