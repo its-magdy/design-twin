@@ -11,7 +11,7 @@ file's own variables and paint, text and effect styles, a `patch` of a main comp
 library, and the dry run's count of what follows (`writeImpact`) — are built; clone and patch — a `createTree` node
 `clone` that copies an existing node with its own and its layers' differences (`edits`) — and repetition — an
 instance's `rows` table and the root's named `fragments` placed by `use` — are built; the designing skill
-(`claude-plugin/skills/design-in-figma/`, its grammar in `references/grammar.md`) and the docs for the write surface
+(`claude-plugin/skills/design-in-figma/`, its grammar in `references/`) and the docs for the write surface
 are built; starting from nothing — `createVariables` (a collection, its modes and every variable as one table, aliases
 included) and `createStyles` (paint, text and effect styles whose values name variables), a name the file has updated
 in place, both first in a batch so the specs and patches after them name what they make — is built; seeding them from
@@ -794,8 +794,8 @@ screens.
 
 19. **One tool.** `figma_write` stays the single write tool with a short schema. The grammar lives in a
     skill reference that loads only when an agent is about to write. As built, the grammar is
-    `claude-plugin/skills/design-in-figma/references/grammar.md`, which that skill reads before a first write. The
-    tool's description is the op names with a line each, the dry-run rule and a pointer to that reference (its size is
+    `claude-plugin/skills/design-in-figma/references/grammar.md`, which that skill reads before a first write, and one
+    file per topic beside it, read when the job needs it. The tool's description is the op names with a line each, the dry-run rule and a pointer to that grammar (its size is
     `toolDefinition` in `test/write-cost/baseline.json`); the input schema is unchanged. A client without the skill
     learns the rest from the refusals, which name each offending field by path.
 20. **Small replies.** A write answers with the root id, counts, and failures and warnings only. Ids come
