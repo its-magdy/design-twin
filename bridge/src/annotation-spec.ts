@@ -11,6 +11,9 @@ export function annotationTextError(text: unknown, at: string): string | null {
   return null;
 }
 
+/** The plugin's answer for an op whose layer has the text already (the dry run's `change`). */
+export const ALREADY_NOTED = "it has this annotation already, so nothing changes";
+
 /** The op in one sentence: the dry run's `change`, and the card's Details (its line has the text). */
 export const describeAnnotation = (nodeId: string | undefined): string =>
   "node " + (nodeId || "?") + ": one annotation more, beside the ones it has (none, when it has this text already); always waits for the designer's review";

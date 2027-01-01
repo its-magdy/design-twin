@@ -622,11 +622,12 @@ check("the review card and its controls are in the markup, hidden until a write 
 // compile until it has a row (#561: the hint left out a locked layer, a change by rule and a delete).
 {
   const hint = (/<div class="hint" id="edits-hint"[^>]*>([^<]*)<\/div>/.exec(html)?.[1] ?? "");
-  const quiet: ReviewFacts = { checkbox: false, sourceEdits: 0, bulkByRule: false, annotations: 0, lockedLayers: 0, existingDeletes: 0, layers: 0, sinceApproval: 0 };
+  const quiet: ReviewFacts = { checkbox: false, sourceEdits: 0, bulkByRule: false, annotations: 0, repeated: 0, lockedLayers: 0, existingDeletes: 0, layers: 0, sinceApproval: 0 };
   const WAITS: Record<Exclude<keyof ReviewFacts, "checkbox">, { alone: Partial<ReviewFacts>; said: RegExp }> = {
     sourceEdits: { alone: { sourceEdits: 1 }, said: /a variable, a style or a main component/ },
     bulkByRule: { alone: { bulkByRule: true }, said: /picked by a rule/ },
     annotations: { alone: { annotations: 1 }, said: /a change that adds an annotation/ },
+    repeated: { alone: { repeated: 1 }, said: /a change that adds an annotation/ },
     lockedLayers: { alone: { lockedLayers: 1 }, said: /a change to a locked layer or one inside it,/ },
     existingDeletes: { alone: { existingDeletes: 1 }, said: /a delete of a layer Claude Code did not make/ },
     layers: { alone: { layers: REVIEW_LAYER_LIMIT + 1 }, said: new RegExp("since your last approval over " + REVIEW_LAYER_LIMIT + "\\b") },

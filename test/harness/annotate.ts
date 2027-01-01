@@ -72,6 +72,7 @@ export const cases: Case[] = [{
     ok(`[ANNOTATE-AGAIN] the dry run says so, whatever its spaces (${json(dry.steps)})`, dry.steps.length === 1 && dry.steps[0]?.change === "it has this annotation already, so nothing changes");
     const { r, card } = await applied(w, [note(t)]);
     ok(`[ANNOTATE-AGAIN] so does the card (${linesOf(card).join(" | ")})`, linesOf(card)[0] === "Layer 'Total': annotation “" + ASK + "” — already there, so nothing changes");
+    ok(`[ANNOTATE-AGAIN] …and why it waits (${String(card.why)})`, card.why === "it repeats 1 annotation its layer already has");
     ok(`[ANNOTATE-AGAIN] …and the reply; the list is the same (${json(r.applied)})`, r.ok && json(r.applied) === json([{ id: t.id, annotations: 3, unchanged: true }]) && json(list(t)) === was);
     const bold = await applied(w, [note(t, "Bold rule")]);
     ok("[ANNOTATE-AGAIN] one the designer wrote, in bold there, counts too", bold.r.applied[0]?.unchanged === true && json(list(t)) === was);

@@ -4296,6 +4296,7 @@
     if (text.length > MAX_ANNOTATION_CHARS) return "`" + at3 + ".text`: is " + text.length + " characters; an annotation takes at most " + MAX_ANNOTATION_CHARS;
     return null;
   }
+  var ALREADY_NOTED = "it has this annotation already, so nothing changes";
   var describeAnnotation = (nodeId) => "node " + (nodeId || "?") + ": one annotation more, beside the ones it has (none, when it has this text already); always waits for the designer's review";
 
   // ../bridge/src/reaction-spec.ts
@@ -9487,6 +9488,7 @@
     if (f.bulkByRule) reasons.push("it changes layers it picks by a rule");
     if (f.lockedLayers) reasons.push("it changes " + plural3(f.lockedLayers, "locked layer"));
     if (f.annotations) reasons.push("it adds " + plural3(f.annotations, "annotation") + " that everyone with the file can read");
+    else if (f.repeated) reasons.push("it repeats " + plural3(f.repeated, "annotation") + " " + (f.repeated === 1 ? "its layer already has" : "their layers already have"));
     if (f.existingDeletes) reasons.push("it deletes " + plural3(f.existingDeletes, "existing layer") + " (only Undo in Figma brings " + (f.existingDeletes === 1 ? "it" : "them") + " back)");
     const total = f.sinceApproval + f.layers;
     if (total > REVIEW_LAYER_LIMIT) {
@@ -18223,7 +18225,7 @@
             continue;
           }
           if (nd && op.op === "annotate" && isNoted(nd, op.text)) {
-            steps2.push({ index, op: op.op, change: "it has this annotation already, so nothing changes" });
+            steps2.push({ index, op: op.op, change: ALREADY_NOTED });
             continue;
           }
           const font = nd && nd.type === "TEXT" && op.op === "patch" && isPatchSet(op.set) ? await fontProblems(nd, op.set.font, loadFont) : [];
@@ -26003,7 +26005,8 @@
     const readCard = async () => {
       const reads = await readBatch(list, targets);
       out.layers = reads.layers;
-      const decision = reviewDecision({ checkbox: await reviewWrites(), sourceEdits: reads.sourceEdits, bulkByRule, annotations: notes.targets.size, lockedLayers: reads.locked.length, existingDeletes: existingDeleteCount(structure.deletes.values(), structure.moves), layers: reads.layers, sinceApproval: layersSinceApproval() });
+      const repeated = reads.ops.filter((o) => o.read.noted).length;
+      const decision = reviewDecision({ checkbox: await reviewWrites(), sourceEdits: reads.sourceEdits, bulkByRule, annotations: notes.targets.size - repeated, repeated, lockedLayers: reads.locked.length, existingDeletes: existingDeleteCount(structure.deletes.values(), structure.moves), layers: reads.layers, sinceApproval: layersSinceApproval() });
       const lines = cardLines(list, reads.ops.map((o) => o.read));
       const shows = lines.map((l) => {
         const ids = [];

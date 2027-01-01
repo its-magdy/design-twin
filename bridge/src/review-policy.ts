@@ -35,8 +35,9 @@ export interface ReviewFacts {
   bulkByRule: boolean;
   /** how many locked layers it changes the values of (each once; the session's own included) */
   lockedLayers: number;
-  /** how many annotations it pins (its annotate ops) */
+  /** how many annotations it pins, and how many of its annotate ops repeat one the layer already has */
   annotations: number;
+  repeated: number;
   /** how many layers this plugin session did not create its deletes take (each once; an instance is one layer) */
   existingDeletes: number;
   /** the existing layers it changes (see the header), each once */
@@ -61,6 +62,7 @@ export function reviewDecision(f: ReviewFacts): ReviewDecision {
   if (f.bulkByRule) reasons.push("it changes layers it picks by a rule");
   if (f.lockedLayers) reasons.push("it changes " + plural(f.lockedLayers, "locked layer"));
   if (f.annotations) reasons.push("it adds " + plural(f.annotations, "annotation") + " that everyone with the file can read");
+  else if (f.repeated) reasons.push("it repeats " + plural(f.repeated, "annotation") + " " + (f.repeated === 1 ? "its layer already has" : "their layers already have"));
   if (f.existingDeletes) reasons.push("it deletes " + plural(f.existingDeletes, "existing layer") + " (only Undo in Figma brings " + (f.existingDeletes === 1 ? "it" : "them") + " back)");
   const total = f.sinceApproval + f.layers;
   if (total > REVIEW_LAYER_LIMIT) {

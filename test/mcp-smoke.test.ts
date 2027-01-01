@@ -18,7 +18,7 @@ import { fakePlugin, fail, HANG, type FakePlugin } from "./fake-plugin.ts";
 import { malformed } from "./fixtures.ts";
 import { EDITS_OFF_MESSAGE, pendingNote, rejectedMessage, unreviewedMessage, waitingMessage } from "../bridge/src/commands.ts";
 import { REVIEW_CARD_MAX_MS, REVIEW_HOLD_MS, REVIEW_IDLE_MS } from "../bridge/src/timeouts.ts";
-import type { PingReply, ScreenReply, ScreenshotReply, WhoamiReply, WriteImpactReply, WritePending, WriteReply, WriteResult } from "../bridge/src/commands.ts";
+import type { PingReply, ScreenReply, ScreenshotReply, WhoamiReply, WriteImpactReply, WriteImpactStep, WritePending, WriteReply, WriteResult } from "../bridge/src/commands.ts";
 import type { BridgeFrame, CommandFrame } from "../bridge/src/server-core.ts";
 // Type-only: erased before Bun runs this file, so the server module is NOT imported here (it is
 // booted as a subprocess below — importing it would start a real bridge + stdio transport).
@@ -455,7 +455,7 @@ void (async () => {
         ? { steps: [{ index: 0, op: "createTree", plan: { create: [], update: ["component set 'Button'"] }, affects: { instances: 3 }, change: "would update component set 'Button' in place (3 instances follow)" }] }
         : a.ops[0]?.op === "setVariableMode" || a.ops[0]?.op === "setReactions" || a.ops[0]?.op === "clearVariableMode" || a.ops[0]?.op === "annotate"
         // A mode, interactions or an annotation: a source edit only on a main component's layer ("c:2" here; sources.ts writeImpact).
-        ? { steps: a.ops.flatMap((o, index) => (o.nodeId === "c:2" ? [{ index, op: o.op, affects: { instances: 2 } }] : [])) }
+        ? { steps: a.ops.flatMap((o, index): WriteImpactStep[] => (o.nodeId === "c:2" ? [{ index, op: o.op, affects: { instances: 2 } }] : o.op === "annotate" && o.nodeId === "c:4" ? [{ index, op: o.op, change: "it has this annotation already, so nothing changes" }] : [])) }
         : a.ops[0]?.op === "setFill"
         // A legacy setFill: a source edit only on a main component's layer ("c:2" here; sources.ts writeImpact). "k:1" is
         // locked (creates.ts designImpact's `locked`).
@@ -617,6 +617,8 @@ void (async () => {
       editsPlugin.commands("writeImpact").length === asksBefore + 1 && dryMove.wouldWait === true && /other layers follow/.test(dryMove.waitReason ?? ""));
     reviewLayers = 20;
     const sixFills = Array.from({ length: 6 }, (_, i) => ({ op: "setFill", nodeId: "5:" + (i + 1), color: "#ff0000" }));
+    const dryNoted = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "annotate", nodeId: "c:4", text: "Which icon?" }] } }))) as WritePreview;
+    ok(`[REVIEW] …and one its layer already has is called no new one (${String(dryNoted.waitReason)})`, dryNoted.wouldWait === true && dryNoted.waitReason === "it repeats 1 annotation its layer already has");
     const dryCount = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: sixFills } }))) as WritePreview;
     ok(`[REVIEW] …and so would one that takes the layers changed since the last approval over 25 (${String(dryCount.waitReason)})`,
       dryCount.wouldWait === true && /26 existing layers would have changed since your last approval \(over 25\)/.test(dryCount.waitReason ?? ""));

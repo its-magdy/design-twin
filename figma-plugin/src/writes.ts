@@ -739,7 +739,8 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   const readCard = async (): Promise<{ view: CardView; wait: boolean; locks: ReadonlySet<string> }> => {
     const reads = await readBatch(list, targets);
     out.layers = reads.layers;
-    const decision = reviewDecision({ checkbox: await reviewWrites(), sourceEdits: reads.sourceEdits, bulkByRule, annotations: notes.targets.size, lockedLayers: reads.locked.length, existingDeletes: existingDeleteCount(structure.deletes.values(), structure.moves), layers: reads.layers, sinceApproval: layersSinceApproval() });
+    const repeated = reads.ops.filter((o) => o.read.noted).length;
+    const decision = reviewDecision({ checkbox: await reviewWrites(), sourceEdits: reads.sourceEdits, bulkByRule, annotations: notes.targets.size - repeated, repeated, lockedLayers: reads.locked.length, existingDeletes: existingDeleteCount(structure.deletes.values(), structure.moves), layers: reads.layers, sinceApproval: layersSinceApproval() });
     const lines = cardLines(list, reads.ops.map((o) => o.read));
     const shows: CardView["shows"] = lines.map((l) => {
       const ids: string[] = [];
