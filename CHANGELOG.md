@@ -134,6 +134,11 @@ list of merged PRs.
   is set (#560). They named the saved token, or `FIGMA_BRIDGE_TOKEN`, while the bridge read the file. The status JSON has
   a new `tokenFile`. A token file that is missing, unreadable or empty stops every bridge: status now says so (`problem`,
   no fingerprint) and doctor fails its token line, where both reported the next source as in use.
+  - `dtwin token status --token-file <path>` answers for a run that is given that file. It was refused.
+  - The status JSON's new `tokenFileSetting` is what named the file, `--token-file` or `FIGMA_BRIDGE_TOKEN_FILE`. The
+    error for a token file that cannot be read names that one; it said `--token-file` for both.
+  - The first line beside the JSON is `saved token: <path>`. It was `token file: <path>`, the name the other lines use
+    for the file a setting points at.
 - `tokens` over a native file that this version wrote no longer lists the type of the effect styles (`EffectTokens`) as
   the earlier name of a collection named like it (`Effect é`, now `EffectETokens`) when a style was added or removed
   since; the same for the text styles' type. Following that line renamed the styles' type in the code (#299).

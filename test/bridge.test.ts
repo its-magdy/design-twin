@@ -3522,8 +3522,8 @@ void (async () => {
     /different commands/.test(parseThrows(["--show-token", "--rotate-token"]) || ""));
   ok("[token] --token-file is refused with --rotate-token (it would rotate the OTHER token)",
     /silently ignored/.test(parseThrows(["--rotate-token", "--token-file", "/tmp/t"]) || ""));
-  ok("[token] and with --token-status, which reports on the STORED token",
-    /silently ignored/.test(parseThrows(["--token-status", "--token-file", "/tmp/t"]) || ""));
+  ok("[token] but not with --token-status, which reports on the token a bridge given that file would use",
+    parseThrows(["--token-status", "--token-file", "/tmp/t"]) === null && pull.parseArgs(["--token-status", "--token-file", "/tmp/t"]).tokenFile === "/tmp/t");
   ok("[token] and with --forget-token",
     /silently ignored/.test(parseThrows(["--forget-token", "--token-file", "/tmp/t"]) || ""));
   ok("[token] but --token-file IS allowed with --show-token",
@@ -3760,7 +3760,7 @@ void (async () => {
     doctor.checkBun("1.4.1", ">=1.4.2").status === "fail" && doctor.checkBun("v1.5.0", "^1.4.2").status === "ok" && doctor.checkBun("2.0.0", "^1.4.2").status === "fail");
   ok("[doctor] bun: the running Bun satisfies this package's own engines.bun (the check run() makes)",
     doctor.checkBun(Bun.version, (JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, "../bridge/package.json"), "utf8")) as { engines: { bun: string } }).engines.bun).status === "ok");
-  const tokS: TokenStatus = { path: "/x/bridge-token", stored: true, envSet: false, tokenFile: null, activeSource: "file", fingerprint: "abcd1234", loosePerms: false, shadowed: false };
+  const tokS: TokenStatus = { path: "/x/bridge-token", stored: true, envSet: false, tokenFile: null, tokenFileSetting: null, activeSource: "file", fingerprint: "abcd1234", loosePerms: false, shadowed: false };
   ok("[doctor] token: saved is ok and shows the fingerprint, never a token", doctor.checkToken(tokS).status === "ok" && doctor.checkToken(tokS).detail.includes("abcd1234"));
   ok("[doctor] token: none saved is a note pointing at init", doctor.checkToken({ ...tokS, stored: false, activeSource: "ephemeral", fingerprint: null }).status === "warn");
   ok("[doctor] token: env shadowing a saved token is named", /OVERRIDES/.test(doctor.checkToken({ ...tokS, envSet: true, activeSource: "env", shadowed: true }).detail));

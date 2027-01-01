@@ -85,8 +85,10 @@ export function readSettings({ env = process.env, tokenFile }: SettingsInput = {
  *  (token-store.ts status), so they name the source a bridge uses. */
 export function tokenSetting({ env = process.env, tokenFile }: SettingsInput = {}): TokenSetting {
   const file = tokenFile ?? (env.FIGMA_BRIDGE_TOKEN_FILE || null);
+  // Which of the two named the file: an error and `dtwin token status` name that one.
+  const tokenFileSetting = tokenFile != null ? "--token-file" : "FIGMA_BRIDGE_TOKEN_FILE";
   try {
-    return { ok: true, resolved: tokenStore.resolve({ tokenFile: file, persist: false }) };
+    return { ok: true, resolved: tokenStore.resolve({ tokenFile: file, tokenFileSetting, persist: false }) };
   } catch (e) {
     return { ok: false, error: e };
   }

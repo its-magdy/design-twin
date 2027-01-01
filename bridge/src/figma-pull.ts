@@ -244,11 +244,12 @@ The bridge token (auth for the plugin -> bridge handshake). Generated once on th
 start, saved to a per-user config file (0600), and reused forever after — so you paste it into the
 plugin ONCE. These commands need no plugin and no bridge:
   dtwin --token-status   # where it lives, which source wins, its fingerprint — never the token
+                                      # (add --token-file <p> to ask about a run that is given <p>)
   dtwin --show-token     # print the token itself (stdout only, so \`| pbcopy\` works)
   dtwin --rotate-token   # replace it — you must then re-paste it into the plugin
   dtwin --forget-token   # delete it; the next bridge start mints a new one
   dtwin --token-file <p> # read the token from <p> for this run instead of the stored one
-  Precedence: --token-file > FIGMA_BRIDGE_TOKEN > the saved file > mint a new one.
+  Precedence: --token-file > FIGMA_BRIDGE_TOKEN_FILE > FIGMA_BRIDGE_TOKEN > the saved file > mint a new one.
   There is no \`--token <value>\`: argv is world-readable via \`ps\`, so passing a secret there leaks
   it to every other user on the machine. Use --token-file, or the env var.
 
@@ -783,12 +784,14 @@ function tokenStatus(token: TokenSetting): void {
 
 /** What `dtwin token status` says beside its JSON. */
 function tokenStatusLines(st: tokenStore.TokenStatus): string[] {
-  const lines = ["token file: " + st.path + (st.stored ? "" : " (none saved yet)")];
-  const viaFile = `the token file ${st.tokenFile} (FIGMA_BRIDGE_TOKEN_FILE)`;
+  // "saved token", never "token file": that name is for the file --token-file or FIGMA_BRIDGE_TOKEN_FILE points at.
+  const lines = ["saved token: " + st.path + (st.stored ? "" : " (none saved yet)")];
+  const byFlag = st.tokenFileSetting === "--token-file";
+  const viaFile = `the token file ${st.tokenFile} (${st.tokenFileSetting ?? "FIGMA_BRIDGE_TOKEN_FILE"})`;
   if (st.problem !== undefined) {
     // A bridge does not fall back to the next source here, so neither does this line.
     lines.push(st.tokenFile !== null
-      ? `in use: none — ${viaFile} is missing, not readable, or empty, so no bridge can start. Fix the file, or unset FIGMA_BRIDGE_TOKEN_FILE.`
+      ? `in use: none — ${viaFile} is missing, not readable, or empty, so no bridge can start. Fix the file, or ${byFlag ? "drop --token-file" : "unset FIGMA_BRIDGE_TOKEN_FILE"}.`
       : `in use: none — ${st.problem}`);
   } else {
     lines.push("in use: " + (
@@ -801,9 +804,9 @@ function tokenStatusLines(st: tokenStore.TokenStatus): string[] {
   // The genuinely confusing state: a saved token exists, but another source overrides it, so editing
   // the saved file changes nothing and the user has no way to see why.
   if (st.shadowed) {
-    lines.push(st.activeSource === "token-file"
-      ? "note: FIGMA_BRIDGE_TOKEN_FILE is set, so its token WINS over the saved token. Unset it to use the saved one."
-      : "note: FIGMA_BRIDGE_TOKEN is set, so it WINS over the saved token. Unset it to use the file.");
+    lines.push(st.activeSource !== "token-file" ? "note: FIGMA_BRIDGE_TOKEN is set, so it WINS over the saved token. Unset it to use the saved one."
+      : byFlag ? "note: --token-file is given, so its token WINS over the saved token. Drop it to use the saved one."
+      : "note: FIGMA_BRIDGE_TOKEN_FILE is set, so its token WINS over the saved token. Unset it to use the saved one.");
   }
   if (st.loosePerms) lines.push("warning: " + st.path + " is readable by other users — chmod 600 it.");
   return lines;

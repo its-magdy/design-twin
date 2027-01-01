@@ -30,11 +30,16 @@ import { errCode, errMsg } from "./errmsg.ts";
 /** Where the token in play came from. "ephemeral" = minted for this run only, never stored. */
 export type TokenSource = "token-file" | "env" | "file" | "ephemeral";
 
+/** The setting a token file is named by: the flag, or the environment variable. */
+export type TokenFileSetting = "--token-file" | "FIGMA_BRIDGE_TOKEN_FILE";
+
 /** What resolve() returns. `path` is the file the token lives in (null for env/ephemeral). */
 export interface ResolvedToken {
   token: string;
   source: TokenSource;
   path: string | null;
+  /** for a "token-file" source: the setting that named the file */
+  setting?: TokenFileSetting;
   /** true only on the run that minted AND stored a new token */
   created: boolean;
   /** why a minted token could not be stored (the result is then "ephemeral") */
@@ -43,6 +48,8 @@ export interface ResolvedToken {
 
 export interface ResolveOptions {
   tokenFile?: string | null;
+  /** the setting `tokenFile` came from (the flag when not given) */
+  tokenFileSetting?: TokenFileSetting;
   persist?: boolean;
 }
 
@@ -53,21 +60,26 @@ export type TokenSetting = { ok: true; resolved: ResolvedToken } | { ok: false; 
 export class TokenFileError extends Error {
   readonly code = "TOKEN_FILE_UNREADABLE";
   readonly file: string;
-  constructor(file: string) {
-    super(`--token-file ${file}: not readable, or empty.`);
+  /** the setting that named the file, which the message names too */
+  readonly setting: TokenFileSetting;
+  constructor(file: string, setting: TokenFileSetting = "--token-file") {
+    super(`${setting === "--token-file" ? "--token-file " : "FIGMA_BRIDGE_TOKEN_FILE="}${file}: not readable, or empty.`);
     this.name = "TokenFileError";
     this.file = file;
+    this.setting = setting;
   }
 }
 
 /** What --token-status prints: everything about the token except the token. */
 export interface TokenStatus {
-  /** the saved token file */
+  /** the file of the saved token */
   path: string;
   stored: boolean;
   envSet: boolean;
-  /** the token file a bridge reads first (FIGMA_BRIDGE_TOKEN_FILE), null when none is set */
+  /** the token file a bridge reads first (--token-file or FIGMA_BRIDGE_TOKEN_FILE), null when none is set */
   tokenFile: string | null;
+  /** the setting that names `tokenFile`, null when none is set */
+  tokenFileSetting: TokenFileSetting | null;
   activeSource: TokenSource;
   fingerprint: string | null;
   loosePerms: boolean;
@@ -217,11 +229,11 @@ export function remove(file: string = tokenPath()): boolean {
 //
 // `persist: false` lets a caller ask "what WOULD be used" without creating a file as a side effect —
 // which is what --token-status needs.
-export function resolve({ tokenFile = null, persist = true }: ResolveOptions = {}): ResolvedToken {
+export function resolve({ tokenFile = null, tokenFileSetting = "--token-file", persist = true }: ResolveOptions = {}): ResolvedToken {
   if (tokenFile) {
     const tok = readFrom(tokenFile);
-    if (!tok) throw new TokenFileError(tokenFile);
-    return { token: tok, source: "token-file", path: tokenFile, created: false };
+    if (!tok) throw new TokenFileError(tokenFile, tokenFileSetting);
+    return { token: tok, source: "token-file", path: tokenFile, setting: tokenFileSetting, created: false };
   }
 
   const fromEnv = (process.env.FIGMA_BRIDGE_TOKEN || "").trim();
@@ -306,12 +318,15 @@ export function status(active: TokenSetting): TokenStatus {
   const stored = readFrom(file);
   const envTok = (process.env.FIGMA_BRIDGE_TOKEN || "").trim();
   const used = active.ok ? active.resolved : null;
-  const failedFile = !active.ok && active.error instanceof TokenFileError ? active.error.file : null;
+  const failed = !active.ok && active.error instanceof TokenFileError ? active.error : null;
+  const failedFile = failed ? failed.file : null;
+  const viaFile = used?.source === "token-file";
   return {
     path: file,
     stored: !!stored,
     envSet: !!envTok,
-    tokenFile: used?.source === "token-file" ? used.path : failedFile,
+    tokenFile: viaFile ? used.path : failedFile,
+    tokenFileSetting: viaFile ? used.setting ?? "--token-file" : failed ? failed.setting : null,
     // Which source actually wins right now — the point of the whole command is that "there is a file"
     // and "the file is what the bridge uses" are different questions when another source is also set.
     activeSource: used ? used.source : failedFile !== null ? "token-file" : "ephemeral",

@@ -33,7 +33,7 @@ const settings = (source: "file" | "ephemeral" = "file"): BridgeSettings => ({
   idleRaw: undefined,
   ephemeralPort: false,
 });
-const tokS: TokenStatus = { path: TOKEN_FILE, stored: true, envSet: false, tokenFile: null, activeSource: "file", fingerprint: "abcd1234", loosePerms: false, shadowed: false };
+const tokS: TokenStatus = { path: TOKEN_FILE, stored: true, envSet: false, tokenFile: null, tokenFileSetting: null, activeSource: "file", fingerprint: "abcd1234", loosePerms: false, shadowed: false };
 
 /** A fake observer that says `holding`, `own` when watched and `daemon` when a daemon is waited on — recording what it was asked. */
 function fake(holding: Holding, own: OwnView = { via: "own", clients: [], badToken: null, expected: "ffff0000" }, daemon: DaemonWait = { status: { daemon: true, pluginConnected: false, clients: [], ...(BRIDGE_VERSION ? { version: BRIDGE_VERSION } : {}) } }) {

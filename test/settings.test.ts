@@ -178,6 +178,8 @@ console.log("\ntoken status names the token a bridge uses:");
   const other = path.join(home, "other-token");
   fs.writeFileSync(other, "from-the-token-file\n");
   fs.writeFileSync(path.join(home, "empty-token"), "\n");
+  const second = path.join(home, "second-token");
+  fs.writeFileSync(second, "from-the-second-file\n");
   const cli = (argv: string[], set: Record<string, string>) => {
     // TMPDIR too: --show-token looks for a daemon's socket, and it must not be the developer's own.
     const env: NodeJS.ProcessEnv = { ...process.env, DESIGNTWIN_CONFIG_DIR: home, TMPDIR: home, TEMP: home, TMP: home };
@@ -186,7 +188,8 @@ console.log("\ntoken status names the token a bridge uses:");
   };
   /** A check that prints what status said when it fails. */
   const told = (name: string, said: string, cond: boolean): void => { if (!check(name, cond)) console.log("      " + said); };
-  const cases: Array<{ name: string; saved: boolean; set: Record<string, string>; source: string | null; shadowed: boolean }> = [
+  // `flag`: the path given as --token-file, to status and to --show-token alike. It wins over FIGMA_BRIDGE_TOKEN_FILE.
+  const cases: Array<{ name: string; saved: boolean; set: Record<string, string>; flag?: string; source: string | null; shadowed: boolean }> = [
     { name: "a token file beside a saved token", saved: true, set: { FIGMA_BRIDGE_TOKEN_FILE: other }, source: "token-file", shadowed: true },
     { name: "a token file beside FIGMA_BRIDGE_TOKEN and a saved token", saved: true, set: { FIGMA_BRIDGE_TOKEN_FILE: other, FIGMA_BRIDGE_TOKEN: "from-the-variable" }, source: "token-file", shadowed: true },
     { name: "a token file with nothing saved", saved: false, set: { FIGMA_BRIDGE_TOKEN_FILE: other }, source: "token-file", shadowed: false },
@@ -196,32 +199,49 @@ console.log("\ntoken status names the token a bridge uses:");
     { name: "a token file that is missing", saved: true, set: { FIGMA_BRIDGE_TOKEN_FILE: path.join(home, "nope") }, source: null, shadowed: false },
     { name: "a token file that is empty", saved: true, set: { FIGMA_BRIDGE_TOKEN_FILE: path.join(home, "empty-token"), FIGMA_BRIDGE_TOKEN: "from-the-variable" }, source: null, shadowed: false },
     { name: "a token file that is a folder", saved: false, set: { FIGMA_BRIDGE_TOKEN_FILE: home }, source: null, shadowed: false },
+    { name: "--token-file beside a saved token", saved: true, set: {}, flag: other, source: "token-file", shadowed: true },
+    { name: "--token-file beside another FIGMA_BRIDGE_TOKEN_FILE and FIGMA_BRIDGE_TOKEN", saved: true, set: { FIGMA_BRIDGE_TOKEN_FILE: second, FIGMA_BRIDGE_TOKEN: "from-the-variable" }, flag: other, source: "token-file", shadowed: true },
+    { name: "--token-file with nothing saved", saved: false, set: {}, flag: other, source: "token-file", shadowed: false },
+    { name: "--token-file that is missing, beside a good FIGMA_BRIDGE_TOKEN_FILE", saved: true, set: { FIGMA_BRIDGE_TOKEN_FILE: second }, flag: path.join(home, "nope"), source: null, shadowed: false },
   ];
   for (const c of cases) {
     const savedFile = path.join(home, "bridge-token");
     if (c.saved) fs.writeFileSync(savedFile, "the-saved-token\n", { mode: 0o600 });
     else fs.rmSync(savedFile, { force: true });
-    const shown = cli(["--show-token"], c.set);
-    const st = cli(["token", "status"], c.set);
+    const given = c.flag !== undefined ? ["--token-file", c.flag] : [];
+    // The setting that names the token file, which every line about it must name, and the path it names.
+    const setting = c.flag !== undefined ? "--token-file" : "FIGMA_BRIDGE_TOKEN_FILE", named = c.flag ?? c.set.FIGMA_BRIDGE_TOKEN_FILE;
+    const shown = cli(["--show-token", ...given], c.set);
+    const st = cli(["token", "status", ...given], c.set);
     let json: TokenStatus | null = null;
     try { json = JSON.parse(st.stdout) as TokenStatus; } catch { /* reported below */ }
     const said = `${JSON.stringify(json)} ${st.stderr.trim()}`;
     if (c.source !== null) {
       told(`${c.name}: the fingerprint is the one of the token a bridge uses, from ${c.source}`, said,
         shown.status === 0 && st.status === 0 && json !== null && json.fingerprint === fingerprint(shown.stdout.trim()) && json.activeSource === c.source
-        && json.shadowed === c.shadowed && json.problem === undefined && json.tokenFile === (c.source === "token-file" ? other : null));
+        && json.shadowed === c.shadowed && json.problem === undefined && json.tokenFile === (c.source === "token-file" ? other : null)
+        && json.tokenFileSetting === (c.source === "token-file" ? setting : null));
       check(`…and the line beside it names that source${c.shadowed ? ", and what wins over the saved token" : ""}`,
-        (c.source === "token-file" ? st.stderr.includes(`in use: the token file ${other} (FIGMA_BRIDGE_TOKEN_FILE)`) : !/token file .*FIGMA_BRIDGE_TOKEN_FILE/.test(st.stderr))
+        (c.source === "token-file" ? st.stderr.includes(`in use: the token file ${other} (${setting})`) : !/token file/.test(st.stderr))
         && /WINS over the saved token/.test(st.stderr) === c.shadowed
-        && (!c.shadowed || st.stderr.includes(c.source === "token-file" ? "note: FIGMA_BRIDGE_TOKEN_FILE is set" : "note: FIGMA_BRIDGE_TOKEN is set")));
+        && (!c.shadowed || st.stderr.includes(c.source !== "token-file" ? "note: FIGMA_BRIDGE_TOKEN is set" : c.flag !== undefined ? "note: --token-file is given" : "note: FIGMA_BRIDGE_TOKEN_FILE is set")));
     } else {
       // A bridge fails on it and never falls back to the next source: status says so, still exits 0, and names no token.
       told(`${c.name}: a bridge cannot start, and status says that instead of naming the next source`, said,
-        shown.status === 1 && /^\[dtwin\] error: --token-file/.test(shown.stderr.trim()) && st.status === 0 && json !== null
-        && json.activeSource === "token-file" && json.fingerprint === null && json.shadowed === false && json.tokenFile === c.set.FIGMA_BRIDGE_TOKEN_FILE
+        shown.status === 1 && st.status === 0 && json !== null
+        && json.activeSource === "token-file" && json.fingerprint === null && json.shadowed === false && json.tokenFile === named
         && /not readable, or empty/.test(json.problem ?? "") && /in use: none — the token file .* so no bridge can start/.test(st.stderr) && !/in use: (the saved|FIGMA_BRIDGE_TOKEN from)/.test(st.stderr));
+      // The error a bridge gives and status's `problem` are one text: it names the setting that gave the path, not the other one.
+      const other2 = setting === "--token-file" ? "FIGMA_BRIDGE_TOKEN_FILE" : "--token-file";
+      told(`…and both name ${setting}, which set the path, and not ${other2}`, `${said} | ${shown.stderr.trim()}`,
+        json !== null && json.tokenFileSetting === setting && (json.problem ?? "").startsWith(setting) && !(json.problem ?? "").includes(other2)
+        && shown.stderr.trim().startsWith("[dtwin] error: " + json.problem) && st.stderr.includes(`(${setting}) is missing`) && !st.stderr.includes(other2));
     }
-    check("…and the tokens themselves are never printed by status", !/the-saved-token|from-the-token-file|from-the-variable/.test(st.stdout + st.stderr));
+    // Two files, two names: the saved token's file is never called a "token file", which is what the setting points at.
+    const lines = st.stderr.split("\n");
+    told("…and the saved token's file is named as that, on a line apart from any token file", said,
+      lines.some((l) => l.startsWith("[dtwin] saved token: " + savedFile)) && lines.every((l) => !/token file/.test(l) || (!l.includes(savedFile) && named !== undefined && l.includes(named))));
+    check("…and the tokens themselves are never printed by status", !/the-saved-token|from-the-token-file|from-the-second-file|from-the-variable/.test(st.stdout + st.stderr));
   }
   fs.rmSync(home, { recursive: true, force: true });
 }

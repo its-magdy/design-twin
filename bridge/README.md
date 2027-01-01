@@ -124,7 +124,7 @@ directory outright — for a container, a CI runner, or a test.
 
 **Precedence** — first match wins:
 
-1. `--token-file <path>`, or the path in `FIGMA_BRIDGE_TOKEN_FILE`
+1. `--token-file <path>`, else the path in `FIGMA_BRIDGE_TOKEN_FILE`
 2. `FIGMA_BRIDGE_TOKEN` (the CI / ephemeral escape hatch)
 3. the saved file
 4. otherwise: generate one, save it, print it once
@@ -142,6 +142,12 @@ env var is otherwise a genuinely confusing state to debug.
 with `FIGMA_BRIDGE_TOKEN_FILE` set they name that file (`tokenFile` in the JSON, `activeSource: "token-file"`). A
 token file that is set but missing, unreadable or empty stops every bridge (nothing falls back to the next source):
 `--token-status` then prints `problem` and no fingerprint, and doctor fails its token line.
+
+`dtwin --token-status --token-file <path>` answers for a run that is given that file, as `--show-token` does.
+`tokenFileSetting` in the JSON is what named the file, `--token-file` or `FIGMA_BRIDGE_TOKEN_FILE`, and `problem` and
+a bridge's own error name the same one. The line `saved token:` gives the file of the saved token (`path` in the
+JSON); "the token file" is always the one a setting points at. `--rotate-token` and `--forget-token` change the saved
+token only, so they refuse `--token-file`; `dtwin doctor` does not take it (set `FIGMA_BRIDGE_TOKEN_FILE`).
 
 **How the plugin uses it.** It never sends it. The plugin dials ports 8787–8789 in turn, and any program on
 the computer could be listening on one, so each connection starts with a handshake in which both sides prove
