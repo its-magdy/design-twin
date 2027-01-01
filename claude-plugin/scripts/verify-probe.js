@@ -13605,34 +13605,12 @@ function renameOver(from, to) {
     }
   }
 }
-function syncDir(dir) {
-  if (process.platform === "win32") return;
-  try {
-    const fd = fs13.openSync(dir, "r");
-    try {
-      fs13.fsyncSync(fd);
-    } finally {
-      fs13.closeSync(fd);
-    }
-  } catch {
-  }
-}
 function writeFileAtomic(file, data, opts = {}) {
   const dir = path14.dirname(path14.resolve(file));
   fs13.mkdirSync(dir, { recursive: true });
   const tmp = file + tmpSuffix();
   try {
-    if (opts.sync) {
-      const fd = fs13.openSync(tmp, "wx", opts.mode);
-      try {
-        fs13.writeFileSync(fd, data);
-        fs13.fsyncSync(fd);
-      } finally {
-        fs13.closeSync(fd);
-      }
-    } else {
-      fs13.writeFileSync(tmp, data, { flag: "wx", ...opts.mode === void 0 ? {} : { mode: opts.mode } });
-    }
+    fs13.writeFileSync(tmp, data, { flag: "wx", ...opts.mode === void 0 ? {} : { mode: opts.mode } });
     if (opts.mode !== void 0) fs13.chmodSync(tmp, opts.mode);
     renameOver(tmp, file);
   } catch (e) {
@@ -13642,7 +13620,6 @@ function writeFileAtomic(file, data, opts = {}) {
     }
     throw e;
   }
-  if (opts.sync) syncDir(dir);
 }
 
 // bridge/src/node-id.ts

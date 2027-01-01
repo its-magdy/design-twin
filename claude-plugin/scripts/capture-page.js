@@ -10513,34 +10513,12 @@ function renameOver(from, to) {
     }
   }
 }
-function syncDir(dir) {
-  if (process.platform === "win32") return;
-  try {
-    const fd = fs7.openSync(dir, "r");
-    try {
-      fs7.fsyncSync(fd);
-    } finally {
-      fs7.closeSync(fd);
-    }
-  } catch {
-  }
-}
 function writeFileAtomic(file, data, opts = {}) {
   const dir = path4.dirname(path4.resolve(file));
   fs7.mkdirSync(dir, { recursive: true });
   const tmp = file + tmpSuffix();
   try {
-    if (opts.sync) {
-      const fd = fs7.openSync(tmp, "wx", opts.mode);
-      try {
-        fs7.writeFileSync(fd, data);
-        fs7.fsyncSync(fd);
-      } finally {
-        fs7.closeSync(fd);
-      }
-    } else {
-      fs7.writeFileSync(tmp, data, { flag: "wx", ...opts.mode === void 0 ? {} : { mode: opts.mode } });
-    }
+    fs7.writeFileSync(tmp, data, { flag: "wx", ...opts.mode === void 0 ? {} : { mode: opts.mode } });
     if (opts.mode !== void 0) fs7.chmodSync(tmp, opts.mode);
     renameOver(tmp, file);
   } catch (e) {
@@ -10550,7 +10528,6 @@ function writeFileAtomic(file, data, opts = {}) {
     }
     throw e;
   }
-  if (opts.sync) syncDir(dir);
 }
 
 // design-to-code/pw-errors.ts
