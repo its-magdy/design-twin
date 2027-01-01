@@ -792,6 +792,7 @@ var EXPORT_SUBDIR = "export";
 var EXPORT_DIR = path2.join(DESIGN_DIR, EXPORT_SUBDIR);
 var TARGET_FILE = path2.join(DESIGN_DIR, "target.json");
 var MAP_FILE = path2.join(DESIGN_DIR, "codeconnect.local.json");
+var LEGACY_MAP_FILE = "codeconnect.local.json";
 var PLAN_DIR = path2.join(DESIGN_DIR, "plan");
 var AUDIT_DIR = path2.join(DESIGN_DIR, "audit");
 var VERIFY_DIR = path2.join(DESIGN_DIR, "verify");
@@ -4868,12 +4869,16 @@ var verdictOf = (row) => String(row && row.verdict || "").trim().toLowerCase();
 var NO_TOKEN = /* @__PURE__ */ new Set(["missing", "none", "n/a", "na", "-", "null", "tbd"]);
 var hasToken = (row) => !!row.codeToken && !NO_TOKEN.has(String(row.codeToken).trim().toLowerCase());
 function loadMapKeys(cwd) {
-  const map = readJsonOrNull(path20.join(cwd, MAP_FILE), isCodeConnectMap);
-  const keys = /* @__PURE__ */ new Map();
-  for (const [name, e] of Object.entries(map?.components ?? {})) {
-    if (e.figma.key && e.status !== "deprecated") keys.set(e.figma.key, { name, module: e.code.module });
+  for (const f of [path20.join(cwd, MAP_FILE), path20.join(cwd, LEGACY_MAP_FILE)]) {
+    const map = readJsonOrNull(f, isCodeConnectMap);
+    if (!map) continue;
+    const keys = /* @__PURE__ */ new Map();
+    for (const [name, e] of Object.entries(map.components)) {
+      if (e.figma.key && e.status !== "deprecated") keys.set(e.figma.key, { name, module: e.code.module });
+    }
+    return keys;
   }
-  return keys;
+  return /* @__PURE__ */ new Map();
 }
 var DEVIATION_FIELDS = ["nodeId", "field", "designed", "built", "reason"];
 function deviationWarnings(plan) {

@@ -439,7 +439,7 @@ open file is seen), then each file's `hello` (so it is named).
 7. **Project** (the current directory) — `design/`, `design/target.json` and the profile build-screen will use
    (bundled or custom, plus the project's own `design/profile.md` when it exists), which export LAYOUT it
    found, the age of the last export (its newest stamp; stale past 24h), **which Figma files that export mixes**, the component map
-   (`design/codeconnect.local.json`), and the `.mcp.json`
+   (`design/codeconnect.local.json`, or the older repo-root location), and the `.mcp.json`
    registration (a legacy `figma` key still works; new setups use `designtwin`). A registered entry that
    cannot start — its command or `figma-mcp.ts` missing, Node-shaped (`node`, `npx`), bun
    without `--no-install --no-env-file`, a path in a versioned Homebrew folder, a script in a `bunx` cache, or the package run by name
@@ -2111,7 +2111,8 @@ hygiene lines or warnings (of a listing, a screenshot or a pull), and says where
 
 `outDir` resolves against **the directory the MCP server was started in** — i.e. the project you're
 building, not this repo. Default `FIGMA_EXPORT_DIR` or `design/export/`, the same var `figma_status` reads. The `design_*` tools'
-`exportDir` defaults the same way (`FIGMA_EXPORT_DIR`, else `design/export/`), and `design_drift_lint`'s `map` to `design/codeconnect.local.json`.
+`exportDir` defaults the same way (`FIGMA_EXPORT_DIR`, else `design/export/`), and `design_drift_lint`'s `map` to `design/codeconnect.local.json` (or a root
+`codeconnect.local.json` an older project still has).
 With `writeToDisk: true` or an explicit `outDir` it is checked before the export (inside the project
 lexically or by real path), so a refused path never costs a read; a server started at the filesystem root accepts none.
 

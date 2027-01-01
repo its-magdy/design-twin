@@ -17,6 +17,7 @@ var EXPORT_SUBDIR = "export";
 var EXPORT_DIR = path.join(DESIGN_DIR, EXPORT_SUBDIR);
 var TARGET_FILE = path.join(DESIGN_DIR, "target.json");
 var MAP_FILE = path.join(DESIGN_DIR, "codeconnect.local.json");
+var LEGACY_MAP_FILE = "codeconnect.local.json";
 var PLAN_DIR = path.join(DESIGN_DIR, "plan");
 var AUDIT_DIR = path.join(DESIGN_DIR, "audit");
 var VERIFY_DIR = path.join(DESIGN_DIR, "verify");
@@ -45,8 +46,10 @@ function findExportDir(cwd) {
 }
 function findMapFile(cwd) {
   const modern = path.join(cwd, MAP_FILE);
-  if (fs.existsSync(modern)) return { file: modern, rel: MAP_FILE };
-  return { file: modern, rel: MAP_FILE, missing: true };
+  if (fs.existsSync(modern)) return { file: modern, rel: MAP_FILE, legacy: false };
+  const legacy2 = path.join(cwd, LEGACY_MAP_FILE);
+  if (fs.existsSync(legacy2)) return { file: legacy2, rel: LEGACY_MAP_FILE, legacy: true };
+  return { file: modern, rel: MAP_FILE, legacy: false, missing: true };
 }
 
 // bridge/src/json-util.ts

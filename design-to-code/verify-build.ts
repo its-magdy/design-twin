@@ -76,7 +76,7 @@ import type { BadPlan, PlanFile } from "./node-artefacts.ts";
 import type { ExportHit, ReportRef } from "./verify-locate.ts";
 import { staleText } from "./report-freshness.ts";
 import { exitFlushed, runCli } from "./proc.ts";
-import { DESIGN_DIR, MAP_FILE, PLAN_DIR, TARGET_FILE, listPlans } from "../bridge/src/project-layout.ts";
+import { DESIGN_DIR, LEGACY_MAP_FILE, MAP_FILE, PLAN_DIR, TARGET_FILE, listPlans } from "../bridge/src/project-layout.ts";
 import { readHookInput as readHookPayload } from "./hook-input.ts";
 import { closedStatusOf, NO_CLAIM_MARK, sessionClaim } from "./session-claim.ts";
 import type { HookPayload, HookRead } from "./hook-input.ts";
@@ -216,13 +216,18 @@ const NO_TOKEN = new Set(["missing", "none", "n/a", "na", "-", "null", "tbd"]);
 const hasToken = (row: PlanTokenRow): row is PlanTokenRow & { codeToken: string } => !!row.codeToken && !NO_TOKEN.has(String(row.codeToken).trim().toLowerCase());
 
 function loadMapKeys(cwd: string): Map<string, { name: string; module: string }> {
-  // An invalid map is treated as no map (these are warnings about reuse; map-validate names the fault).
-  const map = readJsonOrNull(path.join(cwd, MAP_FILE), isCodeConnectMap);
-  const keys = new Map<string, { name: string; module: string }>();
-  for (const [name, e] of Object.entries(map?.components ?? {})) {
-    if (e.figma.key && e.status !== "deprecated") keys.set(e.figma.key, { name, module: e.code.module });
+  for (const f of [path.join(cwd, MAP_FILE), path.join(cwd, LEGACY_MAP_FILE)]) {
+    // An invalid map is treated as no map (these are warnings about reuse; map-validate names the fault),
+    // so a broken design/ map falls through to the root one — unlike findMapFile, which stops at the first that exists.
+    const map = readJsonOrNull(f, isCodeConnectMap);
+    if (!map) continue;
+    const keys = new Map<string, { name: string; module: string }>();
+    for (const [name, e] of Object.entries(map.components)) {
+      if (e.figma.key && e.status !== "deprecated") keys.set(e.figma.key, { name, module: e.code.module });
+    }
+    return keys;
   }
-  return keys;
+  return new Map();
 }
 
 // A deviation is only reviewable when it says WHICH node, WHICH field, what was designed,

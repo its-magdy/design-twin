@@ -399,7 +399,9 @@ function checkProject(cwd: string, now: number = Date.now(), env: NodeJS.Process
     out.push(
       map.missing
         ? warn("map", "Component map", `no ${LAYOUT.MAP_FILE} — builds cannot reuse your existing components yet`, "scaffold one after a pull: /designtwin:build-screen walks you through it")
-        : ok("map", "Component map", `${LAYOUT.MAP_FILE} present`)
+        : map.legacy
+          ? warn("map", "Component map", "codeconnect.local.json is at the repo root (the older location)", `it still works. Moving it to ${LAYOUT.MAP_FILE} keeps every hand-owned file in one place`)
+          : ok("map", "Component map", `${LAYOUT.MAP_FILE} present`)
     );
   }
 
