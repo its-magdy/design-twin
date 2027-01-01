@@ -21,7 +21,8 @@ import { liveStatusFile, lockFileOfStatus, stageDirOf, writeStatus } from "../de
 import { isJsonObject } from "../design-to-code/types.ts";
 import { collectCandidates, focusablePath, freeHoverPoint, measureElements, rawHoverPoint, type CollectOutput } from "../design-to-code/probe-page.ts";
 import { PAGE_RUNTIME, byPath, registerPathEngine } from "../design-to-code/page-runtime.ts";
-import { BEHAVIOUR_OFF_ENV, LAUNCH_ARGS } from "../design-to-code/verify-probe.ts";
+import { LAUNCH_ARGS } from "../design-to-code/probe-browser.ts";
+import { BEHAVIOUR_OFF_ENV } from "../design-to-code/verify-probe.ts";
 import type { MeasuredNode, VerifyMeasured, VerifySpec } from "../design-to-code/types.ts";
 import { check, report } from "./assert.ts";
 import { POSIX_SH } from "./posix-sh.ts";

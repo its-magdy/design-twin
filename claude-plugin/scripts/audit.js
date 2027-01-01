@@ -2559,9 +2559,6 @@ function runCli(main2, o, argv = process.argv.slice(2)) {
   }
 }
 
-// design-to-code/proc.ts
-var pause = new Int32Array(new SharedArrayBuffer(4));
-
 // design-to-code/catalog-input.ts
 function isManifest(doc, payloadKey) {
   return isJsonObject(doc) && isJsonObject(doc.files) && !Array.isArray(doc[payloadKey]);
@@ -3560,7 +3557,6 @@ var SET_FILE = {
 };
 var setFile = (base, kind) => base + SET_FILE[kind];
 var setBaseOf = (file, kind) => file.endsWith(SET_FILE[kind]) ? file.slice(0, -SET_FILE[kind].length) : null;
-var EXPECTED_SUFFIX = SET_FILE.expected;
 var TRAILING_SEP = path9.sep === "\\" ? /[\\/]+$/ : /\/+$/;
 var NAMING_KINDS = ["expected", "report", "measured"];
 var namedBy = (f) => {

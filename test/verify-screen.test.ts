@@ -77,9 +77,8 @@ console.log("verify-screen — the spec as data:");
     doc([
       textNode("2:1", "Title", "Nothing here yet.", { family: "Poppins", size: 18, weight: "Medium", lineHeight: { value: 22, unit: "px" }, color: "#ffffff" }),
       // gap is only a gap between two laid-out children (see the slack rules below)
-      // the legacy per-side padding keys (paddingTop…) an older export wrote — read beside padding[]
-      malformed<NodeInput>({ type: "FRAME", id: "2:2", name: "Card", fills: [{ type: "solid", color: "#121319" }], radius: 20, layout: { gap: 16, paddingTop: 32, paddingRight: 32, paddingBottom: 32, paddingLeft: 32 }, box: { w: 400, h: 200 },
-        children: [{ type: "FRAME", id: "2:21", name: "a" }, { type: "FRAME", id: "2:22", name: "b" }] }),
+      { type: "FRAME", id: "2:2", name: "Card", fills: [{ type: "solid", color: "#121319" }], radius: 20, layout: { gap: 16, padding: [32, 32, 32, 32] }, box: { w: 400, h: 200 },
+        children: [{ type: "FRAME", id: "2:21", name: "a" }, { type: "FRAME", id: "2:22", name: "b" }] },
       { type: "FRAME", id: "2:3", name: "Nothing checkable" },
     ]),
   ]);

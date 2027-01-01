@@ -111,7 +111,6 @@ export const setFile = (base: string, kind: SetFileKind): string => base + SET_F
 export const setBaseOf = (file: string, kind: SetFileKind): string | null => (file.endsWith(SET_FILE[kind]) ? file.slice(0, -SET_FILE[kind].length) : null);
 /** The same set's file of kind `to`, from `file` of kind `from` (a report → its markdown); `file` as it is when it is not of kind `from`. */
 export const siblingFile = (file: string, from: SetFileKind, to: SetFileKind): string => { const b = setBaseOf(file, from); return b === null ? file : setFile(b, to); };
-export const EXPECTED_SUFFIX = SET_FILE.expected;
 
 /** The kinds only the verify tools write: verify-screen's expectation (and the one it replaced), report and markdown, the
  *  run status. Not the measured file, the evidence or the probe's images — the verifier writes or stages those. */
@@ -127,7 +126,7 @@ export function isToolOwned(fileName: string): boolean {
 /** The set name an expectation file gives: its basename without ".expected.json" (else without ".json"). */
 export function setNameOfFile(file: string): string {
   const b = path.basename(file);
-  return b.endsWith(EXPECTED_SUFFIX) ? b.slice(0, -EXPECTED_SUFFIX.length) : b.endsWith(".json") ? b.slice(0, -".json".length) : b;
+  return b.endsWith(SET_FILE.expected) ? b.slice(0, -SET_FILE.expected.length) : b.endsWith(".json") ? b.slice(0, -".json".length) : b;
 }
 
 /** THE status base of the set an expectation names: `<its dir>/<set name>` — the run cache key and the status lock every

@@ -8698,7 +8698,6 @@ function runSync(cmd, args, o = {}) {
   if (!valid(r)) r.lost = `output failed its check after ${r.attempts} run(s) (stdout ${r.stdout.length} B, status ${r.status})`;
   return r;
 }
-var pause = new Int32Array(new SharedArrayBuffer(4));
 
 // design-to-code/cli-args.ts
 var SELF = fileURLToPath(import.meta.url);
@@ -12970,10 +12969,9 @@ var SET_FILE = {
 };
 var setFile = (base, kind) => base + SET_FILE[kind];
 var setBaseOf = (file, kind) => file.endsWith(SET_FILE[kind]) ? file.slice(0, -SET_FILE[kind].length) : null;
-var EXPECTED_SUFFIX = SET_FILE.expected;
 function setNameOfFile(file) {
   const b = path9.basename(file);
-  return b.endsWith(EXPECTED_SUFFIX) ? b.slice(0, -EXPECTED_SUFFIX.length) : b.endsWith(".json") ? b.slice(0, -".json".length) : b;
+  return b.endsWith(SET_FILE.expected) ? b.slice(0, -SET_FILE.expected.length) : b.endsWith(".json") ? b.slice(0, -".json".length) : b;
 }
 function statusBaseOf(expectedFile) {
   return path9.join(path9.dirname(expectedFile), setNameOfFile(expectedFile));
@@ -16047,30 +16045,19 @@ if (import.meta.main) cli();
 export {
   BEHAVIOUR_OFF_ENV,
   BODY_WAIT_MS,
-  INIT_SCRIPT,
-  LAUNCH_ARGS,
   PLAN_AHEAD_NOTE,
-  PLAYWRIGHT_PACKAGES,
   behaviourLine,
-  browserPathError,
   buildFrom,
   cli,
   docTokenWithin,
   driveOutcome,
   errorKind,
   foreignTags,
-  installHint,
-  installedInProject,
   isNavigationAway,
-  isPlaywrightModule,
   linkHref,
   loadFailureWhy,
   main,
-  packageDirInProject,
   planTaggingOff,
-  projectRequire,
-  resolveAxe,
-  resolvePlaywright,
   runProbe
 };
 /*! visual-diff.ts — colorDelta, antialiased and hasManySiblings are a port of pixelmatch v6.0.0 (index.js,

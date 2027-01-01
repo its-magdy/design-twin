@@ -6,10 +6,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { check, report } from "./assert.ts";
+import { screenKey, setKey } from "../design-to-code/screen-key.ts";
 import {
   MAX_SLUG, RESERVED_SLUGS, allSets, expectationSetProblem, formatSetName, isVariantSlug, nodeIdFromSetName, outBaseOf,
-  parseSetName, screenKey, setKey, setNameOfFile, statusBaseOf, variantProblem, variantSlug, verifySets,
-} from "../design-to-code/screen-key.ts";
+  parseSetName, setNameOfFile, statusBaseOf, variantProblem, variantSlug, verifySets,
+} from "../design-to-code/verify-sets.ts";
 import { writeStatus } from "../design-to-code/verify-run.ts";
 import type { ScreenKey } from "../design-to-code/screen-key.ts";
 

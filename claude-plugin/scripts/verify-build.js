@@ -1385,7 +1385,6 @@ function runSync(cmd, args, o = {}) {
   if (!valid(r)) r.lost = `output failed its check after ${r.attempts} run(s) (stdout ${r.stdout.length} B, status ${r.status})`;
   return r;
 }
-var pause = new Int32Array(new SharedArrayBuffer(4));
 
 // design-to-code/cli-args.ts
 var SELF = fileURLToPath(import.meta.url);
@@ -1574,7 +1573,6 @@ var siblingFile = (file, from, to) => {
   const b = setBaseOf(file, from);
   return b === null ? file : setFile(b, to);
 };
-var EXPECTED_SUFFIX = SET_FILE.expected;
 var TRAILING_SEP = path8.sep === "\\" ? /[\\/]+$/ : /\/+$/;
 var NAMING_KINDS = ["expected", "report", "measured"];
 var namedBy = (f) => {

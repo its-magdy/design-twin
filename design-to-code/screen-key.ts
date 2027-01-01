@@ -6,7 +6,7 @@
 // name (node-artefacts.ts claim), so a frame renamed in Figma never forks a second set — and its run cache key and status lock stay the same files.
 //
 // A verify set is the files that share one name in the verify dir: its name is the stem, or `<stem>.<slug>` for a
-// variant; any other name is no set name. That grammar and the verify dir's sets are verify-sets.ts (re-exported here).
+// variant; any other name is no set name. That grammar and the verify dir's sets are verify-sets.ts.
 //
 // screenKey resolves a query to (node id, stem) through resolve-screen's exact stages only — node id (1), the exact
 // union of layer name / title / plan header (2–4) and an id the query carries (4b). A whitespace-insensitive (4c) or a
@@ -19,12 +19,6 @@ import { STEM_RE, parseSetName } from "./verify-sets.ts";
 import { nodeArtefacts } from "./node-artefacts.ts";
 import type { Claim, ClaimOpts } from "./node-artefacts.ts";
 import type { ScreenCandidate } from "./types.ts";
-
-export {
-  EXPECTED_SUFFIX, MAX_SLUG, RESERVED_SLUGS, allSets, expectationSetProblem, formatSetName, isVariantSlug,
-  nodeIdFromSetName, outBaseOf, parseSetName, setFacts, setNameOfFile, statusBaseOf, variantOverlap, variantProblem, variantSlug, variantsOf, verifySets,
-} from "./verify-sets.ts";
-export type { OutBase, SetFacts, SetName } from "./verify-sets.ts";
 
 // ---------------------------------------------------------------- query → key
 

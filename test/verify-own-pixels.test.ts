@@ -1,5 +1,5 @@
 // In-page tests of the pixel check (design-to-code/probe-drive.ts ownMark / ownShot / ownClear / ownPixels / plainKept)
-// and the probe's init CSS (verify-probe.ts INIT_SCRIPT), run from SOURCE in a real chromium on small invented pages — the
+// and the probe's init CSS (probe-browser.ts INIT_SCRIPT), run from SOURCE in a real chromium on small invented pages — the
 // mechanics the drive e2e (test/verify-probe-drive-e2e.test.ts, the built bundle) can only see through a whole probe run: the
 // specificity lift, the scroll into view and back, the focus kept, the parked pointer, the "rules took" check, everything outside
 // the container hidden (a foreign ticker), open shadow roots, the container's own ::marker, the plain-paint test of the kept
@@ -13,14 +13,14 @@ import type { Browser, Page } from "playwright";
 import * as PD from "../design-to-code/probe-drive.ts";
 import { PAGE_RUNTIME } from "../design-to-code/page-runtime.ts";
 import { decodePng } from "../bridge/src/png.ts";
-import * as VP from "../design-to-code/verify-probe.ts";
+import { INIT_SCRIPT, LAUNCH_ARGS } from "../design-to-code/probe-browser.ts";
 import { check, report } from "./assert.ts";
 
 console.log("verify own pixels — the pixel check in a real chromium, from source:");
 let browser: Browser;
 try {
   const pw = await import("playwright");
-  browser = await pw.chromium.launch({ args: [...VP.LAUNCH_ARGS] });
+  browser = await pw.chromium.launch({ args: [...LAUNCH_ARGS] });
 } catch (e) {
   const reason = String(e instanceof Error ? e.message : e).split("\n")[0] ?? "";
   if (process.env.CI !== "true") { console.log(`SKIPPED (no playwright: ${reason})`); process.exit(0); }
@@ -44,7 +44,7 @@ const port = addr !== null && typeof addr === "object" ? (addr satisfies Address
 const VIEW = { width: 800, height: 600 };
 const open = async (html: string, o?: { csp?: boolean; init?: boolean }): Promise<Page> => {
   const page = await browser.newPage({ viewport: VIEW });
-  if (o?.init) await page.addInitScript({ content: typeof VP.INIT_SCRIPT === "string" ? VP.INIT_SCRIPT : "" });
+  if (o?.init) await page.addInitScript({ content: typeof INIT_SCRIPT === "string" ? INIT_SCRIPT : "" });
   if (o?.csp) { const k = String(pages.size); pages.set(k, html); await page.goto(`http://127.0.0.1:${port}/?p=${k}`); }
   else await page.setContent(html);
   // the probe's page runtime (window.__dt): the init script installs it on a navigation, setContent has none

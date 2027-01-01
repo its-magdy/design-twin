@@ -101,11 +101,6 @@ import type { ScreenJudgement, ScreenMiss } from "./screen-gate.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { INIT_SCRIPT, browserPathError, launch, rendererUnavailable, resolveAxe, resolvePlaywright } from "./probe-browser.ts";
 
-// The project's Playwright, its launch and the init script live in probe-browser.ts (the page capture uses them too);
-// re-exported here for the callers that know them by this module.
-export { INIT_SCRIPT, LAUNCH_ARGS, PLAYWRIGHT_PACKAGES, browserPathError, installHint, installedInProject, isPlaywrightModule, packageDirInProject, projectRequire, resolveAxe, resolvePlaywright } from "./probe-browser.ts";
-export type { AxeResolution, PlaywrightModule, Resolution } from "./probe-browser.ts";
-
 // ---------------------------------------------------------------- identity
 const SELF = fileURLToPath(import.meta.url);
 function probeVersion(): string | null {

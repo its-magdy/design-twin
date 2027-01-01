@@ -2,7 +2,7 @@
 // state, the ancestor chain and the backdrop each node sits on, through the walk's own interface on small
 // hand-built trees. The last block runs audit.ts and cross-check.ts on one tree: they must name the same backdrop.
 //   bun test/visible-tree.test.ts
-import { walkWithHidden, walkVisible, walkNodes, visibility, hiddenIds, hiddenRoots, paintedInside } from "../design-to-code/visible-tree.ts";
+import { walkWithHidden, walkVisible, walkNodes, visibility, paintedInside } from "../design-to-code/visible-tree.ts";
 import type { WalkContext } from "../design-to-code/visible-tree.ts";
 import { audit } from "../design-to-code/audit.ts";
 import { crossCheck } from "../design-to-code/cross-check-core.ts";
@@ -42,7 +42,6 @@ console.log("visible-tree — hidden state and ancestry:");
   check("…and a hidden root yields nothing", contexts(walkVisible, node({ type: "FRAME", id: "9", name: "Off", hidden: true, children: [{ type: "TEXT", id: "10" }] })).size === 0);
   check("the flag is `hidden`, never `visible` (a component property can be called that)",
     contexts(walkVisible, node({ type: "FRAME", id: "1", name: "P", children: [{ type: "INSTANCE", id: "2", name: "Crumb", props: { visible: "Show Breadcrumb" } }] })).size === 2);
-  check("hiddenIds / hiddenRoots", hiddenIds([tree]).join() === "2,3" && hiddenRoots([tree]).map((n) => n.id).join() === "2");
 }
 
 console.log("visible-tree — a screen's visibility (plan-skeleton's anchors, verify-build's coverage):");

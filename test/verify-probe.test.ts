@@ -31,7 +31,9 @@ import * as VP from "../design-to-code/verify-probe.ts";
 import * as SG from "../design-to-code/screen-gate.ts";
 import type { Match, MatchPool, NoMatch, ResolvedFrame } from "../design-to-code/probe-match.ts";
 import type { Candidate, CollectOutput, ElemFlags, MeasureResult, SizedCandidate } from "../design-to-code/probe-page.ts";
-import { errorKind, installHint, installedInProject, resolvePlaywright } from "../design-to-code/verify-probe.ts";
+import { errorKind } from "../design-to-code/verify-probe.ts";
+import * as BR from "../design-to-code/probe-browser.ts";
+import { LAUNCH_ARGS, installHint, installedInProject, resolvePlaywright } from "../design-to-code/probe-browser.ts";
 import { closeCapped, launchPid } from "../design-to-code/probe-session.ts";
 import type { VerifySpec } from "../design-to-code/types.ts";
 import { must } from "./fixtures.ts";
@@ -431,7 +433,7 @@ const project = (name: string, pkgs: Array<[string, string, string]>, files: Rec
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "dt-probe-noinstall-"));
     const env: NodeJS.ProcessEnv = { ...process.env, BUN_CONFIG_REGISTRY: `http://127.0.0.1:${registry.port}/`, npm_config_registry: `http://127.0.0.1:${registry.port}/`, BUN_INSTALL_CACHE_DIR: path.join(cwd, "cache") };
     delete env.BUN_OPTIONS;
-    const src = `const m = await import(${JSON.stringify(path.join(import.meta.dirname, "..", "design-to-code", "verify-probe.ts"))});`
+    const src = `const m = await import(${JSON.stringify(path.join(import.meta.dirname, "..", "design-to-code", "probe-browser.ts"))});`
       + ` console.log(JSON.stringify({ pw: m.resolvePlaywright(${JSON.stringify(none)}), axe: m.resolveAxe(${JSON.stringify(none)}) }));`;
     const { done } = runAsync(process.execPath, ["-e", src], { cwd, env, timeoutMs: 60_000 });
     const r = await done;
@@ -443,7 +445,7 @@ const project = (name: string, pkgs: Array<[string, string, string]>, files: Rec
   }
   {
     // packageDirInProject: what is looked at before anything is resolved
-    const pdp = (VP as Partial<typeof VP>).packageDirInProject;
+    const pdp = (BR as Partial<typeof BR>).packageDirInProject;
     const nested = path.join(onlyTest, "apps", "web");
     fs.mkdirSync(path.join(nested, "node_modules", "playwright"), { recursive: true }); // a directory with no package.json: not a package
     t("packageDirInProject: <dir>/node_modules/<name> with a package.json, from the project up through its ancestors; none → null",
@@ -977,7 +979,7 @@ module.exports = { chromium: { async launch() { return { version: () => "1.0", c
   t("--max-time above 2147483647 (1e16, 2^31) → exit 2 with the usage line, before any status write or browser; no RangeError", () =>
     [hugeMax, edgeMax].every((r) => r.status === 2 && r.stderr.startsWith("verify-probe: --max-time must be a positive number of milliseconds, at most 2147483647\n") && !/RangeError|\n\s+at /.test(r.stderr) && !/^run {4}/m.test(r.stderr)));
   t("browserPathError: null for an executable file (this node binary)", () => {
-    const f = (VP as Partial<typeof VP>).browserPathError;
+    const f = (BR as Partial<typeof BR>).browserPathError;
     return f !== undefined && f(process.execPath) === null && typeof f(missing) === "string";
   });
 }
@@ -2620,7 +2622,7 @@ block("behaviour helpers", () => {
   });
 });
 t("[axe] resolveAxe: the PROJECT's axe-core (here the repo's devDependency) with its version; a project without it → not installed (optional)", () => {
-  const ra = (VP as Partial<typeof VP>).resolveAxe;
+  const ra = (BR as Partial<typeof BR>).resolveAxe;
   if (!ra) return false;
   const repo = ra(path.join(import.meta.dirname, ".."));
   const empty = fs.mkdtempSync(path.join(os.tmpdir(), "dt-noaxe-"));
@@ -2890,6 +2892,6 @@ t("behaviourLine: --behaviour off says so; a run lists fail/warn/pass/not-run, a
   }
 }
 
-check("[LAUNCH_ARGS] the probe's chromium flags include --disable-lcd-text (grayscale text AA; the e2e suites that render references import the same list)", VP.LAUNCH_ARGS.includes("--disable-lcd-text"));
+check("[LAUNCH_ARGS] the probe's chromium flags include --disable-lcd-text (grayscale text AA; the e2e suites that render references import the same list)", LAUNCH_ARGS.includes("--disable-lcd-text"));
 
 report();

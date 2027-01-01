@@ -895,7 +895,6 @@ function runSync(cmd, args, o = {}) {
   if (!valid(r)) r.lost = `output failed its check after ${r.attempts} run(s) (stdout ${r.stdout.length} B, status ${r.status})`;
   return r;
 }
-var pause = new Int32Array(new SharedArrayBuffer(4));
 
 // design-to-code/cli-args.ts
 var SELF = fileURLToPath(import.meta.url);
@@ -1305,7 +1304,6 @@ var siblingFile = (file, from, to) => {
   const b = setBaseOf(file, from);
   return b === null ? file : setFile(b, to);
 };
-var EXPECTED_SUFFIX = SET_FILE.expected;
 var TOOL_OWNED_KINDS = ["expected", "expectedPrev", "report", "reportMd", "status"];
 function isToolOwned(fileName) {
   const f = fileName.toLowerCase();
@@ -1313,7 +1311,7 @@ function isToolOwned(fileName) {
 }
 function setNameOfFile(file) {
   const b = path8.basename(file);
-  return b.endsWith(EXPECTED_SUFFIX) ? b.slice(0, -EXPECTED_SUFFIX.length) : b.endsWith(".json") ? b.slice(0, -".json".length) : b;
+  return b.endsWith(SET_FILE.expected) ? b.slice(0, -SET_FILE.expected.length) : b.endsWith(".json") ? b.slice(0, -".json".length) : b;
 }
 function statusBaseOf(expectedFile) {
   return path8.join(path8.dirname(expectedFile), setNameOfFile(expectedFile));
@@ -6504,11 +6502,7 @@ function framePosition(n, frame, capture = false) {
   return null;
 }
 var inFlowChildren = (n) => (Array.isArray(n.children) ? n.children : []).filter((c) => c && !c.hidden && !c.absolute);
-var growsAlong = (c, dir) => {
-  const lc = c;
-  return lc.grow === 1 || lc.grow === true || (dir === "column" ? lc.heightMode === "fill" : lc.widthMode === "fill");
-};
-var PAD_KEYS = ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"];
+var growsAlong = (c, dir) => c.grow === 1 || (dir === "column" ? c.heightMode === "fill" : c.widthMode === "fill");
 function wrapLines(mainSizes, crossSizes, inner, gap, crossGap) {
   if (!num(inner) || !mainSizes.every(num) || !crossSizes.every(num)) return void 0;
   const lines = [];
@@ -6530,7 +6524,7 @@ function trackGap(L, dir) {
   return typeof L.columnGap === "number" ? L.columnGap : typeof L.rowGap === "number" ? L.rowGap : 0;
 }
 function padOf(L) {
-  const pad = Array.isArray(L.padding) ? L.padding.slice(0, 4) : PAD_KEYS.map((k) => L[k]);
+  const pad = Array.isArray(L.padding) ? L.padding.slice(0, 4) : [];
   return [0, 1, 2, 3].map((i) => {
     const v = pad[i];
     return typeof v === "number" ? v : 0;
@@ -6544,7 +6538,7 @@ function contentExtent(n, L, ax) {
   const sizes = flow.map((c) => c.box ? ax === "x" ? c.box.w : c.box.h : void 0);
   if (!flow.length || !sizes.every(num)) return null;
   const spaced = L.justifyContent === "space-between" || L.justifyContent === "space-evenly" || L.justifyContent === "space-around";
-  const g = !spaced && typeof L.gap === "number" ? L.gap : typeof L.itemSpacing === "number" && !spaced ? L.itemSpacing : 0;
+  const g = !spaced && typeof L.gap === "number" ? L.gap : 0;
   const main2 = dir === "row" === (ax === "x");
   const wraps = L.flexWrap === "wrap";
   if (main2 && !wraps) return sizes.reduce((s, v) => s + v, 0) + g * Math.max(0, flow.length - 1);
@@ -6927,15 +6921,13 @@ function expectLayout(x) {
   const L = n.layout;
   if (L && typeof L === "object" && (n.asset || n.geometry || n.assetSkipped)) {
     const BAKED = "inset baked into the exported asset";
-    const g = typeof L.gap === "number" ? L.gap : typeof L.itemSpacing === "number" ? L.itemSpacing : void 0;
-    if (g !== void 0) skip("gap", g, BAKED);
-    const pad = Array.isArray(L.padding) ? L.padding.slice(0, 4) : PAD_KEYS.some((k) => typeof L[k] === "number") ? PAD_KEYS.map((k) => L[k]) : null;
+    if (typeof L.gap === "number") skip("gap", L.gap, BAKED);
+    const pad = Array.isArray(L.padding) ? L.padding.slice(0, 4) : null;
     if (pad && pad.some((v) => typeof v === "number" && v !== 0)) skip("padding", pad.map((v) => typeof v === "number" ? v : 0), BAKED);
   } else if (L && typeof L === "object" && x.capture && L.inferred) {
     const INFERRED = "an inferred layout (the frame has no auto-layout): its gap and padding are a reading of the children's positions, which are compared instead";
-    const g = typeof L.gap === "number" ? L.gap : typeof L.itemSpacing === "number" ? L.itemSpacing : void 0;
-    if (g !== void 0) skip("gap", g, INFERRED);
-    const pad = Array.isArray(L.padding) ? L.padding.slice(0, 4) : PAD_KEYS.some((k) => typeof L[k] === "number") ? PAD_KEYS.map((k) => L[k]) : null;
+    if (typeof L.gap === "number") skip("gap", L.gap, INFERRED);
+    const pad = Array.isArray(L.padding) ? L.padding.slice(0, 4) : null;
     if (pad && pad.some((v) => typeof v === "number" && v !== 0)) skip("padding", pad.map((v) => typeof v === "number" ? v : 0), INFERRED);
   } else if (L && typeof L === "object") {
     expectGap(x, L);
@@ -6943,8 +6935,8 @@ function expectLayout(x) {
   }
 }
 function expectGap({ n, spec, skip }, L) {
-  const g = typeof L.gap === "number" ? L.gap : typeof L.itemSpacing === "number" ? L.itemSpacing : void 0;
-  if (g !== void 0) {
+  const g = L.gap;
+  if (typeof g === "number") {
     const dir = L.flexDirection === "column" ? "column" : "row";
     const flow = inFlowChildren(n);
     if (flow.length < 2) skip("gap", g, `fewer than two laid-out children (${flow.length}) \u2014 a gap has nothing to separate`);
@@ -6959,9 +6951,7 @@ function expectGap({ n, spec, skip }, L) {
   }
 }
 function expectPadding({ n, spec, skip }, L) {
-  let pad = null;
-  if (Array.isArray(L.padding)) pad = L.padding.slice(0, 4);
-  else if (PAD_KEYS.some((k) => typeof L[k] === "number")) pad = PAD_KEYS.map((k) => L[k]);
+  const pad = Array.isArray(L.padding) ? L.padding.slice(0, 4) : null;
   if (pad && pad.some((v) => typeof v === "number" && v !== 0)) {
     const p4 = pad.map((v) => typeof v === "number" ? v : 0);
     const skipped = [];

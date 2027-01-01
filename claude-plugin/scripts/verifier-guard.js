@@ -365,9 +365,6 @@ function runCli(main2, o, argv = process.argv.slice(2)) {
   }
 }
 
-// design-to-code/proc.ts
-var pause = new Int32Array(new SharedArrayBuffer(4));
-
 // design-to-code/cli-args.ts
 var SELF = fileURLToPath(import.meta.url);
 var shellQuote = (p) => /["$`\\!]/.test(p) ? `'${p.replaceAll("'", `'\\''`)}'` : `"${p}"`;
@@ -446,7 +443,6 @@ var SET_FILE = {
   /** an expectation moved aside: history, never a live set (allSets) */
   retired: ".expected.json.retired"
 };
-var EXPECTED_SUFFIX = SET_FILE.expected;
 var TOOL_OWNED_KINDS = ["expected", "expectedPrev", "report", "reportMd", "status"];
 function isToolOwned(fileName) {
   const f = fileName.toLowerCase();
