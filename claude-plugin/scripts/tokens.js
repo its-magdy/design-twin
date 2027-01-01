@@ -1427,7 +1427,10 @@ function normWeight(v) {
   if (v == null) return null;
   if (typeof v === "number") return v;
   const s = String(v).trim();
-  if (/^\d+(?:\.\d+)?$/.test(s)) return Number(s);
+  const NUMBER = /^\d+(?:\.\d+)?$/;
+  if (NUMBER.test(s)) return Number(s);
+  const upright = s.replace(/\b(?:italic|oblique)\b/gi, "").trim();
+  if (NUMBER.test(upright)) return Number(upright);
   const name = s.toLowerCase().replace(/[^a-z]/g, "");
   const key = name === "italic" || name === "oblique" ? "regular" : name.replace(/(italic|oblique)$/, "");
   return WEIGHTS[key] != null ? WEIGHTS[key] : null;
@@ -2764,8 +2767,7 @@ function textModel2(s, env, warnings) {
   let weight;
   if (typeof s.weight === "string" && s.weight.trim()) {
     t.italic = /italic|oblique/i.test(s.weight);
-    const bare = s.weight.replace(/\b(italic|oblique)\b/gi, "").trim();
-    const w = fontWeightOf({ weight: /^\d+(?:\.\d+)?$/.test(bare) ? bare : s.weight });
+    const w = fontWeightOf({ weight: s.weight });
     if (w === null) warnings.push(`${label}: font style "${s.weight}" names no weight from 1 to 1000 this emitter can read \u2014 written without a font weight`);
     else weight = num2(w);
   }

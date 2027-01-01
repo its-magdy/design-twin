@@ -66,6 +66,10 @@ ok("[norm] a percentage over a 'mixed' or absent font size is null, never NaN", 
 ok("[norm] a style name with Italic/Oblique still names its weight ('Semibold Italic' 600, 'Bold Oblique' 700, 'Italic' 400)",
   normWeight("Semibold Italic") === 600 && normWeight("Bold Oblique") === 700 && normWeight("Italic") === 400 && normWeight("") === null && normWeight("Condensed") === null);
 ok("[norm] a fractional computed weight string is that number ('650.5' → 650.5), as a variable font may compute it", normWeight("650.5") === 650.5);
+// A style named by its number keeps it beside the slant: it read as the regular weight's 400, so a native token file got 400 for it.
+ok("[norm] a numeric weight beside the slant is that number ('350 Italic' → 350, '650.5 Oblique' → 650.5), in any order; a bare 'Italic' is still 400",
+  normWeight("350 Italic") === 350 && normWeight("650.5 Oblique") === 650.5 && normWeight("Italic 350") === 350 && normWeight("italic") === 400
+  && normWeight("350 Condensed") === null && fontWeightOf({ weight: "350 Italic" }) === 350 && fontWeightOf({ weight: "1001 Italic" }) === null);
 ok("[norm] fontWeightOf: a fractional weightValue/wght stays fractional; every branch is bounded to CSS's 1–1000 (a style 'name' of '0' or '1001' is no weight)",
   fontWeightOf({ weightValue: 650.5 }) === 650.5 && fontWeightOf({ variationSettings: { wght: 650.5 } }) === 650.5
   && fontWeightOf({ weight: "0" }) === null && fontWeightOf({ weight: "1001" }) === null && fontWeightOf({ weight: "Bold" }) === 700);

@@ -82,6 +82,12 @@ console.log("native token files — text styles, per value:");
     !r.compose.text.includes("FontWeight(") && !r.flutter.text.includes("FontWeight.w") && r.swiftui.text.includes("weight: .regular") && r.compose.warnings.some((w) => /"Odd": font style "Condensed"/.test(w)));
   const it = one({ name: "It", size: 14, weight: "Italic" });
   check("[text] a bare \"Italic\" style is the regular weight, italic", it.compose.text.includes("FontWeight(400)") && it.compose.text.includes("FontStyle.Italic"));
+  // A weight named by its number: the slant beside it does not change the weight (it was written as 400).
+  const upright = one({ name: "N", size: 14, weight: "350" }), slanted = one({ name: "N", size: 14, weight: "350 Italic" });
+  const weightOf = (text: string): string => /FontWeight\((\d+)\)|FontWeight\.w(\d+)|fontWeight: "(\d+)"|weight: \.([a-zA-Z]+)/.exec(text)?.slice(1).find((g) => g !== undefined) ?? "none";
+  check(`[text] "350 Italic" has the weight of "350" on every platform, and is italic (Compose ${weightOf(slanted.compose.text)})`,
+    slanted.compose.text.includes("FontWeight(350)") && slanted.compose.text.includes("FontStyle.Italic")
+    && PLATFORMS.every((p) => weightOf(slanted[p].text) === weightOf(upright[p].text) && weightOf(slanted[p].text) !== "none" && slanted[p].warnings.length === 0));
 }
 {
   const up = one({ name: "Up", size: 12, case: "upper" }), title = one({ name: "T", size: 12, case: "title" }), sc = one({ name: "Sc", size: 12, case: "small_caps_forced" });

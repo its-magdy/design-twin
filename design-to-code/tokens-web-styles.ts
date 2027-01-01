@@ -182,12 +182,11 @@ function textModel(s: TextStyle, env: WebStyleEnv, warnings: string[]): TextMode
   if (s.size !== undefined && !sizeOk) warnings.push(`${label}: font size ${JSON.stringify(s.size)} is not a positive number — left out`);
   set("size", b.value("fontSize", sizeOk && finite(s.size) ? px(s.size) : undefined, "length"));
 
-  // Weight: the number the style name stands for. "350 Italic" is 350 (the shared reader takes a bare number only).
+  // Weight: the number the style name stands for ("Semi Bold Italic" is 600, "350 Italic" is 350).
   let weight: string | undefined;
   if (typeof s.weight === "string" && s.weight.trim()) {
     t.italic = /italic|oblique/i.test(s.weight);
-    const bare = s.weight.replace(/\b(italic|oblique)\b/gi, "").trim();
-    const w = fontWeightOf({ weight: /^\d+(?:\.\d+)?$/.test(bare) ? bare : s.weight });
+    const w = fontWeightOf({ weight: s.weight });
     if (w === null) warnings.push(`${label}: font style "${s.weight}" names no weight from 1 to 1000 this emitter can read — written without a font weight`);
     else weight = num(w);
   }

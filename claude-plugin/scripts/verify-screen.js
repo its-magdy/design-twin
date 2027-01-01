@@ -2248,7 +2248,10 @@ function normWeight(v) {
   if (v == null) return null;
   if (typeof v === "number") return v;
   const s = String(v).trim();
-  if (/^\d+(?:\.\d+)?$/.test(s)) return Number(s);
+  const NUMBER2 = /^\d+(?:\.\d+)?$/;
+  if (NUMBER2.test(s)) return Number(s);
+  const upright = s.replace(/\b(?:italic|oblique)\b/gi, "").trim();
+  if (NUMBER2.test(upright)) return Number(upright);
   const name = s.toLowerCase().replace(/[^a-z]/g, "");
   const key = name === "italic" || name === "oblique" ? "regular" : name.replace(/(italic|oblique)$/, "");
   return WEIGHTS[key] != null ? WEIGHTS[key] : null;
