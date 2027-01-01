@@ -72,7 +72,6 @@ void (async () => {
   const client = new Client({ name: "mcp-smoke", version: "0.0.0" });
   try {
     await client.connect(transport);
-    ok("server boots and completes the MCP handshake over stdio", true);
     const bridgePkg = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "..", "bridge", "package.json"), "utf8")) as { version: string };
     ok("the server reports its name and the package's own version (not a literal that drifts)",
       client.getServerVersion()?.name === "designtwin" && client.getServerVersion()?.version === bridgePkg.version);
