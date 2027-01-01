@@ -2,7 +2,7 @@
 // rule, whoami's addressed connection and the source stamp.
 import { check, report } from "./assert.ts";
 import { catalog } from "./fixtures.ts";
-import { findingIds } from "../design-to-code/finding-id.ts";
+import { findingIds, legacyBlockerIds } from "../design-to-code/finding-id.ts";
 import { matchByNameAndSignature, nameVerdict } from "../design-to-code/component-match.ts";
 import type { MatchInstance, MatchRow } from "../design-to-code/types.ts";
 import { connectionFor } from "../bridge/src/server-core.ts";
@@ -24,6 +24,8 @@ console.log("finding-id:");
   const rep = findingIds([{ code: "a", nodeId: "1:1" }, { code: "b" }, { code: "a", nodeId: "1:1" }, { code: "b" }, { code: "a", nodeId: "1:1" }, { code: "a", nodeId: "1:2" }]);
   check("repeats of one (code,node) pair get ~2, ~3 in report order; the first stays bare",
     JSON.stringify(rep) === JSON.stringify(["a@1:1", "b", "a@1:1~2", "b~2", "a@1:1~3", "a@1:2"]));
+  const legacy = legacyBlockerIds([{ severity: "warning", code: "w" }, ...three, { severity: "blocker" }]);
+  check("legacy ids: <code>#<i> by position among blockers only", JSON.stringify(legacy) === JSON.stringify(["contrast#0", "missing-font#1", "missing-font#2", "blocker#3"]));
 }
 
 console.log("nameVerdict:");

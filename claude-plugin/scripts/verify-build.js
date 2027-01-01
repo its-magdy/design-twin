@@ -433,6 +433,9 @@ function findingIds(findings) {
     return n === 1 ? base : `${base}~${n}`;
   });
 }
+function legacyBlockerIds(findings) {
+  return findings.filter((f) => f.severity === "blocker").map((f, i) => `${f.code || "blocker"}#${i}`);
+}
 
 // design-to-code/types.ts
 var PLAN_VERIFICATION_RECORD_SCHEMA = "designtwin/plan-verification-record@2";
@@ -1810,20 +1813,30 @@ function screenAudit(cwd, screen) {
     status: "read",
     auditFile: rel,
     blockers: blockerIds(r.doc),
+    legacyBlockers: legacyBlockerIds(reportFindings(r.doc)),
     crossCheckFile: cross !== rel && fs10.existsSync(path10.join(cwd, cross)) ? cross : null
   };
 }
+var POSITIONAL = /^[^@#~]+#\d+$/;
 function judgeGate(audit, gate) {
   if (audit.status === "none") return { status: "clear" };
   if (audit.status === "unreadable") return { status: "unchecked", auditFile: audit.auditFile, error: audit.error };
-  const { auditFile, blockers } = audit;
+  const { auditFile, blockers, legacyBlockers } = audit;
   if (!blockers.length) return { status: "clear" };
   if (!gate) return { status: "ungated", auditFile, blockers };
   const overridden = new Set(Array.isArray(gate.overridden) ? gate.overridden : []);
-  const uncovered = blockers.filter((id) => !overridden.has(id));
-  if (uncovered.length) return { status: "uncovered", auditFile, uncovered };
-  if (!gate.reason) return { status: "unreasoned", auditFile, overridden: overridden.size };
-  return { status: "covered", auditFile };
+  const legacySet = new Set(legacyBlockers);
+  const via = [];
+  blockers.forEach((id, i) => {
+    const old = legacyBlockers[i];
+    if (old !== void 0 && !overridden.has(id) && overridden.has(old)) via.push({ old, id });
+  });
+  const stale = [...overridden].filter((e) => typeof e === "string" && POSITIONAL.test(e) && !legacySet.has(e));
+  const legacy2 = { via, stale };
+  const uncovered = blockers.filter((id, i) => !overridden.has(id) && !overridden.has(legacyBlockers[i] ?? id));
+  if (uncovered.length) return { status: "uncovered", auditFile, uncovered, legacy: legacy2 };
+  if (!gate.reason) return { status: "unreasoned", auditFile, overridden: overridden.size, legacy: legacy2 };
+  return { status: "covered", auditFile, legacy: legacy2 };
 }
 
 // design-to-code/verification-evidence.ts
@@ -5122,6 +5135,11 @@ function auditGateWarnings(plan, cwd, exp, planFile) {
   const out = [];
   if (v.status === "uncovered") out.push(`${v.auditFile} has ${v.uncovered.length} blocker(s) not listed in this plan's auditGate.overridden: ${v.uncovered.join(", ")} \u2014 either resolve them or add them with a reason`);
   else if (v.status === "unreasoned") out.push(`this plan's auditGate overrides ${v.overridden} blocker(s) but gives no \`reason\` \u2014 say why it is safe to build past ${v.auditFile}`);
+  const { via, stale } = v.legacy;
+  if (via.length || stale.length) {
+    const parts = [...via.map((x) => `${x.old} \u2192 ${x.id}`), ...stale.length ? [`no current blocker: ${stale.map((e) => `${e} (drop it)`).join(", ")}`] : []];
+    out.push(`${v.auditFile}: this plan's auditGate.overridden still names blockers by the old positional id \u2014 a position shifts when an earlier blocker is fixed or a new one appears, so an old id can silently cover a different blocker. ${via.length ? "Replace each with its stable id and check it is the blocker you meant" : "None of them covers a current blocker \u2014 if one was meant for a blocker listed as not overridden, write that blocker's stable id instead"}: ${parts.join("; ")}`);
+  }
   return out;
 }
 var USAGE = [

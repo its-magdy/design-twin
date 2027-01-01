@@ -547,6 +547,15 @@ function auditGateWarnings(plan: Plan, cwd: string, exp: ExportHit | null | unde
   const out: string[] = [];
   if (v.status === "uncovered") out.push(`${v.auditFile} has ${v.uncovered.length} blocker(s) not listed in this plan's auditGate.overridden: ${v.uncovered.join(", ")} — either resolve them or add them with a reason`);
   else if (v.status === "unreasoned") out.push(`this plan's auditGate overrides ${v.overridden} blocker(s) but gives no \`reason\` — say why it is safe to build past ${v.auditFile}`);
+  // ONE non-blocking warning maps every entry that covers a blocker only through its positional id to the stable id, and
+  // names a positional entry that matches no current blocker
+  const { via, stale } = v.legacy;
+  if (via.length || stale.length) {
+    const parts = [...via.map((x) => `${x.old} → ${x.id}`), ...(stale.length ? [`no current blocker: ${stale.map((e) => `${e} (drop it)`).join(", ")}`] : [])];
+    out.push(`${v.auditFile}: this plan's auditGate.overridden still names blockers by the old positional id — a position shifts when an earlier blocker is fixed or a new one appears, so an old id can silently ` +
+      `cover a different blocker. ${via.length ? "Replace each with its stable id and check it is the blocker you meant" : "None of them covers a current blocker — " +
+        "if one was meant for a blocker listed as not overridden, write that blocker's stable id instead"}: ${parts.join("; ")}`);
+  }
   return out;
 }
 

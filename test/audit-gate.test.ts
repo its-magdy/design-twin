@@ -25,9 +25,9 @@ function project(): { root: string; put: (rel: string, doc: unknown) => string }
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 const finding = (severity: string, code: string, nodeId?: string, id?: string) => ({ severity, code, message: code, ...(nodeId ? { nodeId } : {}), ...(id ? { id } : {}) });
 const reportOf = (findings: unknown[]) => ({ summary: { blockers: 0, warnings: 0, info: 0 }, findings });
-/** A read audit with these blockers, as screenAudit returns one. */
-const read = (blockers: string[]): ScreenAudit =>
-  ({ status: "read", auditFile: "design/audit/Bins__1_1.json", blockers, crossCheckFile: null });
+/** A read audit with these blockers (positional ids by their order), as screenAudit returns one. */
+const read = (blockers: string[], legacyBlockers: string[] = blockers.map((b, i) => `${b.split("@")[0]}#${i}`)): ScreenAudit =>
+  ({ status: "read", auditFile: "design/audit/Bins__1_1.json", blockers, legacyBlockers, crossCheckFile: null });
 const gate = (overridden: unknown[], reason: string | null = "acknowledged"): PlanAuditGate =>
   ({ auditFile: "design/audit/Bins__1_1.json", verdict: "blocked", overridden: overridden as string[], reason });
 
@@ -57,8 +57,9 @@ console.log("screenAudit — the screen's report, located and read:");
   check("no design/audit at all: none", screenAudit(p.root, { nodeId: "1:1", screenName: "Bins" }).status === "none");
   p.put("design/audit/Bins__1_1.json", reportOf([finding("blocker", "missing-font", "1:1"), finding("blocker", "token-name-collision")]));
   const a = screenAudit(p.root, { nodeId: "1:1", screenFile: "/x/design/export/pages/P/Bins__1_1.json", screenName: "Bins" });
-  check(`the screen file's own name: its blockers (got ${JSON.stringify(a)})`,
-    a.status === "read" && a.auditFile === "design/audit/Bins__1_1.json" && same(a.blockers, ["missing-font@1:1", "token-name-collision"]) && a.crossCheckFile === null);
+  check(`the screen file's own name: its blockers and their positional ids (got ${JSON.stringify(a)})`,
+    a.status === "read" && a.auditFile === "design/audit/Bins__1_1.json" && same(a.blockers, ["missing-font@1:1", "token-name-collision"])
+    && same(a.legacyBlockers, ["missing-font#0", "token-name-collision#1"]) && a.crossCheckFile === null);
   p.put("design/audit/Bins__1_1.cross.json", reportOf([]));
   const c = screenAudit(p.root, { nodeId: "1:1" });
   check("found by its node too, with the cross-check sidecar beside it", c.status === "read" && c.crossCheckFile === "design/audit/Bins__1_1.cross.json");
@@ -87,16 +88,32 @@ console.log("judgeGate — the verdict on a plan's auditGate:");
   const noReason = judgeGate(read(five), gate(five, null));
   check("every blocker overridden, no reason: unreasoned, counting the entries", noReason.status === "unreasoned" && noReason.overridden === 5);
   const ok = judgeGate(read(five), gate(five));
-  check("every blocker overridden with a reason: covered", ok.status === "covered");
+  check("every blocker overridden with a reason: covered, nothing legacy", ok.status === "covered" && ok.legacy.via.length === 0 && ok.legacy.stale.length === 0);
   check("an overridden list that is not an array covers nothing", st(judgeGate(read(five), JSON.parse('{"auditFile":null,"verdict":"blocked","overridden":"a@1:1","reason":"r"}') as PlanAuditGate)) === "uncovered");
 }
 
-console.log("judgeGate — ids and bare codes:");
+console.log("judgeGate — stable ids, positional ids, bare codes:");
 {
+  // a report written before findings carried an id: a missing-font blocker on 1:1, a node-less token-name-collision
   const audit = read(["missing-font@1:1", "token-name-collision"]);
-  check("ids, the bare code of a node-less blocker among them: covered", judgeGate(audit, gate(["missing-font@1:1", "token-name-collision"])).status === "covered");
-  const byPosition = judgeGate(audit, gate(["missing-font#0", "token-name-collision"]));
-  check("an entry by position covers nothing", byPosition.status === "uncovered" && same(byPosition.uncovered, ["missing-font@1:1"]));
+  const legacy = judgeGate(audit, gate(["missing-font#0", "token-name-collision#1"]));
+  check(`the positional ids still cover their blockers, each mapped to its stable id (got ${JSON.stringify(legacy)})`,
+    legacy.status === "covered" && same(legacy.legacy.via, [{ old: "missing-font#0", id: "missing-font@1:1" }, { old: "token-name-collision#1", id: "token-name-collision" }]) && legacy.legacy.stale.length === 0);
+  check("stable ids (the bare code of a node-less blocker among them): covered, nothing legacy",
+    (() => { const v = judgeGate(audit, gate(["missing-font@1:1", "token-name-collision"])); return v.status === "covered" && v.legacy.via.length === 0; })());
+  const stale = judgeGate(audit, gate(["missing-font@1:1", "token-name-collision", "contrast#3"]));
+  check("a positional entry matching no blocker is stale", stale.status === "covered" && same(stale.legacy.stale, ["contrast#3"]) && stale.legacy.via.length === 0);
+  const mixed = judgeGate(audit, gate(["missing-font#0"]));
+  check("a positional id covers only its own blocker — the other is uncovered by its stable id",
+    mixed.status === "uncovered" && same(mixed.uncovered, ["token-name-collision"]) && same(mixed.legacy.via, [{ old: "missing-font#0", id: "missing-font@1:1" }]));
+  check("an entry by its stable id is not also read as a positional cover",
+    (() => { const v = judgeGate(audit, gate(["missing-font@1:1", "missing-font#0", "token-name-collision"])); return v.status === "covered" && v.legacy.via.length === 0; })());
+  // a position shifts when an earlier blocker is fixed: the plan overrode missing-font#0 (1:1); once 1:1 is fixed the
+  // report holds only missing-font@2:2 — now missing-font#0, so the old entry covers a DIFFERENT blocker, and says so
+  const before = judgeGate(read(["missing-font@1:1", "missing-font@2:2"], ["missing-font#0", "missing-font#1"]), gate(["missing-font#0"]));
+  check("both open: #0 covers 1:1, 2:2 uncovered", before.status === "uncovered" && same(before.uncovered, ["missing-font@2:2"]) && before.legacy.via[0]?.id === "missing-font@1:1");
+  const after = judgeGate(read(["missing-font@2:2"], ["missing-font#0"]), gate(["missing-font#0"]));
+  check("1:1 fixed: the shifted #0 now covers 2:2 — named", after.status === "covered" && same(after.legacy.via, [{ old: "missing-font#0", id: "missing-font@2:2" }]));
 }
 
 console.log("gatePrefill / mergeGate — the gate a skeleton writes, and keeps:");

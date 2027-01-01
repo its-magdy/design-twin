@@ -10,6 +10,7 @@
 //                         first keeps the bare base, so the common case never carries a suffix).
 // audit.ts and cross-check.ts both call findingIds over their own findings, and audit merges cross-check's
 // findings with code/nodeId intact, so a cross-file finding has the same id in both files.
+// legacyBlockerIds is the older `#i` rule, kept so verify-build still accepts a plan written against it.
 
 /** One id per finding, in order (see the rule above). */
 export function findingIds(findings: ReadonlyArray<{ code: string; nodeId?: string | null | undefined }>): string[] {
@@ -20,4 +21,10 @@ export function findingIds(findings: ReadonlyArray<{ code: string; nodeId?: stri
     seen.set(base, n);
     return n === 1 ? base : `${base}~${n}`;
   });
+}
+
+/** The older positional ids: `<code>#<i>` per BLOCKER, i = its position among the report's blockers (a finding
+ *  with no code is `blocker#<i>`). Only blockers get one; the result is as long as the blocker list. */
+export function legacyBlockerIds(findings: ReadonlyArray<{ code?: string | null | undefined; severity?: string | null | undefined }>): string[] {
+  return findings.filter((f) => f.severity === "blocker").map((f, i) => `${f.code || "blocker"}#${i}`);
 }

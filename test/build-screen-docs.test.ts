@@ -692,7 +692,7 @@ console.log("build-screen docs:");
   check("the `done in` timing line and `dtwin serve` keeping the plugin connected are stated", /done in Xs|done in 12\.4s/.test(docs) && /`dtwin serve`.{0,200}(skip|connected)/.test(docs));
   check("troubleshooting explains `connected but sent nothing` and the fixed abandoned-reply bug", /connected but sent nothing/.test(rd("claude-plugin/skills/help/references/troubleshooting.md")) && /unique per bridge/.test(rd("claude-plugin/skills/help/references/troubleshooting.md")));
   check("variables.json scope sentence + tokens --lookup, in build-screen and extract", [skill, extractDocs].every((d) => /only (the )?variables bound by pulled nodes/.test(d) && /--lookup/.test(d)));
-  check("build-screen: catalog by:\"ambiguous\", finding ids code@nodeId, crossCheckFile", /by:"ambiguous"/.test(skill) && /`code@nodeId`/.test(skill) && /crossCheckFile/.test(skill));
+  check("build-screen: catalog by:\"ambiguous\", finding ids code@nodeId (legacy code#i), crossCheckFile", /by:"ambiguous"/.test(skill) && /`code@nodeId`/.test(skill) && /code#i/.test(skill) && /crossCheckFile/.test(skill));
   check("cross-check labels alreadyMapped / sharedWith documented", [skill, extractDocs].every((d) => /alreadyMapped/.test(d) && /sharedWith/.test(d)));
   check("every resolve-screen snippet passes design/plan", ["audit-design", "sync-design", "verify", "build-screen", "extract"].every((n) => {
     const t = rd(`claude-plugin/skills/${n}/SKILL.md`);
@@ -1014,6 +1014,7 @@ console.log("build-screen docs:");
   const readme20 = flat(read("bridge/README.md"));
   const help20 = flat(read("claude-plugin/skills/help/SKILL.md"));
   const extract20 = extractDocs;
+  const audit20 = flat(read("claude-plugin/skills/audit-design/SKILL.md"));
   check("README + help: an owning MCP server exits when its client goes away, unless its socket was used, then idles out on FIGMA_DAEMON_IDLE_MIN",
     [readme20, help20].every((d) => /exits when its client goes away/.test(d) && /FIGMA_DAEMON_IDLE_MIN/.test(d) && /unless another process has used/.test(d)));
   // Narrowed to what write-out keeps — a screen spill ONLY <screen>.json.prev (its sidecars, the index and
@@ -1040,6 +1041,8 @@ console.log("build-screen docs:");
     ["figma_status", "figma_list_clients", "figma_whoami", "figma_get_selection", "figma_get_changes", "figma_list_libraries", "figma_list_pages", "figma_list_children", "figma_export_full",
       "figma_export_design_system", "figma_export_selection", "figma_export_url", "figma_screenshot", "figma_write", "design_get_component", "design_drift_lint"]
       .every((t) => readme20.includes("`" + t + "`")) && /Tools \(16\):/.test(readme20));
+  check("build-screen + audit-design: the legacy code#i id is accepted with a warning",
+    [skill, audit20].every((d) => /`code#i` is still accepted,? \(?with a warning/.test(d)));
   check("README + extract: outDir is checked before the export", [readme20, extract20].every((d) => /before the export/.test(d)));
 }
 

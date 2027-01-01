@@ -1990,6 +1990,12 @@ void build(tmp).then(async (results) => {
     check("no audit for the screen: no warning", auditGateWarnings({ screenName: "Nothing Here" }, fs.mkdtempSync(path.join(os.tmpdir(), "gate-none-")), null).length === 0);
     const bad = warn(undefined, mk("{ truncated"));
     check("unchecked: the gate was NOT checked, with why", bad.length === 1 && /Sample_Screen__1_1\.json is not valid JSON .*the audit gate was NOT checked/.test(bad[0] ?? ""));
+    const both = warn(g(["missing-font#0", "token-name-collision", "contrast#3"]));
+    check(`legacy: ONE warning maps a positional cover and names a stale entry (got ${JSON.stringify(both)})`,
+      both.length === 1 && (both[0] ?? "").includes("missing-font#0 → missing-font@1:1") && (both[0] ?? "").includes("no current blocker: contrast#3 (drop it)") && /Replace each with its stable id/.test(both[0] ?? ""));
+    const stale = warn(g(["missing-font@1:1", "token-name-collision", "contrast#3"]));
+    check("legacy, stale only: nothing to replace", stale.length === 1 && /None of them covers a current blocker/.test(stale[0] ?? "") && !/Replace each/.test(stale[0] ?? ""));
+    check("…beside an uncovered blocker: both warnings", warn(g(["missing-font#0"])).length === 2);
   }
 
   {

@@ -72,8 +72,6 @@ list of merged PRs.
     `--compare --record-plan` writes it anew.
   - A `<set>.status.json` with no `schema`, written by hand, is read as no status.
   - A Stop hook record whose plan hash also covered `verification` no longer counts: the hook checks the plan again.
-  - `auditGate.overridden` no longer takes a blocker by its position (`missing-font#0`). The Stop hook lists such a
-    blocker as not overridden: name it by its `id` (`missing-font@1:2`).
 
 ### Added
 
