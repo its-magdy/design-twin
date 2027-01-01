@@ -1198,6 +1198,10 @@ function readStatusFile(file) {
   }
   return null;
 }
+function isSchemaLessStatus(file) {
+  const r = readJson(file, anyJson);
+  return "doc" in r && isJsonObject(r.doc) && r.doc.schema === void 0 && typeof r.doc.phase === "string";
+}
 function runCommands(base, open) {
   const vs = scriptCmd("verify-screen"), S = shellArg(path7.basename(base)), id = shellArg(open.runId), dir = shellArg(path7.resolve(path7.dirname(base)));
   return { waitIt: `${vs} --wait ${S} --run ${id} --dir ${dir}`, endIt: `${vs} --status ${S} --phase failed --run ${id} --dir ${dir}` };
@@ -3568,6 +3572,7 @@ function readStatusAt(base) {
   for (const file of [liveStatusFile(base), statusFile(base)]) {
     const status = readStatusFile(file);
     if (status !== null) return { file, status };
+    if (isSchemaLessStatus(file)) return null;
   }
   return null;
 }
@@ -4147,7 +4152,7 @@ function cacheUnreadable(base) {
   }
   return null;
 }
-var describe2 = (st) => st === null ? "no status file" : `last: run ${st.runId} rev ${st.rev} ${st.phase} at ${st.at}`;
+var describe2 = (st) => st === null ? "no readable status file" : `last: run ${st.runId} rev ${st.rev} ${st.phase} at ${st.at}`;
 
 // design-to-code/verify-screen.ts
 import { parseArgs as parseArgs2 } from "node:util";
@@ -10203,7 +10208,7 @@ function runIntegrity(cx) {
   const screen = opts.status?.screen;
   const S = screen !== void 0 ? shellArg(screen) : "<Layer>__<id>";
   if (measuredRun !== void 0 && opts.status !== void 0 && (st === null || has("other-run"))) {
-    integrity.push(`the measured file was taken in run ${measuredRun}, but ${st ? `${opts.status ? opts.status.file : "the status"} is run ${st.runId}` : "no status file was found"} \u2014 ${INTEGRITY_PHRASES.unrecorded}; ${!st ? `record it with --status ${S} --phase measured --run ${measuredRun}, or re-measure` : st.phase === "done" ? "measure again" : TERMINAL_PHASES.includes(st.phase) ? `measure again (a record of run ${measuredRun} now would hide run ${st.runId}'s ${st.phase} outcome)` : `run ${st.runId} is the current run \u2014 re-measure in it (never record run ${measuredRun} over it)`}`);
+    integrity.push(`the measured file was taken in run ${measuredRun}, but ${st ? `${opts.status ? opts.status.file : "the status"} is run ${st.runId}` : "no readable status file was found"} \u2014 ${INTEGRITY_PHRASES.unrecorded}; ${!st ? `record it with --status ${S} --phase measured --run ${measuredRun}, or re-measure` : st.phase === "done" ? "measure again" : TERMINAL_PHASES.includes(st.phase) ? `measure again (a record of run ${measuredRun} now would hide run ${st.runId}'s ${st.phase} outcome)` : `run ${st.runId} is the current run \u2014 re-measure in it (never record run ${measuredRun} over it)`}`);
   } else if (st) {
     const stFile = opts.status ? opts.status.file : "status.json";
     const record = measuredRun === void 0 && TERMINAL_PHASES.includes(st.phase) ? ` \u2014 a measured file that names no run is tied to a run by recording it: --status ${S} --phase starting --new-run, then --status ${S} --phase measured --run <id>` : "";

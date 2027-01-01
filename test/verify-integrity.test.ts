@@ -449,7 +449,7 @@ safe("[hint] a run without a screenshot → 'write design/verify/<Layer>__<id>.p
 // a measured file that names its run, with no status of that run beside it — nothing recorded it as that run's
 safe("measured.runId set, compare looked for a status and found none → incomplete 'no status of that run records it'", () => {
   const r = run(measure({}, { expectationSha256: SHA_E, runId: "run-9" }), { expectationSha256: SHA_E, measuredSha256: SHA_M, status: null });
-  return r.verdict === "incomplete" && r.why.some((w) => /taken in run run-9, but no status file was found — no status of that run records it/.test(w));
+  return r.verdict === "incomplete" && r.why.some((w) => /taken in run run-9, but no readable status file was found — no status of that run records it/.test(w));
 });
 safe("…a status of ANOTHER run → incomplete, naming both runs", () => {
   const r = run(measure({}, { expectationSha256: SHA_E, runId: "run-9" }), { expectationSha256: SHA_E, measuredSha256: SHA_M, status: status("done", SHA_M) });
@@ -599,8 +599,8 @@ console.log("CLI --compare reads the set's ONE status base, and a listed artefac
   publish(`stage/${S}.status.json`, { screen: S, runId: "run-staged", measuredSha256: shaOf(`stage/${S}.measured.json`) });
   const c1 = cli("--compare", expRel, `stage/${S}.measured.json`, "--out", "stage");
   const rep1 = report(`stage/${S}.report.json`);
-  safe(`[one-base] a status published only beside the staged measured file is not read → 'no status file was found' (got ${c1.status}: ${(rep1?.integrity ?? []).join(" / ")})`, () =>
-    c1.status === 1 && (rep1?.integrity ?? []).some((w) => /taken in run run-staged, but no status file was found/.test(w)));
+  safe(`[one-base] a status published only beside the staged measured file is not read → 'no readable status file was found' (got ${c1.status}: ${(rep1?.integrity ?? []).join(" / ")})`, () =>
+    c1.status === 1 && (rep1?.integrity ?? []).some((w) => /taken in run run-staged, but no readable status file was found/.test(w)));
   // …the same status at the set's base (beside the expectation) is the one read
   publish(`design/verify/${S}.status.json`, { screen: S, runId: "run-staged", measuredSha256: shaOf(`stage/${S}.measured.json`) });
   const c1b = cli("--compare", expRel, `stage/${S}.measured.json`, "--out", "stage");

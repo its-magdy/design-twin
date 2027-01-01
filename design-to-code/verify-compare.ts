@@ -2777,7 +2777,7 @@ function runIntegrity(cx: CompareCtx): Pick<Graded, "st" | "integrity" | "measur
   const S = screen !== undefined ? shellArg(screen) : "<Layer>__<id>";
   if (measuredRun !== undefined && opts.status !== undefined && (st === null || has("other-run"))) {
     integrity.push(`the measured file was taken in run ${measuredRun}, but ` +
-      `${st ? `${opts.status ? opts.status.file : "the status"} is run ${st.runId}` : "no status file was found"} ` +
+      `${st ? `${opts.status ? opts.status.file : "the status"} is run ${st.runId}` : "no readable status file was found"} ` +
       `— ${INTEGRITY_PHRASES.unrecorded}; ` +
       // a run still open is the current one (never record this file over it). Beside an ended run, measure again: a
       // record of this run replaces that run in the status, and nothing here tells whether this run itself ended (a

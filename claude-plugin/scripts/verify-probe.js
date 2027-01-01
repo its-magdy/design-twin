@@ -12910,6 +12910,10 @@ function readStatusFile(file) {
   }
   return null;
 }
+function isSchemaLessStatus(file) {
+  const r = readJson(file, anyJson);
+  return "doc" in r && isJsonObject(r.doc) && r.doc.schema === void 0 && typeof r.doc.phase === "string";
+}
 function runCommands(base, open) {
   const vs = scriptCmd("verify-screen"), S = shellArg(path8.basename(base)), id = shellArg(open.runId), dir = shellArg(path8.resolve(path8.dirname(base)));
   return { waitIt: `${vs} --wait ${S} --run ${id} --dir ${dir}`, endIt: `${vs} --status ${S} --phase failed --run ${id} --dir ${dir}` };
@@ -13656,6 +13660,7 @@ function readStatusAt(base) {
   for (const file of [liveStatusFile(base), statusFile(base)]) {
     const status = readStatusFile(file);
     if (status !== null) return { file, status };
+    if (isSchemaLessStatus(file)) return null;
   }
   return null;
 }

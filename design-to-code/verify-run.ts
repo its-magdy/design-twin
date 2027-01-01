@@ -54,7 +54,7 @@ import { LockBusy, LockLost, acquireFileLock, lockFileOf, processState, thisProc
 import { EXPORT_DIR, PLAN_DIR, VERIFY_DIR } from "../bridge/src/project-layout.ts";
 import { screenKey, setKey } from "./screen-key.ts";
 import { SET_FILE, isToolOwned, setFile } from "./verify-sets.ts";
-import { STATUS_PHASES, STATUS_SCHEMA, TERMINAL_PHASES, isPhase, liveStatusFile, openRunSets, readStatusFile, runCommands } from "./verify-status.ts";
+import { STATUS_PHASES, STATUS_SCHEMA, TERMINAL_PHASES, isPhase, isSchemaLessStatus, liveStatusFile, openRunSets, readStatusFile, runCommands } from "./verify-status.ts";
 import type { OwnRunStamp, ReplacedRun, StatusPhase, StatusWriter, VerifyStatusV2 } from "./verify-status.ts";
 
 // the status shape, its live file and the open-run listing (verify-status.ts), re-exported for the writers' callers
@@ -105,11 +105,13 @@ export function newRunId(): string {
 }
 
 /** The status of `<base>` and the file it was read from: the live one first, else the published
- *  `<base>.status.json` (a v2 `done`); null when neither. */
+ *  `<base>.status.json` (a v2 `done`); null when neither. A live file that holds a status with no schema is no status,
+ *  and the published one is not read in its place. */
 export function readStatusAt(base: string): { file: string; status: VerifyStatusV2 } | null {
   for (const file of [liveStatusFile(base), statusFile(base)]) {
     const status = readStatusFile(file);
     if (status !== null) return { file, status };
+    if (isSchemaLessStatus(file)) return null;
   }
   return null;
 }
@@ -896,4 +898,4 @@ function cacheUnreadable(base: string): RunCacheUnwritable | null {
   return null;
 }
 const describe = (st: VerifyStatusV2 | null): string =>
-  st === null ? "no status file" : `last: run ${st.runId} rev ${st.rev} ${st.phase} at ${st.at}`;
+  st === null ? "no readable status file" : `last: run ${st.runId} rev ${st.rev} ${st.phase} at ${st.at}`;

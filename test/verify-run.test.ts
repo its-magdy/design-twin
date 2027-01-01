@@ -247,6 +247,12 @@ await block("verify-screen --status:", async () => {
     const r = VR.readStatusAt(path.join(dir, "Plots__1_1"));
     return r !== null && r.file === path.join(dir, "Plots__1_1.status.json") && r.status.runId === "run-old";
   });
+  safe("…but not in place of a live one that has no schema: that is no status", () => {
+    fs.writeFileSync(live, JSON.stringify({ screen: "Plots__1_1", phase: "driving", detail: "hand-written", at: "2026-09-29T19:22:52Z" }));
+    const r = VR.readStatusAt(path.join(dir, "Plots__1_1"));
+    fs.rmSync(live);
+    return r === null;
+  });
 });
 
 console.log("done — the probe's record of this run:");

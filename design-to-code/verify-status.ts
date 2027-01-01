@@ -101,6 +101,11 @@ export function readStatusFile(file: string): VerifyStatusV2 | null {
   }
   return null;
 }
+/** A file that holds a status with no `schema` (written by hand): readStatusFile reads it as none. */
+export function isSchemaLessStatus(file: string): boolean {
+  const r = readJson(file, anyJson);
+  return "doc" in r && isJsonObject(r.doc) && r.doc.schema === undefined && typeof r.doc.phase === "string";
+}
 
 /** The commands a refusal names for the open run `open` of `<base>`: wait for it, and end it `failed` — by the set's name,
  *  basename(base). */
