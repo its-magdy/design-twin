@@ -447,6 +447,9 @@ void (async () => {
         : a.ops[0]?.op === "move"
         // A move out of a main component: what follows it (figma-plugin/src/sources.ts writeImpact's move case).
         ? { steps: [{ index: 0, op: "move", affects: { instances: 4 } }] }
+        : a.ops[0]?.op === "createTree" && (a.ops[0].tree as { key?: string }).key === "resent"
+        // A keyed re-send: what a rebuild loses, and the layers changed by hand (figma-plugin/src/keyed.ts keyedImpact).
+        ? { steps: [{ index: 0, op: "createTree", changedLayers: 1, warnings: ["tree.children[0] (1:2, `truncate` changed): 'Total' is built anew, and what was set by hand on it (font size) is lost"], handEdits: { layers: [{ id: "1:2", name: "Total", loses: ["font size"] }], notRead: "a drawing" } }] }
         : a.ops[0]?.op === "createTree"
         // A component spec: whether the file makes it or updates its own (figma-plugin/src/component-build.ts componentImpact).
         ? { steps: [{ index: 0, op: "createTree", plan: { create: [], update: ["component set 'Button'"] }, affects: { instances: 3 }, change: "would update component set 'Button' in place (3 instances follow)" }] }
@@ -509,6 +512,10 @@ void (async () => {
       drySource.steps[0]?.affects?.nodes === 24 && drySource.steps[0].affects.variables === 1 && /another library file/.test(drySource.steps[1]?.refusedByFile ?? "")
       && drySource.refusedByFile === 1 && /`affects` counts what follows/.test(drySource.note) && !/`(match|plan|bind|slotsLeft|changedLayers)`/.test(drySource.note) && /page 'Old' could not be read/.test(drySource.note)
       && JSON.stringify(editsPlugin.commands("writeImpact").at(-1)?.args).includes('"variable":"color/brand","value":"#2563eb"') && editsPlugin.commands("write").length === writesBeforeDry);
+    const dryAgain = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "createTree", tree: { key: "resent", layout: { display: "flex" }, children: [{ text: "x", x: 4 }] } }] } }))) as { steps: Array<{ warnings?: string[]; handEdits?: unknown }> };
+    ok(`[RESEND] a keyed re-send's dry run carries what a rebuild loses, beside the spec's own warnings, and the layers changed by hand (${JSON.stringify(dryAgain.steps)})`,
+      dryAgain.steps[0]?.warnings?.length === 2 && /have no effect inside auto-layout/.test(dryAgain.steps[0].warnings[0] ?? "") && /'Total' is built anew.*is lost$/.test(dryAgain.steps[0].warnings[1] ?? "")
+      && JSON.stringify(dryAgain.steps[0].handEdits) === JSON.stringify({ layers: [{ id: "1:2", name: "Total", loses: ["font size"] }], notRead: "a drawing" }));
     const createOps = [{ op: "createVariables", collection: "Tokens", modes: ["Light", "Dark"], variables: [["color/bg", "color", "#ffffff", "#111111"]] },
       { op: "createStyles", styles: [{ name: "Card", kind: "effect", set: { effects: [{ type: "drop_shadow", color: "#00000040", offset: { x: 0, y: 2 }, radius: 8 }] } }] }];
     const dryCreate = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: createOps } }))) as WritePreview;

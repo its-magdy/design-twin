@@ -873,6 +873,9 @@ function previewWrites(ops: WriteOp[], settings: PluginWriteSettings, impact: Im
       if (s.change) step.change = s.change + (step.change ? "; " + step.change : "");
       // A keyed re-send: the existing layers it changes, for wouldWait.
       if (s.changedLayers !== undefined) step.changedLayers = s.changedLayers;
+      // …what a layer built anew loses, as the applied reply says it, and the layers changed by hand.
+      if (s.warnings) step.warnings = [...(step.warnings || []), ...s.warnings];
+      if (s.handEdits) step.handEdits = s.handEdits;
       // A rule: what it matches (per page, samples, the token a real run sends back).
       if (s.match) step.match = s.match;
       // A delete: what it takes, and how many of those layers this plugin session did not create.

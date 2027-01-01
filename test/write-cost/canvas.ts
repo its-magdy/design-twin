@@ -348,7 +348,7 @@ export function canvas(): Canvas {
           f.findAll = (pred: (n: CNode) => boolean) => all(f).filter(pred);
           return f;
         },
-        createText: () => onPage(textNode({ text: "" })),
+        createText: () => onPage(textNode({ text: "", size: 12 })), // a new text is 12 in Figma
         createComponent: () => onPage(writtenComponent("COMPONENT")),
         combineAsVariants: (list: FakeNode[], parent: FakeNode) => {
           const set = writtenComponent("COMPONENT_SET");

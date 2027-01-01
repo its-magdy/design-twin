@@ -12,12 +12,16 @@ import { fontOf, givenSize, nodeKind, placeRuns, runsOf, textOf, type EffectSpec
 import { parseHexColor } from "../../bridge/src/hex-color.ts";
 import { effectOf } from "./effect-of";
 import { gradientIs } from "./gradient-of";
-import { boundId } from "./kept";
+import { boundId as boundTo } from "./kept";
 import { leftoverPaint } from "./text-paint";
 import { DECORATION, LETTER_SPACING, LINE_HEIGHT, runFontName, TEXT_CASE } from "./text-runs";
 import { setFills } from "./util";
 
 const near = (a: number, b: number): boolean => Math.abs(a - b) <= 0.6 / 255;
+/** The layer editsSaid is reading, with its bindings read once: each read of a node crosses to Figma, and every number field
+ *  asks for them. Only while it reads (it never awaits). */
+let reading: { of: object; boundVariables: unknown } | null = null;
+const boundId = (n: SceneNode, k: string): string | null => boundTo(reading && reading.of === n ? reading : n, k);
 
 /** A text's words are other than the spec's (never for one a component property decides). */
 export function wordsEdited(n: TextNode, s: TreeNodeSpec): boolean {
@@ -252,12 +256,13 @@ function typeOf(s: TreeNodeSpec, styleOf: (ref: string) => TextStyle | undefined
 /** The parts of a text's type that are other than a build of `s` gives it, on the whole text or on some of its
  *  characters, by the designer's name for each. On the spec's own words each character is held to its run; on other words
  *  (typed since) a character differs when no run of the spec looks like it.
- *  `held`: the styles the text is in, for a style of `s` that `styleOf` does not know (styleFinder). */
-export function typeEdits(n: TextNode, s: TreeNodeSpec, styleOf: StyleOf, held?: HeldStyles): string[] {
+ *  `held`: the styles the text is in, for a style of `s` that `styleOf` does not know (styleFinder). `first`: on its first
+ *  character alone. */
+export function typeEdits(n: TextNode, s: TreeNodeSpec, styleOf: StyleOf, held?: HeldStyles, first = false): string[] {
   const want = typeOf(s, styleFinder(n, styleOf, held));
   const placed = n.characters === want.text;
   const differs = new Set<Part>();
-  for (const seg of n.characters.length ? n.getStyledTextSegments(SEGMENT_FIELDS.slice()) : []) {
+  for (const seg of n.characters.length ? n.getStyledTextSegments(SEGMENT_FIELDS.slice()).slice(0, first ? 1 : undefined) : []) {
     const now: TypeLook = { font: { family: seg.fontName.family, style: seg.fontName.style }, size: seg.fontSize, lineHeight: seg.lineHeight, letterSpacing: seg.letterSpacing, textCase: seg.textCase, decoration: seg.textDecoration, styleId: seg.textStyleId, link: linkOf(seg.hyperlink), list: seg.listOptions ? seg.listOptions.type : "NONE" };
     const runs = placed ? want.runs.filter((r) => r.start < seg.end && r.end > seg.start) : want.runs;
     for (const [k] of PARTS) {
@@ -479,15 +484,14 @@ export function linksLost(n: SceneNode, s: TreeNodeSpec): boolean {
 
 /** Everything of `n` that is other than a build of `s` gives it, as far as it can be told, by the designer's name for it:
  *  handEdits, with a text's type part by part (typeEdits) and the rest of the layer's look (lookEdits). A copy is its
- *  source as it was, so only what its own spec says of it is held to that. */
-export function editsSaid(n: SceneNode, s: TreeNodeSpec, styleOf: StyleOf, held?: HeldStyles, loose = false): string[] {
+ *  source as it was, so only what its own spec says of it is held to that. `edits`: handEdits' answer, when it was asked already. */
+export function editsSaid(n: SceneNode, s: TreeNodeSpec, styleOf: StyleOf, held?: HeldStyles, loose = false, edits: readonly HandEdit[] = handEdits(n, s)): string[] {
   const copy = s.clone !== undefined;
-  const edits = handEdits(n, s);
   const has = (e: HandEdit): boolean => edits.indexOf(e) >= 0;
   // What is said of a layer never stops the write that asks: one Figma will not read part by part says nothing of that part.
   let type: string[] = [], look: string[] = [];
   if (n.type === "TEXT" && !copy) { try { type = typeEdits(n, s, styleOf, held); } catch { type = []; } }
-  if (!copy) { try { look = lookEdits(n, s, loose); } catch { look = []; } }
+  if (!copy) { try { reading = { of: n, boundVariables: "boundVariables" in n ? n.boundVariables : undefined }; look = lookEdits(n, s, loose); } catch { look = []; } finally { reading = null; } }
   return [...(has("words") && !copy ? ["words"] : []), ...(has("colour") ? ["colour"] : []), ...type, ...look, ...(has("name") ? ["name"] : []),
     ...(has("hidden") && !(copy && s.hidden === undefined) ? ["visibility"] : []), ...(has("opacity") && !(copy && s.opacity === undefined) ? ["opacity"] : [])];
 }
@@ -524,6 +528,16 @@ export function insideEdits(n: InstanceNode, s: TreeNodeSpec): string[] | null {
     }
   }
   return out;
+}
+
+/** The hand edits of a text's type and colour that its first character has too. New words take that one's formatting, so
+ *  an edit on other words alone goes with them. */
+export function firstEdits(n: TextNode, s: TreeNodeSpec, styleOf: StyleOf, held?: HeldStyles): string[] {
+  try {
+    const at = n.characters.length ? n.getStyledTextSegments(["fills", "fillStyleId"])[0] : undefined;
+    const coloured = at ? paintsEdited(at.fills, typeof at.fillStyleId === "string" ? at.fillStyleId : "", s, true) : colourEdited(n, s);
+    return [...(coloured ? ["colour"] : []), ...typeEdits(n, s, styleOf, held, true)];
+  } catch { return []; }
 }
 
 const WORDS = "put the words it has now in the spec";

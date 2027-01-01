@@ -843,6 +843,8 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   // the images after it are not made. Ones made before either stay (nothing removes an image), and the refusal says so
   // (runBatch: landedResult, announce). A preview needs its images to show them: it makes them, and a put-back leaves
   // them loaded, with no layer of the batch using them (review.ts says so if the card then ends unapplied).
+  // (What the designer changed by hand on a result a re-send updates is read first, while nothing of the batch is in the file: keyed.ts.)
+  for (const t of trees.targets.values()) if (t.update) t.update.hands = await t.update.readHands();
   let madeImages: MadeImage[] = [];
   if (imgs.pending.length) {
     const m = await makeImages(imgs.pending, previewAllowed);

@@ -403,6 +403,17 @@ screens.
     only the name, opacity and visibility its own spec gives), a layer's place and its order in its frame, and smaller
     settings no spec gives (layout grids, export settings, corner smoothing, a list's nesting level). A number the spec
     once bound to a variable and a later update unbound keeps the variable's last value, so it reads as set by hand.
+    The applied reply's `warnings` and the dry run carry the card's sentences word for word (#558, `lossSaid`), each after the
+    layer's place, its id and why it is built anew (`rebuildsSaid`). Both plan through `readPlan` and `readLosses`; the dry run
+    resolves the text styles the spec names and loads no font. The dry run cannot know a new layer's id, so the sentence has
+    the old one and the reply maps it to the new (`rebuilt`).
+    Both also list every layer that is other than its stored spec (`handEdits`, `handsOf`), each change under what the write
+    does with it: kept unless the update sets that field, replaced when it does, lost when the layer goes or is built anew
+    without it, or when new words leave a part's formatting no place (they take the first character's). It goes by the
+    word: a stroke whose colour alone the update sets is replaced. Nothing recorded says who made a change, so a `patch` of
+    the agent's own counts. One the new spec makes too is left out, and a component set's own frame, which Figma draws, is not
+    read. It is read once the batch is to run, before its first op, and not for the card. The list is always on: it reads each layer
+    once more, about 20 fields, in turns of 50 ms with Figma's own work between them, so a large design does not stand still.
     A text that sizes to its content grows around its middle when centred, and to the left when right-aligned, so new
     words, a font or a style move it. Middle- or bottom-aligned, it grows upwards too, and so does one of a fixed width as
     its lines wrap (#525): its `y` alone, for Figma keeps its width. One that stood at its spec's `x`/`y` before the update is put back there (#514,

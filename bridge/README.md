@@ -1569,7 +1569,7 @@ same key comes back and the result is still in the file, it is updated instead o
   instance's dropped property, name or size), is built anew in the old one's place, which is removed. A text built anew
   takes over the words, colour and name the designer gave the old one by hand, unless the new spec changes them, and
   `warnings` says so. Nothing else set by hand is carried over to a layer built anew, so each such edit is named, on the
-  review card the designer approves and in `warnings`: "'Total' is built anew, and what was set by hand on it (font size
+  review card the designer approves, in `warnings` and, in the same words, in the dry run's step `warnings`: "'Total' is built anew, and what was set by hand on it (font size
   and line height) is lost". Named for a text: its font, size, line height, letter spacing, letter case, underline or
   strikethrough, text style (also one the new spec no longer names), link, list, paragraph spacing and alignment, on
   the whole text or a part of it; for a text and a frame: stroke, effects, size, truncation, rotation, constraints,
@@ -1578,14 +1578,17 @@ same key comes back and the result is still in the file, it is updated instead o
   fill, stroke, effects, corners), its size where the spec gives one, and its opacity. Prototype links go with a text
   or a frame built anew whoever made them, the designer or a `setReactions` op, so they are not called set by hand:
   the card says "the prototype links on it are not made again, whoever made them", and `warnings` says to send them
-  again with `setReactions`. A frame that becomes another
+  again with `setReactions` (the reply's `rebuilt` gives the new id of each layer `warnings` names, by its old one). A frame that becomes another
   kind of layer goes with its layers: the card counts each layer inside it that has any of these changed ("and on 2
   layers inside it"). An edit the new spec sets to the same value is not named, nor is anything on a layer updated in
   place. A card that builds many layers anew names the first five and counts the rest; `warnings` has them all. Not
   read: hand edits to the layers of a drawing (`svg`) or of a copy (`clone`), which have no spec of their own to be
   held to; a layer's place and order in its frame; a text's stroke side when the spec gives no `align`; layout grids
-  and export settings. Not offered: the dry run does not carry these sentences (the card and the applied reply do); a
-  re-send gives no list of every layer edited by hand, only those whose edit it would lose or that refuse it. New `runs`
+  and export settings. The reply and the dry run also list every layer that is other than the spec it was last built from,
+  by hand or by a `patch` of yours, in `handEdits: {layers: [{id, name, keeps?, replaces?, loses?}], notRead}`: what was changed, in
+  the card's words, by what the write does with it (`keeps` it, `replaces` it with the new spec's value, or `loses` it: the
+  layer goes, or new words leave a word's formatting no place). A change the new spec makes too is not listed, nor one on
+  a component set's own frame; with none there is no `handEdits`. New `runs`
   over words they edited, or new words over a text they coloured in part, are refused;
 - a frame whose children change order is reordered, and a layer the designer added inside keeps its place;
 - a layer moved into another frame of the result since the last send, which the spec still has where it was: if it, or a
@@ -1607,7 +1610,7 @@ result into while the batch runs, a layer the batch has just built included: not
 fails, and the update is one Cmd-Z step. `page` and `section` must be left out or name the page and section the result is in (an update never moves it, nor makes a page or section). One key may appear
 once per batch. If the result was deleted, the key builds a new one.
 
-The reply lists only what changed: `{id, key, changed: [{id, handle?, fields}], created, removed, reordered, handles}`
+The reply lists only what changed: `{id, key, changed: [{id, handle?, fields}], created, removed, reordered, handles, rebuilt, handEdits}`
 (each part only when there is any; `handles` only for nodes built now or newly given a handle), or
 `{id, key, unchanged: true}` when the spec is the one sent last time. A fix round of one text is a reply of about 25
 tokens.

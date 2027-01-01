@@ -1,0 +1,197 @@
+// A keyed re-send's reply and its dry run (#558): every layer that is other than the spec it was last built from, and what
+// the write does with each change (keeps, replaces, loses); and the dry run's sentences for what a rebuild loses, word for
+// word the applied reply's `warnings`. The designer's edits are made straight on the fake's nodes, as in keep-edits.ts.
+import type { AppliedWrite, HandEditList, WriteImpactReply, WriteImpactStep, WriteOp, WriteResult } from "../../bridge/src/commands.ts";
+import { fitReply } from "../../bridge/src/fit-reply.ts";
+import { lineText } from "../../bridge/src/review-card.ts";
+import { ok } from "../assert.ts";
+import type { FakeNode } from "../fake-figma.ts";
+import type { Case } from "./helpers.ts";
+import { call, carded, named, press, send, solid, type World } from "./keep-edits.ts";
+import { treeWorld } from "./writes.ts";
+
+type Spec = Record<string, unknown>;
+const json = (v: unknown): string => JSON.stringify(v);
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
+const isImpact = (v: unknown): v is WriteImpactReply => isObj(v) && Array.isArray(v.steps);
+const BOLD = { family: "Inter", style: "Bold" };
+const tree = (t: Spec): WriteOp => ({ op: "createTree", tree: t });
+/** A file where nothing waits but what always does (`card`: everything does). */
+async function file(card = false): Promise<World> {
+  const w = await treeWorld({ kit: true, rich: true, grows: true, extra: { ...(card ? { reviewer: "real" as const } : {}), clientStorage: { reviewWrites: card } } });
+  w.figma.viewport = { scrollAndZoomIntoView: () => {} };
+  await w.figma.loadFontAsync?.(BOLD);
+  return w;
+}
+async function dryRun(w: World, op: WriteOp): Promise<WriteImpactStep | undefined> {
+  const posted = await w.send({ type: "bridge", id: "imp" + w.posted.length, cmd: "writeImpact", args: { ops: [op] } });
+  const r = [...posted].reverse().find((m) => m.type === "bridge-result");
+  if (!r || !r.ok || !isImpact(r.result)) throw new Error("no writeImpact reply: " + json(r));
+  return r.result.steps[0];
+}
+const build = async (w: World, t: Spec): Promise<void> => { const r = await send(w, [tree(t)]); if (!r.ok) throw new Error("not built: " + String(r.error)); };
+/** Each layer of a list, as "name: keeps a, b; loses c". */
+const said = (l: HandEditList | undefined): string => (l ? l.layers.map((x) => x.name + ": " + (["keeps", "replaces", "loses"] as const).filter((k) => x[k]).map((k) => k + " " + (x[k] ?? []).join(", ")).join("; ")).join(" | ") : "none");
+/** The dry run of `t`, then the write: what each says. */
+async function both(w: World, t: Spec): Promise<{ dry: WriteImpactStep | undefined; r: WriteResult; row: AppliedWrite | undefined }> {
+  const dry = await dryRun(w, tree(t)), r = await send(w, [tree(t)]);
+  return { dry, r, row: r.applied[0] };
+}
+const text = (name: string, more: Spec = {}): Spec => ({ text: "Pay now", name, handle: name.toLowerCase(), box: { w: 100, h: 20 }, font: { size: 14 }, ...more });
+const ANEW = { truncate: true, autoResize: "truncate" };
+const page = (...children: Spec[]): Spec => ({ key: "k", name: "S", children });
+
+export const cases: Case[] = [{
+  name: "re-send: three hand edits, one left alone, one the spec sets, one on a layer built anew: each listed with its outcome (#558)",
+  async run() {
+    const w = await file();
+    await build(w, page(text("Left"), text("Set", { fills: [{ type: "solid", color: "#111111" }] }), text("Anew")));
+    const left = named(w, "Left"), set = named(w, "Set"), anew = named(w, "Anew");
+    left.fontSize = 20; set.fills = solid("#ff0000"); anew.strokes = solid("#0000ff");
+    const { dry, r, row } = await both(w, page(text("Left", { opacity: 0.5 }), text("Set", { fills: [{ type: "solid", color: "#222222" }] }), text("Anew", ANEW)));
+    ok(`[HAND-LIST] the reply lists all three (${said(row?.handEdits)}; ${String(r.error)})`, r.ok && said(row?.handEdits) === "Left: keeps font size | Set: replaces colour | Anew: loses stroke");
+    ok(`[HAND-LIST] …by id, with what is not read beside them (${json(row?.handEdits)})`, json(row?.handEdits?.layers.map((l) => l.id)) === json([left.id, set.id, anew.id]) && /a drawing \(`svg`\) or a copy \(`clone`\), and a layer's place and order/.test(row?.handEdits?.notRead ?? ""));
+    ok("[HAND-LIST] …the dry run listed the same", json(dry?.handEdits) === json(row?.handEdits));
+    ok("[HAND-LIST] …and that is what happened", left.fontSize === 20 && json(set.fills).includes("0.13") && named(w, "Anew") !== anew && json(named(w, "Anew").strokes) === "[]");
+    const again = await both(w, page(text("Left", { opacity: 0.5 }), text("Set", { fills: [{ type: "solid", color: "#222222" }] }), text("Anew", ANEW)));
+    ok(`[HAND-LIST] the same spec again: nothing changes, the kept edit is still listed (${json(again.row)})`, again.row?.unchanged === true && said(again.row.handEdits) === "Left: keeps font size" && again.dry?.warnings === undefined);
+  },
+}, {
+  name: "re-send: a design nobody touched lists nothing, whatever it is made of (#558)",
+  async run() {
+    const w = await file();
+    const shadow = { type: "drop_shadow", color: "#00000040", offset: { x: 0, y: 2 }, radius: 4 };
+    const all = (words: string): Spec => page(
+      text("Plain", { text: words }), text("Styled", { font: undefined, styles: { text: "Body" } }),
+      { name: "Runs", handle: "runs", runs: [{ text: "Pay " }, { text: "now", font: { weight: "Bold" }, href: "https://example.com" }] },
+      { name: "Card", handle: "card", layout: { display: "flex", gap: 8, padding: [8, 8, 8, 8] }, strokes: { colors: ["#00ff00"], weight: 2 }, radius: 8, effects: [shadow], widthMode: "hug", heightMode: "hug", children: [text("In", { strokes: { colors: ["#00ff00"] } })] },
+      { component: "Button", name: "Go", handle: "go", props: { Label: "Go" } },
+      { name: "Mark", handle: "mark", svg: "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'><path d='M0 0h24v24H0z' fill='#000'/></svg>", box: { w: 24, h: 24 } });
+    await build(w, all("Pay now"));
+    const { dry, r, row } = await both(w, all("Pay later"));
+    ok(`[HAND-LIST] no list, no sentence (${said(row?.handEdits)}; ${json(dry)}; ${String(r.error)})`, r.ok && (row?.changed ?? []).length === 1 && row?.handEdits === undefined && dry?.handEdits === undefined && dry?.warnings === undefined && r.warnings === undefined);
+    // Every one of them built anew or dropped, untouched: still nothing.
+    const gone = await both(w, page(text("Plain", { text: "Pay later", ...ANEW }), { text: "x", name: "Card", handle: "card" }, { component: "Badge", name: "Go", handle: "go" }));
+    ok(`[HAND-LIST] …nor when they are built anew or dropped (${said(gone.row?.handEdits)}; ${json(gone.dry)}; ${json(gone.r.warnings ?? gone.r.error)})`, gone.r.ok && Number(gone.row?.removed) > 3 && gone.row?.handEdits === undefined && gone.dry?.handEdits === undefined && gone.dry?.warnings === undefined && gone.r.warnings === undefined);
+    // A component and a set, sent again with a change.
+    for (const make of [
+      (o: number): Spec => ({ type: "COMPONENT", name: "Fresh chip", box: { w: 80, h: 24 }, layout: { display: "flex" }, props: { Label: { type: "TEXT", default: "L" } }, opacity: o, children: [{ text: "L", name: "Label", propRefs: { characters: "Label" } }] }),
+      (o: number): Spec => ({ type: "COMPONENT_SET", name: "Fresh tab", variant: { box: { w: 80, h: 24 }, opacity: o, children: [{ text: "T", name: "T" }] }, columns: ["State"], rows: [["On"], ["Off"]] }),
+    ]) {
+      const v = await file(), first = await send(v, [tree(make(1))]);
+      // Figma frames a set it combines on its own (a dashed stroke, round corners), which the fake leaves out.
+      const set = v.alive().find((n) => n.type === "COMPONENT_SET" && n.name === "Fresh tab");
+      if (set) Object.assign(set, { strokes: solid("#9747ff"), cornerRadius: 5 });
+      const x = first.ok ? await both(v, make(0.5)) : null;
+      ok(`[HAND-LIST] an untouched ${String(make(1).type)}: no list (${said(x?.row?.handEdits)}; ${String(first.error ?? x?.r.error)})`, !!x && x.r.ok && (x.row?.changed ?? []).length > 0 && x.row?.handEdits === undefined && x.dry?.handEdits === undefined);
+    }
+  },
+}, {
+  name: "re-send: what becomes of each kind of hand edit, in the reply and the dry run alike (#558)",
+  async run() {
+    type Row = readonly [what: string, was: Spec, edit: (t: FakeNode) => void, now: Spec, want: string];
+    const blue = solid("#0000ff"), style = { font: undefined, styles: { text: "Body" } };
+    const ROWS: readonly Row[] = [
+      ["an edit the spec now makes too", {}, (t) => { t.fontSize = 20; }, { font: { size: 20 } }, "none"],
+      ["…on a layer built anew", {}, (t) => { t.fontSize = 20; }, { font: { size: 20 }, ...ANEW }, "none"],
+      ["the font, the spec's size changed", {}, (t) => { t.fontName = BOLD; }, { font: { size: 18 } }, "T: keeps font"],
+      ["the size and the alignment, the spec's size changed", {}, (t) => { t.fontSize = 20; t.textAlignHorizontal = "CENTER"; }, { font: { size: 18 } }, "T: keeps alignment; replaces font size"],
+      ["a word in bold, new words in the spec", {}, (t) => { call(t, "setRangeFontName", 4, 7, BOLD); }, { text: "Pay later" }, "T: loses font"],
+      ["the whole text in bold and blue, new words in the spec", {}, (t) => { t.fontName = BOLD; t.fills = blue; }, { text: "Pay later" }, "T: keeps colour, font"],
+      ["a word in blue, new words in the spec", {}, (t) => { call(t, "setRangeFills", 4, 7, blue); }, { text: "Pay later" }, "T: loses colour"],
+      ["the words, others in the spec", {}, (t) => { t.characters = "Pay soon"; }, { text: "Pay later" }, "T: replaces words"],
+      ["the words, a text style in the spec", {}, (t) => { t.characters = "Pay soon"; t.fontSize = 20; }, style, "T: keeps words; replaces font size"],
+      ["a word in bold over a text style, another style in the spec", style, (t) => { call(t, "setRangeFontName", 4, 7, BOLD); }, { font: undefined, styles: { text: "Heading/H1" } }, "T: replaces font"],
+      ["the words and the size, built anew", {}, (t) => { t.characters = "Pay soon"; t.fontSize = 20; }, ANEW, "T: keeps words; loses font size"],
+      ["the name and the visibility", {}, (t) => { t.name = "Mine"; t.visible = false; }, { hidden: true, opacity: 0.5 }, "Mine: keeps name"],
+      ["the stroke and the box", {}, (t) => { t.strokes = blue; call(t, "resize", 150, 20); }, { box: { w: 120, h: 20 } }, "T: keeps stroke; replaces size"],
+    ];
+    for (const [what, was, edit, now, want] of ROWS) {
+      const w = await file();
+      await build(w, page(text("T", was)));
+      edit(named(w, "T"));
+      const { dry, r, row } = await both(w, page(text("T", { ...was, ...now })));
+      ok(`[HAND-LIST] ${what}: ${want} (${said(row?.handEdits)}; dry ${said(dry?.handEdits)}; ${String(r.error)})`, r.ok && said(row?.handEdits) === want && said(dry?.handEdits) === want);
+    }
+    // A frame's, an instance's, and a layer that goes: dropped, or inside a frame built anew.
+    const w = await file();
+    const frame = (more: Spec, kids: Spec[]): Spec => ({ name: "Box", handle: "box", box: { w: 200, h: 100 }, ...more, children: kids });
+    await build(w, page(frame({ radius: 4 }, [text("In")]), frame({ name: "Old", handle: "old" }, [text("Deep")]), text("Drop"), { component: "Button", name: "Go", handle: "go", props: { Label: "Go" } }));
+    const box = named(w, "Box"), go = named(w, "Go");
+    box.cornerRadius = 9; box.layoutMode = "VERTICAL"; named(w, "In").opacity = 0.5; named(w, "Deep").fontSize = 20; named(w, "Drop").fontSize = 20;
+    go.overrides = [{ id: "I" + String(go.id) + ";1:2", overriddenFields: ["fills"] }];
+    const { dry, r, row } = await both(w, page(frame({ radius: 6 }, [text("In")]), { text: "x", name: "Old", handle: "old" }, { component: "Button", name: "Go", handle: "go", props: { Label: "Now" } }));
+    const want = "Box: keeps auto-layout; replaces corner radius | In: keeps opacity | Deep: loses font size | Drop: loses font size | Go: keeps colour";
+    ok(`[HAND-LIST] frames, an instance, layers that go (${said(row?.handEdits)}; ${String(r.error)})`, r.ok && said(row?.handEdits) === want && said(dry?.handEdits) === want);
+  },
+}, {
+  name: "re-send: the dry run says what a rebuild loses, word for word as the applied reply's warnings, and as the card (#558)",
+  async run() {
+    const BACK = [{ trigger: { type: "ON_CLICK" }, actions: [{ type: "BACK" }] }];
+    const w = await file(true);
+    const approve = async (t: Spec): Promise<{ r: WriteResult; lines: string }> => {
+      const { reply, card } = await carded(w, [tree(t)]);
+      await press(w, card, "apply");
+      return { r: await reply, lines: (card.lines ?? []).map((l) => lineText({ ...l, ops: [] })).join("\n") };
+    };
+    const styled = { font: undefined, styles: { text: "Body" } };
+    const first = page(text("Size"), text("Link"), text("Words"), text("Style", styled), text("Same"), { name: "Box", handle: "box", children: [text("Inner")] }, { component: "Button", name: "Go", handle: "go", props: { Label: "Go" } }, text("Still"));
+    const next = page(text("Size", ANEW), text("Link", ANEW), text("Words", ANEW), text("Style"), text("Same", ANEW), { text: "x", name: "Box", handle: "box" }, { component: "Badge", name: "Go", handle: "go" }, text("Still", { opacity: 0.5 }));
+    const made = await approve(first);
+    if (!made.r.ok) throw new Error("not built: " + String(made.r.error));
+    named(w, "Size").fontSize = 20; named(w, "Size").lineHeight = { unit: "PIXELS", value: 30 };
+    named(w, "Link").reactions = BACK; named(w, "Link").strokes = solid("#0000ff");
+    named(w, "Words").characters = "Pay soon";
+    call(named(w, "Style"), "setRangeFontName", 4, 7, BOLD);
+    named(w, "Inner").fontSize = 20;
+    named(w, "Go").opacity = 0.5;
+    named(w, "Still").fontSize = 20;
+    const KEYS = ["id", "name", "x", "y", "width", "height", "characters", "fontName", "fontSize", "fills", "strokes", "opacity", "textStyleId", "reactions", "visible", "layoutMode"];
+    const state = (): string => json([w.alive().map((n) => [KEYS.map((k) => (typeof n[k] === "symbol" ? "mixed" : n[k])), call(n, "getPluginDataKeys"), ...["dtwin.key", "dtwin.spec", "dtwin.id", "dtwin.parent"].map((k) => call(n, "getPluginData", k))]), w.made.length, w.imports.length]);
+    let undo = 0;
+    const commit = w.figma.commitUndo;
+    w.figma.commitUndo = () => { undo++; commit?.(); };
+    const before = state(), dry = await dryRun(w, tree(next));
+    ok("[DRY-LOSS] the dry run changes no layer, no stored data and no undo step", state() === before && undo === 0);
+    const { r, lines } = await approve(next);
+    ok(`[DRY-LOSS] its sentences are the applied reply's warnings, word for word\n${(dry?.warnings ?? []).join("\n")}\n${(r.warnings ?? []).join("\n")}\n${String(r.error)}`,
+      r.ok && (dry?.warnings ?? []).length === 6 && json((dry?.warnings ?? []).map((m) => "ops[0]: " + m)) === json(r.warnings));
+    const clause = (m: string): string => m.replace(/^tree\S* \(.*?\): /, "").replace(/ \(send them.*?\)/, "").replace(/; it keeps .*/, "");
+    const losing = (dry?.warnings ?? []).map(clause).filter((m) => /is lost|prototype links/.test(m));
+    ok(`[DRY-LOSS] …and the card has each of them (${lines})`, losing.length === 5 && losing.every((m) => lines.includes(m)));
+    ok(`[DRY-LOSS] …a link and a hand edit said apart, a text that only keeps its words too (${(dry?.warnings ?? [])[1]})`,
+      /'Link' is built anew, and what was set by hand on it \(stroke\) is lost; the prototype links on it are not made again, whoever made them/.test((dry?.warnings ?? [])[1] ?? "") && (dry?.warnings ?? [])[2]?.endsWith("'Words' is built anew; it keeps the words “Pay soon” the designer gave it by hand") === true);
+    ok(`[DRY-LOSS] …the reply gives each one's new id (${json(r.applied[0]?.rebuilt)})`, Object.keys(r.applied[0]?.rebuilt ?? {}).length === 6 && Object.values(r.applied[0]?.rebuilt ?? {}).includes(String(named(w, "Link").id)));
+    ok(`[DRY-LOSS] …and both list the same hand edits (${said(r.applied[0]?.handEdits)})`, json(dry?.handEdits) === json(r.applied[0]?.handEdits) && said(dry?.handEdits) === "Size: loses font size, line height | Link: loses stroke | Words: keeps words | Style: loses font | Inner: loses font size | Go: loses opacity | Still: keeps font size");
+    const calm = page(text("Size", { ...ANEW, maxLines: 2 })), quiet = await dryRun(w, tree(calm)), done = await approve(calm);
+    ok(`[DRY-LOSS] a rebuild of an untouched layer adds no sentence (${json(quiet)}; ${json(done.r)})`, done.r.ok && done.r.applied[0]?.created?.texts === 1 && quiet?.warnings === undefined && done.r.warnings === undefined && done.r.applied[0].rebuilt === undefined);
+  },
+}, {
+  name: "re-send: reading for the list gives Figma its turn back, and a layer deleted in that turn is left out (#558)",
+  async run() {
+    const w = await file();
+    await build(w, page(text("One"), text("Two"), text("Three")));
+    for (const n of ["One", "Two", "Three"]) named(w, n).fontSize = 20;
+    const last = named(w, "Three"), real = Date.now;
+    let now = real(), asked = 0;
+    // A clock that says 60 ms have gone by each time the list asks; the designer deletes the last layer in the first turn.
+    Date.now = () => { if (/handsOf/.test(new Error().stack ?? "")) { now += 60; if (++asked === 2) setTimeout(() => { call(last, "remove"); }, 0); } return now; };
+    let dry: WriteImpactStep | undefined;
+    try { dry = await dryRun(w, tree(page(text("One", { opacity: 0.5 }), text("Two"), text("Three")))); } finally { Date.now = real; }
+    ok(`[HAND-LIST] the turn is given back, the deleted layer left out (${said(dry?.handEdits)})`, last.removed === true && said(dry?.handEdits) === "One: keeps font size | Two: keeps font size");
+  },
+}, {
+  name: "re-send: many rebuilt layers are all named in the dry run, and a long list is cut with its count (#558)",
+  async run() {
+    const w = await file();
+    const rows = (n: number, more: Spec = {}): Spec => page(...Array.from({ length: n }, (_, i) => text("Row " + i, more)));
+    await build(w, rows(60));
+    for (let i = 0; i < 60; i++) named(w, "Row " + i).fontSize = 20;
+    const { dry, r, row } = await both(w, rows(60, ANEW));
+    ok(`[HAND-LIST] sixty built anew: all named, as in the reply (${(dry?.warnings ?? []).length}, ${(r.warnings ?? []).length})`, r.ok && (dry?.warnings ?? []).length === 60 && (r.warnings ?? []).length === 60 && row?.handEdits?.layers.length === 60);
+    const kept: string[] = [];
+    const long = { ok: true, applied: [{ id: "1:1", handEdits: { layers: Array.from({ length: 1000 }, (_, i) => ({ id: "n:" + i, name: "Row " + i, keeps: ["font size", "colour"] })), notRead: "x" } }] };
+    const short = JSON.parse(fitReply(json(long), { limit: 20_000, save: (t) => { kept.push(t); return { file: "design/export/replies/a.json" }; } })) as { shortened: { leftOut: Record<string, string>; file: string } };
+    ok(`[HAND-LIST] a thousand: cut, counted, the whole answer in a file (${json(short.shortened.leftOut)})`, /^shown \d+ of 1,000$/.test(short.shortened.leftOut["applied[].handEdits.layers"] ?? "") && short.shortened.file.startsWith("design/export/replies/") && kept.length === 1);
+  },
+}];

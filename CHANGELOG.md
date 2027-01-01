@@ -92,6 +92,10 @@ list of merged PRs.
 - **`patch` sets a text's `font` in place** (#558): family, weight, size, line height, letter spacing, case, decoration
   and alignment, in a tree spec's shape. The text keeps its id, words and colour, and a bold word or a link in it keeps
   what the patch does not set. A text in a text style refuses it: name another style, or edit the style.
+- **Sending a keyed design again says what the designer changed on it** (#558). The reply and the dry run list each layer
+  changed by hand since it was last sent, and whether the write keeps, replaces or loses each change (`handEdits`).
+- **The dry run of a keyed design says what a rebuild would lose** (#558): the same sentences as the review card and the
+  applied reply's `warnings`, which now share one wording. The reply's `rebuilt` gives each rebuilt layer's new id.
 - `capture-page` carries a page's shadows and gradients into Figma (#298). Before, both were left out and only counted,
   so cards, dialogs and hero sections came out flat. This needs the new Figma plugin: run `dtwin plugin update` and
   reopen the plugin.

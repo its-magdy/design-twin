@@ -287,6 +287,8 @@ export interface WritePreviewStep {
   /** a keyed createTree re-send, when a plugin answered the dry run: the existing layers it would change (writeImpact),
    *  the ones this plugin session created left out */
   changedLayers?: number;
+  /** a keyed createTree re-send, when a plugin answered the dry run: as the applied reply's (what a rebuild loses is in `warnings`) */
+  handEdits?: HandEditList;
   /** delete, when a plugin answered the dry run: how many layers it takes and how many of them this plugin session did
    *  not create (writeImpact) — any makes a real write wait for the designer */
   deletes?: { layers: number; existing: number };
@@ -650,6 +652,10 @@ export interface AppliedWrite {
   reordered?: number;
   /** createTree, a keyed re-send: the spec is the one sent last time, so nothing changed */
   unchanged?: true;
+  /** createTree, a keyed re-send: each layer built anew that a warning names, its old id → its new one */
+  rebuilt?: Record<string, string>;
+  /** createTree, a keyed re-send: the layers that were other than the spec they were last built from (absent: none) */
+  handEdits?: HandEditList;
   collection?: string;
   from?: string;
   to?: string;
@@ -680,6 +686,11 @@ export interface AppliedWrite {
    *  happened to it */
   rows?: Array<[string, CreateOutcome]>;
 }
+/** One layer of a keyed result that is other than the spec it was last built from: what was changed on it, in the card's
+ *  words, by what the write does with each (`keeps` it, `replaces` it with the new spec's, `loses` it with the layer). */
+export interface HandEditedLayer { id: string; name: string; keeps?: string[]; replaces?: string[]; loses?: string[] }
+/** Every such layer of a re-send, and what is not read. */
+export interface HandEditList { layers: HandEditedLayer[]; notRead: string }
 /** What a create op did with one name: made it, changed the one the file had, or found it already as asked. */
 export type CreateOutcome = "created" | "updated" | "unchanged";
 /** A create op as the dry run's plugin side sees it: the names it would make and the ones it would update in place (a
@@ -848,6 +859,10 @@ export interface WriteImpactStep {
   /** a keyed createTree (or component spec) the file has a result for: how many of its existing layers the re-send
    *  changes, those this plugin session created left out (the review's count, decision 18) */
   changedLayers?: number;
+  /** …each layer it would build anew that loses or carries over something, word for word as the applied reply's `warnings` */
+  warnings?: string[];
+  /** …and the layers that are other than the spec they were last built from */
+  handEdits?: HandEditList;
   /** patchWhere: what the rule matches (counts per page, samples, the token) */
   match?: RuleMatch;
   /** delete: how many layers it takes (the one named included, an instance as one) and how many of them this plugin

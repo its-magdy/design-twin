@@ -10991,6 +10991,8 @@
 
   // src/hand-edits.ts
   var near2 = (a, b) => Math.abs(a - b) <= 0.6 / 255;
+  var reading = null;
+  var boundId2 = (n, k) => boundId(reading && reading.of === n ? reading : n, k);
   function wordsEdited(n, s) {
     return !(s.propRefs && s.propRefs.characters !== void 0) && n.characters !== textOf(s);
   }
@@ -11057,7 +11059,7 @@
     if (n.type === "TEXT" && fontEdited(n, s)) out.push("font");
     if (s.name !== void 0 && n.name !== s.name) out.push("name");
     if (!(s.propRefs && s.propRefs.visible !== void 0) && n.visible === (s.hidden === true)) out.push("hidden");
-    if ("opacity" in n && boundId(n, "opacity") === null && !(s.tokens && s.tokens.opacity !== void 0) && Math.abs(n.opacity - (s.opacity !== void 0 ? s.opacity : 1)) > 1e-3) out.push("opacity");
+    if ("opacity" in n && boundId2(n, "opacity") === null && !(s.tokens && s.tokens.opacity !== void 0) && Math.abs(n.opacity - (s.opacity !== void 0 ? s.opacity : 1)) > 1e-3) out.push("opacity");
     return out;
   }
   var LEFT = "\0left";
@@ -11184,11 +11186,11 @@
       alignV: font.valign === "center" ? "CENTER" : font.valign === "bottom" ? "BOTTOM" : "TOP"
     };
   }
-  function typeEdits(n, s, styleOf2, held2) {
+  function typeEdits(n, s, styleOf2, held2, first2 = false) {
     const want = typeOf(s, styleFinder(n, styleOf2, held2));
     const placed3 = n.characters === want.text;
     const differs2 = /* @__PURE__ */ new Set();
-    for (const seg of n.characters.length ? n.getStyledTextSegments(SEGMENT_FIELDS.slice()) : []) {
+    for (const seg of n.characters.length ? n.getStyledTextSegments(SEGMENT_FIELDS.slice()).slice(0, first2 ? 1 : void 0) : []) {
       const now = { font: { family: seg.fontName.family, style: seg.fontName.style }, size: seg.fontSize, lineHeight: seg.lineHeight, letterSpacing: seg.letterSpacing, textCase: seg.textCase, decoration: seg.textDecoration, styleId: seg.textStyleId, link: linkOf(seg.hyperlink), list: seg.listOptions ? seg.listOptions.type : "NONE" };
       const runs = placed3 ? want.runs.filter((r) => r.start < seg.end && r.end > seg.start) : want.runs;
       for (const [k] of PARTS) {
@@ -11205,7 +11207,7 @@
   }
   var read = (n, k) => k in n ? Reflect.get(n, k) : void 0;
   function numberEdited(n, s, k, want) {
-    const bound = boundId(n, k) !== null;
+    const bound = boundId2(n, k) !== null;
     if (s.tokens && s.tokens[k] !== void 0) return !bound;
     if (bound) return true;
     if (!(k in n)) return false;
@@ -11391,9 +11393,8 @@
       return false;
     }
   }
-  function editsSaid(n, s, styleOf2, held2, loose2 = false) {
+  function editsSaid(n, s, styleOf2, held2, loose2 = false, edits = handEdits(n, s)) {
     const copy2 = s.clone !== void 0;
-    const edits = handEdits(n, s);
     const has3 = (e) => edits.indexOf(e) >= 0;
     let type = [], look = [];
     if (n.type === "TEXT" && !copy2) {
@@ -11405,9 +11406,12 @@
     }
     if (!copy2) {
       try {
+        reading = { of: n, boundVariables: "boundVariables" in n ? n.boundVariables : void 0 };
         look = lookEdits(n, s, loose2);
       } catch {
         look = [];
+      } finally {
+        reading = null;
       }
     }
     return [
@@ -11493,6 +11497,15 @@
       }
     }
     return out;
+  }
+  function firstEdits(n, s, styleOf2, held2) {
+    try {
+      const at3 = n.characters.length ? n.getStyledTextSegments(["fills", "fillStyleId"])[0] : void 0;
+      const coloured = at3 ? paintsEdited(at3.fills, typeof at3.fillStyleId === "string" ? at3.fillStyleId : "", s, true) : colourEdited(n, s);
+      return [...coloured ? ["colour"] : [], ...typeEdits(n, s, styleOf2, held2, true)];
+    } catch {
+      return [];
+    }
   }
   var WORDS2 = "put the words it has now in the spec";
   var fillOf = (s) => JSON.stringify([Array.isArray(s.runs) ? s.runs.map((r) => [r.text, r.font && r.font.color || null, r.tokens && r.tokens.fills || null]) : null, s.fills || null, s.tokens && s.tokens.fills || null, s.styles && s.styles.fill || null, s.fills || !s.font ? null : s.font.color || null]);
@@ -18428,7 +18441,24 @@
   var lossWhere = (l) => [...l.lost.length ? ["on it (" + listed3(l.lost) + ")"] : [], ...l.inside ? ["on " + l.inside + (l.inside === 1 ? " layer" : " layers") + " inside it"] : []].join(" and ");
   var byHand2 = (l) => l.lost.length > 0 || l.inside > 0;
   var linksWhere = (l) => [...l.linked ? ["on it"] : [], ...l.linkedInside ? ["on " + l.linkedInside + (l.linkedInside === 1 ? " layer" : " layers") + " inside it"] : []].join(" and ");
-  var linksReply = (l) => l && linksWhere(l) ? "the prototype links " + linksWhere(l).replace(/\bit\b/g, "the old one") + " are not on it, whoever made them: send them again with `setReactions`" : "";
+  function lossSaid(layer, l) {
+    const name = layer.length > 40 ? layer.slice(0, 39) + "\u2026" : layer;
+    const hand = byHand2(l), links = linksWhere(l);
+    if (!hand && !links) return null;
+    return "'" + name + "' is built anew" + (hand ? ", and what was set by hand " + lossWhere(l) + " is lost" : "") + (links ? (hand ? "; " : ", and ") + "the prototype links " + links + " are not made again, whoever made them" : "");
+  }
+  function rebuildsSaid(plan, carried, loses) {
+    const out = /* @__PURE__ */ new Map();
+    for (const [i, b] of plan.builds.entries()) {
+      const from = b.replaces, c = carried.get(i), l = loses.get(i);
+      if (!from) continue;
+      const loss = l ? lossSaid(from.name, l) : null;
+      const kept = c ? [...c.words !== void 0 ? ["the words " + quoted2(c.words)] : [], ...c.colour ? ["the colour"] : [], ...c.name !== void 0 ? ["the name"] : []] : [];
+      if (loss === null && !kept.length) continue;
+      out.set(i, b.path + " (" + from.id + ", " + (b.why || "it changed") + "): " + (loss !== null ? loss : "'" + from.name + "' is built anew") + (l && linksWhere(l) ? " (send them again with `setReactions`)" : "") + (kept.length ? "; it keeps " + listed3(kept) + " the designer gave it by hand" : ""));
+    }
+    return out;
+  }
   var LOSSES_SAID = 5;
   function lossesOf(u) {
     const out = [];
@@ -18437,10 +18467,9 @@
       const b = u.plan.builds[i];
       const from = b ? b.replaces : null;
       if (!from || !inDocument(from)) continue;
-      const name = from.name.length > 40 ? from.name.slice(0, 39) + "\u2026" : from.name;
-      const hand = byHand2(l), links = linksWhere(l);
-      if (!hand && !links) continue;
-      out.push("'" + name + "' is built anew" + (hand ? ", and what was set by hand " + lossWhere(l) + " is lost" : "") + (links ? (hand ? "; " : ", and ") + "the prototype links " + links + " are not made again, whoever made them" : ""));
+      const loss = lossSaid(from.name, l);
+      if (loss === null) continue;
+      out.push(loss);
       said2.push(l);
     }
     if (out.length > LOSSES_SAID) {
@@ -18460,20 +18489,143 @@
     for (const c of old.children) oldNodes(c, out);
     return out;
   }
-  function stylesWanted(old, plan, styleOf2) {
-    const out = [];
-    let olds = null;
-    const visit2 = (o) => {
-      for (const id of stylesToLookUp(o.ref, o.spec, styleOf2)) if (out.indexOf(id) < 0) out.push(id);
-      for (const c of o.children) visit2(c);
-    };
-    for (const b of plan.builds) {
-      if (!b.replaces || !b.was) continue;
-      if (!olds) olds = oldNodes(old);
-      const o = olds.get(b.replaces);
-      if (o) visit2(o);
-    }
+  function stylesWanted(old, styleOf2, out = []) {
+    for (const id of stylesToLookUp(old.ref, old.spec, styleOf2)) if (out.indexOf(id) < 0) out.push(id);
+    for (const c of old.children) stylesWanted(c, styleOf2, out);
     return out;
+  }
+  async function readPlan(root, key, spec, styleOf2) {
+    let old = readOld(root, key);
+    const held2 = /* @__PURE__ */ new Map();
+    const wanted2 = old ? stylesWanted(old, styleOf2) : [];
+    if (wanted2.length) {
+      const got = await Promise.all(wanted2.map((id) => figma.getStyleByIdAsync(id).then((st) => st && st.type === "TEXT" ? st : null, () => null)));
+      wanted2.forEach((id, i) => {
+        const st = got[i];
+        held2.set(id, st === void 0 ? null : st);
+      });
+      if (!inDocument(root)) return null;
+      old = readOld(root, key);
+    }
+    return old ? { old, plan: planUpdate(old, spec), held: held2 } : { plan: null };
+  }
+  function readLosses(old, plan, styleOf2, held2) {
+    const carried = /* @__PURE__ */ new Map();
+    const loses = /* @__PURE__ */ new Map();
+    const problems = [];
+    const olds = oldNodes(old);
+    for (const [i, b] of plan.builds.entries()) {
+      const from = b.replaces;
+      if (!from || !b.was) continue;
+      const o = olds.get(from);
+      const linked = linksLost(from, b.was);
+      const linkedInside = o ? linkedIn(o) - (linksLost(o.ref, o.spec) ? 1 : 0) : 0;
+      const links = linked || linkedInside ? { ...linked ? { linked } : {}, ...linkedInside ? { linkedInside } : {} } : null;
+      if (from.type === "TEXT" && nodeKind(b.spec) === "TEXT") {
+        const c = carriedFrom(from, b.was, b.spec, styleOf2, held2);
+        if (c && "problem" in c) problems.push(b.path + ": " + label8(from) + " has to be built anew (" + (b.why || "it changed") + "), but " + c.problem + "; " + c.way + ", then send it again");
+        else {
+          if (c) carried.set(i, c);
+          if (c && c.lost || links) loses.set(i, { lost: c && c.lost || [], inside: 0, ...links });
+        }
+        continue;
+      }
+      const lost = lostBy(from, b.was, nodeKind(b.spec) === nodeKind(b.was) ? b.spec : null, styleOf2, held2);
+      if (from.type === "INSTANCE") {
+        for (const e of insideEdits(from, b.was) || []) if (lost.indexOf(e) < 0) lost.push(e);
+      }
+      const inside = o ? editedBelow(o, styleOf2, held2) : 0;
+      if (lost.length || inside || links) loses.set(i, { lost, inside, ...links });
+    }
+    return { carried, loses, problems };
+  }
+  var TYPE_WORDS = { font: ["family", "weight", "variationSettings"], "font size": ["size"], "line height": ["lineHeight"], "letter spacing": ["letterSpacing"], "letter case": ["case"], "underline or strikethrough": ["decoration"] };
+  var SET_BY = {
+    words: ["text", "runs"],
+    colour: ["fills"],
+    stroke: ["strokes"],
+    effects: ["effects"],
+    "corner radius": ["radius"],
+    size: ["box", "widthMode", "heightMode", "autoResize"],
+    "auto-layout": ["layout"],
+    truncation: ["autoResize"],
+    name: ["name"],
+    visibility: ["hidden"],
+    opacity: ["opacity"]
+  };
+  var TOKENS_BY = {
+    colour: ["fills"],
+    stroke: ["strokes", "strokeWeight", "strokeTopWeight", "strokeRightWeight", "strokeBottomWeight", "strokeLeftWeight"],
+    "corner radius": ["topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius"],
+    size: ["width", "height", "minWidth", "maxWidth", "minHeight", "maxHeight"],
+    "auto-layout": ["itemSpacing", "counterAxisSpacing", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft"],
+    opacity: ["opacity"]
+  };
+  var STYLE_BY = { colour: "fill", stroke: "stroke", effects: "effect" };
+  var EXTRA_BY = { size: "sizeLimits", clipping: "clip" };
+  var differ = (f, keys2) => !!f && keys2.some((k) => JSON.stringify(f.from[k]) !== JSON.stringify(f.to[k]));
+  function setsWord(u, word) {
+    const set = u.set || {}, tokens = set.tokens || {}, styles = set.styles || {};
+    const type = Object.prototype.hasOwnProperty.call(TYPE_WORDS, word) ? TYPE_WORDS[word] : void 0;
+    if (type) return styles.text !== void 0 || differ(u.font, type);
+    if (word === "text style") return styles.text !== void 0 || differ(u.font, Object.keys(TYPE_WORDS).flatMap((k) => TYPE_WORDS[k] || []));
+    if (word === "paragraph spacing" || word === "paragraph indent") return styles.text !== void 0;
+    if (word === "alignment") return differ(u.font, ["align", "valign"]);
+    const style = STYLE_BY[word], extra = EXTRA_BY[word];
+    return (SET_BY[word] || []).some((k) => set[k] !== void 0) || (TOKENS_BY[word] || []).some((k) => tokens[k] !== void 0) || style !== void 0 && styles[style] !== void 0 || extra !== void 0 && u.extras.indexOf(extra) >= 0;
+  }
+  var READ_MS = 50;
+  var NOT_READ = "changes inside a drawing (`svg`) or a copy (`clone`), and a layer's place and order in its frame";
+  async function handsOf(old, plan, carried, loses, goes, styleOf2, held2) {
+    const updates = new Map(plan.updates.map((u) => [u.ref, u]));
+    const builds = /* @__PURE__ */ new Map();
+    plan.builds.forEach((b, i) => {
+      if (b.replaces) builds.set(b.replaces, i);
+    });
+    const layers = [];
+    const read2 = (o) => {
+      const n = o.ref;
+      const edits = n.type === "COMPONENT_SET" ? [] : editsSaid(n, o.spec, styleOf2, held2, false, o.edits || []);
+      if (n.type === "INSTANCE") {
+        for (const e of insideEdits(n, o.spec) || []) if (edits.indexOf(e) < 0) edits.push(e);
+      }
+      if (edits.length) {
+        const keeps = [], replaces = [], gone = [];
+        const i = builds.get(n), u = updates.get(n);
+        if (i !== void 0) {
+          const c = carried.get(i), l = loses.get(i);
+          if (c) keeps.push(...c.words !== void 0 ? ["words"] : [], ...c.colour ? ["colour"] : [], ...c.name !== void 0 ? ["name"] : []);
+          if (l) gone.push(...l.lost);
+        } else if (goes.has(n.id)) gone.push(...edits);
+        else if (!u) keeps.push(...edits);
+        else {
+          let after = null, first2 = null;
+          for (const e of edits) {
+            if (setsWord(u, e) || n.type === "INSTANCE" && e === "words" && u.set && u.set.props) {
+              if (!after) after = editsSaid(n, u.spec, styleOf2, held2, true);
+              if (n.type === "INSTANCE" || after.indexOf(e) >= 0) replaces.push(e);
+            } else if (n.type === "TEXT" && u.set && u.set.text !== void 0 && (e === "colour" || e === "link" || e === "list" || e === "text style" || TYPE_WORDS[e])) {
+              if (!first2) first2 = firstEdits(n, o.spec, styleOf2, held2);
+              (first2.indexOf(e) >= 0 ? keeps : gone).push(e);
+            } else keeps.push(e);
+          }
+        }
+        if (keeps.length || replaces.length || gone.length) layers.push({ id: n.id, name: n.name, ...keeps.length ? { keeps } : {}, ...replaces.length ? { replaces } : {}, ...gone.length ? { loses: gone } : {} });
+      }
+    };
+    let since = Date.now();
+    for (const o of oldNodes(old).values()) {
+      try {
+        if (!o.ref.removed) read2(o);
+      } catch {
+      }
+      if (Date.now() - since < READ_MS) continue;
+      await new Promise((go) => {
+        setTimeout(go, 0);
+      });
+      since = Date.now();
+    }
+    return layers.length ? { layers, notRead: NOT_READ } : null;
   }
   function editedBelow(o, styleOf2, held2) {
     let n = 0;
@@ -18618,22 +18770,10 @@
       } else root = await findResult(key);
       if (!root) continue;
       const styleOf2 = (ref2) => t.refs.textStyles.get(ref2);
-      let old = readOld(root, key);
-      let plan = old ? planUpdate(old, t.spec) : null;
-      const held2 = /* @__PURE__ */ new Map();
-      const wanted2 = old && plan ? stylesWanted(old, plan, styleOf2) : [];
-      if (wanted2.length) {
-        const got = await Promise.all(wanted2.map((id) => figma.getStyleByIdAsync(id).then((st) => st && st.type === "TEXT" ? st : null, () => null)));
-        wanted2.forEach((id, i) => {
-          const st = got[i];
-          held2.set(id, st === void 0 ? null : st);
-        });
-        if (!inDocument(root)) {
-          bad(what + ": its result was deleted while the update was planned; send the spec again");
-          continue;
-        }
-        old = readOld(root, key);
-        plan = old ? planUpdate(old, t.spec) : null;
+      const now = await readPlan(root, key, t.spec, styleOf2);
+      if (!now) {
+        bad(what + ": its result was deleted while the update was planned; send the spec again");
+        continue;
       }
       const namedPage = op.page !== void 0 ? t.dest.page.node : null;
       if (namedPage && goneFrom(namedPage, bad, "page")) continue;
@@ -18655,37 +18795,14 @@
         bad(what + ": its result " + label8(root) + where + named3 + "; an update stays where the result is \u2014 " + leaveOut(op, ["section", "createSection"]) + page);
         continue;
       }
-      if (!old || !plan) {
+      if (!now.plan) {
         bad(what + ": the spec stored on its result " + label8(root) + " cannot be read; " + (comp ? "give the component another name to build it again" : "give the spec another key to build it again"));
         continue;
       }
+      const { old, plan, held: held2 } = now;
       const before = problems.length;
-      const carried = /* @__PURE__ */ new Map();
-      const loses = /* @__PURE__ */ new Map();
-      const olds = oldNodes(old);
-      for (const [i, b] of plan.builds.entries()) {
-        const from = b.replaces;
-        if (!from || !b.was) continue;
-        const o = olds.get(from);
-        const linked = linksLost(from, b.was);
-        const linkedInside = o ? linkedIn(o) - (linksLost(o.ref, o.spec) ? 1 : 0) : 0;
-        const links = linked || linkedInside ? { ...linked ? { linked } : {}, ...linkedInside ? { linkedInside } : {} } : null;
-        if (from.type === "TEXT" && nodeKind(b.spec) === "TEXT") {
-          const c = carriedFrom(from, b.was, b.spec, styleOf2, held2);
-          if (c && "problem" in c) bad(b.path + ": " + label8(from) + " has to be built anew (" + (b.why || "it changed") + "), but " + c.problem + "; " + c.way + ", then send it again");
-          else {
-            if (c) carried.set(i, c);
-            if (c && c.lost || links) loses.set(i, { lost: c && c.lost || [], inside: 0, ...links });
-          }
-          continue;
-        }
-        const lost = lostBy(from, b.was, nodeKind(b.spec) === nodeKind(b.was) ? b.spec : null, styleOf2, held2);
-        if (from.type === "INSTANCE") {
-          for (const e of insideEdits(from, b.was) || []) if (lost.indexOf(e) < 0) lost.push(e);
-        }
-        const inside = o ? editedBelow(o, styleOf2, held2) : 0;
-        if (lost.length || inside || links) loses.set(i, { lost, inside, ...links });
-      }
+      const { carried, loses, problems: stuck } = readLosses(old, plan, styleOf2, held2);
+      for (const m of stuck) bad(m);
       const goes = /* @__PURE__ */ new Set();
       for (const r of goingOf(plan)) for (const n of layersTaken(r)) goes.add(n.id);
       const moved = strays(old, t.spec, plan);
@@ -18745,7 +18862,7 @@
         p.refs = t.refs;
         patches.set(i, p);
       }
-      if (problems.length === before) t.update = { key, root, plan, patches, carried, loses, goes, strayed: moved.said, frames: framesOf(old), ...comp && defs ? { component: { name: comp.name, defs } } : {} };
+      if (problems.length === before) t.update = { key, root, plan, patches, carried, loses, said: rebuildsSaid(plan, carried, loses), readHands: () => handsOf(old, plan, carried, loses, goes, styleOf2, held2), goes, strayed: moved.said, frames: framesOf(old), ...comp && defs ? { component: { name: comp.name, defs } } : {} };
     }
     return { problems };
   }
@@ -18920,14 +19037,25 @@
   }
   async function keyedImpact(ops, bound, own4, warn, updates) {
     const steps2 = [];
+    const specs = /* @__PURE__ */ new Map();
+    for (const [index, op] of ops.entries()) {
+      if (op.op !== "createTree" || !isObj15(op.tree) || typeof op.tree.key !== "string" && !componentRootOf(op.tree)) continue;
+      const b = bound.get(index), c = checkTree(b ? b.spec : op.tree);
+      if (!c.problems.length && c.expanded) specs.set(index, { spec: c.expanded, labels: c.labels });
+    }
+    let styles = /* @__PURE__ */ new Map();
+    try {
+      styles = (await resolveRefs(treeUses(specs).filter((u) => u.kind === "textStyle"), () => Promise.resolve(null))).refs.textStyles;
+    } catch {
+    }
+    const styleOf2 = (ref2) => styles.get(ref2);
     for (const [index, op] of ops.entries()) {
       if (op.op !== "createTree" || !isObj15(op.tree)) continue;
       const comp = componentRootOf(op.tree);
       if (typeof op.tree.key !== "string" && !comp) continue;
       try {
-        const b = bound.get(index);
-        const checked = checkTree(b ? b.spec : op.tree);
-        if (checked.problems.length || !checked.expanded) continue;
+        const sent = specs.get(index);
+        if (!sent) continue;
         const key = comp ? componentKey(comp.name) : String(op.tree.key);
         let root = null;
         if (comp) {
@@ -18935,17 +19063,22 @@
           if ("ours" in found && await loadPageOf(found.ours)) root = found.ours;
         } else root = await findResult(key);
         if (!root) continue;
-        const old = readOld(root, key);
-        if (!old) continue;
+        const now = await readPlan(root, key, sent.spec, styleOf2);
+        if (!now || !now.plan) continue;
+        const { old, plan, held: held2 } = now;
         const ids = /* @__PURE__ */ new Set();
-        const plan = planUpdate(old, checked.expanded);
-        const defs = comp && root.type !== "FRAME" ? planDefs(root, old.spec, checked.expanded, plan.kept, null, () => {
+        const { carried, loses } = readLosses(old, plan, styleOf2, held2);
+        const warnings = [...rebuildsSaid(plan, carried, loses).values()];
+        const goes = /* @__PURE__ */ new Set();
+        for (const r of goingOf(plan)) for (const n of layersTaken(r)) goes.add(n.id);
+        const hands = await handsOf(old, plan, carried, loses, goes, styleOf2, held2);
+        const defs = comp && root.type !== "FRAME" ? planDefs(root, old.spec, sent.spec, plan.kept, null, () => {
         }) : null;
         if (defs) {
           defs.wiring = planWiring(defs, plan.kept);
           leaveBound(plan, defs);
         }
-        const locks = [...strays(old, checked.expanded, plan).lost, ...lockProblems(plan)];
+        const locks = [...strays(old, sent.spec, plan).lost, ...lockProblems(plan)];
         const unreadable = variantNamesProblem(root, plan, ops.slice(0, index));
         if (unreadable !== null) locks.push(unreadable);
         for (const n of updatedNodes(plan, defs)) updates(n);
@@ -18953,7 +19086,7 @@
         const mains = comp ? [] : mainsChangedBy(plan);
         const follows = /* @__PURE__ */ new Set();
         for (const c of mains) for (const id of await followersOf({ component: c }, warn)) follows.add(id);
-        steps2.push({ index, op: op.op, changedLayers: ids.size, ...locks.length ? { problem: locks.join("; ") } : {}, ...mains.length ? { affects: { instances: follows.size } } : {} });
+        steps2.push({ index, op: op.op, changedLayers: ids.size, ...warnings.length ? { warnings } : {}, ...hands ? { handEdits: hands } : {}, ...locks.length ? { problem: locks.join("; ") } : {}, ...mains.length ? { affects: { instances: follows.size } } : {} });
       } catch {
       }
     }
@@ -19223,6 +19356,7 @@
     }
     const made2 = newMade(t.refs, t.clones);
     const built = [];
+    const rebuilt = {};
     for (const m of u.strayed) t.landed.push(m);
     for (const w of plan.byPlace) if (inDocument(w.ref)) t.landed.push(w.path + ": " + label8(w.ref) + " was taken for this child by its place alone (they share no words), and keeps what the designer changed on it by hand that the spec does not set; if it is another layer, give it a `handle`");
     for (const [i, b] of plan.builds.entries()) {
@@ -19261,14 +19395,11 @@
         stillInDocument(n);
         placeAgain(n, b.spec);
         still();
-        const kept = [...c.words !== void 0 ? ["the words " + quoted2(c.words)] : [], ...c.colour ? ["the colour"] : [], ...c.name !== void 0 ? ["the name"] : []];
-        const links = linksReply(u.loses.get(i));
-        t.landed.push(b.path + ": " + label8(n) + " was built anew (" + (b.why || "it changed") + ")" + (kept.length ? " with " + listed3(kept) + " the designer had given it by hand" : "") + (c.lost ? (kept.length ? "; " : ", and ") + "what they had set by hand is not on it: " + listed3(c.lost) : "") + (links ? (kept.length || c.lost ? "; " : ", and ") + links : ""));
-      } else {
-        const l = u.loses.get(i);
-        const hand = l && byHand2(l) ? "what the designer had set by hand " + lossWhere(l).replace(/\bit\b/g, "the old one") + " is not on it" : "";
-        const links = linksReply(l);
-        if (hand || links) t.landed.push(b.path + ": " + label8(n) + " was built anew (" + (b.why || "it changed") + "), and " + [hand, links].filter((x) => x).join("; "));
+      }
+      const said2 = u.said.get(i);
+      if (said2 !== void 0) {
+        t.landed.push(said2);
+        if (old) rebuilt[old.id] = n.id;
       }
       built.push(n);
     }
@@ -19330,6 +19461,8 @@
       rewired = synced.rewired;
     }
     const applied = { id: u.root.id, key };
+    if (Object.keys(rebuilt).length) applied.rebuilt = rebuilt;
+    if (u.hands) applied.handEdits = u.hands;
     if (changed.length) applied.changed = changed;
     if (plan.builds.length) applied.created = createdCount(made2);
     const removed = removalCount(u);
@@ -21057,7 +21190,7 @@
     }
     return false;
   }
-  var boundId2 = (o, field2) => {
+  var boundId3 = (o, field2) => {
     const b = o && typeof o === "object" ? getF5(o, "boundVariables") : void 0;
     return b && typeof b === "object" ? aliasId2(getF5(b, field2)) : null;
   };
@@ -21079,9 +21212,9 @@
         const want = solid(p.color === void 0 ? "#000000" : p.color, p.opacity);
         if (ref2 !== void 0) {
           const v = varOf(ref2);
-          if (!v || boundId2(was, "color") !== v.id) return true;
+          if (!v || boundId3(was, "color") !== v.id) return true;
         } else {
-          if (boundId2(was, "color") !== null) return true;
+          if (boundId3(was, "color") !== null) return true;
           if (!nearChannel(was.color.r, want.color.r) || !nearChannel(was.color.g, want.color.g) || !nearChannel(was.color.b, want.color.b)) return true;
         }
         if (!nearChannel(was.opacity === void 0 ? 1 : was.opacity, want.opacity === void 0 ? 1 : want.opacity)) return true;
@@ -21245,6 +21378,8 @@
       if (at3) {
         if (k.changedLayers !== void 0) at3.changedLayers = k.changedLayers;
         if (k.affects) at3.affects = k.affects;
+        if (k.warnings) at3.warnings = k.warnings;
+        if (k.handEdits) at3.handEdits = k.handEdits;
         if (k.problem !== void 0) at3.problem = at3.problem !== void 0 ? at3.problem + "; " + k.problem : k.problem;
       } else steps2.push(k);
     }
@@ -25603,6 +25738,7 @@
     if (cardStopped()) return { ok: false, applied, error: "not previewed: the review ended first" };
     if (approved) approved();
     guardLocks(expect.locks);
+    for (const t of trees.targets.values()) if (t.update) t.update.hands = await t.update.readHands();
     let madeImages = [];
     if (imgs.pending.length) {
       const m = await makeImages(imgs.pending, previewAllowed);

@@ -912,6 +912,8 @@ export async function designImpact(ops: readonly WriteOp[]): Promise<WriteImpact
     if (at) {
       if (k.changedLayers !== undefined) at.changedLayers = k.changedLayers;
       if (k.affects) at.affects = k.affects;
+      if (k.warnings) at.warnings = k.warnings;
+      if (k.handEdits) at.handEdits = k.handEdits;
       if (k.problem !== undefined) at.problem = at.problem !== undefined ? at.problem + "; " + k.problem : k.problem;
     } else steps.push(k);
   }
