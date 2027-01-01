@@ -128,7 +128,8 @@ bun --no-install --no-env-file "${CLAUDE_PLUGIN_ROOT}/scripts/verify-screen.js" 
 `design/verify`; a new one ends in `/`), and the set in it is `<Layer>__<id>` — the name a set of that node there
 already has (a frame renamed in Figma keeps writing the same set), else the indexed layer name's — the `stem`
 resolve-screen prints. One node has one set, so "people" and "Members" never become two artefact sets for the same
-screen: any other `--out` basename is refused (exit 2). A second set of the same node — a dark theme, a narrow width — is a
+screen: any other `--out` basename is refused (exit 2; the older `--out design/verify/<Layer>__<id>` spelling is
+taken with a note naming the directory). A second set of the same node — a dark theme, a narrow width — is a
 **variant**: `--expect --variant <slug>` writes `<Layer>__<id>.<slug>`, and `--compare`, the probe and `--status`
 read the variant from the set's name. A slug is lower-case letters and digits, words joined by single `-`, at most
 32 characters; a file tail of the set (`diff`, `report`, `measured`, …) is no slug, nor one that extends another

@@ -115,8 +115,8 @@ function flowProblem(docs: readonly ExpectInput[]): string | null {
   return null;
 }
 /** The verify directory --expect names the node's stem in (node-artefacts.ts claim) before the set's name is known: --out when it is
- *  an existing directory, ends in a separator or is design/verify; design/verify without --out; any
- *  other path's parent. outBaseOf then decides, by the set's name, whether --out is taken at all. */
+ *  an existing directory, ends in a separator or is design/verify; the parent of the older `<dir>/<set>` spelling;
+ *  design/verify without --out. outBaseOf then decides, by the set's name, whether --out is taken at all. */
 function expectDirOf(out: string | undefined): string {
   if (out === undefined) return VERIFY_DIR;
   let dir = false;
@@ -378,6 +378,7 @@ function expectMain(files: string[], flags: { out?: string | undefined; plan?: s
     const clash = variantOverlap(variant, variantsOf(ob.dir, k.name));
     if (clash !== null) { console.error(`error  --variant ${variant} overlaps the variant ${k.name}.${clash} of node ${nodeId} by "-": <set>-<state>.png of one names a screenshot of the other — pick a slug that neither extends`); return 2; }
   }
+  if (ob.deprecated) console.error(`note  --out ${out} names the set: pass the directory ${ob.dir}`);
   const outBase = ob.base;
   // Re-running --expect replaces the file in place and leaves a measurement and a report from the
   // PREVIOUS expectation beside it, undated. The file itself stays byte-deterministic —

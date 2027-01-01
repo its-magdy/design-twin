@@ -1325,16 +1325,17 @@ function projectOfSet(file, fallback) {
 }
 var underRoot = (p, root) => root === void 0 || p === "" || path8.isAbsolute(p) ? p : `${root}${path8.sep}${p}`;
 function outBaseOf(out, setName, defaultDir, root) {
-  if (out === void 0) return { base: path8.join(defaultDir, setName), dir: defaultDir };
+  if (out === void 0) return { base: path8.join(defaultDir, setName), dir: defaultDir, deprecated: false };
   const why = `--out takes the verify directory; this set is ${setName}`;
   let st = null;
   try {
     st = fs9.statSync(underRoot(out, root));
   } catch {
   }
-  if (st?.isDirectory()) return { base: path8.join(out, setName), dir: out };
+  if (st?.isDirectory()) return { base: path8.join(out, setName), dir: out, deprecated: false };
   if (st) return { error: `--out ${out} is a file \u2014 ${why}` };
-  if (endsInSep(out) || path8.resolve(root ?? "", out) === path8.resolve(root ?? "", VERIFY_DIR)) return { base: path8.join(out, setName), dir: trimSep(out) };
+  if (endsInSep(out) || path8.resolve(root ?? "", out) === path8.resolve(root ?? "", VERIFY_DIR)) return { base: path8.join(out, setName), dir: trimSep(out), deprecated: false };
+  if (path8.basename(out) === setName) return { base: out, dir: path8.dirname(out), deprecated: true };
   return { error: `--out ${out} is not a directory (a new one ends in "/") \u2014 ${why}` };
 }
 function expectationSetProblem(expectedFile, frameNodeId) {
@@ -1351,7 +1352,7 @@ function openVerifySet(expectedFile, frameNodeId, out, root) {
   const name = setNameOfFile(expectedFile);
   const ob = outBaseOf(out, name, dir, root);
   if ("error" in ob) return ob;
-  return { name, outBase: ob.base, statusBase: statusBaseOf(expectedFile) };
+  return { name, outBase: ob.base, statusBase: statusBaseOf(expectedFile), notes: ob.deprecated ? [`--out ${out ?? ""} names the set: pass the directory ${ob.dir}`] : [] };
 }
 var NAMING_KINDS = ["expected", "report", "measured"];
 var namedBy = (f) => {
@@ -5827,6 +5828,7 @@ function gatherCompareRun(expFile, measuredFile, flags, root) {
   const frameId = expectation.frame && expectation.frame.nodeId;
   const set = openVerifySet(expFile, frameId, flags.out, root);
   if ("error" in set) return refuse2(`error  ${set.error}`);
+  for (const n of set.notes) note(n);
   const { name: setName, outBase, statusBase } = set;
   const found = readStatusAt(statusBase);
   const status = found ? { file: found.file === statusFile(statusBase) ? path18.basename(found.file) : `${path18.basename(found.file)} (live, ${found.file})`, status: found.status, screen: setName } : null;
@@ -11730,6 +11732,7 @@ function expectMain(files, flags, USAGE) {
       return 2;
     }
   }
+  if (ob.deprecated) console.error(`note  --out ${out} names the set: pass the directory ${ob.dir}`);
   const outBase = ob.base;
   const target = setFile(outBase, "expected");
   const prev = fs19.existsSync(target) ? fs19.readFileSync(target, "utf8") : null;

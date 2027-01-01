@@ -1621,7 +1621,7 @@ async function probeMain(argv: string[], own: OwnRunGuard, seam?: ProbeTestSeam)
   // the expectation's set name names the files: a name outside the grammar, or one of another node than its frame, is refused before
   // any status is read or written and before anything is launched (--expect names the
   // set by its frame). --out is the directory the files go to (default: the expectation's); the set's name is never the
-  // caller's — any other --out is refused.
+  // caller's — any other --out basename is refused, the older `<dir>/<set>` spelling taken with a note.
   let outBase = "", statusBase = "";
   if (!f.check && f.expected) {
     // the run's status is the set's ONE status base, the expectation's (<its dir>/<set>, statusBaseOf) — the same key
@@ -1629,6 +1629,7 @@ async function probeMain(argv: string[], own: OwnRunGuard, seam?: ProbeTestSeam)
     // (liveStatusFile), never into the watched project tree
     const set = openVerifySet(f.expected, frameNodeId, f.out);
     if ("error" in set) { console.error(`verify-probe: ${set.error}`); return 2; }
+    for (const n of set.notes) console.error(`note  ${n}`);
     outBase = set.outBase;
     statusBase = set.statusBase;
   }

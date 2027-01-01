@@ -1081,7 +1081,7 @@ console.log("build-screen docs:");
   const verifyDocs = [verifier, verifySkill, verifyRef, skill, builder, syncDoc, trouble, rootReadme, d2cReadme];
   // <Screen> survives only as an export file's <Screen>__<id>
   check("no verify-related doc names a verify set <Screen>/<screen>, passes --out design/verify/<set>, or tells anyone to pass --force (verifier, verify skill, references, build-screen, screen-builder, sync-design, troubleshooting, READMEs)",
-    verifyDocs.every((t) => !/<Screen>(?!__)/.test(t) && !/design\/(verify|plan)\/<screen>/.test(t) && !/--out design\/verify\/</.test(t) && !/pass `?--force|`--force` overrides/.test(t)));
+    verifyDocs.every((t) => !/<Screen>(?!__)/.test(t) && !/design\/(verify|plan)\/<screen>/.test(t) && !/--out design\/verify\/<(?!Layer>__<id>` spelling)/.test(t) && !/pass `?--force|`--force` overrides/.test(t)));
   check("the verify skill: --out is the verify DIRECTORY, the set is named by the frame's node (the name a set of the node already has), any other --out basename is exit 2, and there is no --force",
     /`--out` is the verify DIRECTORY/.test(verifySkill) && /the set in it is `<Layer>__<id>`/.test(verifySkill) && /the name a set of that node there\s+already has/.test(verifySkill)
     && /a frame renamed in Figma keeps writing the same set/.test(verifySkill)

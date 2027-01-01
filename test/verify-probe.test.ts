@@ -541,8 +541,8 @@ const project = (name: string, pkgs: Array<[string, string, string]>, files: Rec
   t("[out] an --expected named for another node than its frame (Orders__9_9, frame 1:1) → exit 2, no run started, no status", () =>
     untouched(other, path.join(outVerify, "Orders__9_9")) && other.stderr.includes("is named for node 9:9, its frame is 1:1"));
   const older = probeOut(outExp, "--out", path.join(outVerify, "Orders__1_1"));
-  t("[out] --out <dir>/<the set> → exit 2: --out is the directory, no run started, no status", () =>
-    untouched(older, path.join(outVerify, "Orders__1_1")) && older.stderr.includes("--out takes the verify directory; this set is Orders__1_1"));
+  t("[out] the older spelling --out <dir>/<the set> is taken with a note naming the directory (the probe goes on: exit 4 from the stub)", () =>
+    older.status === 4 && older.stderr.includes(`note  --out ${path.join(outVerify, "Orders__1_1")} names the set: pass the directory ${outVerify}`));
   const staged = probeOut(outExp, "--out", path.join(outProj, "stage") + path.sep);
   const stagedSt = readStatus(path.join(outVerify, "Orders__1_1"));
   t("[out] --out <a new dir>/ goes on (exit 4 from the stub); the run's status is the expectation's set's (design/verify/Orders__1_1), not the out dir's", () =>

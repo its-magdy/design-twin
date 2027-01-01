@@ -12985,16 +12985,17 @@ function projectOfSet(file, fallback) {
 }
 var underRoot = (p, root) => root === void 0 || p === "" || path9.isAbsolute(p) ? p : `${root}${path9.sep}${p}`;
 function outBaseOf(out, setName, defaultDir, root) {
-  if (out === void 0) return { base: path9.join(defaultDir, setName), dir: defaultDir };
+  if (out === void 0) return { base: path9.join(defaultDir, setName), dir: defaultDir, deprecated: false };
   const why = `--out takes the verify directory; this set is ${setName}`;
   let st = null;
   try {
     st = fs9.statSync(underRoot(out, root));
   } catch {
   }
-  if (st?.isDirectory()) return { base: path9.join(out, setName), dir: out };
+  if (st?.isDirectory()) return { base: path9.join(out, setName), dir: out, deprecated: false };
   if (st) return { error: `--out ${out} is a file \u2014 ${why}` };
-  if (endsInSep(out) || path9.resolve(root ?? "", out) === path9.resolve(root ?? "", VERIFY_DIR)) return { base: path9.join(out, setName), dir: trimSep(out) };
+  if (endsInSep(out) || path9.resolve(root ?? "", out) === path9.resolve(root ?? "", VERIFY_DIR)) return { base: path9.join(out, setName), dir: trimSep(out), deprecated: false };
+  if (path9.basename(out) === setName) return { base: out, dir: path9.dirname(out), deprecated: true };
   return { error: `--out ${out} is not a directory (a new one ends in "/") \u2014 ${why}` };
 }
 function expectationSetProblem(expectedFile, frameNodeId) {
@@ -13011,7 +13012,7 @@ function openVerifySet(expectedFile, frameNodeId, out, root) {
   const name = setNameOfFile(expectedFile);
   const ob = outBaseOf(out, name, dir, root);
   if ("error" in ob) return ob;
-  return { name, outBase: ob.base, statusBase: statusBaseOf(expectedFile) };
+  return { name, outBase: ob.base, statusBase: statusBaseOf(expectedFile), notes: ob.deprecated ? [`--out ${out ?? ""} names the set: pass the directory ${ob.dir}`] : [] };
 }
 var NAMING_KINDS = ["expected", "report", "measured"];
 var namedBy = (f) => {
@@ -15735,6 +15736,7 @@ ${USAGE}`);
       console.error(`verify-probe: ${set.error}`);
       return 2;
     }
+    for (const n of set.notes) console.error(`note  ${n}`);
     outBase = set.outBase;
     statusBase = set.statusBase;
   }

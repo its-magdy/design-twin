@@ -150,8 +150,6 @@ list of merged PRs.
   - `verify-screen --migrate` (and `--apply`), which renamed verify sets from before sets were named by node. An
     expectation that is not named `<Layer>__<id>` is still refused: re-run `--expect`, or rename the set's files by hand.
     `--status`, `--expect`, `resolve-screen` and the Stop hook no longer mention such sets.
-  - `--out <dir>/<set>` of `verify-screen` and `verify-probe`, which was taken with a note. It is refused (exit 2): pass
-    the directory.
   - A `verification.recorded` block with no `schema` is no longer read as an older record. The Stop hook blocks on it, and
     `--compare --record-plan` writes it anew.
   - A `<set>.status.json` with no `schema`, written by hand, is read as no status.
