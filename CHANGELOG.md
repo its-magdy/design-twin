@@ -59,7 +59,6 @@ list of merged PRs.
 ### Removed
 
 - Formats from before the first release (0.1.0) are no longer read. No released version wrote them by default:
-  - A profile in a root `profiles/` folder. Put it in `design/profile.md`.
   - A daemon listening directly in the temp folder, an `.mcp.json` entry that names `figma-mcp.js` or `figma-mcp.mjs`,
     and an export whose `truncated` is `true` or whose colours are `{r, g, b, a}` objects.
 - The reply of a keyed re-send has no `notRemoved`. It listed layers stamped without their own id, and no released plugin

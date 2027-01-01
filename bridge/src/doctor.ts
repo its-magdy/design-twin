@@ -340,7 +340,7 @@ function exportChecks(v: ExportVerdict, rel: string): Check[] {
 
 // The profile build-screen, audit-design and sync-design will use: design/target.json's `profile` (a bundled one, or a
 // custom stack written in design/profile.md), plus design/profile.md read after a bundled profile as the project's own
-// rules.
+// rules. An older project's root profiles/<profile>.md is read the same way.
 export const OVERLAY_FILE = path.join(LAYOUT.DESIGN_DIR, "profile.md");
 // The plugin's files on disk (plugin-install.ts), not the running plugin: is there a per-user copy to import, and is it
 // this dtwin's? Read only — doctor never installs or refreshes it. A note, never a failure: someone who imported from
@@ -358,10 +358,11 @@ function checkProfile(cwd: string): Check {
     if (typeof p === "string" && p.trim()) profile = p.trim();
   } catch { /* unreadable or not JSON: no profile chosen */ }
   const overlay = fs.existsSync(path.join(cwd, OVERLAY_FILE));
-  const extra = "design/profile.md (the project's rules, read after it)";
+  const legacy = profile !== null && fs.existsSync(path.join(cwd, "profiles", profile + ".md"));
+  const extra = [overlay ? "design/profile.md (the project's rules, read after it)" : "", legacy ? `profiles/${profile}.md (older location, read the same way)` : ""].filter(Boolean).join(" + ");
   if (profile === null) return warn("profile", "Profile", "design/target.json names no profile yet", "build-screen asks on its first run, or set `profile` to one of " + PROFILES.join(", "));
-  if (PROFILES.includes(profile)) return ok("profile", "Profile", `${profile} (bundled)${overlay ? " + " + extra : ""}`);
-  if (overlay) return ok("profile", "Profile", `${profile} (custom) — ${extra}`);
+  if (PROFILES.includes(profile)) return ok("profile", "Profile", `${profile} (bundled)${extra ? " + " + extra : ""}`);
+  if (overlay || legacy) return ok("profile", "Profile", `${profile} (custom) — ${extra}`);
   return warn("profile", "Profile", `${profile} is not a bundled profile, and design/profile.md does not exist`,
     "write design/profile.md from the plugin's skills/build-screen/profiles/_template.md, or set `profile` to one of " + PROFILES.join(", "));
 }
