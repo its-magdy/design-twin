@@ -31,8 +31,6 @@ export interface GradientStopSpec { pos: number; color: string }
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
-/** `v` is a paint a spec calls a gradient (its `type`; nothing else of it is checked). */
-export const isGradientPaint = (v: unknown): v is Record<string, unknown> => isObj(v) && v.type === "gradient";
 /** `v` is one of GRADIENT_KINDS. */
 export const isGradientKind = (v: unknown): v is GradientKind => typeof v === "string" && (GRADIENT_KINDS as readonly string[]).indexOf(v) >= 0;
 

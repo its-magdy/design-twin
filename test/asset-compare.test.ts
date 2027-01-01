@@ -172,7 +172,5 @@ console.log("\nthe tolerance at its edge and in objectBoundingBox space:");
   t("isRasterShell: an <image> and under 50 paths; none without an <image>, none at 50+ paths",
     () => norm.isRasterShell(1, 2) && norm.isRasterShell(1, undefined) && !norm.isRasterShell(0, 2) && !norm.isRasterShell(undefined, 2) && !norm.isRasterShell(1, 50) && !norm.isRasterShell(1, 2000));
 }
-t("[index] the v1 compare (design-diff's) is unchanged: the disc pair is still different under sameAsset",
-  () => !cmp.sameAsset("d.svg", read("disc-a.svg"), read("disc-b.svg")));
 
 report();

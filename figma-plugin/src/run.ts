@@ -11,7 +11,8 @@
 // and an identity read (ping, whoami) touches none of this.
 import type { Asset, Manifest } from "../../bridge/src/doc-types.ts";
 import { readOptDefaults, type ReadOptName } from "../../bridge/src/read-opts.ts";
-import type { ProgressPage, RunInfo } from "./progress";
+import type { ProgressPage } from "./messages.ts";
+import type { RunInfo } from "./progress";
 
 /** One exported asset — doc-types' Asset, re-exported under the name every module here imports it by. */
 export type { Asset };

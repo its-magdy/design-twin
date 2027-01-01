@@ -222,7 +222,7 @@ function authFrameCap(token: string): number {
 }
 
 // ---- the plugin <-> bridge protocol on the wire: plugin-frames.ts, the one module both sides type against.
-export type { AuthChallengeFrame, AuthFrame, AuthHelloFrame, AuthOkFrame, AuthProofFrame, BridgeFrame, CancelFrame, CommandFrame, HelloFrame, PluginWireFrame, ProgressFrame, ReplyFrame } from "./plugin-frames.ts";
+export type { AuthChallengeFrame, AuthFrame, AuthOkFrame, BridgeFrame, CancelFrame, CommandFrame, HelloFrame, PluginWireFrame, ProgressFrame, ReplyFrame } from "./plugin-frames.ts";
 import type { AuthChallengeFrame, AuthOkFrame, BridgeFrame } from "./plugin-frames.ts";
 
 // ---- the plugin <-> bridge protocol, as this module sees it.

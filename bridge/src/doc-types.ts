@@ -1089,11 +1089,8 @@ export type StyleKey<K extends StyleKind = StyleKind> = `styles${Capitalize<K>}`
 export type StyleKeyed<V> = { [K in StyleKind as StyleKey<K>]: V };
 /** design-system/styles.<kind>.json (one file per StyleKind) */
 export interface StylesDoc<S = AnyStyle> extends DesignSystemStamp { styles: S[] }
-export type PaintStylesDoc = StylesDoc<PaintStyle>;
 export type TextStylesDoc = StylesDoc<TextStyle>;
 export type EffectStylesDoc = StylesDoc<EffectStyle>;
-export type GridStylesDoc = StylesDoc<GridStyle>;
-export type AnimationStylesDoc = StylesDoc<AnimationStyle>;
 /** design-system/hygiene.json */
 export interface HygieneDoc extends DesignSystemStamp { hygiene: string[] }
 

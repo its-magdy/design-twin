@@ -183,5 +183,3 @@ export function createPendingRequests<C extends PendingConn, T = unknown>({ cloc
     size: (): number => table.size,
   };
 }
-
-export type PendingRequests<C extends PendingConn, T = unknown> = ReturnType<typeof createPendingRequests<C, T>>;

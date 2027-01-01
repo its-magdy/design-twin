@@ -56,6 +56,19 @@ list of merged PRs.
   and marketplace descriptions now say that Design Twin also writes to Figma, and name the `verify` and
   `design-in-figma` skills.
 
+### Removed
+
+- Formats from before the first release (0.1.0) are no longer read. No released version wrote them by default:
+  - An export directly in `design/` instead of `design/export/`. If you made one yourself with `dtwin pull design`, move
+    `pages/`, `design-system/`, `design-system.json`, `assets/`, `libraries/` and `variables.json` into `design/export/`,
+    or pull again.
+  - A component map at the project root. Move `codeconnect.local.json` to `design/`, or name it with `--map`.
+  - A profile in a root `profiles/` folder. Put it in `design/profile.md`.
+  - A daemon listening directly in the temp folder, an `.mcp.json` entry that names `figma-mcp.js` or `figma-mcp.mjs`,
+    and an export whose `truncated` is `true` or whose colours are `{r, g, b, a}` objects.
+- The reply of a keyed re-send has no `notRemoved`. It listed layers stamped without their own id, and no released plugin
+  made any.
+
 ### Added
 
 - `capture-page` carries a page's shadows and gradients into Figma (#298). Before, both were left out and only counted,

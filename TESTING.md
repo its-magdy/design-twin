@@ -89,8 +89,7 @@ then take their share of `--max-time` as if that many ms more were spent, the wa
 file's notes say the clock was on. With it 15 s short of `--max-time` the drive's share is exactly 0. The clock is not
 a flag and not an environment variable: `bun test/probe-plan-ahead.ts <script> <ms> <args>` imports the script (the
 built bundle or the source) and hands the clock to its `cli()` in code, so the script run as a command, the way a
-consumer runs it, cannot be put under it. Both suites check that the old variable `DESIGNTWIN_TEST_PLAN_AHEAD_MS`
-changes nothing. The share's arithmetic is tested on a fake clock in `test/probe-session.test.ts`. `DT_E2E_TIMES=1` prints how
+consumer runs it, cannot be put under it. The share's arithmetic is tested on a fake clock in `test/probe-session.test.ts`. `DT_E2E_TIMES=1` prints how
 long each run of that suite took. The cases of `verify-probe-drive-tail-e2e` test a few seconds of real time on purpose
 (a cut in the middle of a drive), which is why they run one at a time.
 

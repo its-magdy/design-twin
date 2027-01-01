@@ -3110,7 +3110,7 @@ function sourcesOf(doc, docPath) {
   }
   return out;
 }
-function variablesContext(screenFiles, varsFile, opts) {
+function variablesContext(screenFiles, varsFile) {
   const invalid = [];
   const readTokens = (f) => {
     if (!f) return null;
@@ -3129,7 +3129,7 @@ function variablesContext(screenFiles, varsFile, opts) {
     const sibling = path4.join(path4.dirname(firstFile), MERGED_VARIABLES_FILE);
     if (fs6.existsSync(rootVars)) variablesPath = rootVars;
     else if (fs6.existsSync(sibling)) variablesPath = sibling;
-    else if (opts && opts.sliceFallback && files.length === 1 && own[0]) variablesPath = screenSiblingFile(String(firstFile), "vars");
+    else if (files.length === 1 && own[0]) variablesPath = screenSiblingFile(String(firstFile), "vars");
   }
   const variablesDoc = readTokens(variablesPath);
   let staleLegacy = null;
@@ -3176,7 +3176,7 @@ function designSystemDirOf(firstFile, named) {
   return fs7.existsSync(dir) && fs7.statSync(dir).isDirectory() ? { dir: shown(dir), given: false } : null;
 }
 function readScreenInputs(files, flags = {}) {
-  const ctx = variablesContext(files, flags.variables, { sliceFallback: true });
+  const ctx = variablesContext(files, flags.variables);
   if (ctx.invalid.length) return { errors: ctx.invalid.map((bad) => `error  variables: '${bad.file}' ${bad.error}`) };
   const notes = [];
   if (ctx.variablesPath) notes.push(`variables: ${ctx.variablesPath}`);

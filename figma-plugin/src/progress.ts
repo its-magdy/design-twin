@@ -15,7 +15,6 @@ import { activeRun } from "./run";
 // ---------------------------------------------------------------- what this module posts to the UI
 // The posts' types are the UI <-> main-thread contract's (messages.ts), where the window's relay reads them too.
 import type { Phase, ProgressCounters, ProgressPost, RunSource } from "./messages.ts";
-export type { Phase, ProgressCounters, ProgressPage, ProgressPost, QueuedMsg, RunBeginMsg, RunEndMsg, ProgressMsg, StartMsg } from "./messages.ts";
 
 // ---------------------------------------------------------------- the cancellation error
 /** The message a cancelled run fails with. The BRIDGE sees this string VERBATIM: main.ts turns a

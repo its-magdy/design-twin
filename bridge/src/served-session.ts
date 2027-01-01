@@ -98,10 +98,6 @@ export function daemonRequestError(x: unknown): string | null {
   return null;
 }
 
-export function isDaemonRequest(x: unknown): x is DaemonRequest {
-  return daemonRequestError(x) === null;
-}
-
 /** A reply frame. `client` (on a forwarded command's success) is the connected file the bridge used —
  *  absent from a daemon older than this field. */
 export type DaemonReply =
@@ -379,8 +375,8 @@ export function createServedSession(bridge: DaemonBridge, o: ServedSessionOption
       // The frame is checked BEFORE anything reads it: a `{}` would forward `cmd: undefined` to
       // the bridge, and a `timeoutMs: "x"` would reach setTimeout as NaN.
       const bad = daemonRequestError(parsed);
-      if (bad !== null || !isDaemonRequest(parsed)) return write({ ok: false, error: "bad request frame: " + (bad ?? "malformed") });
-      const msg = parsed;
+      if (bad !== null) return write({ ok: false, error: "bad request frame: " + bad });
+      const msg = parsed as DaemonRequest;
       // A frame that lands after shutdown() (an idle shutdown, `dtwin stop`, the MCP host leaving) on a
       // connection opened before it: closing the server does not end live connections, and the bridge is
       // closed — refuse it here instead of forwarding it to a closed bridge.
@@ -427,5 +423,3 @@ export function createServedSession(bridge: DaemonBridge, o: ServedSessionOption
     get stopped(): boolean { return stopped; },
   };
 }
-
-export type ServedSession = ReturnType<typeof createServedSession>;

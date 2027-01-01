@@ -45,8 +45,7 @@ import type { Clock } from "./clock.ts";
 // ---- the daemon socket protocol (newline-delimited JSON, one request -> one reply per connection). The frames, how a
 // request frame is checked and what the daemon answers are the served session's (served-session.ts), which reads them;
 // this module is the socket around it (serve) and the client end (request / connect / stop / status).
-export { daemonRequestError, isDaemonRequest } from "./served-session.ts";
-export type { DaemonActivity, DaemonBridge, DaemonCommandRequest, DaemonControlRequest, DaemonRequest, DaemonStatus, Stopped } from "./served-session.ts";
+export type { DaemonActivity, DaemonBridge, DaemonCommandRequest, DaemonControlRequest, DaemonStatus, Stopped } from "./served-session.ts";
 
 /** A client row as relayed over the socket: the one field routing needs (`connId`) is checked, the rest
  *  is read as the bridge's own describe() wrote it. */

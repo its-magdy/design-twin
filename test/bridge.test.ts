@@ -2948,7 +2948,7 @@ void (async () => {
     ok("[daemon] concurrent client exports each round-trip",
       got.length === 3 && got.every((r) => isRecord(r.reply.designSystem)) && calls.filter((c) => c === "exportFull").length === 3);
 
-    // The frame is CHECKED before anything reads it (daemon.ts isDaemonRequest): a `{}` is not
+    // The frame is CHECKED before anything reads it (served-session.ts daemonRequestError): a `{}` is not
     // forwarded to the bridge as `cmd: undefined`, and `timeoutMs: "x"` does not reach setTimeout as NaN.
     // Driven over the raw socket, since the typed client cannot even express these frames.
     const rawFrame = (frame: string) => new Promise<string>((resolve, reject) => {
