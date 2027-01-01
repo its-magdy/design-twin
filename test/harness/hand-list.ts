@@ -225,7 +225,7 @@ export const cases: Case[] = [{
       const w = await file();
       await build(w, go(props));
       const n = named(w, "Go"), id = "I" + String(n.id) + ";1:2";
-      w.raw(n).children = [{ id, type: "TEXT", name: "In it", characters: "Mine", componentPropertyReferences: refs } as FakeNode];
+      w.raw(n).children = [{ id, type: "TEXT", name: "In it", characters: "Mine", componentPropertyReferences: refs }];
       w.raw(n).overrides = [{ id, overriddenFields: ["characters"] }];
       if (refs) call(n, "setProperties", { "Label#1:0": "Mine" });
       const { dry, r, row } = await both(w, go({ Label: "Send" }));
@@ -241,6 +241,96 @@ export const cases: Case[] = [{
     await press(w, card, "apply");
     const r = await reply, loss = "'Go' is built anew, and what was set by hand on it (property 'Label') is lost";
     ok(`[HAND-PROPS] built anew: said on the card, in the dry run and in the reply (${json(dry?.warnings)}; ${json(r.warnings ?? r.error)})`, r.ok && (card.lines ?? []).some((l) => lineText({ ...l, ops: [] }).includes(loss)) && (dry?.warnings ?? [])[0]?.endsWith(loss) === true && json(r.warnings) === json(["ops[0]: " + String((dry?.warnings ?? [])[0])]));
+  },
+}, {
+  name: "re-send: the annotations of a layer built anew are not pinned again, and the card, the dry run and the reply say so (#300)",
+  async run() {
+    const w = await file(true);
+    const pin = (n: FakeNode, t = "Which?"): void => { n.annotations = [{ label: t }]; };
+    const approve = async (t: Spec): Promise<{ r: WriteResult; lines: string[] }> => {
+      const { reply, card } = await carded(w, [tree(t)]);
+      await press(w, card, "apply");
+      return { r: await reply, lines: (card.lines ?? []).map((l) => lineText({ ...l, ops: [] })) };
+    };
+    const go = (component: string): Spec => ({ component, name: "Go", handle: "go" });
+    const svg = (fill: string): Spec => ({ name: "Mark", handle: "mark", svg: `<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'><path d='M0 0h24v24H0z' fill='${fill}'/></svg>`, box: { w: 24, h: 24 } });
+    await approve(page(text("T"), text("Both"), { name: "Box", handle: "box", children: [text("In"), text("Deep")] }, go("Button"), svg("#000"), text("Stays")));
+    for (const n of ["T", "Both", "In", "Deep", "Go", "Mark", "Stays"]) pin(named(w, n));
+    for (const n of ["Both", "Box"]) named(w, n).reactions = [{ trigger: { type: "ON_CLICK" }, actions: [{ type: "BACK" }] }];
+    named(w, "T").fontSize = 20;
+    const next = page(text("T", ANEW), text("Both", ANEW), { text: "x", name: "Box", handle: "box" }, go("Badge"), svg("#f00"), text("Stays", { opacity: 0.5 }));
+    const dry = await dryRun(w, tree(next)), { r, lines } = await approve(next);
+    const said0 = (dry?.warnings ?? []).map((m) => m.replace(/^tree\S* \(.*?\): /, ""));
+    ok(`[NOTE-LOSS] the dry run names each (${json(said0)})`, json(said0) === json([
+      "'T' is built anew, and what was set by hand on it (font size) is lost; the annotations on it are not made again, whoever made them (send them again with `annotate`)",
+      "'Both' is built anew, and the prototype links and annotations on it are not made again, whoever made them (send them again with `setReactions` and `annotate`)",
+      "'Box' is built anew, and the prototype links on it and the annotations on 2 layers inside it are not made again, whoever made them (send them again with `setReactions` and `annotate`)",
+      "'Go' is built anew, and the annotations on it are not made again, whoever made them (send them again with `annotate`)",
+      "'Mark' is built anew, and the annotations on it are not made again, whoever made them (send them again with `annotate`)",
+    ]));
+    ok(`[NOTE-LOSS] …the reply says the same (${json(r.warnings ?? r.error)})`, r.ok && json(r.warnings) === json((dry?.warnings ?? []).map((m) => "ops[0]: " + m)) && Object.keys(r.applied[0]?.rebuilt ?? {}).length === 5);
+    ok(`[NOTE-LOSS] …and so does the card (${json(lines)})`, said0.length === 5 && said0.every((m) => lines.some((l) => l.includes(m.replace(/ \(send .*/, "")))));
+    ok("[NOTE-LOSS] …which is what happened", ["T", "Both", "Go", "Mark"].every((n) => json(named(w, n).annotations) === "[]") && json(named(w, "Stays").annotations).includes("Which?"));
+    // One its component has shows on every instance of it, and on the new one too.
+    const v = await file();
+    await build(v, page(go("Button")));
+    const main = named(v, "Go").mainComponent;
+    pin(named(v, "Go"));
+    if (isObj(main)) main.annotations = named(v, "Go").annotations;
+    const x = await both(v, page(go("Badge")));
+    ok(`[NOTE-LOSS] one of its component's is not called lost (${json(x.r.warnings ?? x.r.error)})`, x.r.ok && x.r.warnings === undefined && x.dry?.warnings === undefined);
+  },
+}, {
+  name: "re-send, no card up: what the designer sets on a layer about to go while the write runs is never lost unsaid (#558)",
+  async run() {
+    /** Send `t`; `edit` runs in the first turn Figma gets while the hand edits are read, or as a later layer's style is set. */
+    const during = async (w: World, t: Spec, at: "reading" | "style", edit: () => void): Promise<WriteResult> => {
+      const real = Date.now;
+      let now = real(), asked = 0, done = false;
+      const once = (): void => { if (!done) { done = true; edit(); } };
+      if (at === "style") w.hooks.onStyle = async () => { once(); };
+      else Date.now = () => { if (/handsOf/.test(new Error().stack ?? "")) { now += 60; if (++asked === 2) setTimeout(once, 0); } return now; };
+      try { return await send(w, [tree(t)]); } finally { Date.now = real; w.hooks.onStyle = undefined; if (!done) throw new Error("the edit was never made"); }
+    };
+    const box = (more: Spec = {}): Spec => ({ name: "Box", handle: "box", box: { w: 200, h: 100 }, children: [text("In")], ...more });
+    const last = (on: boolean): Spec => text("Last", on ? { font: undefined, styles: { text: "Body" }, ...ANEW } : {});
+    const was = page(text("First"), text("Mine"), box(), { component: "Button", name: "Go", handle: "go", props: { Label: "Go" } }, text("Gone"), last(false));
+    const now = page(text("First", ANEW), text("Mine", ANEW), { text: "x", name: "Box", handle: "box" }, { component: "Badge", name: "Go", handle: "go" }, last(true));
+    const EDITS: ReadonlyArray<readonly [string, string, (n: FakeNode) => void, string]> = [
+      ["words in a text built anew", "Mine", (n) => { n.characters = "Typed"; }, "words"],
+      ["a word in bold", "Mine", (n) => { call(n, "setRangeFontName", 4, 7, BOLD); }, "font"],
+      ["a link", "Mine", (n) => { call(n, "setRangeHyperlink", 0, 3, { type: "URL", value: "https://example.com" }); }, "link"],
+      ["its colour", "Mine", (n) => { n.fills = solid("#0000ff"); }, "colour"],
+      ["a prototype link", "Mine", (n) => { n.reactions = [{ trigger: { type: "ON_CLICK" }, actions: [{ type: "BACK" }] }]; }, "prototype links"],
+      ["an annotation", "Mine", (n) => { n.annotations = [{ label: "Why?" }]; }, "annotations"],
+      ["words inside a frame that goes", "In", (n) => { n.characters = "Typed"; }, "words"],
+      ["an instance's label", "Go", (n) => { call(n, "setProperties", { "Label#1:0": "Typed" }); }, "property 'Label'"],
+      ["words in a text the spec drops", "Gone", (n) => { n.characters = "Typed"; }, "words"],
+    ];
+    for (const [what, name, edit, word] of EDITS) for (const at of ["reading", "style"] as const) {
+      const w = await file();
+      await build(w, was);
+      const n = named(w, name), r = await during(w, now, at, () => { edit(n); });
+      ok(`[LATE-EDIT] ${what}, ${at === "reading" ? "as the list is read" : "as a later layer is styled"}: refused, all of it back (${String(r.error)})`,
+        !r.ok && r.applied.length === 0 && (r.error ?? "").includes(`changed by hand while the write ran, '${name}' (${String(n.id)}): ${word}; nothing was removed, send it again`) && n.removed === false && named(w, name) === n && w.alive().filter((x) => x.name === name).length === 1);
+      const again = await send(w, [tree(now)]);
+      ok(`[LATE-EDIT] …sent again, it lands and says what became of it (${said(again.applied[0]?.handEdits)}; ${String(again.error)})`, again.ok && (/links|annotations/.test(word) ? (again.warnings ?? []).some((m) => m.includes(word)) : said(again.applied[0]?.handEdits).includes(name + ": " + (name === "Mine" && /words|colour/.test(word) ? "keeps " : "loses ") + word)));
+    }
+    // Carried over already, then changed: the new text has the old words.
+    const w = await file();
+    await build(w, was);
+    const mine = named(w, "Mine");
+    mine.characters = "Typed"; mine.fills = solid("#0000ff");
+    const r = await during(w, now, "style", () => { mine.fills = solid("#00ff00"); });
+    ok(`[LATE-EDIT] a colour carried over, then changed: refused (${String(r.error)})`, !r.ok && /'Mine' \(n:\d+\): colour; nothing was removed/.test(r.error ?? "") && mine.removed === false);
+    // What was there before, and what the batch itself moves, refuses nothing.
+    const v = await file();
+    const comp = (label: string): WriteOp => tree({ type: "COMPONENT", name: "Fresh chip", box: { w: 80, h: 24 }, layout: { display: "flex" }, props: { Label: { type: "TEXT", default: label } }, children: [{ text: label, name: "Label", propRefs: { characters: "Label" } }] });
+    const chips = (component: string, flex: boolean): Spec => page({ name: "Row", handle: "row", box: { w: 300, h: 60 }, ...(flex ? { layout: { display: "flex" } } : {}), children: [{ component, name: "Chip", handle: "chip" }, text("T", flex ? ANEW : {})] }, ...(flex ? [] : [text("Gone")]));
+    for (const o of [comp("One"), tree(chips("Fresh chip", false))]) { const x = await send(v, [o]); if (!x.ok) throw new Error("not built: " + String(x.error)); }
+    named(v, "T").fontSize = 20; named(v, "Gone").characters = "Typed"; named(v, "Gone").annotations = [{ label: "Why?" }];
+    const x = await send(v, [comp("Two"), tree(chips("Badge", true))]);
+    ok(`[LATE-EDIT] an older edit, a component's new default and a frame laid out anew in the same batch: lands (${String(x.error)}; ${said(x.applied[1]?.handEdits)})`, x.ok && said(x.applied[1]?.handEdits) === "T: loses font size | Gone: loses words");
   },
 }, {
   name: "re-send: a long layer name is cut in the list and in every sentence alike (#558)",

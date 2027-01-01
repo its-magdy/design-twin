@@ -95,7 +95,7 @@ list of merged PRs.
 - **Sending a keyed design again says what the designer changed on it** (#558). The reply and the dry run list each layer
   changed by hand since it was last sent, and whether the write keeps, replaces or loses each change (`handEdits`).
 - **The dry run of a keyed design says what a rebuild would lose** (#558): the same sentences as the review card and the
-  applied reply's `warnings`, which now share one wording. The reply's `rebuilt` gives each rebuilt layer's new id.
+  applied reply's `warnings`, which now share one wording, and now name annotations too. The reply's `rebuilt` gives each rebuilt layer's new id.
 - **A question can be pinned to its layer as a Figma annotation** (#300). Ask for it after an audit: the new `annotate`
   write adds one annotation per question and keeps the ones already there. It always waits for Apply, as everyone with
   the file can read it, and the same text is not added twice. This needs the new Figma plugin: run `dtwin plugin update`

@@ -1586,7 +1586,9 @@ same key comes back and the result is still in the file, it is updated instead o
   component's default) gives it ("property 'Label'"), its size where the spec gives one, and its opacity. Prototype links go with a text
   or a frame built anew whoever made them, the designer or a `setReactions` op, so they are not called set by hand:
   the card says "the prototype links on it are not made again, whoever made them", and `warnings` says to send them
-  again with `setReactions` (the reply's `rebuilt` gives the new id of each layer `warnings` names, by its old one). A frame that becomes another
+  again with `setReactions` (the reply's `rebuilt` gives the new id of each layer `warnings` names, by its old one). The
+  annotations on a layer built anew go with it and are said the same way (`annotate` pins them again); not those on a
+  layer inside an instance, a drawing or a copy. A frame that becomes another
   kind of layer goes with its layers: the card counts each layer inside it that has any of these changed ("and on 2
   layers inside it"). An edit the new spec sets to the same value is not named, nor is anything on a layer updated in
   place. A card that builds many layers anew names the first five and counts the rest; `warnings` has them all. Not
@@ -1615,7 +1617,9 @@ same key comes back and the result is still in the file, it is updated instead o
 
 Removals run last, with the batch's deletes; a node to be removed that holds a layer this key did not build refuses
 the batch (move the layer out, or keep the node in the spec). So does one that someone moves another layer of the same
-result into while the batch runs, a layer the batch has just built included: nothing is removed. Everything else is put back like any op's (as far as it can be) if the batch
+result into while the batch runs, a layer the batch has just built included: nothing is removed. And so does one the
+designer changes by hand while a batch that did not wait for review runs: the error names the layer and the change, and the
+spec sent again carries it over or says it. Everything else is put back like any op's (as far as it can be) if the batch
 fails, and the update is one Cmd-Z step. `page` and `section` must be left out or name the page and section the result is in (an update never moves it, nor makes a page or section). One key may appear
 once per batch. If the result was deleted, the key builds a new one.
 

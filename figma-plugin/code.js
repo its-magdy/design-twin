@@ -3487,7 +3487,7 @@
     const plural6 = (n, one) => n + " " + one + (n === 1 ? "" : "s");
     const p = place3 || {};
     const at3 = spec.x !== void 0 || spec.y !== void 0 ? " at " + (spec.x !== void 0 ? spec.x : "auto") + "," + (spec.y !== void 0 ? spec.y : "auto") : "";
-    const where = describePlace(p) + (p.section !== void 0 ? (at3 ? at3 + " inside it" : ", placed beside the frames already in it") + " (the section grows if needed)" : at3 || ", placed beside the existing frames");
+    const where2 = describePlace(p) + (p.section !== void 0 ? (at3 ? at3 + " inside it" : ", placed beside the frames already in it") + " (the section grows if needed)" : at3 || ", placed beside the existing frames");
     const edited = (n) => {
       const e = n.edits ? Object.keys(n.edits).length : 0;
       return e ? " with " + plural6(e, "layer") + " changed" : "";
@@ -3495,7 +3495,7 @@
     const c = s.component;
     const what = c ? c.type === "COMPONENT_SET" ? "component set '" + c.name + "' of " + plural6(c.variants, "variant") : "component '" + c.name + "'" : "frame '" + (spec.name || "Frame") + "'";
     const parts = [
-      spec.clone !== void 0 ? "creates a copy of node " + spec.clone + (spec.name !== void 0 ? " named '" + spec.name + "'" : "") + edited(spec) + " " + where : "creates " + what + size2 + al + " with " + nodes + " node" + (nodes === 1 ? "" : "s") + (c ? " inside" : "") + " (" + plural6(s.frames, "frame") + ", " + plural6(s.texts, "text") + (s.instances ? ", " + plural6(s.instances, "instance") : "") + (s.svgs ? ", " + plural6(s.svgs, "SVG drawing") : "") + (s.clones ? ", " + s.clones + (s.clones === 1 ? " copy" : " copies") : "") + ") " + where
+      spec.clone !== void 0 ? "creates a copy of node " + spec.clone + (spec.name !== void 0 ? " named '" + spec.name + "'" : "") + edited(spec) + " " + where2 : "creates " + what + size2 + al + " with " + nodes + " node" + (nodes === 1 ? "" : "s") + (c ? " inside" : "") + " (" + plural6(s.frames, "frame") + ", " + plural6(s.texts, "text") + (s.instances ? ", " + plural6(s.instances, "instance") : "") + (s.svgs ? ", " + plural6(s.svgs, "SVG drawing") : "") + (s.clones ? ", " + s.clones + (s.clones === 1 ? " copy" : " copies") : "") + ") " + where2
     ];
     if (s.clones > (spec.clone !== void 0 ? 1 : 0)) parts.push("copies node" + (s.sources.length === 1 ? " " : "s ") + quoteList(s.sources) + " (each copy with its layers and their values; a source stays as it is)");
     if (c && c.props.length) parts.push("properties " + quoteList(c.props));
@@ -3770,7 +3770,7 @@
   var isKind = (k) => RULE_KINDS.indexOf(k) >= 0;
   function checkRule(o, at3) {
     const problems = [];
-    const where = {};
+    const where2 = {};
     const w = o.where;
     if (!isObj6(w)) problems.push(at3 + '.where: must be an object of the rule, e.g. {text: "Sign in"} (' + RULE_KINDS.join(", ") + ")");
     else {
@@ -3790,7 +3790,7 @@
           problems.push(at3 + ".where.fill: '" + v + "' is not " + HEX_COLOR_HINT);
           continue;
         }
-        where[k] = v;
+        where2[k] = v;
         kinds++;
       }
       if (!kinds && !problems.length) problems.push(at3 + ".where: give at least one of " + RULE_KINDS.join(", "));
@@ -3810,7 +3810,7 @@
     } else problems.push(at3 + '.scope: must be "selection", "page" (the current page, the default), "file" (every page) or a list of page names');
     if (o.token !== void 0 && (!isStr(o.token) || o.token === "")) problems.push(at3 + ".token: must be the token string the dry run returned");
     if (o.nodeId !== void 0) problems.push(at3 + ".nodeId: a patchWhere has none \u2014 its rule picks the layers (a `patch` changes one node by id)");
-    return { problems, rule: problems.length ? null : { where, scope } };
+    return { problems, rule: problems.length ? null : { where: where2, scope } };
   }
   function describeWhere(w) {
     const parts = [];
@@ -11419,6 +11419,19 @@
       return false;
     }
   }
+  function notesLost(n, s, main) {
+    if (s.clone !== void 0) return false;
+    try {
+      const list = (x) => {
+        const v = read(x, "annotations");
+        return Array.isArray(v) ? v.map((a) => JSON.stringify(a)) : [];
+      };
+      const again = main ? list(main) : [];
+      return list(n).some((a) => again.indexOf(a) < 0);
+    } catch {
+      return false;
+    }
+  }
   function editsSaid(n, s, styleOf2, held2, loose2 = false, edits = handEdits(n, s)) {
     const copy2 = s.clone !== void 0;
     const has4 = (e) => edits.indexOf(e) >= 0;
@@ -12220,7 +12233,7 @@
       return library;
     };
     const ambiguous = (what, ref2, items) => ({ error: what + " '" + ref2 + "' matches " + items.length + " " + what + "s \u2014 pass one's key or id: " + items.slice(0, 3).map((x) => "'" + x.name + "' (" + x.id + ")").join(", ") });
-    const none = (what, ref2, candidates, where) => ({ error: what + " '" + ref2 + "' matches no " + what + " " + where + (candidates.length ? "; closest: " + quoteList(candidates) : "") });
+    const none = (what, ref2, candidates, where2) => ({ error: what + " '" + ref2 + "' matches no " + what + " " + where2 + (candidates.length ? "; closest: " + quoteList(candidates) : "") });
     return {
       libraryType: (ref2) => libraryTypes.get(ref2),
       async component(ref2) {
@@ -14241,25 +14254,25 @@
       const named3 = /* @__PURE__ */ new Map();
       for (const [ref2, set] of cloneEdits(s)) {
         if (gone()) break;
-        const where = path + ".edits[" + JSON.stringify(ref2) + "]";
+        const where2 = path + ".edits[" + JSON.stringify(ref2) + "]";
         const layer = findLayer(nd, ref2);
         if ("error" in layer) {
-          say2(where + ": " + layer.error);
+          say2(where2 + ": " + layer.error);
           continue;
         }
         let inMain = layer.ok;
         while (inMain && inMain !== nd && inMain.type !== "COMPONENT" && inMain.type !== "COMPONENT_SET") inMain = inMain.parent;
         if (inMain && inMain !== nd) {
-          say2(where + ": " + label2(layer.ok) + (inMain === layer.ok ? " is" : " is inside") + " a main component of the source, which the copy holds as an instance; patch that instance once the copy has landed");
+          say2(where2 + ": " + label2(layer.ok) + (inMain === layer.ok ? " is" : " is inside") + " a main component of the source, which the copy holds as an instance; patch that instance once the copy has landed");
           continue;
         }
         const twice = named3.get(layer.ok.id);
         if (twice !== void 0) {
-          say2(where + ": names " + label2(layer.ok) + ", which the edit '" + twice + "' names too; give its fields in one edit");
+          say2(where2 + ": names " + label2(layer.ok) + ", which the edit '" + twice + "' names too; give its fields in one edit");
           continue;
         }
         named3.set(layer.ok.id, ref2);
-        const t = await resolvePatchNode(layer.ok, set, true, loadFont, (m) => say2(under(where, m)), fontsLater);
+        const t = await resolvePatchNode(layer.ok, set, true, loadFont, (m) => say2(under(where2, m)), fontsLater);
         if (t) edits.push(t);
       }
       if (before.n) continue;
@@ -18665,11 +18678,13 @@
   var listed3 = (xs) => xs.length > 1 ? xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1] : xs.join("");
   var lossWhere = (l) => [...l.lost.length ? ["on it (" + listed3(l.lost) + ")"] : [], ...l.inside ? ["on " + l.inside + (l.inside === 1 ? " layer" : " layers") + " inside it"] : []].join(" and ");
   var byHand2 = (l) => l.lost.length > 0 || l.inside > 0;
-  var linksWhere = (l) => [...l.linked ? ["on it"] : [], ...l.linkedInside ? ["on " + l.linkedInside + (l.linkedInside === 1 ? " layer" : " layers") + " inside it"] : []].join(" and ");
+  var where = (on, inside) => [...on ? ["on it"] : [], ...inside ? ["on " + inside + (inside === 1 ? " layer" : " layers") + " inside it"] : []].join(" and ");
+  var unmade = (l) => [{ what: "prototype links", at: where(l.linked, l.linkedInside), by: "`setReactions`" }, { what: "annotations", at: where(l.noted, l.notedInside), by: "`annotate`" }].filter((x) => x.at !== "");
   function lossSaid(layer, l) {
-    const hand = byHand2(l), links = linksWhere(l);
-    if (!hand && !links) return null;
-    return cut2(layer) + " is built anew" + (hand ? ", and what was set by hand " + lossWhere(l) + " is lost" : "") + (links ? (hand ? "; " : ", and ") + "the prototype links " + links + " are not made again, whoever made them" : "");
+    const hand = byHand2(l), [a, b] = unmade(l);
+    if (!hand && !a) return null;
+    const again = !a ? "" : "the " + (!b ? a.what + " " + a.at : a.at === b.at ? a.what + " and " + b.what + " " + a.at : a.what + " " + a.at + " and the " + b.what + " " + b.at);
+    return cut2(layer) + " is built anew" + (hand ? ", and what was set by hand " + lossWhere(l) + " is lost" : "") + (again ? (hand ? "; " : ", and ") + again + " are not made again, whoever made them" : "");
   }
   function rebuildsSaid(plan, carried, loses) {
     const out = /* @__PURE__ */ new Map();
@@ -18679,7 +18694,7 @@
       const loss = l ? lossSaid(from.name, l) : null;
       const kept = c ? [...c.words !== void 0 ? ["the words " + quoted2(c.words)] : [], ...c.colour ? ["the colour"] : [], ...c.name !== void 0 ? ["the name"] : []] : [];
       if (loss === null && !kept.length) continue;
-      out.set(i, b.path + " (" + from.id + ", " + (b.why || "it changed") + "): " + (loss !== null ? loss : cut2(from.name) + " is built anew") + (l && linksWhere(l) ? " (send them again with `setReactions`)" : "") + (kept.length ? "; it keeps " + listed3(kept) + " the designer gave it by hand" : ""));
+      out.set(i, b.path + " (" + from.id + ", " + (b.why || "it changed") + "): " + (loss !== null ? loss : cut2(from.name) + " is built anew") + (l && unmade(l).length ? " (send them again with " + unmade(l).map((x) => x.by).join(" and ") + ")" : "") + (kept.length ? "; it keeps " + listed3(kept) + " the designer gave it by hand" : ""));
     }
     return out;
   }
@@ -18698,15 +18713,10 @@
     }
     if (out.length > LOSSES_SAID) {
       const more = said2.slice(LOSSES_SAID);
-      const what = [...more.some(byHand2) ? ["what was set on them by hand"] : [], ...more.some((l) => !!linksWhere(l)) ? ["their prototype links"] : []].join(" or ");
+      const what = [...more.some(byHand2) ? ["what was set on them by hand"] : [], ...["prototype links", "annotations"].filter((w) => more.some((l) => unmade(l).some((x) => x.what === w))).map((w) => "their " + w)].join(" or ");
       return [...out.slice(0, LOSSES_SAID), more.length + " more layer" + (more.length === 1 ? "" : "s") + " built anew lose " + what];
     }
     return out;
-  }
-  function linkedIn(o) {
-    let n = linksLost(o.ref, o.spec) ? 1 : 0;
-    for (const c of o.children) n += linkedIn(c);
-    return n;
   }
   function oldNodes(old, out = /* @__PURE__ */ new Map()) {
     out.set(old.ref, old);
@@ -18762,36 +18772,101 @@
     }
     return old ? { old, plan: planUpdate(old, spec), held: { styles, props } } : { plan: null };
   }
+  var goneOf = (n, s, held2, lost) => ({ lost, linked: linksLost(n, s), noted: notesLost(n, s, held2.props.mains.get(n.id)) });
+  function editsOn(n, s, styleOf2, held2, edits) {
+    const out = n.type === "COMPONENT_SET" ? [] : editsSaid(n, s, styleOf2, held2.styles, false, edits);
+    if (n.type === "INSTANCE") {
+      for (const e of instanceEdits(n, s, held2)) if (out.indexOf(e) < 0) out.push(e);
+    }
+    return out;
+  }
+  function readBuild(from, was, b, o, styleOf2, held2, again = false) {
+    const below2 = /* @__PURE__ */ new Map();
+    const walk2 = (x) => {
+      for (const c of x.children) {
+        if (c.ref.removed) continue;
+        const g = goneOf(c.ref, c.spec, held2, editsOn(c.ref, c.spec, styleOf2, held2, again ? void 0 : c.edits || []));
+        if (g.lost.length || g.linked || g.noted) below2.set(c.ref.id, g);
+        walk2(c);
+      }
+    };
+    if (from.type === "TEXT" && nodeKind(b.spec) === "TEXT") {
+      const c = carriedFrom(from, was, b.spec, styleOf2, held2.styles), stuck = c && "problem" in c ? c : null, carried = c && !("problem" in c) ? c : null;
+      return { carried, stuck, on: goneOf(from, was, held2, carried && carried.lost || []), below: below2 };
+    }
+    const lost = lostBy(from, was, nodeKind(b.spec) === nodeKind(was) ? b.spec : null, styleOf2, held2.styles);
+    if (from.type === "INSTANCE") {
+      const given = nodeKind(b.spec) === "INSTANCE" ? propEdits(from, { ...was, props: { ...was.props, ...b.spec.props } }, held2.props) : null;
+      for (const e of instanceEdits(from, was, held2)) if (lost.indexOf(e) < 0 && !(given && e.indexOf("property ") === 0 && given.indexOf(e) < 0)) lost.push(e);
+    }
+    if (o) walk2(o);
+    return { carried: null, stuck: null, on: goneOf(from, was, held2, lost), below: below2 };
+  }
   function readLosses(old, plan, styleOf2, held2) {
     const carried = /* @__PURE__ */ new Map();
     const loses = /* @__PURE__ */ new Map();
+    const reads = /* @__PURE__ */ new Map();
     const problems = [];
     const olds = oldNodes(old);
     for (const [i, b] of plan.builds.entries()) {
       const from = b.replaces;
       if (!from || !b.was) continue;
-      const o = olds.get(from);
-      const linked = linksLost(from, b.was);
-      const linkedInside = o ? linkedIn(o) - (linksLost(o.ref, o.spec) ? 1 : 0) : 0;
-      const links = linked || linkedInside ? { ...linked ? { linked } : {}, ...linkedInside ? { linkedInside } : {} } : null;
-      if (from.type === "TEXT" && nodeKind(b.spec) === "TEXT") {
-        const c = carriedFrom(from, b.was, b.spec, styleOf2, held2.styles);
-        if (c && "problem" in c) problems.push(b.path + ": " + label8(from) + " has to be built anew (" + (b.why || "it changed") + "), but " + c.problem + "; " + c.way + ", then send it again");
-        else {
-          if (c) carried.set(i, c);
-          if (c && c.lost || links) loses.set(i, { lost: c && c.lost || [], inside: 0, ...links });
-        }
+      const r = readBuild(from, b.was, b, olds.get(from), styleOf2, held2);
+      reads.set(i, r);
+      if (r.stuck) {
+        problems.push(b.path + ": " + label8(from) + " has to be built anew (" + (b.why || "it changed") + "), but " + r.stuck.problem + "; " + r.stuck.way + ", then send it again");
         continue;
       }
-      const lost = lostBy(from, b.was, nodeKind(b.spec) === nodeKind(b.was) ? b.spec : null, styleOf2, held2.styles);
-      if (from.type === "INSTANCE") {
-        const given = nodeKind(b.spec) === "INSTANCE" ? propEdits(from, { ...b.was, props: { ...b.was.props, ...b.spec.props } }, held2.props) : null;
-        for (const e of instanceEdits(from, b.was, held2)) if (lost.indexOf(e) < 0 && !(given && e.indexOf("property ") === 0 && given.indexOf(e) < 0)) lost.push(e);
-      }
-      const inside = o ? editedBelow(o, styleOf2, held2) : 0;
-      if (lost.length || inside || links) loses.set(i, { lost, inside, ...links });
+      if (r.carried) carried.set(i, r.carried);
+      const count2 = (is) => [...r.below.values()].filter(is).length;
+      const l = { lost: r.on.lost, inside: count2((g) => g.lost.length > 0), linked: r.on.linked, linkedInside: count2((g) => g.linked), noted: r.on.noted, notedInside: count2((g) => g.noted) };
+      if (byHand2(l) || unmade(l).length) loses.set(i, l);
     }
-    return { carried, loses, problems };
+    return { carried, loses, problems, reads };
+  }
+  var paintsOn = (n) => JSON.stringify(n.getStyledTextSegments(["fills", "fillStyleId"]));
+  function lateEdit(old, plan, reads, seen, painted, styleOf2, held2) {
+    const olds = oldNodes(old);
+    const fresh = (n, now, was) => now.filter((e) => was.indexOf(e) < 0 && !(e === "size" && "constraints" in n && (n.constraints.horizontal !== "MIN" || n.constraints.vertical !== "MIN")));
+    const more = (n, now, was) => [...fresh(n, now.lost, was ? was.lost : []), ...now.linked && !(was && was.linked) ? ["prototype links"] : [], ...now.noted && !(was && was.noted) ? ["annotations"] : []];
+    const say2 = (n, what) => cut2(n.name) + " (" + n.id + "): " + listed3(what);
+    const inside = (n, top) => {
+      let p = n;
+      while (p && p !== top) p = p.parent;
+      return p === top;
+    };
+    for (const [i, was] of reads) {
+      const b = plan.builds[i], from = b ? b.replaces : null;
+      if (!b || !b.was || !from || !inDocument(from)) continue;
+      const now = readBuild(from, b.was, b, olds.get(from), styleOf2, held2, true);
+      const a = was.carried || {}, c = now.carried || {};
+      const other = [...c.words !== a.words || now.stuck ? ["words"] : [], ...c.colour !== a.colour || from.type === "TEXT" && painted.has(i) && painted.get(i) !== paintsOn(from) ? ["colour"] : [], ...c.name !== a.name ? ["name"] : []];
+      const on = other.concat(more(from, now.on, was.on).filter((e) => other.indexOf(e) < 0));
+      if (on.length) return say2(from, on);
+      for (const [id, g] of now.below) {
+        const n = [...olds.keys()].filter((x) => x.id === id)[0], what = n && inside(n, from) ? more(n, g, was.below.get(id)) : [];
+        if (n && what.length) return say2(n, what);
+      }
+    }
+    const walk2 = (o, top) => {
+      if (o.ref.removed || !inside(o.ref, top)) return null;
+      const was = seen.get(o.ref.id), what = was ? fresh(o.ref, editsOn(o.ref, o.spec, styleOf2, held2), was) : [];
+      if (what.length) return say2(o.ref, what);
+      for (const c of o.children) {
+        const s = walk2(c, top);
+        if (s !== null) return s;
+      }
+      return null;
+    };
+    for (const r of plan.removals) {
+      const o = inDocument(r) ? olds.get(r) : void 0, s = o ? walk2(o, r) : null;
+      if (s !== null) return s;
+    }
+    return null;
+  }
+  function stillAsPlanned(u) {
+    const late = u.late();
+    if (late !== null) throw new Error("the spec with key '" + u.key + "' replaces or drops a layer that was changed by hand while the write ran, " + late + "; nothing was removed, send it again");
   }
   var TYPE_WORDS = { font: ["family", "weight", "variationSettings"], "font size": ["size"], "line height": ["lineHeight"], "letter spacing": ["letterSpacing"], "letter case": ["case"], "underline or strikethrough": ["decoration"] };
   var SET_BY = {
@@ -18830,7 +18905,7 @@
   }
   var READ_MS = 50;
   var NOT_READ = "changes inside a drawing (`svg`) or a copy (`clone`), and a layer's place and order in its frame";
-  async function handsOf(old, plan, carried, loses, goes, styleOf2, held2) {
+  async function handsOf(old, plan, carried, loses, goes, styleOf2, held2, seen) {
     const updates = new Map(plan.updates.map((u) => [u.ref, u]));
     const builds = /* @__PURE__ */ new Map();
     plan.builds.forEach((b, i) => {
@@ -18839,10 +18914,8 @@
     const layers = [];
     const read2 = (o) => {
       const n = o.ref;
-      const edits = n.type === "COMPONENT_SET" ? [] : editsSaid(n, o.spec, styleOf2, held2.styles, false, o.edits || []);
-      if (n.type === "INSTANCE") {
-        for (const e of instanceEdits(n, o.spec, held2)) if (edits.indexOf(e) < 0) edits.push(e);
-      }
+      const edits = editsOn(n, o.spec, styleOf2, held2, o.edits || []);
+      if (goes.has(n.id)) seen.set(n.id, edits);
       if (edits.length) {
         const keeps = [], replaces = [], gone = [];
         const i = builds.get(n), u = updates.get(n);
@@ -18885,14 +18958,6 @@
       since = Date.now();
     }
     return layers.length ? { layers, notRead: NOT_READ } : null;
-  }
-  function editedBelow(o, styleOf2, held2) {
-    let n = 0;
-    for (const c of o.children) {
-      const changed = c.edited === true || editsSaid(c.ref, c.spec, styleOf2, held2.styles).length > 0 || c.ref.type === "INSTANCE" && instanceEdits(c.ref, c.spec, held2).length > 0;
-      n += (changed ? 1 : 0) + editedBelow(c, styleOf2, held2);
-    }
-    return n;
   }
   async function findResult(key) {
     const id = readIndex(key);
@@ -18961,13 +19026,13 @@
     for (const r of goingOf(plan)) for (const n of layersTaken(r)) goes.add(n.id);
     for (const k of plan.kept) stays.add(k.ref.id);
     const lost = [], said2 = [];
-    const where = (s) => s.path + ": " + label8(s.ref) + " is in " + (s.ref.parent ? label8(s.ref.parent) : "no frame") + " now, not " + (s.home ? "in " + label8(s.home) + " " : "") + "where the spec has it";
+    const where2 = (s) => s.path + ": " + label8(s.ref) + " is in " + (s.ref.parent ? label8(s.ref.parent) : "no frame") + " now, not " + (s.home ? "in " + label8(s.home) + " " : "") + "where the spec has it";
     const depth2 = (s) => s.path.split(".children[").length;
     const found = straysOf(old, spec, plan), bySpec = /* @__PURE__ */ new Set();
     for (const s of found.sort((a, b) => depth2(a) - depth2(b))) {
       if (!goes.has(s.ref.id) && !stays.has(s.ref.id)) continue;
-      if (s.edited) lost.push(where(s) + ", and it was changed by hand (or a layer in it was), so building it again there would lose that; " + (s.home ? 'in a write of its own, move it back (`{op: "move", nodeId: "' + s.ref.id + '", parentId: "' + s.home.id + '"}`), or delete it if the change may go, then send the spec again' : "the frame it was in is gone, so send the spec with this layer where it is now, or in a write of its own delete it if the change may go, then send the spec again"));
-      else said2.push(where(s) + "; it was built again there and the moved one removed, with anything changed on it by hand that the plugin cannot tell");
+      if (s.edited) lost.push(where2(s) + ", and it was changed by hand (or a layer in it was), so building it again there would lose that; " + (s.home ? 'in a write of its own, move it back (`{op: "move", nodeId: "' + s.ref.id + '", parentId: "' + s.home.id + '"}`), or delete it if the change may go, then send the spec again' : "the frame it was in is gone, so send the spec with this layer where it is now, or in a write of its own delete it if the change may go, then send the spec again"));
+      else said2.push(where2(s) + "; it was built again there and the moved one removed, with anything changed on it by hand that the plugin cannot tell");
     }
     for (const m of movedBySpec(old, spec, plan, found)) {
       if (!goes.has(m.ref.id) && !stays.has(m.ref.id)) continue;
@@ -19047,11 +19112,11 @@
       const s = t.dest.section;
       if (op.section !== void 0 && s && (!s.node || inSection !== s.node)) {
         const away = on && on !== t.dest.page.node ? on : null;
-        const where = inSection ? " is in section '" + inSection.name + "'" + (away ? " on page '" + away.name + "'" : "") : " is not in a section";
+        const where2 = inSection ? " is in section '" + inSection.name + "'" + (away ? " on page '" + away.name + "'" : "") : " is not in a section";
         const named3 = s.node ? ", not '" + s.name + "'" : ", but `section` '" + s.name + "' would be a new section on " + (t.dest.page.current ? "the current page '" : "page '") + t.dest.page.name + "'";
         const same3 = !!inSection && s.name === inSection.name;
         const page = !s.node && inSection ? idLike(inSection.name) || !(on && onlyOne(inSection.name, on.findAllWithCriteria({ types: ["SECTION"] }), inSection) && (!away || onlyOne(away.name, figma.root.children, away))) ? ", or name its section by its id: `section: '" + inSection.id + "'`" + (op.createSection === true ? " with no `createSection`" : "") : away ? same3 ? ", or name its page: `page: '" + away.name + "'`" : ", or name its section and its page: `section: '" + inSection.name + "', page: '" + away.name + "'`" : same3 ? "" : ", or name its section: `section: '" + inSection.name + "'`" : "";
-        bad(what + ": its result " + label8(root) + where + named3 + "; an update stays where the result is \u2014 " + leaveOut(op, ["section", "createSection"]) + page);
+        bad(what + ": its result " + label8(root) + where2 + named3 + "; an update stays where the result is \u2014 " + leaveOut(op, ["section", "createSection"]) + page);
         continue;
       }
       if (!now.plan) {
@@ -19060,7 +19125,7 @@
       }
       const { old, plan, held: held2 } = now;
       const before = problems.length;
-      const { carried, loses, problems: stuck } = readLosses(old, plan, styleOf2, held2);
+      const { carried, loses, problems: stuck, reads } = readLosses(old, plan, styleOf2, held2);
       for (const m of stuck) bad(m);
       const goes = /* @__PURE__ */ new Set();
       for (const r of goingOf(plan)) for (const n of layersTaken(r)) goes.add(n.id);
@@ -19121,7 +19186,8 @@
         p.refs = t.refs;
         patches.set(i, p);
       }
-      if (problems.length === before) t.update = { key, root, plan, patches, carried, loses, said: rebuildsSaid(plan, carried, loses), readHands: () => handsOf(old, plan, carried, loses, goes, styleOf2, held2), goes, strayed: moved.said, frames: framesOf(old), ...comp && defs ? { component: { name: comp.name, defs } } : {} };
+      const read2 = /* @__PURE__ */ new Map(), painted = /* @__PURE__ */ new Map();
+      if (problems.length === before) t.update = { key, root, plan, patches, carried, loses, said: rebuildsSaid(plan, carried, loses), readHands: () => handsOf(old, plan, carried, loses, goes, styleOf2, held2, read2), late: () => lateEdit(old, plan, reads, read2, painted, styleOf2, held2), painted, goes, strayed: moved.said, frames: framesOf(old), ...comp && defs ? { component: { name: comp.name, defs } } : {} };
     }
     return { problems };
   }
@@ -19330,7 +19396,7 @@
         const warnings = [...rebuildsSaid(plan, carried, loses).values()];
         const goes = /* @__PURE__ */ new Set();
         for (const r of goingOf(plan)) for (const n of layersTaken(r)) goes.add(n.id);
-        const hands = await handsOf(old, plan, carried, loses, goes, styleOf2, held2);
+        const hands = await handsOf(old, plan, carried, loses, goes, styleOf2, held2, /* @__PURE__ */ new Map());
         const defs = comp && root.type !== "FRAME" ? planDefs(root, old.spec, sent.spec, plan.kept, null, () => {
         }) : null;
         if (defs) {
@@ -19650,6 +19716,7 @@
           if (inDocument(b.parent)) backFrom(b.parent, [n.id]);
         };
         still();
+        if (c.colour) u.painted.set(i, paintsOn(old));
         await carryOver(old, n, c, still);
         stillInDocument(n);
         placeAgain(n, b.spec);
@@ -20896,7 +20963,7 @@
         modes.push({ name: "", modeId: null });
       }
       if (!ok) continue;
-      const where = coll ? "in the collection '" + coll.name + "'" : "in the new collection '" + name + "'";
+      const where2 = coll ? "in the collection '" + coll.name + "'" : "in the new collection '" + name + "'";
       const rows = [];
       for (const [i, row] of summary.rows.entries()) {
         const type = figmaType(row.type);
@@ -20906,7 +20973,7 @@
           ok = false;
           continue;
         }
-        const planned = existing ? null : { name: row.name, op: index, where, type, made: null };
+        const planned = existing ? null : { name: row.name, op: index, where: where2, type, made: null };
         if (planned) plan.variables.push(planned);
         rows.push({ op: index, index: i, name: row.name, type, values: row.values, existing, targets: [], planned, variable: existing });
       }
@@ -23643,7 +23710,7 @@
       if (inDocument(n)) put3(op, key, label10(n), value, n, ids);
       else out.set(op + ":" + key, { key: op + ":" + key, op, who: "", on: null, value: {}, now: () => ({}), gone: () => true });
     };
-    const where = (n) => ({ parent: n.parent ? n.parent.id : null, main: main(n), at: spot(n) });
+    const where2 = (n) => ({ parent: n.parent ? n.parent.id : null, main: main(n), at: spot(n) });
     const spot = (n) => {
       if (!grouped(n)) return place2(n, figma.root);
       for (let g = n; g && grouped(g); g = g.parent) if (inFlow(g)) return "flow";
@@ -23654,7 +23721,7 @@
       const had = new Set(nodesBelow(n).map((x) => x.id));
       const page = pageHolding(n);
       const flows = () => page ? (page.flowStartingPoints || []).filter((f) => had.has(f.nodeId)).map((f) => [f.nodeId, f.name]) : null;
-      layer(op, n, () => ({ ...n.type === "PAGE" || n.type === "DOCUMENT" ? {} : where(n), flows: flows(), ...whole2(n) }), key, () => new Set(nodesBelow(n).map((x) => x.id)));
+      layer(op, n, () => ({ ...n.type === "PAGE" || n.type === "DOCUMENT" ? {} : where2(n), flows: flows(), ...whole2(n) }), key, () => new Set(nodesBelow(n).map((x) => x.id)));
       const e = out.get(op + ":" + key);
       if (!e || !inDocument(n)) return;
       const read3 = () => mainsBelow(n);
@@ -23678,7 +23745,7 @@
       const note = t.notes.get(i);
       if (note) layer(i, note.node, () => ({ main: main(note.node), lock: lockOf(note.node), noted: isNoted(note.node, note.text) }));
       const move = t.moves.get(i);
-      if (move) layer(i, move.node, () => ({ ...where(move.node), into: inDocument(move.parent) ? main(move.parent) : null }));
+      if (move) layer(i, move.node, () => ({ ...where2(move.node), into: inDocument(move.parent) ? main(move.parent) : null }));
       if (move && inDocument(move.parent) && (move.index !== void 0 || move.node.parent === move.parent)) layer(i, move.parent, () => ({ order: move.parent.children.map((c) => c.id) }), "into " + move.parent.id);
       const v = t.variables.get(i);
       if (v) put3(i, v.variable.id, "'" + v.variable.name + "'", () => ({ values: v.modes.map((m) => v.variable.valuesByMode[m.modeId]) }), v.variable);
@@ -26270,6 +26337,15 @@
     const lost = [...removalConflicts(list, trees.targets, none, protos.targets), ...ruleConflicts(rules.targets, trees.targets, /* @__PURE__ */ new Map(), none)][0];
     const lostOp = lost ? list[lost.index] : void 0;
     if (lost && lostOp) return fail(lost.index, lostOp, new Error(lost.message + " (a layer was moved while the batch ran; nothing was removed)"));
+    if (!guarded()) for (const [i, t] of trees.targets) {
+      const op = list[i];
+      if (!op || !t.update) continue;
+      try {
+        stillAsPlanned(t.update);
+      } catch (e) {
+        return fail(i, op, e);
+      }
+    }
     for (const [i, t] of structure.deletes) {
       const op = list[i];
       if (!op) continue;

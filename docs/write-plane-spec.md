@@ -393,7 +393,8 @@ screens.
     makes them either, but a `setReactions` op does, and nothing recorded says whether the designer drew one or an op
     set it. They go with a text or a frame built anew whoever made them, so the card says that apart, and of the layers
     inside it too ("the prototype links on it and on 1 layer inside it are not made again, whoever made them"), and
-    the reply says to send them again with `setReactions` (`hand-edits.ts` `linksLost`). An edit is lost when
+    the reply says to send them again with `setReactions` (`hand-edits.ts` `linksLost`). Annotations go and are said the same
+    way, with `annotate` (`notesLost`; an instance's that its main component has too are not). An edit is lost when
     the layer is other than the stored spec made it and other than the new spec makes it: one the new spec gives it too
     is not said, nor is anything on an update in place. Any other layer built anew (an instance of another component, a
     drawing, a copy, another kind of layer) takes nothing over: said the same way, with every layer of the spec inside
@@ -420,6 +421,9 @@ screens.
     the agent's own counts. One the new spec makes too is left out, and a component set's own frame, which Figma draws, is not
     read. It is read once the batch is to run, before its first op, and not for the card. The list is always on: it reads each layer
     once more, about 20 fields, in turns of 50 ms with Figma's own work between them, so a large design does not stand still.
+    The designer can work in those turns, and at every other await of the batch. Under a card its guard sees that; with no
+    card, every layer about to go is read once more right before the first removal (`lateEdit`), and a hand edit, link or
+    annotation that the plan or the list did not have fails the op, so the batch is put back and the agent sends it again.
     A text that sizes to its content grows around its middle when centred, and to the left when right-aligned, so new
     words, a font or a style move it. Middle- or bottom-aligned, it grows upwards too, and so does one of a fixed width as
     its lines wrap (#525): its `y` alone, for Figma keeps its width. One that stood at its spec's `x`/`y` before the update is put back there (#514,

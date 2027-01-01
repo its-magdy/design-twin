@@ -12,7 +12,7 @@ import { editsAllowed, editsAllowedNow } from "./edits";
 import { countUnreviewed, layersSinceApproval, openCard, outcomeOf, rememberWrite, reviewWrites, waitingTicket, type Card, type CardView, type PutBack, type Stale } from "./review";
 import { feedNow, feedOverran, touchedSince, watchToo } from "./change-feed";
 import { removeVariant } from "./variant-names";
-import { asLeft, guardWith, joined, layersMoved, ShownChanged, startOp, stillAsShown, stillGoing, stillMains, UNREADABLE, watchSides } from "./card-guard";
+import { asLeft, guarded, guardWith, joined, layersMoved, ShownChanged, startOp, stillAsShown, stillGoing, stillMains, UNREADABLE, watchSides } from "./card-guard";
 import { changedSince, fileValues, type FileValues } from "./review-compare";
 import { readBatch, SHOW_CAP } from "./review-reads";
 import { queueWork } from "./state";
@@ -23,7 +23,7 @@ import { applyFlow, applyReactions, destinationIds, resolvePrototypeOps, type Pr
 import { buildTree, resolveTreeOps, treeGone, type TreeTarget } from "./tree";
 import { destGone, intoLockedProblems, makeDest, pageHolding } from "./places";
 import { guardLocks, refuseIntoLocked, stillUnlocked } from "./locks";
-import { applyUpdate, checkRemoval, removalCount, removalsOf, resolveKeyed, touchedBy } from "./keyed";
+import { applyUpdate, checkRemoval, removalCount, removalsOf, resolveKeyed, stillAsPlanned, touchedBy } from "./keyed";
 import { countPropertySteps, fileChanged, orphanWarnings, propertyCalls, propertyUndoSteps, removeDefs } from "./component-build";
 import { fontReady, loadFontOrThrow } from "./fonts";
 import { applyPatch, changesBefore, keepText, resolvePatchOps, restoring, type PatchTarget } from "./patch";
@@ -1108,6 +1108,13 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   const lost = [...removalConflicts(list, trees.targets, none, protos.targets), ...ruleConflicts(rules.targets, trees.targets, new Map(), none)][0];
   const lostOp = lost ? list[lost.index] : undefined;
   if (lost && lostOp) return fail(lost.index, lostOp, new Error(lost.message + " (a layer was moved while the batch ran; nothing was removed)"));
+  // With no card nothing above holds what the designer does while the batch runs: what they set by hand on a layer about to
+  // go is read once more.
+  if (!guarded()) for (const [i, t] of trees.targets) {
+    const op = list[i];
+    if (!op || !t.update) continue;
+    try { stillAsPlanned(t.update); } catch (e) { return fail(i, op, e); }
+  }
   for (const [i, t] of structure.deletes) {
     const op = list[i];
     if (!op) continue;

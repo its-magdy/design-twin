@@ -482,6 +482,18 @@ export function linksLost(n: SceneNode, s: TreeNodeSpec): boolean {
   } catch { return false; }
 }
 
+/** Whether `n`, built from `s`, has annotations a layer built anew in its place will not have: as with its links, no spec
+ *  makes them, and nothing recorded says whether the designer pinned one or an `annotate` op. A copy's are its source's,
+ *  and an instance's may be its main component's (`main`): the new one has those again. */
+export function notesLost(n: SceneNode, s: TreeNodeSpec, main: ComponentNode | undefined): boolean {
+  if (s.clone !== undefined) return false;
+  try {
+    const list = (x: object): string[] => { const v = read(x, "annotations"); return Array.isArray(v) ? v.map((a) => JSON.stringify(a)) : []; };
+    const again = main ? list(main) : [];
+    return list(n).some((a) => again.indexOf(a) < 0);
+  } catch { return false; }
+}
+
 /** Everything of `n` that is other than a build of `s` gives it, as far as it can be told, by the designer's name for it:
  *  handEdits, with a text's type part by part (typeEdits) and the rest of the layer's look (lookEdits). A copy is its
  *  source as it was, so only what its own spec says of it is held to that. `edits`: handEdits' answer, when it was asked already. */

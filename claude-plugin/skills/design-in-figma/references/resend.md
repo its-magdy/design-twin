@@ -30,7 +30,8 @@ instead of building a second one:
   it (font size and line height) is lost" (the card names five layers and counts the rest; for a frame that becomes
   another kind of layer it also counts the edited layers inside it). Prototype links go with a text or a frame built
   anew whoever made them, you with `setReactions` or the designer: the card and `warnings` say so, and you send them
-  again with `setReactions` once the layer is built (`rebuilt`: old id → new). The dry run's `warnings` say the same, word for word:
+  again with `setReactions` once the layer is built (`rebuilt`: old id → new). Annotations on a layer built anew go too, said
+  the same way: pin them again with `annotate` if the user wants them. The dry run's `warnings` say the same, word for word:
   tell the user before sending, or put their values
   in the spec (an edit the new spec sets to the same value is kept and not named). Edits inside
   a drawing or a copy, and a layer moved by hand, are not read at all. New `runs` over words they edited are
