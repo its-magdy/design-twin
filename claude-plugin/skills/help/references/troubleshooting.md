@@ -45,8 +45,7 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
   can have it. `dtwin doctor` says what holds it; `dtwin --daemon-status` alone says whether a bridge is up. A daemon, an
   MCP server and a running `dtwin` command all share theirs, so none of them needs stopping. What is left:
   another program (the error says so: stop it, or set `FIGMA_BRIDGE_PORT` to `8788` or `8789`), a stale `bun` process,
-  or a dtwin from an older install (its one-shot `dtwin pull` does not share: wait for it). If the
-  error names a socket from an earlier dtwin version, `dtwin --stop` stops that daemon.
+  or a dtwin from an older install (its one-shot `dtwin pull` does not share: wait for it).
 - **Windows: `dtwin serve` says the pipe "is held by a process that could not prove it knows your bridge
   token"** → something that is not your daemon holds the daemon's pipe name (the pipe is named from your
   token, and every connection must prove the token first). Nothing was sent to it; commands still work,

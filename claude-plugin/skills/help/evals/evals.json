@@ -44,7 +44,7 @@
     {
       "id": 4,
       "prompt": "i ran dtwin --list and it just dies with EADDRINUSE, port 8787 already in use. what now?",
-      "expected_output": "Diagnoses from the troubleshooting reference: only one bridge can hold 8787. Tells the user to run dtwin doctor first (troubleshooting.md's rule for connection-shaped problems, EADDRINUSE included: it checks the daemon, the port and who holds it), or dtwin --daemon-status / dtwin status to see whether a daemon is up (a daemon means ordinary commands route through it, and current MCP servers and dtwin commands share the bridge too), otherwise something else holds the port: another program, a stale bun process, or a dtwin from an older install. Stop that program or set FIGMA_BRIDGE_PORT to 8788 or 8789; if the error names a socket from an earlier dtwin version, dtwin --stop stops that daemon.",
+      "expected_output": "Diagnoses from the troubleshooting reference: only one bridge can hold 8787. Tells the user to run dtwin doctor first (troubleshooting.md's rule for connection-shaped problems, EADDRINUSE included: it checks the daemon, the port and who holds it), or dtwin --daemon-status / dtwin status to see whether a daemon is up (a daemon means ordinary commands route through it, and current MCP servers and dtwin commands share the bridge too), otherwise something else holds the port: another program, a stale bun process, or a dtwin from an older install. Stop that program or set FIGMA_BRIDGE_PORT to 8788 or 8789.",
       "files": [],
       "expectations": [
         "Explains that only one bridge process can hold port 8787 at a time",

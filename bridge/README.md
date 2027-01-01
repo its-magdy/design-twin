@@ -1130,8 +1130,6 @@ the same values.
 On macOS, a process started without `TMPDIR` (many MCP clients pass on only a few variables) looks in your
 account's own temp directory, where a terminal's daemon is. On Linux, set `XDG_RUNTIME_DIR` for the MCP server
 as the terminal has it. A port-in-use error names the socket it looked for and which of the two is not set.
-A daemon started by an earlier dtwin version listens at `$TMPDIR/designtwin-<port>.sock`: `--stop`
-stops it too, and a port-in-use error names that socket.
 
 > **On Windows** the daemon listens on a named pipe, `\\.\pipe\designtwin-<port>-<hash>`, named from the
 > bridge token. A pipe cannot be made private to your account the way the socket's directory is (its

@@ -176,7 +176,7 @@ export interface AddressInput {
   platform: NodeJS.Platform;
   /** the owner the socket directory and file must have; undefined = no POSIX uids (Windows) */
   uid: number | undefined;
-  /** the base for the fallback socket directory, and where an earlier build's socket lived (os.tmpdir()) */
+  /** the base for the fallback socket directory (os.tmpdir()) */
   tmpdir: string;
   /** XDG_RUNTIME_DIR as the entry read it */
   runtimeDir?: string | undefined;
@@ -202,13 +202,7 @@ export interface ReachableAddress {
   /** POSIX with uids: the directory checked at every use, and whether this module makes it (the fallback under the
    *  tmpdir — never XDG_RUNTIME_DIR, which is the system's) */
   readonly dir: { readonly path: string; readonly uid: number; readonly make: boolean } | null;
-  readonly legacy: LegacyPlace | null;
 }
-
-/** Where a daemon from an earlier build listened (<tmpdir>/designtwin-<port>.sock) when that is not the current socket,
- *  and the owner a socket there must have to be ours. Kept on a refused address too (a current path too long): that
- *  old daemon may well be what holds the port. */
-export interface LegacyPlace { readonly sock: string; readonly uid: number }
 
 export interface RefusedAddress {
   readonly ok: false;
@@ -216,7 +210,6 @@ export interface RefusedAddress {
   readonly why: string;
   /** refused for want of a token (a pipe, or a handshake, with none saved): no daemon of ours can be there */
   readonly noToken: boolean;
-  readonly legacy: LegacyPlace | null;
 }
 
 /** Why a handshaking daemon cannot be named or served: no token to key it on. */
@@ -228,12 +221,12 @@ export const NO_DAEMON_TOKEN = "no bridge token is saved yet, so the daemon's pi
 export function daemonAddress(i: AddressInput): DaemonAddress {
   const { port, token, platform, uid } = i;
   const handshake = i.handshake ?? platform === "win32";
-  const refuse = (why: string, noToken = false, legacy: LegacyPlace | null = null): RefusedAddress => ({ ok: false, port, why, noToken, legacy });
+  const refuse = (why: string, noToken = false): RefusedAddress => ({ ok: false, port, why, noToken });
   if (token === null && (handshake || platform === "win32")) return refuse(NO_DAEMON_TOKEN, true);
   const authFor = (sock: string): IpcAuth | null => (handshake && token !== null ? { key: ipcKey(token), name: sock } : null);
   if (platform === "win32" && token !== null) {
     const sock = pipeName(token, port);
-    return { ok: true, port, platform, sock, pipe: true, auth: authFor(sock), dir: null, legacy: null };
+    return { ok: true, port, platform, sock, pipe: true, auth: authFor(sock), dir: null };
   }
   const name = `designtwin-${port}.sock`;
   const xdg = i.runtimeDir;
@@ -241,19 +234,16 @@ export function daemonAddress(i: AddressInput): DaemonAddress {
     : xdg && path.isAbsolute(xdg) && privateDirProblem(xdg, uid) === null ? { path: xdg, uid, make: false }
     : { path: path.join(i.tmpdir, `designtwin-${uid}`), uid, make: true };
   const sock = path.join(dir?.path ?? i.tmpdir, name);
-  // No build ever served a daemon on Windows before the pipe; without uids the current location IS the tmpdir.
-  const old = path.join(i.tmpdir, name);
-  const legacy = dir && old !== sock ? { sock: old, uid: dir.uid } : null;
   const tooLong = sockLengthProblem(sock, platform);
-  if (tooLong) return refuse(tooLong, false, legacy);
-  return { ok: true, port, platform, sock, pipe: false, auth: authFor(sock), dir, legacy };
+  if (tooLong) return refuse(tooLong);
+  return { ok: true, port, platform, sock, pipe: false, auth: authFor(sock), dir };
 }
 
 /** The address of a socket somebody else named (bridge-record.ts), or null when it cannot be a daemon's for `port`. Its
  *  folder and owner are checked at every use, as for one resolved here (checkedSock); nothing is ever created for it. */
 export function addressOfSocket(sock: string, port: number, uid: number, platform: NodeJS.Platform): ReachableAddress | null {
   if (!path.isAbsolute(sock) || path.basename(sock) !== `designtwin-${port}.sock` || sockLengthProblem(sock, platform)) return null;
-  return { ok: true, port, platform, sock, pipe: false, auth: null, dir: { path: path.dirname(sock), uid, make: false }, legacy: null };
+  return { ok: true, port, platform, sock, pipe: false, auth: null, dir: { path: path.dirname(sock), uid, make: false } };
 }
 
 /** The refusal when something that cannot prove the token holds the daemon's name: not ours, and nothing
@@ -355,17 +345,6 @@ function lookup(a: DaemonAddress, quiet = false): ReachableAddress | null {
   };
   if (!a.ok) return a.noToken ? null : warn(a.why);
   try { return checkedSock(a, false) === null ? null : a; } catch (e) { return warn(errMsg(e)); }
-}
-
-/** The socket of a daemon started by an earlier dtwin build, which listened directly in the tmpdir
- *  (<tmpdir>/designtwin-<port>.sock) — when a socket owned by this user is there and it is not the
- *  current location; otherwise null. Only ever used to stop that daemon or to name it in an error. */
-export function legacySock(a: DaemonAddress): string | null {
-  if (!a.legacy) return null;
-  const { sock, uid } = a.legacy;
-  let st: fs.Stats;
-  try { st = fs.lstatSync(sock); } catch { return null; }
-  return st.isSocket() && st.uid === uid ? sock : null;
 }
 
 // Newline-delimited JSON. JSON.stringify escapes literal newlines, so a bare "\n" is an unambiguous
@@ -983,13 +962,6 @@ export async function stop(at: DaemonAddress, waitMs = ANSWER_WAIT_MS): Promise<
   }
   const sock = checkedSock(at, false);
   return sock === null ? false : shutDown(sock, at.auth, waitMs);
-}
-
-/** Stops a live daemon from an earlier build (legacySock); returns its socket, or null when there is
- *  none. For `--stop` after stop() found nothing at the current location; throws as stop() does. */
-export async function stopLegacy(at: DaemonAddress, waitMs = ANSWER_WAIT_MS): Promise<string | null> {
-  const sock = legacySock(at);
-  return sock && await shutDown(sock, null, waitMs) ? sock : null;
 }
 
 /** What a bare connect finds at `at`: "yes", something takes it; "refused", the socket is there and nobody does (a crash
