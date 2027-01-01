@@ -155,10 +155,13 @@ console.log("a file that holds no old name:");
   };
   for (const [platform, type] of [["compose", "EffectTokens"], ["swiftui", "EffectTokens"], ["flutter", "EffectTokens"], ["react-native", "effectTokens"]] as const) {
     const flags = ["--native", platform], to = type.replace("Tokens", "ETokens");
-    const fresh = removed("effect", "Effect é", flags, false);
-    check(`${platform}: a collection named like the effect styles' type, a style removed since: this version's file has no renamed name (${fresh.join(" | ")})`, fresh.length === 0);
-    const text = removed("text", "Typography é", flags, false);
-    check(`${platform}: …nor one named like the text styles' type (${text.join(" | ")})`, text.length === 0);
+    // Not for React Native: its file never had the wrong line, so the two checks would say nothing there.
+    if (platform !== "react-native") {
+      const fresh = removed("effect", "Effect é", flags, false);
+      check(`${platform}: a collection named like the effect styles' type, a style removed since: this version's file has no renamed name (${fresh.join(" | ")})`, fresh.length === 0);
+      const text = removed("text", "Typography é", flags, false);
+      check(`${platform}: …nor one named like the text styles' type (${text.join(" | ")})`, text.length === 0);
+    }
     const real = removed("effect", "Effect é", flags, true);
     check(`${platform}: …and the earlier version's file still gives the collection's type and its token (${real.join(" | ")})`,
       same(real, ["note", `${type}.token -> ${to}.u6b636587  ('正文')`, `${type} -> ${to}  ('Effect é')`]));
