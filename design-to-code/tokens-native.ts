@@ -1052,6 +1052,8 @@ export function nativeNames(designSystem: TokensDoc | null | undefined, platform
   });
   const textType = freeTypeName("Typography", taken), effectType = freeTypeName("Effect", taken);
   const text = textModel(opts && opts.textStyles, designSystem, textType, quiet);
+  // The styles' types have a name a collection can have had (token-renames.ts NameRow.inUse), whether there are styles or not.
+  for (const [type, what] of [[textType, "text styles"], [effectType, "effect styles"]] as const) for (const name of new Set([of(type), type])) rows.push({ figma: what, name, inUse: true });
   for (const t of text) member(textType, t.source, t.id);
   if (p === "compose") for (const [family, id] of familyIds(text)) rows.push({ figma: `font ${family}`, name: id });
   for (const e of effectModel(opts && opts.effectStyles, designSystem, effectType, quiet)) member(effectType, e.source, e.id);

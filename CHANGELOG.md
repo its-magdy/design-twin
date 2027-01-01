@@ -134,6 +134,9 @@ list of merged PRs.
   is set (#560). They named the saved token, or `FIGMA_BRIDGE_TOKEN`, while the bridge read the file. The status JSON has
   a new `tokenFile`. A token file that is missing, unreadable or empty stops every bridge: status now says so (`problem`,
   no fingerprint) and doctor fails its token line, where both reported the next source as in use.
+- `tokens` over a native file that this version wrote no longer lists the type of the effect styles (`EffectTokens`) as
+  the earlier name of a collection named like it (`Effect é`, now `EffectETokens`) when a style was added or removed
+  since; the same for the text styles' type. Following that line renamed the styles' type in the code (#299).
 - The React Native token file lists a style's several shadows in the order `boxShadow` needs. React Native paints the
   first of the list on top, as CSS does, and Figma the last, so a style with two or more drop (or inner) shadows was
   stacked upside down. Those lists are now in reverse of Figma's, as in `tokens.css`; run `tokens --native react-native`

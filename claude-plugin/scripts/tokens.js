@@ -2679,6 +2679,7 @@ function nativeNames(designSystem, platform, opts) {
   });
   const textType = freeTypeName("Typography", taken), effectType = freeTypeName("Effect", taken);
   const text = textModel(opts && opts.textStyles, designSystem, textType, quiet);
+  for (const [type, what] of [[textType, "text styles"], [effectType, "effect styles"]]) for (const name of /* @__PURE__ */ new Set([of(type), type])) rows.push({ figma: what, name, inUse: true });
   for (const t of text) member(textType, t.source, t.id);
   if (p === "compose") for (const [family, id] of familyIds(text)) rows.push({ figma: `font ${family}`, name: id });
   for (const e of effectModel(opts && opts.effectStyles, designSystem, effectType, quiet)) member(effectType, e.source, e.id);
@@ -3122,8 +3123,10 @@ var typesAround = (x) => {
 function renamesOf(before, now, old, text, sameCatalog = false) {
   const rows = now.flatMap((n, i) => {
     const b = before[i];
-    return n && b && text.has(wordOf(n)) ? [{ b, n, changed: b.name !== n.name }] : [];
+    return n && b && !n.inUse && text.has(wordOf(n)) ? [{ b, n, changed: b.name !== n.name }] : [];
   });
+  const inUse = new Set(now.flatMap((n) => n && n.inUse ? [wordOf(n)] : []));
+  const earlierWords = new Set(before.flatMap((b) => b ? [wordOf(b)] : []));
   const changed = rows.filter((r) => r.changed);
   const isOf = (r, word) => {
     if (!r.n.commented) {
@@ -3163,7 +3166,8 @@ function renamesOf(before, now, old, text, sameCatalog = false) {
     if (word === wordOf(r.n)) return !mine && another() ? "no" : "maybe";
     const others = owners.get(word) ?? [];
     if (others.length && others.every((o) => wasElsewhere(o, word))) return "yes";
-    if (old.has(wordOf(r.n)) && (others.length > 0 || isOf(r, wordOf(r.n)) && !mine)) return "no";
+    const stylesType = inUse.has(word) && !earlierWords.has(wordOf(r.n));
+    if (old.has(wordOf(r.n)) && (others.length > 0 || stylesType || isOf(r, wordOf(r.n)) && !mine)) return "no";
     if (another() && !mine) return "no";
     return isRespelled(r.n.figma) && (!others.length || mine !== another()) ? "yes" : "maybe";
   };
