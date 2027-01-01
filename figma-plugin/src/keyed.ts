@@ -188,7 +188,7 @@ async function lookUpProps(old: OldNode<SceneNode>): Promise<HeldProps> {
   const ids = new Set(instances.filter(([n]) => !n.removed).flatMap(([n, s]) => swapsToLookUp(n, s, held)));
   await Promise.all([...ids].map(async (id) => {
     let c: BaseNode | null = null;
-    try { c = await figma.getNodeByIdAsync(id); } catch { c = null; }
+    try { c = await nodeById(id); } catch { c = null; }
     swaps.set(id, c && c.type === "COMPONENT" ? namesOf(c) : null);
   }));
   return held;

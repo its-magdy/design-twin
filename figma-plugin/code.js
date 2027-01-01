@@ -18763,7 +18763,7 @@
     await Promise.all([...ids].map(async (id) => {
       let c = null;
       try {
-        c = await figma.getNodeByIdAsync(id);
+        c = await nodeById(id);
       } catch {
         c = null;
       }
