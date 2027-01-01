@@ -331,5 +331,4 @@ open `design/export/<file>` verbatim, whichever layout you're looking at. Either
 - `design/export/variables.json` — full Figma variable snapshot (for the drift check).
 - `design/target.json` — the target stack config (optional; auto-detected if absent).
 - `profiles/<profile>.md` — how to translate the IR into a specific stack, bundled with this skill; the project's
-  `design/profile.md`, when it has one, is read after it and wins where the two differ (an older project's root
-  `profiles/<profile>.md` is read the same way).
+  `design/profile.md`, when it has one, is read after it and wins where the two differ.

@@ -10,7 +10,7 @@
 //   - Never overwrites. Every file it would write is skipped, and said so, if it already exists;
 //     .mcp.json is MERGED (an existing "figma" entry is left exactly as it is). The one exception is
 //     an entry of OURS that can no longer start (mcpEntryProblems: a bun or figma-mcp.ts that is gone or spelt through a versioned Homebrew Cellar folder,
-//     a Node-era `node …/dist/figma-mcp.js`, bun without its two flags, a `bunx @design-twin/dtwin mcp` that fetches the
+//     one that runs on Node, bun without its two flags, a `bunx @design-twin/dtwin mcp` that fetches the
 //     package at start-up): --mcp re-points that entry, under
 //     its own key and keeping its other fields, at this install — and says so (--dry-run only says so).
 //   - Needs no bridge, no plugin, no port: it only touches the project directory and the per-user
@@ -92,9 +92,8 @@ export const PROFILES = ["web-tailwind", "web-css-modules", "react-native", "swi
 // (bridge/src/figma-mcp.ts), so its tools surface as mcp__designtwin__figma_status etc.
 const MCP_KEY = "designtwin";
 
-// Is this .mcp.json entry Design Twin's server, under ANY key? It points at figma-mcp.{ts,js} (what
-// init writes: bridge/src/figma-mcp.ts — or the bridge/dist/figma-mcp.js / .mjs / .mts an older init
-// wrote), or runs `@design-twin/dtwin mcp` (the npx/bunx form — ours, but one init repairs; `designtwin` is the package's
+// Is this .mcp.json entry Design Twin's server, under ANY key? It points at figma-mcp.ts (what
+// init writes: bridge/src/figma-mcp.ts), or runs `@design-twin/dtwin mcp` (the npx/bunx form — ours, but one init repairs; `designtwin` is the package's
 // name before it moved under the npm org). One rule for init (don't double-register) and doctor (report it).
 const PACKAGE_NAMES: readonly string[] = ["@design-twin/dtwin", "designtwin"];
 // `env` is what a ${VAR} in the entry is read from (expandMcpVars): `"${DTWIN_MCP}"` can name the script too.
@@ -103,7 +102,7 @@ const isOurMcpEntry = (e: unknown, env: Env = process.env): boolean => {
   const args: unknown = e && typeof e === "object" ? (e as { args?: unknown }).args : undefined;
   return !!e && Array.isArray(args) && (args.some((a) => FIGMA_MCP_SCRIPT.test(expandMcpVars(String(a), env).text)) || (args.some((a) => PACKAGE_NAMES.includes(String(a))) && args.includes("mcp")));
 };
-const FIGMA_MCP_SCRIPT = /(^|[\\/])figma-mcp\.(mjs|mts|ts|js)$/;
+const FIGMA_MCP_SCRIPT = /(^|[\\/])figma-mcp\.ts$/;
 
 type Env = Record<string, string | undefined>;
 
@@ -167,7 +166,7 @@ function kegProblem(what: string, p: string): string[] {
 }
 
 /** What is wrong with an .mcp.json entry of OURS (isOurMcpEntry), one phrase each — empty when it will start: its command
- *  exists, it runs on Bun (not Node, not the old bridge/dist build), it names a server script (not a package bunx would
+ *  exists, it runs on Bun (not Node), it names a server script (not a package bunx would
  *  fetch), that script exists outside a bunx cache, neither is spelt through a versioned Homebrew Cellar folder, and bun gets the two flags before that script. The ONE rule for init (repair it) and doctor (report it). */
 function mcpEntryProblems(e: unknown, { exists = fs.existsSync, which = (c) => Bun.which(c), cwd = process.cwd(), env = process.env }: EntryProbe = {}): string[] {
   if (!isRecord(e) || typeof e.command !== "string" || e.command === "") return ["it has no `command`"];
@@ -200,9 +199,7 @@ function mcpEntryProblems(e: unknown, { exists = fs.existsSync, which = (c) => B
   const abs = path.resolve(cwd, script);
   const shownScript = spelt(rawArgs[i] ?? script, script);
   const scriptKnown = !expandMcpVars(rawArgs[i] ?? script, env).unset.length;
-  // figma-mcp.js / .mjs (bridge/dist, or the older bridge/figma-mcp.mjs) is the Node-era build: the package ships .ts now
-  if (/\.m?js$/.test(script)) out.push(`it points at the old Node build (${shownScript})`);
-  else if (scriptKnown && !exists(abs)) out.push(`its server script ${shownScript} does not exist`);
+  if (scriptKnown && !exists(abs)) out.push(`its server script ${shownScript} does not exist`);
   else if (scriptKnown) out.push(...kegProblem("its server script", abs));
   const cache = bunxCacheOf(abs);
   if (cache) out.push(`its server script is in a bunx cache (${cache}) that Bun replaces or deletes on its own`);
@@ -397,7 +394,7 @@ function plan(cwd: string, { mcp = false, mcpEntry, refuseMcp, probe, portEnv, t
       const mine = Object.keys(servers).find((k) => isOurMcpEntry(servers[k], probe?.env));
       const maybe = mine === undefined ? Object.keys(servers).find((k) => maybeOurMcpEntry(servers[k], probe?.env)) : undefined;
       // Ours, but it cannot start: a bun or a figma-mcp.ts that has since moved (a deleted clone, a Homebrew upgrade, a
-      // bunx cache Bun cleaned), a Node-era entry (`node …/bridge/dist/figma-mcp.js`), or one that starts only as long
+      // bunx cache Bun cleaned), an entry that runs on Node, or one that starts only as long
       // as bunx can fetch the package (`bunx @design-twin/dtwin mcp`). Left as is, Claude Code would
       // show a failed server and no tools; the one write that fixes it is re-pointing THAT entry, under its own key, at
       // this install. Every other field the user put on it (env, …) is kept.
@@ -474,8 +471,8 @@ function main(argv: string[]): void {
       "  plugin's per-user copy (`dtwin plugin install`; a repo checkout imports its own instead), then\n" +
       "  prints the steps left.\n\n" +
       "  --mcp      also register the Design Twin MCP server in ./.mcp.json (merged, never overwritten;\n" +
-      "             an entry of ours that can no longer start — a moved bun or figma-mcp.ts, a Node-era\n" +
-      "             entry — is repaired in place, and the output says so)\n" +
+      "             an entry of ours that can no longer start — a moved bun or figma-mcp.ts, one run\n" +
+      "             on Node — is repaired in place, and the output says so)\n" +
       "  --dry-run  print what would happen; write nothing (no token is created either)\n\n" +
       "  Never overwrites an existing file."
     );

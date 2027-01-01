@@ -255,7 +255,7 @@ It needs no bridge, plugin or free port. It never overwrites: an existing `targe
 `designtwin` entry in `.mcp.json` (or this server already registered under any other name), or an
 unparseable `.mcp.json` are all left alone and reported. The one exception is an entry of **ours** that
 can no longer start — its `bun` or `figma-mcp.ts` is gone (a deleted clone, a `brew upgrade` that removed
-the versioned bun it named), or it is a Node-era entry (`node …/bridge/dist/figma-mcp.js`), or bun runs it
+the versioned bun it named), or it runs on Node, or bun runs it
 without `--no-install --no-env-file`, or it names a versioned Homebrew folder that the next `brew upgrade` deletes, or it runs the package by name (`bunx @design-twin/dtwin mcp`, which fetches it
 from the registry or Bun's cache at every start): `--mcp` re-points that entry, under its own key and keeping its other
 fields, at this install, and prints `REPAIRED …` with what was wrong (`--dry-run` only prints it). The entry
@@ -441,7 +441,7 @@ open file is seen), then each file's `hello` (so it is named).
    found, the age of the last export (its newest stamp; stale past 24h), **which Figma files that export mixes**, the component map
    (`design/codeconnect.local.json`), and the `.mcp.json`
    registration (a legacy `figma` key still works; new setups use `designtwin`). A registered entry that
-   cannot start — its command or `figma-mcp.ts` missing, Node-shaped (`node`, a `bridge/dist` script), bun
+   cannot start — its command or `figma-mcp.ts` missing, Node-shaped (`node`, `npx`), bun
    without `--no-install --no-env-file`, a path in a versioned Homebrew folder, a script in a `bunx` cache, or the package run by name
    (`bunx @design-twin/dtwin mcp`) — is a ✗ naming `dtwin init --mcp`,
    which repairs it. `${VAR}` and `${VAR:-default}` in the entry are expanded the way Claude Code does it; a variable not
