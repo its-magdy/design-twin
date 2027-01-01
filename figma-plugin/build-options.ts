@@ -6,13 +6,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import esbuild, { type BuildOptions } from "esbuild";
-// Finding 327: the plugin reported no version at all, so a stale bundle in Figma (several fixes live
-// in code.js — SVG normalisation, case-folded asset names) couldn't be told apart from a fresh one:
-// `code.js`'s own mtime and the plugin instance's startedAt can land in the same minute either way.
-// Baked in at BUILD time (not read from manifest.json — Figma's manifest schema doesn't define a
-// `version` key, and nothing enforces it staying in sync with package.json if it were just a stray
-// field) so the running bundle always reports the version it was actually built from, not whatever a
-// human last remembered to type somewhere.
+// Baked in at BUILD time, so the running bundle always reports the version it was actually built from and a stale
+// bundle in Figma is told apart from a fresh one. Not read from manifest.json: Figma's manifest schema doesn't
+// define a `version` key.
 import pkg from "./package.json" with { type: "json" };
 
 export const PLUGIN_VERSION = pkg.version;

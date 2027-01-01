@@ -53,10 +53,6 @@ function contentHash(a: { base64?: string; text?: string }): string {
   return (h >>> 0).toString(16).padStart(8, "0") + "-" + src.length.toString(36);
 }
 
-// Per-run: content hash -> the file already written for it, and taken basename -> the hash that owns
-// it — the run's own tables (run.ts Run.assetFiles), so a new run starts with none and a settled one
-// drops them with its payloads.
-
 // A Figma layer name is often a path (`icons/linear/arrow-down`, `Linear / School / Award`) and may be
 // empty, emoji-laden or whitespace-padded. Take the LAST segment — that is the icon's actual name —
 // and fall back to the node id when nothing usable survives.
@@ -143,9 +139,6 @@ function imageFormat(b: Uint8Array): AssetFormat {
   return "bin";
 }
 
-// figma.getImageByHash / Image.getSizeAsync / Image.getBytesAsync are all real, non-optional members
-// (plugin-api.d.ts: PluginAPI.getImageByHash ~1705, Image ~12667) — `typeof === "function"` guards
-// would be unreachable; try/catch is used instead.
 export function collectSourceImage(hash: string | undefined | null): Promise<{ w: number; h: number } | undefined> {
   if (!hash) return Promise.resolve(undefined);
   const sizes = run().imageSizes;
@@ -273,8 +266,6 @@ export async function collectAsset(node: SceneNode, hidden: boolean, policy: Ass
   const hasImage = !!fills && fills.some((f) => f.type === "IMAGE" && f.visible !== false && f.opacity !== 0) && !(kids && kids.length > 0);
   // exportAsync flattens the WHOLE subtree into one SVG, so only treat a container as an icon/asset
   // when it's genuinely graphic: name matches AND it's icon-sized AND has no text descendant.
-  // `findOne` (PluginAPI.findOne on ChildrenMixin) is real and typed on every ICON_CONTAINER_TYPES
-  // member (FRAME/INSTANCE/GROUP/COMPONENT all have children) — no cast needed.
   let iconLike = false;
   if (
     ICON_CONTAINER_TYPES.has(node.type) &&
@@ -300,12 +291,8 @@ export async function collectAsset(node: SceneNode, hidden: boolean, policy: Ass
     }
   }
   // --no-assets: bail out HERE — after the full export decision (isVector / iconLike / hasImage) is
-  // known, but before any exportAsync. Deciding earlier, off a hand-rolled copy of the predicate, got
-  // both halves wrong: it missed `iconLike` containers, so the count undercounted the real exports,
-  // and returning `undefined` for them let serialize recurse into an icon's vector guts instead of
-  // stopping at the leaf the normal run produces. That expanded the tree (measured 4.3x larger and
-  // 41 -> 161 nodes on a 40-icon sheet), breaking this flag's documented promise that structure is
-  // unaffected — and inflating the very payload it exists to shrink. One decision, both paths.
+  // known, but before any exportAsync, so the count is the real exports' and an icon stays the leaf the
+  // normal run produces (this flag's documented promise: structure is unaffected). One decision, both paths.
   // A walk whose doc has no asset path (policy "none" — the catalog's variant walk) makes the same leaf, but it is
   // no --no-assets skip: the run never asked for one, so it is not counted (nor noted) as one. It asks nothing else:
   // its tree is the same with and without the flag as it is.
@@ -331,9 +318,8 @@ export async function collectAsset(node: SceneNode, hidden: boolean, policy: Ass
     return { skipped: true };
   }
   // A hidden graphic: same decision point, same leaf shape, so the tree is identical whether the
-  // layer is shown or not. Asking exportAsync anyway came back without an `<svg`, and the geometry
-  // fallback then shipped a hidden icon's paths (or a container's background square) as if they
-  // were a degraded VISIBLE vector — "N % fell back to raw geometry" on every screen.
+  // layer is shown or not. exportAsync would come back without an `<svg`, and the geometry fallback would
+  // ship a hidden icon's paths as if they were a degraded VISIBLE vector.
   // One that draws nothing even when shown never gets here (above), so it is never a "hidden graphic" the
   // bridge could hand a twin's file.
   if (hidden && graphic) {
@@ -353,10 +339,7 @@ export async function collectAsset(node: SceneNode, hidden: boolean, policy: Ass
     let svg: string | null = null;
     let reason = "empty/invalid SVG";
     try {
-      // Every VECTOR_TYPES/ICON_CONTAINER_TYPES member has ExportMixin (DefaultShapeMixin and
-      // DefaultFrameMixin both extend it) — the guard is always true on this path, but narrows the
-      // SVG_STRING overload (nodes/exportasync docs: exportAsync(settings) is overloaded per
-      // `format`, and only the `SVG_STRING` overload returns `Promise<string>`) without a cast.
+      // Always true on this path; the guard narrows the SVG_STRING overload without a cast.
       if ("exportAsync" in node) svg = await node.exportAsync({ format: "SVG_STRING" });
     } catch (e) {
       reason = errMsg(e);
@@ -467,9 +450,6 @@ export async function collectFallback(node: SceneNode): Promise<string | undefin
 
 // Dev-Mode resource links (Jira / GitHub / Storybook URLs pinned to nodes). Node-level + async, so
 // call ONCE per exported root with includeChildren (never per-node — that would be O(nodes) round-trips).
-// getDevResourcesAsync is declared on DevResourcesMixin, which BaseNodeMixin extends (plugin-api.d.ts
-// ~6220/~6444) — every BaseNode has it for real, so a `typeof === "function"` probe would be
-// unreachable; a try/catch is used instead. See developers.figma.com/docs/plugins/api/properties/nodes-getdevresourcesasync/.
 export async function devResources(node: BaseNode): Promise<IrDevResource[] | undefined> {
   if (!node) return undefined;
   try {

@@ -1288,10 +1288,6 @@ function addInstance(bx: ExpectBuild, n: IrNode, frameId: string | undefined): v
 }
 /** one interaction row per action of each of the node's reactions, tied to the node's file */
 function addReactions(bx: ExpectBuild, n: IrNode, sourceFile: string | undefined): void {
-  // The interaction graph is already in the export, keyed by node id — the richest input in the
-  // whole IR and the one nothing verified. The real shape is
-  // `reactions[].actions[]` (plural on both), with `trigger` a plain string — see
-  // figma-plugin/src/prototype.ts.
   for (const r of Array.isArray(n.reactions) ? n.reactions : []) {
     const trigger = triggerOf(r);
     for (const a of actionsOf(r)) {
@@ -1382,7 +1378,6 @@ function namesOtherFile(sib: ScreenDoc, resolved: string | null): boolean {
 // equals the spec's own is left out (the probe's tag-shared-path finds it already). Rebuilt from the CURRENT
 // siblings at every --expect (sublayer id stability is undocumented). Known misses: a renamed layer, a
 // repeated name inside the instance (e.g. same-named menu items), a shell instantiated twice on one screen.
-// Each sibling export is read from disk once per --expect: this pass and the overlay pass below share the memo.
 function addAliases(bx: ExpectBuild, specById: Map<string, VerifySpec>): void {
   const ownRootIds = new Set(bx.roots.map((r) => r.id));
   const specSuffixes = new Set(bx.nodes.map((n) => idSuffix(n.nodeId)).filter((x): x is string => x !== null));

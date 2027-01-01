@@ -533,8 +533,6 @@ function outermost(n: BaseNode): BaseNode {
   return top;
 }
 
-// ---------------------------------------------------------------- what a designer set by hand inside an instance
-
 /** The plain fields of an instance's layer that are set back as they were. */
 const HAND_FIELDS: readonly string[] = ["visible", "opacity", "blendMode", "fills", "strokes", "strokeWeight", "strokeAlign", "effects", "cornerRadius", "topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius",
   "itemSpacing", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft"];
@@ -591,8 +589,6 @@ async function handsBack(h: Hands, allowed: () => boolean, pass: RestorePass, ke
   }
 }
 
-// ---------------------------------------------------------------- what an op can move
-
 const SIZE_TOKENS: readonly string[] = ["width", "height", "minWidth", "maxWidth", "minHeight", "maxHeight", "itemSpacing", "counterAxisSpacing", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft"];
 /** Whether a patch can change the size of its layer, or of what is in it. */
 function resizes(n: SceneNode, set: PatchSet): boolean {
@@ -612,8 +608,6 @@ export const moveReach = (m: MoveTarget): Reach => (inDocument(m.node) && inDocu
 /** The sources among `list` whose new value moves the layers that follow: not a colour, a paint or an effect. */
 export const moving = (list: readonly FollowedSource[]): FollowedSource[] => list.filter((s) => ("variable" in s ? s.variable.resolvedType !== "COLOR" : "style" in s ? s.style.type === "TEXT" : false));
 const sourceId = (s: FollowedSource): string => ("variable" in s ? s.variable.id : "style" in s ? s.style.id : s.component.id);
-
-// ---------------------------------------------------------------- the batch's own record
 
 /** How often an op reads all the layers it can move, at its changes and awaits. One on hundreds of layers would read them all
  *  hundreds of times: past this, each change reads its own layer, and all of them are read once the op is done. */

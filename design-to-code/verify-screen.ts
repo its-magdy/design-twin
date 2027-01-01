@@ -1,25 +1,8 @@
 // verify-screen.ts — turn "looks right" into a per-node number, and refuse to say "pass" without one.
 //
-// The live run shipped three verification passes totalling ~42 minutes, all of which returned
-// "pass"/"verified", against a build where an independent measurement pass then found ~35% of sampled
-// values wrong. Not rounding — real errors: a heading rendered at the page-title style
-// instead of its own, an empty-state body at 16px/#d4d4d4 where the export says 14px/#a0a0a0, a status
-// chip with its fill token never applied, a modal at radius 20 against a spec of 12, and two toolbar
-// components never built at all. The verifiers compared screenshots and structure; nothing compared
-// the numbers, so anything wrong-but-plausible passed.
-//
-// The root causes were all mechanical, and so are the fixes here:
-//
-//   (a) The spec was PARAPHRASED. The builder's own EmptyState.tsx comment asserted "heading 20/Semi
-//       Bold, subtitle 16/Regular" — which contradicts the export — and that comment is presumably
-//       how the bug got written. So `--expect` emits the spec as DATA, read straight off the node
-//       tree. Nobody retypes a number that a file already holds.
-//   (b) There was no per-node comparison at all. `--compare` diffs measured computed styles against
-//       that spec, field by field, with an explicit tolerance per field.
-//   (c) Verdicts were prose in a chat hand-back, so nothing could be audited or re-run.
-//       Every run writes <screen>.report.json, and `pass` is computed from it, never asserted.
-//   (d) Coverage and interactions were never checked. A screen can match every
-//       pixel and still be a dead mockup with two components missing.
+// `--expect` emits the spec as DATA, read straight off the node tree. `--compare` diffs measured computed styles
+// against it, field by field, with an explicit tolerance per field, and writes <screen>.report.json: `pass` is
+// computed from it, never asserted.
 //
 // Two commands, one CLI. What they must agree on (tolerances, fields, measured keys, schemas) is defined once in
 // verify-shared.ts so the expectation format and the comparison never drift; the expectation is built in verify-expect.ts,
@@ -86,9 +69,6 @@ function runStatusNote(base: string, now = Date.now()): string | null {
     `its measured/report files are partial`;
   return `a run of ${name} (run ${st.runId}) is in progress — phase ${st.phase}${detail}${Number.isFinite(age) ? `, ${Math.round(age / 1000)} s ago` : ""}; it measures against the expectation it started with`;
 }
-
-// a replaced expectation's previous bytes, one generation (overwritten). Never `*.expected.json`, so nothing that
-// reads a verify dir's sets (verify-sets.ts, verify-build's report lookup, the run's expectation) takes it for a live one.
 
 /** Why several exports cannot be checked as one flow; null: they can. Each has to hold a screen, and no node id may be in
  *  two of them (two Figma files can use one id, or one export lies inside another): the build is matched by node id, so

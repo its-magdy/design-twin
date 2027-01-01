@@ -168,8 +168,6 @@ const fileNames = (clients: ClientRowLike[] | null | undefined) => (clients || [
 // command. `pluginStale` is computed server-side (server-core.ts's `describe()`), so doctor doesn't
 // duplicate the version-compare logic; it just relays whichever client(s) are behind.
 function connectedDetail(clients: ClientRowLike[] | null | undefined, prefix: string): { detail: string; next?: string } {
-  // daemonRowStalenessNote comes from staleness.ts, NOT server-core: server-core is only loaded for the
-  // plugin probe (this file's header), and staleness.ts is a plain static import.
   const detail = `${prefix}: ${fileNames(clients)}`;
   const stale = (clients || []).map((c) => c.pluginStale).filter((n): n is string => Boolean(n));
   // A row with no `pluginVersion` KEY at all (not merely a `null` value) means it came from a
@@ -497,7 +495,6 @@ function checkDaemonPlugin(st: DaemonStatusView, waited?: number): Check {
     return fail("plugin", "Figma plugin", waited ? `the daemon is running, but no plugin connected to it within ${waited}s` : "the daemon is running, but no plugin is connected to it",
       `${runPlugin}; if its window says the token is wrong, ${pasteToken}${waited ? "" : "; `--wait 30` waits for it"}`);
   }
-  // daemonRowStalenessNote: staleness.ts, not server-core — see connectedDetail's comment
   const c = connectedDetail(st.clients, "connected (through the daemon)");
   // Two independent kinds of stale, either one is a warn: a stale PLUGIN bundle (pluginStale, set by an up-to-date
   // daemon that saw a version-less/old `hello`), or the DAEMON itself predating version reporting (its rows have no

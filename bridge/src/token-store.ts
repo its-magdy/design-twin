@@ -1,10 +1,8 @@
 // Where the bridge token LIVES between runs — the one place that knows the path, the precedence,
 // and the file's permissions.
 //
-// The token is not env-var-or-nothing: `server-core.ts` reads FIGMA_BRIDGE_TOKEN, and minting a fresh
-// random one PER RUN and printing it would leave the plugin's saved token wrong on the very next `dtwin`,
-// so the user would re-paste forever. The fix is not a better banner, it's persistence: generate once,
-// store it, reuse it.
+// The token is stored, not minted per run: a fresh one each time would leave the plugin's saved token wrong on
+// the very next `dtwin`.
 //
 // Deliberately dependency-free. `env-paths` is the usual answer for per-OS config dirs, but the logic is
 // ~15 lines, so it lives here rather than costing a dependency.
@@ -108,7 +106,7 @@ export interface TokenStatus {
 const APP = "design-twin";
 const FILE = "bridge-token";
 
-// 24 bytes = 192 bits from the OS CSPRNG, hex-encoded. Matches what server-core minted before.
+// 24 bytes = 192 bits from the OS CSPRNG, hex-encoded.
 export const generate = (): string => crypto.randomBytes(24).toString("hex");
 
 // Per-OS config directory.

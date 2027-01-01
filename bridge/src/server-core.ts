@@ -58,13 +58,9 @@ import { exitFlushed } from "./stdio.ts";
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1"]);
 
-// Compare the SHA-256 digests, not the raw tokens. timingSafeEqual throws on unequal lengths, so the
-// previous `ba.length === bb.length && ...` guard short-circuited before the constant-time compare
-// and leaked the token's LENGTH through timing. Hashing first makes both sides a fixed 32 bytes, so
-// every comparison takes the same path regardless of what was presented.
-// Strings only: an earlier `unknown` signature ran String() on both sides, so a null TOKEN (a failed
-// resolution) would have compared equal to the literal token "null". The expected token is narrowed
-// to a real string once, in createBridge, and threaded through its checks.
+// Compare the SHA-256 digests, not the raw tokens: timingSafeEqual throws on unequal lengths, and a length
+// check before it leaks the token's LENGTH through timing. Hashing makes both sides a fixed 32 bytes.
+// Strings only: String() on an unresolved (null) token would compare equal to the literal token "null".
 function safeEqual(a: string, b: string): boolean {
   const ha = crypto.createHash("sha256").update(a).digest();
   const hb = crypto.createHash("sha256").update(b).digest();
@@ -773,10 +769,8 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
     setTimeout(() => { try { ws.terminate(); } catch { /* already gone */ } }, 2000).unref();
   }
 
-  // Every connection is kept. The previous single-socket rule terminated the incumbent here, which
-  // made two open Figma files fight: the displaced plugin's auto-reconnect immediately stole the
-  // bridge back, and the two ping-ponged forever (observed live). Admitting both removes the
-  // contention rather than arbitrating it.
+  // Every connection is kept: if a new one displaced another, two open Figma files would fight, each
+  // plugin's auto-reconnect stealing the bridge back from the other.
   function register(ws: BridgeSocket): void {
     ws.data.auth = "ok";
     const entry = registry.add(ws);
@@ -920,9 +914,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
     const entry = ws.data.entry;
     if (!entry) return; // a bad-token or never-authenticated socket: never registered, nothing in flight
     const connId = entry.connId;
-    // Only forget THIS connection. A single-socket guard (`socket === ws`)
-    // would do the same job by accident; with a registry it has to be explicit, or one file closing
-    // its plugin window would drop the entry a different file is actively using.
+    // Only forget THIS connection: another file may be using its own.
     registry.remove(entry);
     said.over(connId);
     const label = entry.file ? ` (${entry.file})` : "";
@@ -940,9 +932,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
              ` window was closed). Check Plugins → Development → Open Console in Figma.`;
     }
     // Fail in-flight requests fast instead of hanging until their timeout — but ONLY the ones sent to
-    // the socket that just died. Rejecting the whole map (as a single-client bridge could, when the
-    // whole map could only ever belong to one socket) would abort a long export running happily
-    // in ANOTHER file because an unrelated one closed its plugin window.
+    // the socket that just died: a long export may be running happily in ANOTHER file.
     pending.lost(connId, () => new Error(why));
   }
 
@@ -1055,7 +1045,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
   // so a caller that only wants "is it up yet" cannot leak an unhandled rejection.
   // Bun.serve binds synchronously (it throws on a held port), but the failure is still reported a turn
   // later, as node:http's 'error' event was: createBridge() returns first, so a caller that keeps the
-  // bridge (figma-mcp's resolveHolder) has it in hand when onListenError runs, and can close() it.
+  // bridge (bridge-holder.ts openBridge) has it in hand when onListenError runs, and can close() it.
   const listening = server ? Promise.resolve() : new Promise<void>(() => {});
   if (bindError) {
     const e = bindError;
@@ -1156,7 +1146,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
   //   waitMs      > 0: wait for `target` first, with that connect window (awaitClient) — the MCP server passes it
   //               for a named `client`, the daemon for a request that carries a connect window. Without it the
   //               target is resolved against whatever is connected now — once the bridge has settled.
-  //   stallMs     > 0: the stall check (see STALL_POLL_MS above) — the one-shot CLI's own bridge only.
+  //   stallMs     > 0: the stall check (see above) — the one-shot CLI's own bridge only.
   //   onProgress  every progress tick the chosen connection sends while this request is in flight.
   //   signal      the caller giving up. Already aborted, or aborted during the wait → rejects with the signal's
   //               reason when that is an Error of the caller's own, else "request aborted before it was sent",
@@ -1251,11 +1241,9 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
     });
   }
 
-  // Shut the server down so the process can exit ON ITS OWN. Without this a caller's only way out was
-  // process.exit(), which on a PIPE discards whatever stdout hasn't flushed — stdout is async for pipes
-  // (seen under Node, before the Bun port), so a large `--list` payload was silently cut at one 64KB
-  // pipe buffer (measured: 369,799 bytes written, 65,536 delivered). Letting the event loop drain instead is the only fix
-  // that keeps the whole payload; the WS server is what was holding the loop open, so it has to go.
+  // Shut the server down so the process can exit ON ITS OWN: process.exit() on a PIPE can discard whatever
+  // stdout hasn't flushed, cutting a large `--list` payload at one pipe buffer, and the WS server holds the
+  // event loop open.
   function close(): void {
     clearInterval(heartbeat);
     // Cancel frames FIRST, while the sockets are still open: every request still pending here is work
@@ -1285,7 +1273,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
     server = server6 = null;
   }
 
-  /** The port actually bound — `port` itself, except under createBridge(0) or DT_TEST_EPHEMERAL_PORT
+  /** The port actually bound — `port` itself, except under DT_TEST_EPHEMERAL_PORT
    *  (an ephemeral one); null when the bind failed or after close(). Test seam: a suite binds port 0 and
    *  dials this, so it never collides with a live bridge or a concurrent run. */
   const boundPort = (): number | null => server?.port ?? null;

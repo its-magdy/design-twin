@@ -1,11 +1,9 @@
 // hints.ts — the next-step sentences every front-end prints when the plugin is not there, not chosen, or refused,
 // and the one way whoami says who holds the bridge.
 //
-// The CLI, the MCP server, doctor, init and the install step used to word these each their own way ("Open the file
-// in Figma and run the plugin.", "run \"Design Twin\" (Plugins → Development)", the full menu path, …), and a fix to
-// one wording (or to the menu path) had to be made by hand at every site. Each step is one sentence here; callers
-// put it into their own message. A docs suite (test/hints-docs.test.ts) checks that the README, docs/setup.md and the
-// help and extract skills quote PLUGIN_MENU, so the docs cannot drift from what the tools say either.
+// Each step is one sentence here; callers put it into their own message. A docs suite (test/hints-docs.test.ts)
+// checks that the README, docs/setup.md and the help and extract skills quote PLUGIN_MENU, so the docs cannot
+// drift from what the tools say either.
 //
 // Pure, and a leaf (only a type import): staleness.ts, doctor and init load it without loading the bridge.
 import type { RouteConnection } from "./route.ts";

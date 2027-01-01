@@ -276,10 +276,7 @@ export function createServedSession(bridge: DaemonBridge, o: ServedSessionOption
       // The daemon owns the bridge, so it is the only side that can see WHICH files are
       // connected — a CLI process routing through it has no socket of its own to ask.
       clients: typeof bridge.listClients === "function" ? bridge.listClients() : [],
-      // The socket stats too. `dtwin whoami` documents "socket uptime, and how many times a
-      // new connection displaced an earlier one", but with a daemon in front the CLI has no
-      // bridge of its own to read it from, so it could only tell the reader to run a different
-      // command. The daemon has it. One extra field and the documented output is real.
+      // The socket stats too: behind a daemon the CLI has no bridge of its own to read them from.
       connection: typeof bridge.connectionInfo === "function" ? bridge.connectionInfo() : null,
       // Reported in ms, not rounded minutes: a sub-minute window (used by the tests, and a
       // legitimate choice) rounded to "0" reads as "disabled", which is the opposite of true.

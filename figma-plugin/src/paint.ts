@@ -204,7 +204,7 @@ export async function simplifyFills(
         o = paintExtras(future, { type: future.type.toLowerCase() } as IrPaint);
       }
       // Paint-level variable bindings (e.g. a solid fill's color bound to a token). Per
-      // https://developers.figma.com/docs/plugins/api/Paint/ (fetched during this port) and the
+      // https://developers.figma.com/docs/plugins/api/Paint/ and the
       // typings, only SolidPaint (and ColorStop, handled above) carries `boundVariables` — the other
       // paint types never have this field, so there is nothing to read for them.
       const pbv = f.type === "SOLID" ? await resolveBoundMap(f.boundVariables) : undefined;
@@ -232,11 +232,7 @@ export async function simplifyStrokes(node: SceneNode): Promise<IrStrokes | unde
   const strokeWeight = strokeNode.strokeWeight;
   if (strokeWeight === 0) return undefined; // a paint with no width draws nothing: a colour alone would read as a border
   const out: IrStrokes = {};
-  // `colors` holds COLORS. It must not fall back to the paint's type name for anything non-solid: a
-  // gradient border would emit the string "gradient_linear" in a field consumers read as a hex — pushing
-  // "is this element a color or a type name?" onto every codegen profile. Non-solid stroke paints are
-  // described by `paints` below (stops/transform/hash/opacity/blend and all), which is strictly more
-  // information, so the type-name fallback carried nothing the record didn't already have.
+  // `colors` holds COLORS, never a paint's type name: non-solid stroke paints are described by `paints` below.
   const solids = vis.filter((s) => s.type === "SOLID");
   if (solids.length) out.colors = solids.map(solidHex);
   const others = vis.filter((s) => s.type !== "SOLID"); // the solids are in `colors`: never listed twice
@@ -269,9 +265,7 @@ export async function simplifyStrokes(node: SceneNode): Promise<IrStrokes | unde
   // this port) and node_modules/@figma/plugin-typings/plugin-api.d.ts ~L8669-8697, the real shape is a
   // union: PresetVariableWidthStrokeProperties `{widthProfile}` (one of the 6 named presets, no points)
   // or CustomVariableWidthStrokeProperties `{widthProfile:'CUSTOM', variableWidthPoints:[{position,width}]}`.
-  // The old `.strokeWeightProfile.mapping[].position/.value` read used field names that don't exist on
-  // this type and was always undefined at runtime — this is a behaviour fix, not a no-op rename: emit
-  // `profile` always, and `points` (from `variableWidthPoints`) only for the CUSTOM branch.
+  // Emit `profile` always, and `points` (from `variableWidthPoints`) only for the CUSTOM branch.
   const vw = n.variableWidthStrokeProperties;
   if (vw && vw.widthProfile) {
     const variableWidth: NonNullable<IrStrokes["variableWidth"]> = { profile: lower(vw.widthProfile) };

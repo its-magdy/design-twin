@@ -107,10 +107,8 @@ async function mainOf(inst: InstanceNode): Promise<ComponentNode | null> {
 
 // The display name of a main component. For a VARIANT, the useful name is the COMPONENT SET's
 // ("Button"), not the variant's ("Size=md, State=hover").
-// CRITICAL: for a REMOTE main, `.parent` MAY BE NULL (plugin-api.d.ts:6092 — a library component is
-// not necessarily materialised inside a parent in this document). Optional-chaining it is not
-// defensive padding, it is the documented shape. A crash here would have taken out the whole catalog
-// for exactly the files this module exists to serve.
+// For a REMOTE main, `.parent` MAY BE NULL (plugin-api.d.ts:6092 — a library component is
+// not necessarily materialised inside a parent in this document).
 function mainNames(main: ComponentNode): { name: string; variantOf?: string } {
   const parent = main.parent || null;
   if (parent && parent.type === "COMPONENT_SET") return { name: parent.name, variantOf: main.name };
@@ -161,7 +159,6 @@ function aggregateFromInstances(instances: InstanceNode[]): Record<string, Compo
   return nonEmpty(props);
 }
 
-// ---------------------------------------------------------------- the catalog
 // Every LIBRARY (remote) component this file uses, deduped by publish key.
 // Deduped by `.key` and NOT by name: two libraries can ship a "Button", and a component that was
 // renamed in the library still has to merge with its older instances. The key is the durable identity.
@@ -217,7 +214,6 @@ export async function collectLibraryComponents(sinkIn?: (m: string) => void): Pr
   return out;
 }
 
-// ---------------------------------------------------------------- the library discovery call
 // Variable collections per enabled library. Wrapped whole: a missing "teamlibrary" permission and a
 // plan without shared libraries BOTH throw here, and neither is a reason to fail the call — the
 // component half below works regardless and is the half that needs no permission at all.
@@ -236,9 +232,8 @@ async function libraryVariableCollections(sink: (m: string) => void): Promise<Ma
   if (!collections || !collections.length) {
     // NOT an error. Libraries can only be enabled from the Figma UI (Assets > Libraries), never via
     // the API, so "none enabled" is the default state of a fresh file and must read as such.
-    // Scoped to what this call actually answers. Worded as a flat "no libraries are enabled" it
-    // contradicted the "LIBRARIES (2)" printed immediately below, whose rows come from the COMPONENT
-    // side and from this file itself — two true statements that read as one lie.
+    // Scoped to what this call answers: the "LIBRARIES (2)" printed right below comes from the COMPONENT side
+    // and from this file itself, and a flat "no libraries are enabled" would contradict it.
     sink(
       "no team libraries are enabled for this file, so no library VARIABLE collections are listed — " +
         "any rows below come from this file itself or from components it consumes. Enable libraries in " +
@@ -356,8 +351,3 @@ export async function listLibraries(): Promise<ListLibrariesReply> {
 
   return { exportedAt: exportedAt(), ...ifDefined("file", (figma.root && figma.root.name) || undefined), libraries, warnings };
 }
-
-// No test-surface global here: main.ts imports listLibraries/collectLibraryComponents and exposes
-// them on the single `__designExport` namespace alongside every other entry point. A second global
-// registered from this module would be a parallel surface for the harness to keep in sync — and the
-// repo has already paid for parallel lists of the same thing once (see bridge/src/read-opts.ts).

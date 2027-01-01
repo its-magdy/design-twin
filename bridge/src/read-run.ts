@@ -2,9 +2,7 @@
 // relayed, cancellable, timed, and its reply stamped with WHICH connected Figma file answered (source-stamp.ts) before
 // anything can write it out.
 //
-// Both front-ends ran this sequence themselves — the MCP server's pull() and the CLI's timed send plus timedWrite —
-// each with its own clock, its own reading of the plugin's progress ticks, and its own `stampSource(...)` call that
-// nothing made it remember. What is left to them is delivery: the CLI prints and writes (figma-pull.ts), the MCP server
+// What is left to the front-ends is delivery: the CLI prints and writes (figma-pull.ts), the MCP server
 // decides inline / written / refused (delivery.ts) and turns ticks into progress notifications.
 //
 // The rules it owns:

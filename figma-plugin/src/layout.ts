@@ -148,8 +148,6 @@ export function layout(node: SceneNode): LayoutSpec | undefined {
   }
   if (n.layoutMode === "GRID") {
     // Real grid geometry — track counts + per-axis gaps (itemSpacing is NOT the grid gap).
-    // Padding is derived here rather than above the branch: the flex path never used this copy —
-    // flexIntent builds its own from the same four fields — so two expressions had to stay in step.
     const g: LayoutSpec = { display: "grid" };
     const pad = [n.paddingTop, n.paddingRight, n.paddingBottom, n.paddingLeft].map((p) => round(p)); // [top, right, bottom, left]
     if (pad.some((p) => p)) g.padding = pad;

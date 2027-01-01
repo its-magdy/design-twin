@@ -1,13 +1,8 @@
 // bridge-holder.ts — find the bridge's owner, or take the bridge and share it: one module for the three ways a
 // process reaches the plugin.
 //
-// Port 8787 has one owner. Every front-end used to work out for itself whether a daemon already held it, when to
-// open a bridge of its own, whether to publish that bridge on the daemon socket, and how to let go — three times,
-// with three startup orders and teardowns (the CLI's one-shot session, `dtwin serve`, and the MCP server, whose
-// version kept five module globals, an in-flight memo against a double bind, and read the daemon's frame counters
-// across the seam to decide whether it could exit). Here it is once. A front-end picks a LIFETIME and supplies its
-// events; the holder hides probe-or-bind, publishing on the daemon socket, whether others used it, the idle
-// window, and releasing exactly once.
+// Port 8787 has one owner. A front-end picks a LIFETIME and supplies its events; the holder hides probe-or-bind,
+// publishing on the daemon socket, whether others used it, the idle window, and releasing exactly once.
 //
 //   one-shot  a CLI command: the running daemon when there is one, else a bridge of its own for as long as the command
 //             runs, published on the daemon socket meanwhile, so that a second command or session shares it. release()

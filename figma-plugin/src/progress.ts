@@ -12,11 +12,9 @@
 import { ifDefined } from "../../bridge/src/json-util.ts";
 import { activeRun } from "./run";
 
-// ---------------------------------------------------------------- what this module posts to the UI
 // The posts' types are the UI <-> main-thread contract's (messages.ts), where the window's relay reads them too.
 import type { Phase, ProgressCounters, ProgressPost, RunSource } from "./messages.ts";
 
-// ---------------------------------------------------------------- the cancellation error
 /** The message a cancelled run fails with. The BRIDGE sees this string VERBATIM: main.ts turns a
  *  thrown error into the `error` field of `bridge-result`, which the iframe forwards to the socket, so
  *  the CLI/MCP prints exactly this. It is therefore written for someone reading a terminal — it has to
@@ -65,7 +63,6 @@ export function failureOf(e: unknown): RunFailure {
   return m[ABANDONED] === true ? "abandoned" : m[CANCELLED] === true ? "cancelled" : "failed";
 }
 
-// ---------------------------------------------------------------- the run being tracked
 /** Who asked for this run. `source` is what lets the plugin window say "a CLI/MCP pull is walking your
  *  file right now" instead of leaving the designer to guess why Figma went busy; `label` names the
  *  command/scope so two bridge clients aren't indistinguishable. */
@@ -164,8 +161,6 @@ export function checkCancelled(): void {
   if (r.cancel === "designer") throw cancelledError();
   if (r.cancel === "abandoned") throw abandonedError();
 }
-
-// ---------------------------------------------------------------- emission
 
 /** Emit a throttled progress frame for the current phase. `extra` carries the running counters
  *  (`nodes`, `assets`) the UI renders next to the page name. */

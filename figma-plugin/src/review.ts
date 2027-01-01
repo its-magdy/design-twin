@@ -57,8 +57,6 @@ import { backLine, carryKept, landedResult, mergeLanded, type Landed, type Note 
 
 export type { ReviewEnd };
 
-// ---------------------------------------------------------------- "Review each change first"
-
 const KEY = "reviewWrites";
 /** The box as saved: null until the designer first sets it, which reads as ON. */
 let saved: boolean | null = null;
@@ -93,15 +91,11 @@ export async function setReviewWrites(value: boolean): Promise<boolean> {
   return value;
 }
 
-// ---------------------------------------------------------------- the layer count since the last approval
-
 let sinceApproval = 0;
 /** The existing layers changed since the designer last approved a write, this plugin session (review-policy.ts). */
 export function layersSinceApproval(): number { return sinceApproval; }
 /** A batch that did not wait changed `n` existing layers. */
 export function countUnreviewed(n: number): void { sinceApproval += n; }
-
-// ---------------------------------------------------------------- the card
 
 /** What putting a preview back came to (writes.ts putBack): `failed`, what stays when not all of it could go back (null
  *  when all of it went back or went with its layer); `gone`, a sentence for each change that went with a layer the
@@ -399,8 +393,6 @@ function refusalFor(e: Ending): WriteResult {
   return { ok: false, applied: [], refused: "unreviewed", unreviewed: e.end, error: unreviewedMessage(e.end, e.end === "expired" ? REVIEW_IDLE_MS : REVIEW_CARD_MAX_MS) };
 }
 
-// ---------------------------------------------------------------- the designer's actions (the window's buttons)
-
 /** What the window's buttons ask of card `id`. */
 export type CardAction = "apply" | "reject" | "preview" | "keep" | "put-back";
 
@@ -516,8 +508,6 @@ export function endReviews(e: "edits-off"): void {
   if (card) void endLater(card, { end: e });
 }
 
-// ---------------------------------------------------------------- the agent's side: hold, poll, withdraw
-
 /** A hold as asked (holdMs), within 0…REVIEW_HOLD_MAX_MS; REVIEW_HOLD_MS when absent. */
 export function holdOf(holdMs: number | undefined): number {
   return typeof holdMs === "number" && Number.isFinite(holdMs) ? Math.max(0, Math.min(REVIEW_HOLD_MAX_MS, holdMs)) : REVIEW_HOLD_MS;
@@ -579,8 +569,6 @@ export async function answerTicket(ticket: string, holdMs: number, cancel: boole
   throw new Error("No write is waiting under ticket '" + ticket + "' in this file: it ended more than " + Math.round(FINISHED_MS / 60000) +
     " min ago, or the plugin window was closed or reloaded since (that drops a waiting card and applies nothing — a preview that was on the canvas stays). Read the file before sending the ops again.");
 }
-
-// ---------------------------------------------------------------- the before/after picture (decision 26)
 
 interface Picture {
   kind: "preview" | "goes";

@@ -13,9 +13,7 @@
 // mode subsets.
 //
 // Merge direction: the NEW slice wins a value conflict (it is the fresher read of the same file) and
-// the disagreement is recorded in `_conflicts` + `hygiene` rather than silently resolved. On the live
-// runs that produced this module there were zero conflicts across five slices, which is the expected
-// case: the slices are views of one variable set.
+// the disagreement is recorded in `_conflicts` + `hygiene` rather than silently resolved.
 //
 // Provenance is kept, not inferred: `_slices` records one entry per contributing pull — including the
 // KEYS that pull carried — and the raw slice is also written verbatim beside its screen as
@@ -24,15 +22,9 @@
 //
 // Two DIFFERENT variables (distinct keys) with the SAME collection and name are both kept — the key
 // is the identity — but they are a conflict for every consumer that looks a token up by name, which
-// is most of them (a theme generator, a slugged CSS variable, a designer reading a list). A real
-// pull had two `Spacing / Space 4` (24 and 16) and two `Spacing / Space 2` in the union and
-// an EMPTY `_conflicts`, because only same-key value changes were recorded. Each such pair is
+// is most of them (a theme generator, a slugged CSS variable, a designer reading a list). Each such pair is
 // a `_conflicts` entry of kind "same-name", naming every key, its values and the screens whose
 // slice carries it, and a CONFLICT line in `hygiene` — the two places the skills tell a reader to look.
-
-// The per-pull slices are not under a "variables/" directory (none exists): bridge/src/pages-layout.ts's
-// screenPaths() writes each slice BESIDE its screen, as pages/<Page>/<Screen>__<id>.vars.json (see
-// design/README.md's template), not into a top-level variables/ directory.
 import type {
   VariableCollection, Variable, VariableExtension, SliceEntry, SliceBrand, ValueConflict, SameNameConflict, VariableConflict, VariablesDoc, VariableValue,
 } from "./doc-types.ts";
@@ -106,14 +98,10 @@ function mergeModes(prev: unknown, next: unknown): string[] {
   return out;
 }
 
-// prev/next are whole variables.json documents ({collections, variables, hygiene}). `slice` names the
-// pull that produced `next` so the provenance list can carry it. Returns the merged doc plus the
-// stats the CLI prints — callers decide how loud to be, this module never logs.
-//
 // `prev` is whatever variables.json is on disk (untyped JSON). It is only merged when it is an object
 // carrying a `variables` or `collections` array — i.e. a document this module wrote on an earlier
 // pull — and from there it is read as that shape; every array is still re-checked with
-// Array.isArray and every element null-guarded, exactly as the JS did.
+// Array.isArray and every element null-guarded.
 function asMergedDoc(prev: unknown): VariablesDoc | null {
   if (!prev || typeof prev !== "object") return null;
   const d = prev as VariablesDoc;
@@ -288,6 +276,9 @@ function withOneLibraryCount(lines: readonly string[], variables: readonly Varia
   return lines.flatMap((l, i) => (!LIBRARY_COUNT.test(String(l)) ? [l] : i === first && count ? [String(l).replace(LIBRARY_COUNT, String(count))] : []));
 }
 
+// prev/next are whole variables.json documents ({collections, variables, hygiene}). `slice` names the
+// pull that produced `next` so the provenance list can carry it. Returns the merged doc plus the
+// stats the CLI prints — callers decide how loud to be, this module never logs.
 export function mergeVariablesDoc(prevRaw: unknown, next: VariablesDoc | null | undefined, slice?: SliceInput): MergeResult {
   const nextDoc: VariablesDoc = next || {};
   const prev = asMergedDoc(prevRaw);
@@ -299,7 +290,7 @@ export function mergeVariablesDoc(prevRaw: unknown, next: VariablesDoc | null | 
       variables: Array.isArray(nextDoc.variables) ? nextDoc.variables.slice() : [],
       hygiene: Array.isArray(nextDoc.hygiene) ? nextDoc.hygiene.slice() : [],
     };
-    // Object.assign onto `core` keeps the JS key order: collections, variables, hygiene, _slices, …
+    // Object.assign onto `core` keeps the key order: collections, variables, hygiene, _slices, …
     const doc: MergedVariablesDoc = Object.assign(core, { _slices: slice ? [sliceEntry(slice, core)] : [] });
     const nameConflicts = sameNameConflicts(doc.variables, doc._slices);
     applyNameConflicts(doc, nameConflicts, []);
@@ -517,16 +508,10 @@ function sliceEntry(slice: SliceInput, doc: { variables?: Variable[]; collection
   };
 }
 
-// A top-level freshness stamp, derived from `_slices[].at` (never invented separately from it) so a
-// consumer that expects every export document to carry `exportedAt` (design-diff.ts's `previous()`,
-// `dtwin doctor`'s export-age check) has one to read (without it the
-// stale-baseline check that works for tokens.json could never fire for it). This is a MAX over the
-// slice times, i.e. "when did the most recent contributing pull happen" — not a plain re-stamped
-// "now", which must be avoided: `_slices[].at` legitimately re-appends on every
-// re-pull of any ONE screen, so `exportedAt` moves whenever slices do, same as they do,
-// and nothing here compares variable VALUES by exportedAt equality — that comparison stays keyed
-// (`varId`/`sameValue` above), so a moved `exportedAt` alone can never manufacture a fake "token
-// changed" the way a naive independent timestamp would.
+// A top-level freshness stamp, derived from `_slices[].at` (never invented separately from it), for the
+// consumers that expect `exportedAt` on every export document (design-diff.ts's `previous()`, `dtwin doctor`'s
+// export-age check). The MAX over the slice times: when the most recent contributing pull happened. Nothing
+// compares variable VALUES by it (that is `varId`/`sameValue` above), so a moved stamp is no token change.
 export function docExportedAt(slices: SliceEntry[] | null | undefined): string | null {
   const times = (Array.isArray(slices) ? slices : []).map((s) => s && typeof s.at === "string" ? s.at : null).filter((t): t is string => Boolean(t));
   return times.length ? times.reduce((mx, t) => (t > mx ? t : mx)) : null;
