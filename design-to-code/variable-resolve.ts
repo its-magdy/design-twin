@@ -206,16 +206,8 @@ function baseValue(v: Variable, collections: readonly VariableCollection[] | und
   return m === undefined ? undefined : (v.values || {})[m];
 }
 
-// A producer-mismatch read kept as-is: a COLOR value spelled {r,g,b,a} (0–1 channels) instead of a hex string.
-const isLegacyRgba = (x: unknown): x is { r: number; g: number; b: number; a?: number } =>
-  !!x && typeof x === "object" && "r" in x && "g" in x && "b" in x && typeof x.r === "number" && typeof x.g === "number" && typeof x.b === "number";
-/** A COLOR value's colour: a hex string, or the legacy {r,g,b,a} object; null otherwise. */
-function readColour(raw: unknown): Rgba | null {
-  if (typeof raw === "string") return parseHex(raw);
-  if (!isLegacyRgba(raw)) return null;
-  const a = raw.a === undefined ? 1 : Number(raw.a);
-  return { r: raw.r * 255, g: raw.g * 255, b: raw.b * 255, a: Number.isNaN(a) ? 1 : a };
-}
+/** A COLOR value's colour: a hex string's; null otherwise. */
+const readColour = (raw: unknown): Rgba | null => (typeof raw === "string" ? parseHex(raw) : null);
 const readNumber = (raw: unknown): number | null => {
   const n = typeof raw === "number" ? raw : typeof raw === "string" && NUMERIC_TEXT.test(raw) ? Number(raw) : NaN;
   return Number.isFinite(n) ? n : null;

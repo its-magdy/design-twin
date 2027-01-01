@@ -185,8 +185,7 @@ function resolver(sources: ReadonlyArray<TokensDoc | null | undefined>, resolved
 }
 
 // One spelling per colour (color.ts: "#rrggbb", or "#rrggbbaa" below opaque), so the JSON compare of a
-// screen's value with the design system's says "agrees" for #abc and #AABBCCFF alike — including the
-// producer-mismatch {r,g,b,a} spelling variable-resolve.ts readColour reads; a string that is not a hex colour
+// screen's value with the design system's says "agrees" for #abc and #AABBCCFF alike; a string that is not a hex colour
 // is kept, trimmed and lowercased.
 function normValue(type: VariableType | undefined, raw: ConcreteValue | undefined): JsonValue | null {
   if (raw === undefined || raw === null) return null;

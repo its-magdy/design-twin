@@ -2373,13 +2373,7 @@ function defaultAmong(v, modes, collections) {
   const byKey = v.collectionKey ? collections.find((c) => c.key === v.collectionKey && hasDefault(c)) : void 0;
   return (byKey ?? (v.collection === void 0 ? void 0 : collections.find((c) => c.name === v.collection && hasDefault(c))))?.default;
 }
-var isLegacyRgba = (x) => !!x && typeof x === "object" && "r" in x && "g" in x && "b" in x && typeof x.r === "number" && typeof x.g === "number" && typeof x.b === "number";
-function readColour(raw) {
-  if (typeof raw === "string") return parseHex(raw);
-  if (!isLegacyRgba(raw)) return null;
-  const a = raw.a === void 0 ? 1 : Number(raw.a);
-  return { r: raw.r * 255, g: raw.g * 255, b: raw.b * 255, a: Number.isNaN(a) ? 1 : a };
-}
+var readColour = (raw) => typeof raw === "string" ? parseHex(raw) : null;
 var readNumber = (raw) => {
   const n = typeof raw === "number" ? raw : typeof raw === "string" && NUMERIC_TEXT.test(raw) ? Number(raw) : NaN;
   return Number.isFinite(n) ? n : null;

@@ -223,10 +223,6 @@ function nodeFields(old: IndexEntry, neu: IndexEntry, raw = false): FieldDiff[] 
 }
 
 interface SwapCount { gone: number; came: number }
-// Older export spelling, still read: the producer (run.ts) writes `truncated` as a count; an older
-// export wrote `true`, and the message below still spells that case out.
-interface LegacyManifest { truncated?: number | boolean }
-const truncatedOf = (m: LegacyManifest | undefined): number | boolean | undefined => m && m.truncated;
 function diffScreens(oldDoc: ScreenDoc, newDoc: ScreenDoc, opts: { redrawn?: Set<string> } = {}): ScreenDiff {
   const redrawn = opts.redrawn || new Set<string>();
   const A = index(oldDoc), B = index(newDoc);
@@ -329,8 +325,8 @@ function diffScreens(oldDoc: ScreenDoc, newDoc: ScreenDoc, opts: { redrawn?: Set
     }
     document.push(...fieldDiffs(key, bag(oldDoc)[key], bag(newDoc)[key], "document"));
   }
-  const trunc = truncatedOf(manifestOf(newDoc));
-  if (trunc) warnings.push(`the NEW export is truncated (${trunc === true ? "some" : trunc} subtree(s) past the depth limit) — anything under "Removed" may simply not have been exported. Re-pull a narrower scope before acting on removals.`);
+  const trunc = manifestOf(newDoc)?.truncated;
+  if (trunc) warnings.push(`the NEW export is truncated (${trunc} subtree(s) past the depth limit) — anything under "Removed" may simply not have been exported. Re-pull a narrower scope before acting on removals.`);
   if (stubsNew.length) warnings.push(`the NEW export is PARTIAL: Figma could not read ${stubsNew.length} layer(s) — ${namedLayers(stubsNew)}. What changed in them, or inside them, is unknown and not listed. Fix them in Figma and pull again before acting on this diff.`);
   if (stubsOld.length) warnings.push(`the OLD export could not read ${stubsOld.length} layer(s) — ${namedLayers(stubsOld)}. What changed in them, or inside them, since then is unknown and not listed.`);
   if (cellsAny.length) warnings.push(`some cells of ${cellsAny.length} table(s) could not be read on one side or both, so a change in them is not listed: ${namedLayers(cellsAny)}.`);
