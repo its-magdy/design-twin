@@ -231,8 +231,8 @@ const viaManifest = runSeed(
   { "a.figma.tsx": "// url=https://figma.com/design/x?node-id=1-2\n// source=Card.tsx\n" },
   null,
   {
-    "design-system.json": { files: { componentsLocal: "design-system/components.local.json" }, counts: { components: 1 } },
-    "design-system/components.local.json": { components: [{ id: "1:2", name: "Card", key: "abc" }] },
+    "export/design-system.json": { files: { componentsLocal: "design-system/components.local.json" }, counts: { components: 1 } },
+    "export/design-system/components.local.json": { components: [{ id: "1:2", name: "Card", key: "abc" }] },
   }
 );
 ok("[seed-split-catalog] node-id resolved to a name through files.componentsLocal",
@@ -243,7 +243,7 @@ const viaInline = runSeed(
   "inline-lookup",
   { "a.figma.tsx": "// url=https://figma.com/design/x?node-id=3-4\n// source=Chip.tsx\n" },
   null,
-  { "design-system.json": { components: [{ id: "3:4", name: "Chip" }] } }
+  { "export/design-system.json": { components: [{ id: "3:4", name: "Chip" }] } }
 );
 ok("[seed-inline-catalog] pre-split inline components array still resolves",
   !!viaInline && !!viaInline.Chip && viaInline.Chip.nodeId === "3:4");
@@ -1758,27 +1758,13 @@ void (async () => {
   // outDir is positional, so every value-taking flag above must be excluded from the search — the
   // failure this guards is `--children 131:1879` writing an export into a directory named "131:1879".
   //
-  // The default outDir itself is CWD-dependent (bridge/project-layout.js's findExportDir walks
-  // process.cwd() looking for an existing flat `design/` export to stay backward-compatible with).
-  // Asserting a literal "design" here silently depended on whichever directory happened to be the
-  // test runner's cwd ALREADY having a legacy-flat `design/` in it — true by accident on some dev
-  // checkouts, false in a clean git worktree (these 4 checks are cwd-dependent, NOT
-  // environmental failures). Run `parse()`
-  // from a fresh, empty temp cwd instead, so the default is deterministically LAYOUT.EXPORT_DIR
-  // ("design/export") regardless of where the suite happens to run.
-  const freshCwd = fs.mkdtempSync(path.join(os.tmpdir(), "dtwin-argparse-cwd-"));
-  const parseInFreshCwd = (argv: string[]) => {
-    const before = process.cwd();
-    process.chdir(freshCwd);
-    try { return pull.parseArgs(argv); } finally { process.chdir(before); }
-  };
   const LAYOUT = await import("../bridge/src/project-layout.ts");
   ok("[args] --children <id> value is not mistaken for outDir", (() => {
-    const r = parseInFreshCwd(["--children", "131:1879"]);
+    const r = parse(["--children", "131:1879"]);
     return r.childrenId === "131:1879" && r.outDir === LAYOUT.EXPORT_DIR;
   })());
-  ok("[args] --timeout value is not mistaken for outDir", parseInFreshCwd(["--timeout", "600"]).outDir === LAYOUT.EXPORT_DIR);
-  ok("[args] --page value is not mistaken for outDir", parseInFreshCwd(["--page", "1:2"]).outDir === LAYOUT.EXPORT_DIR);
+  ok("[args] --timeout value is not mistaken for outDir", parse(["--timeout", "600"]).outDir === LAYOUT.EXPORT_DIR);
+  ok("[args] --page value is not mistaken for outDir", parse(["--page", "1:2"]).outDir === LAYOUT.EXPORT_DIR);
   ok("[args] a real positional outDir is still picked up", parse(["out", "--page", "1:2"]).outDir === "out");
   ok("[args] outDir works AFTER a value flag too", parse(["--page", "1:2", "out"]).outDir === "out");
 
@@ -1810,7 +1796,7 @@ void (async () => {
   // (peek) and --screenshot (PNG only), so it must accept the same id shapes --children does and join
   // the scopes/indexCmds mutual-exclusion guards below rather than living in its own lane.
   ok("[args] --node <id> value is not mistaken for outDir", (() => {
-    const r = parseInFreshCwd(["--node", "131:1879"]);
+    const r = parse(["--node", "131:1879"]);
     return r.nodeId === "131:1879" && r.outDir === LAYOUT.EXPORT_DIR;
   })());
   ok("[args] --node with no value is an ERROR", /needs a node id/.test(usage(["--node"]) || ""));
@@ -3822,10 +3808,10 @@ void (async () => {
   const byId = (checks: Check[], id: string): Check => { const c = checks.find((x) => x.id === id); if (!c) throw new Error("no '" + id + "' check"); return c; };
   ok("[doctor] project: an empty directory is a note (never a failure) pointing at init",
     byId(doctor.checkProject(projDir), "project").status === "warn" && !doctor.checkProject(projDir).some((c) => c.status === "fail"));
-  fs.mkdirSync(path.join(projDir, "design"));
+  fs.mkdirSync(path.join(projDir, "design", "export"), { recursive: true });
   fs.writeFileSync(path.join(projDir, "design", "target.json"), "{}");
   const exportedAt = Date.parse("2026-01-01T00:00:00Z");
-  fs.writeFileSync(path.join(projDir, "design", "design-system.json"), JSON.stringify({ exportedAt: new Date(exportedAt).toISOString(), file: "My File" }));
+  fs.writeFileSync(path.join(projDir, "design", "export", "design-system.json"), JSON.stringify({ exportedAt: new Date(exportedAt).toISOString(), file: "My File" }));
   // An entry of ours that starts (this bun, its flags, the real figma-mcp.ts) — under the legacy `figma` key.
   const startable = { command: process.execPath, args: ["--no-install", "--no-env-file", path.resolve(import.meta.dirname, "..", "bridge", "src", "figma-mcp.ts")] };
   fs.writeFileSync(path.join(projDir, ".mcp.json"), JSON.stringify({ mcpServers: { figma: startable } }));

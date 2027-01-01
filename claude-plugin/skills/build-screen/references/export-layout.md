@@ -17,8 +17,7 @@ For what the fields on a node mean once you've opened it, see `ir-fields.md`.
 ## Where everything is
 
 `dtwin` writes to **`design/export/` and nowhere else**; everything beside it under `design/` is
-decisions and evidence that a re-pull must never destroy. (A project created before that split has
-its export directly in `design/` — every path below works either way, just drop the `export/`.)
+decisions and evidence that a re-pull must never destroy.
 
 Export JSON is compact, one node per line (each row of a top-level array likewise): `grep` for `"key":value` with no
 space after the colon, and a hit prints that node's line (keys written after `children` share the line that closes them). An export pulled by an older version is indented until re-pulled.
@@ -79,9 +78,6 @@ deleted and re-pulled without taking `design/target.json`, `design/codeconnect.l
 `design/plan/`, `design/audit/` or `design/verify/` with it. Those are decisions and evidence, and
 none of them is regenerable. `design/README.md` (written by `dtwin init`) says the same where someone
 about to delete files will see it.
-
-A project created before this split keeps its export directly in `design/`. Every path below works
-either way — drop the `export/` segment — and `dtwin doctor` reports which layout it found.
 
 `design/export/SCHEMA.md` holds the scripting quick keys (the same text as the top of `ir-fields.md`) —
 read it before writing any script against the export. Every CLI pull and MCP `writeToDisk` export

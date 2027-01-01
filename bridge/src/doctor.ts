@@ -383,14 +383,9 @@ function checkProject(cwd: string, now: number = Date.now(), env: NodeJS.Process
     out.push(hasTarget ? ok("project", "Project", "design/ and design/target.json present") : warn("project", "Project", "design/ present, but no design/target.json", "run `dtwin init` (it detects the stack), or build-screen will ask on first run"));
     if (hasTarget) out.push(checkProfile(cwd));
 
-    // Which layout this project uses, said out loud. A project created before the export/ split keeps
-    // working, but "where do my files land" must never be a thing the user has to infer.
     const ex = LAYOUT.findExportDir(cwd);
     if (movedTo !== null) out.push(...moved);
-    else if (ex.layout === "legacy-flat") {
-      out.push(warn("layout", "Layout", "this project uses the older flat layout — exports live directly in design/, beside your hand-owned target.json / plan / audit",
-        "it keeps working as is. To adopt the current split, move the export into design/export/ (pages/, design-system/, assets/, variables.json, libraries/) so `rm -rf design/export` can never take your decisions with it"));
-    } else if (ex.layout === "export-subdir" && ex.parallelLegacy) {
+    else if (ex.layout === "export-subdir" && ex.parallelLegacy) {
       // A stray `dtwin pull design ...` wrote a SECOND export tree directly under
       // design/ (design/pages/, design/assets/, design/variables.json, design/design-system/) beside
       // the real one at design/export/. Doctor reads only design/export/ below, so say so out loud —

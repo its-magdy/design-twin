@@ -106,8 +106,7 @@ report the pair once, not once per screen.
    through the index, never by guessing a filename: the root
    `design/export/pages/index.json` → the layer's `file`. Screen files
    are `pages/<Page>/<Screen>__<node-id>.json`, because a frame name does not identify a frame (two
-   `Popup`s on one page are two screens). A project created before the export/ split keeps the same
-   tree directly under `design/`. If it isn't exported, hand off to
+   `Popup`s on one page are two screens). If it isn't exported, hand off to
    `/designtwin:extract` — don't audit a screenshot alone. Resolve the platform the same way
    build-screen does: `design/target.json` `profile`, else detect from the repo (`package.json` with
    react-native / tailwind, `*.xcodeproj`/`Package.swift`, Compose in `build.gradle(.kts)`,

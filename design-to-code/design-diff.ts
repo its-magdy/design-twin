@@ -379,8 +379,8 @@ function relUnder(base: string, abs: string): string | null {
   return escapes(real) ? null : real;
 }
 const ancestorsOf = (from: string): string[] => { const out: string[] = []; for (let d = from; ; d = path.dirname(d)) { out.push(d); if (path.dirname(d) === d) return out; } };
-// A directory whose design/ is a project's: it holds an export (the current layout's or the flat one) or a snapshot already.
-const hasProjectDesign = (d: string): boolean => looksLikeExportDir(path.join(d, DESIGN_DIR)) || looksLikeExportDir(path.join(d, EXPORT_DIR)) || fs.existsSync(path.join(d, SNAPSHOT_DIR));
+// A directory whose design/ is a project's: it holds an export or a snapshot already.
+const hasProjectDesign = (d: string): boolean => looksLikeExportDir(path.join(d, EXPORT_DIR)) || fs.existsSync(path.join(d, SNAPSHOT_DIR));
 // design/export/pages/Home/Login__1_2.json -> design/.sync/export__pages__Home__Login__1_2.json, under the
 // project whose design/ holds the file: the nearest of the cwd and its ancestors that has one (run from the
 // project root, from design/ or below, or from a source folder beside it), else the nearest ancestor of the

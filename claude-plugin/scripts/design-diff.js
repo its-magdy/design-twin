@@ -2087,7 +2087,7 @@ var ancestorsOf = (from) => {
     if (path5.dirname(d) === d) return out;
   }
 };
-var hasProjectDesign = (d) => looksLikeExportDir(path5.join(d, DESIGN_DIR)) || looksLikeExportDir(path5.join(d, EXPORT_DIR)) || fs7.existsSync(path5.join(d, SNAPSHOT_DIR));
+var hasProjectDesign = (d) => looksLikeExportDir(path5.join(d, EXPORT_DIR)) || fs7.existsSync(path5.join(d, SNAPSHOT_DIR));
 function snapshotPath(file, cwd = process.cwd()) {
   const abs = path5.resolve(cwd, file);
   const placeUnder = (d) => {

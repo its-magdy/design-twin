@@ -249,9 +249,7 @@ design/
 ```
 
 The two halves live apart so that "delete design/export/ and re-pull" — the obvious way to recover from
-a bad export — never touches a hand-mapped component map. Projects created before the split keep
-their export directly in `design/`; every command still finds it and `dtwin doctor` says which layout
-it found.
+a bad export — never touches a hand-mapped component map.
 
 It needs no bridge, plugin or free port. It never overwrites: an existing `target.json`, an existing
 `designtwin` entry in `.mcp.json` (or this server already registered under any other name), or an
@@ -380,8 +378,7 @@ dtwin seed --dry-run           # scan and report what it would add; write nothin
 It only reads source files: no bridge, plugin or token, and never the network. The merge is
 fill-missing-only — an existing entry's hand-authored fields are never overwritten — and each new
 entry leaves `import` and `props` for you to fill in. A mapping that carries only a node id (no
-component name) is named through `<outDir>/export/design-system.json` (or `<outDir>/design-system.json` on the
-older flat layout), so export the design system first;
+component name) is named through `<outDir>/export/design-system.json`, so export the design system first;
 without it such mappings are skipped and a warning names them.
 
 A `components.json` that is there but cannot be read — not valid JSON (a merge conflict's markers, a trailing comma), not
@@ -2116,8 +2113,7 @@ hygiene lines or warnings (of a listing, a screenshot or a pull), and says where
 
 `outDir` resolves against **the directory the MCP server was started in** — i.e. the project you're
 building, not this repo. Default `FIGMA_EXPORT_DIR` or `design/export/`, the same var `figma_status` reads. The `design_*` tools'
-`exportDir` defaults the same way (`FIGMA_EXPORT_DIR`, else the project's export — `design/export/`, or `design/` on
-the older flat layout), and `design_drift_lint`'s `map` to `design/codeconnect.local.json` (or a root
+`exportDir` defaults the same way (`FIGMA_EXPORT_DIR`, else `design/export/`), and `design_drift_lint`'s `map` to `design/codeconnect.local.json` (or a root
 `codeconnect.local.json` an older project still has).
 With `writeToDisk: true` or an explicit `outDir` it is checked before the export (inside the project
 lexically or by real path), so a refused path never costs a read; a server started at the filesystem root accepts none.

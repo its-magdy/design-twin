@@ -1128,7 +1128,6 @@ function findExportDir(cwd) {
   const modernExists = looksLikeExportDir(modern);
   const legacyExists = looksLikeExportDir(legacy2);
   if (modernExists) return { dir: modern, layout: "export-subdir", rel: EXPORT_DIR, parallelLegacy: legacyExists };
-  if (legacyExists) return { dir: legacy2, layout: "legacy-flat", rel: DESIGN_DIR };
   return { dir: modern, layout: "none", rel: EXPORT_DIR };
 }
 function listPlans(dir) {
@@ -11791,10 +11790,7 @@ import path22 from "node:path";
 // design-to-code/verify-locate.ts
 import fs20 from "node:fs";
 import path21 from "node:path";
-function exportDirOf(cwd) {
-  const e = path21.join(cwd, EXPORT_DIR);
-  return fs20.existsSync(path21.join(e, "pages")) ? e : path21.join(cwd, DESIGN_DIR);
-}
+var exportDirOf = (cwd) => path21.join(cwd, EXPORT_DIR);
 function exportIndexOf(exportDir, cache) {
   if (!cache) return readExportIndex(exportDir);
   let ix = cache.indexes.get(exportDir);
