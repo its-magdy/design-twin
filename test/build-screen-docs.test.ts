@@ -27,7 +27,9 @@ const withRefs = (main: string, refs: readonly string[]): string => flat([read(m
 const extractRefs = ["claude-plugin/skills/extract/references/cross-check.md", "claude-plugin/skills/extract/references/theme-tokens.md"] as const;
 const skill = withRefs("claude-plugin/skills/build-screen/SKILL.md", [
   ...["gates", "names", "assets", "measurable", "hook-and-status", "plan", "export-layout", "verify", "motion"].map((n) => `claude-plugin/skills/build-screen/references/${n}.md`), ...extractRefs]);
-const extractDocs = withRefs("claude-plugin/skills/extract/SKILL.md", extractRefs);
+// The extract skill also links references of its own, which build-screen does not load.
+const extractDocs = withRefs("claude-plugin/skills/extract/SKILL.md", [...extractRefs,
+  ...["cli", "mcp", "pulls", "what-landed", "resolve-screen"].map((n) => `claude-plugin/skills/extract/references/${n}.md`)]);
 // Each web profile sends its reader to web-common.md for the rules both share, so a web profile states a rule when it
 // or web-common.md does.
 const twRaw = read("claude-plugin/skills/build-screen/profiles/web-tailwind.md");
