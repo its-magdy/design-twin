@@ -22,7 +22,6 @@ import { isJsonObject } from "../design-to-code/types.ts";
 import { collectCandidates, focusablePath, freeHoverPoint, measureElements, rawHoverPoint, type CollectOutput } from "../design-to-code/probe-page.ts";
 import { PAGE_RUNTIME, byPath, registerPathEngine } from "../design-to-code/page-runtime.ts";
 import { BEHAVIOUR_OFF_ENV, LAUNCH_ARGS } from "../design-to-code/verify-probe.ts";
-import { shellArg } from "../design-to-code/cli-args.ts";
 import type { MeasuredNode, VerifyMeasured, VerifySpec } from "../design-to-code/types.ts";
 import { check, report } from "./assert.ts";
 import { POSIX_SH } from "./posix-sh.ts";
@@ -254,14 +253,6 @@ check("probe identity: sha256 of the bundle bytes, plugin version, the installed
 const c = m1?.matchedByCensus || {};
 check("matchedByCensus counts every spec once (tag + text + frame + notMeasured = specs)", (c.tag ?? 0) + (c.sharedPath ?? 0) + (c.text ?? 0) + (c.textOrdinal ?? 0) + (c.position ?? 0) + (c.frame ?? 0) + (c.notMeasured ?? 0) === 25 && c.notMeasured === 4);
 check("a quiet page: no navigation after the initial load, no re-run", m1?.navigation?.afterInitialLoad === 0 && m1.navigation.reruns === 0);
-
-// [out] the older spelling `--out <dir>/<the set>` still writes there, with a note naming the directory to pass instead
-const bOld = path.join(tmp, "run-older", SET);
-const rOld = await probe(["--expected", expected, "--url", url(), "--out", bOld, "--project", ROOT]);
-if (rOld.status !== 0) console.log(rOld.stderr);
-check("[out] --out <dir>/<SET> (the older spelling) → exit 0, the files at <dir>/<SET>, the note 'pass the directory <dir>', the next line's --out the directory",
-  rOld.status === 0 && read(bOld) !== null && rOld.stderr.includes(`note  --out ${bOld} names the set: pass the directory ${path.dirname(bOld)}`)
-  && (/^next {2}.+$/m.exec(rOld.stderr)?.[0] ?? "").endsWith(` --out ${shellArg(path.dirname(bOld))}`));
 
 // ---- reloads
 const allTagged = (m: VerifyMeasured | null): boolean => ["50:4", "50:5", "50:6", "50:7", "50:12", "50:14"].every((id) => node(m, id)?.matchedBy === "tag");

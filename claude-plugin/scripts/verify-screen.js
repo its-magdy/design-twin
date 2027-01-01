@@ -1327,17 +1327,16 @@ function projectOfSet(file, fallback) {
 }
 var underRoot = (p, root) => root === void 0 || p === "" || path8.isAbsolute(p) ? p : `${root}${path8.sep}${p}`;
 function outBaseOf(out, setName, defaultDir, root) {
-  if (out === void 0) return { base: path8.join(defaultDir, setName), dir: defaultDir, deprecated: false };
+  if (out === void 0) return { base: path8.join(defaultDir, setName), dir: defaultDir };
   const why = `--out takes the verify directory; this set is ${setName}`;
   let st = null;
   try {
     st = fs9.statSync(underRoot(out, root));
   } catch {
   }
-  if (st?.isDirectory()) return { base: path8.join(out, setName), dir: out, deprecated: false };
+  if (st?.isDirectory()) return { base: path8.join(out, setName), dir: out };
   if (st) return { error: `--out ${out} is a file \u2014 ${why}` };
-  if (endsInSep(out) || path8.resolve(root ?? "", out) === path8.resolve(root ?? "", VERIFY_DIR)) return { base: path8.join(out, setName), dir: trimSep(out), deprecated: false };
-  if (path8.basename(out) === setName) return { base: out, dir: path8.dirname(out), deprecated: true };
+  if (endsInSep(out) || path8.resolve(root ?? "", out) === path8.resolve(root ?? "", VERIFY_DIR)) return { base: path8.join(out, setName), dir: trimSep(out) };
   return { error: `--out ${out} is not a directory (a new one ends in "/") \u2014 ${why}` };
 }
 function expectationSetProblem(expectedFile, frameNodeId) {
@@ -1354,7 +1353,7 @@ function openVerifySet(expectedFile, frameNodeId, out, root) {
   const name = setNameOfFile(expectedFile);
   const ob = outBaseOf(out, name, dir, root);
   if ("error" in ob) return ob;
-  return { name, outBase: ob.base, statusBase: statusBaseOf(expectedFile), notes: ob.deprecated ? [`--out ${out ?? ""} names the set: pass the directory ${ob.dir}`] : [] };
+  return { name, outBase: ob.base, statusBase: statusBaseOf(expectedFile) };
 }
 var NAMING_KINDS = ["expected", "report", "measured"];
 var namedBy = (f) => {
@@ -5862,7 +5861,6 @@ function gatherCompareRun(expFile, measuredFile, flags, root) {
   const frameId = expectation.frame && expectation.frame.nodeId;
   const set = openVerifySet(expFile, frameId, flags.out, root);
   if ("error" in set) return refuse2(`error  ${set.error}`);
-  for (const n of set.notes) note(n);
   const { name: setName, outBase, statusBase } = set;
   const found = readStatusAt(statusBase);
   const status = found ? { file: found.file === statusFile(statusBase) ? path18.basename(found.file) : `${path18.basename(found.file)} (live, ${found.file})`, status: found.status, screen: setName } : null;
@@ -11509,7 +11507,6 @@ exit (--status): 0 wrote \xB7 1 refused \xB7 2 usage \xB7 6 the run cache is not
     out: { type: "string" },
     interactions: { type: "string" },
     against: { type: "string" },
-    force: { type: "boolean" },
     expect: { type: "boolean" },
     compare: { type: "boolean" },
     variant: { type: "string" },
@@ -11541,10 +11538,6 @@ exit (--status): 0 wrote \xB7 1 refused \xB7 2 usage \xB7 6 the run cache is not
     help: { type: "boolean", short: "h" }
   };
   const { values: flags, positionals: files } = cliParse("verify-screen", argv, OPTIONS, USAGE, 2, (args) => parseArgs2({ args, options: OPTIONS, allowPositionals: true }));
-  if (flags.force !== void 0) {
-    console.error("--force is gone: one node, one set \u2014 a second set of the node is a variant (--expect --variant <slug>)\n" + USAGE);
-    return 2;
-  }
   const runFlags = ["phase", "run", "new-run", "detail", "dir", "publish", "timeout", "stall", "interval"];
   if (flags.status !== void 0 || flags.wait !== void 0) {
     if (flags.status !== void 0 && flags.wait !== void 0) {
@@ -11779,7 +11772,6 @@ function expectMain(files, flags, USAGE) {
       return 2;
     }
   }
-  if (ob.deprecated) console.error(`note  --out ${out} names the set: pass the directory ${ob.dir}`);
   const outBase = ob.base;
   const target = setFile(outBase, "expected");
   const prev = fs19.existsSync(target) ? fs19.readFileSync(target, "utf8") : null;

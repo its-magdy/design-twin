@@ -47,15 +47,14 @@ console.log("openVerifySet — the set an expectation file opens, where its file
   const exp = path.join(dir, "Plots__1_1.w320.expected.json");
   const own = openVerifySet(exp, "1:1", undefined);
   check("[open] no --out: the set's files go beside its expectation — the same dir as its status base, wherever the cwd is",
-    !("error" in own) && own.name === "Plots__1_1.w320" && own.outBase === path.join(dir, "Plots__1_1.w320") && own.statusBase === own.outBase && own.notes.length === 0);
+    !("error" in own) && own.name === "Plots__1_1.w320" && own.outBase === path.join(dir, "Plots__1_1.w320") && own.statusBase === own.outBase);
   const other = path.join(tmp, "out");
   fs.mkdirSync(other);
   const into = openVerifySet(exp, "1:1", other);
   check("[open] --out <dir>: the files go there; the status base stays the expectation's",
     !("error" in into) && into.outBase === path.join(other, "Plots__1_1.w320") && into.statusBase === path.join(dir, "Plots__1_1.w320"));
   const old = openVerifySet(exp, "1:1", path.join(other, "Plots__1_1.w320"));
-  check("[open] --out <dir>/<set> (the older spelling): taken, with a note naming the directory",
-    !("error" in old) && old.outBase === path.join(other, "Plots__1_1.w320") && old.notes.length === 1 && old.notes[0] === `--out ${path.join(other, "Plots__1_1.w320")} names the set: pass the directory ${other}`);
+  check("[open] --out <dir>/<set> is refused: --out is the directory", "error" in old && /--out takes the verify directory; this set is Plots__1_1\.w320/.test(old.error));
   const legacy = openVerifySet(path.join(dir, "Nick.expected.json"), "1:1", undefined);
   check("[open] an expectation not named for its node is refused", "error" in legacy && /is not named for its node/.test(legacy.error));
   const wrong = openVerifySet(exp, "9:9", undefined);

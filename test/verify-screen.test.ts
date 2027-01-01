@@ -894,9 +894,9 @@ console.log("verify-screen — an unmeasured expectation is not a passed one:");
   ok("[out-dir] --out <an existing directory> writes <dir>/<Layer>__<id>.expected.json", rDir.status === 0 && fs.existsSync(path.join(cwd, "elsewhere", "Screen__5_6.expected.json")));
   const rNew = run("--expect", nick, "--out", "fresh/");
   ok("[out-dir] --out <a new directory>/ (trailing separator) creates it and writes the set there", rNew.status === 0 && fs.existsSync(path.join(cwd, "fresh", "Screen__5_6.expected.json")));
-  const rOld = run("--expect", nick, "--out", "design/verify/Screen__5_6");
-  ok(`[out-dir] --out <dir>/<the set's own name> (the older spelling) is taken, with a note naming the directory (got ${rOld.status}: ${rOld.stderr.split("\n")[0] ?? ""})`,
-    rOld.status === 0 && /^note {2}--out design\/verify\/Screen__5_6 names the set: pass the directory design\/verify$/m.test(rOld.stderr));
+  const rSet = run("--expect", nick, "--out", "design/verify/Screen__5_6");
+  ok(`[out-dir] --out <dir>/<the set's own name> → exit 2: --out is the directory (got ${rSet.status}: ${rSet.stderr.split("\n")[0] ?? ""})`,
+    rSet.status === 2 && /--out takes the verify directory; this set is Screen__5_6/.test(rSet.stderr));
   const before = fs.readdirSync(vdir).sort().join(",");
   const rNick = run("--expect", nick, "--out", "design/verify/JetRoles");
   ok(`[out-dir] --out <dir>/<a nickname> → exit 2 naming the set, nothing written (got ${rNick.status})`,
@@ -906,8 +906,8 @@ console.log("verify-screen — an unmeasured expectation is not a passed one:");
   const rFile = run("--expect", nick, "--out", nick);
   ok("[out-dir] --out <an existing file> → exit 2", rFile.status === 2 && /--out Nick\.json is a file/.test(rFile.stderr));
   const rForce = run("--expect", nick, "--force");
-  ok(`[force] --force → exit 2: one node, one set — a variant instead (got ${rForce.status}: ${rForce.stderr.split("\n")[0] ?? ""})`,
-    rForce.status === 2 && /^--force is gone: one node, one set — a second set of the node is a variant \(--expect --variant <slug>\)$/m.test(rForce.stderr));
+  ok(`[force] --force is no option of this tool → exit 2 (got ${rForce.status}: ${rForce.stderr.split("\n")[0] ?? ""})`,
+    rForce.status === 2 && /unknown (option|flag).*--force/i.test(rForce.stderr));
 
   // --compare: the report takes the expectation's set name; --out is a directory
   const expFile = path.join(vdir, "Screen__5_6.expected.json");

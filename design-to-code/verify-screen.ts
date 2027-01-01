@@ -115,8 +115,8 @@ function flowProblem(docs: readonly ExpectInput[]): string | null {
   return null;
 }
 /** The verify directory --expect names the node's stem in (node-artefacts.ts claim) before the set's name is known: --out when it is
- *  an existing directory, ends in a separator or is design/verify; the parent of the older `<dir>/<set>` spelling;
- *  design/verify without --out. outBaseOf then decides, by the set's name, whether --out is taken at all. */
+ *  an existing directory, ends in a separator or is design/verify; design/verify without --out; any
+ *  other path's parent. outBaseOf then decides, by the set's name, whether --out is taken at all. */
 function expectDirOf(out: string | undefined): string {
   if (out === undefined) return VERIFY_DIR;
   let dir = false;
@@ -216,7 +216,7 @@ export function main(argv: string[]): number | Promise<number> {
   if (argv.includes("--help") || argv.includes("-h") || !argv.length) { console.log(USAGE); return argv.length ? 0 : 2; }
 
   const OPTIONS = {
-    out: { type: "string" }, interactions: { type: "string" }, against: { type: "string" }, force: { type: "boolean" }, expect: { type: "boolean" }, compare: { type: "boolean" }, variant: { type: "string" },
+    out: { type: "string" }, interactions: { type: "string" }, against: { type: "string" }, expect: { type: "boolean" }, compare: { type: "boolean" }, variant: { type: "string" },
     accept: { type: "boolean" }, node: { type: "string" }, field: { type: "string" }, group: { type: "string" }, reason: { type: "string" }, by: { type: "string" }, plan: { type: "string" },
       "all-fields": { type: "boolean" }, capture: { type: "boolean" }, drawn: { type: "string" },
     "color-scheme": { type: "string" }, mobile: { type: "boolean" }, "no-mobile": { type: "boolean" },
@@ -226,11 +226,6 @@ export function main(argv: string[]): number | Promise<number> {
     help: { type: "boolean", short: "h" },
   } as const;
   const { values: flags, positionals: files } = cliParse("verify-screen", argv, OPTIONS, USAGE, 2, (args) => parseArgs({ args, options: OPTIONS, allowPositionals: true }));
-  // (still parsed, so a caller that passes it is told why rather than "unknown option")
-  if (flags.force !== undefined) {
-    console.error("--force is gone: one node, one set — a second set of the node is a variant (--expect --variant <slug>)\n" + USAGE);
-    return 2;
-  }
   // the run's status file and the wait on it — the tools write machine time, rev and shas, never the agent
   const runFlags = ["phase", "run", "new-run", "detail", "dir", "publish", "timeout", "stall", "interval"] as const;
   if (flags.status !== undefined || flags.wait !== undefined) {
@@ -383,7 +378,6 @@ function expectMain(files: string[], flags: { out?: string | undefined; plan?: s
     const clash = variantOverlap(variant, variantsOf(ob.dir, k.name));
     if (clash !== null) { console.error(`error  --variant ${variant} overlaps the variant ${k.name}.${clash} of node ${nodeId} by "-": <set>-<state>.png of one names a screenshot of the other — pick a slug that neither extends`); return 2; }
   }
-  if (ob.deprecated) console.error(`note  --out ${out} names the set: pass the directory ${ob.dir}`);
   const outBase = ob.base;
   // Re-running --expect replaces the file in place and leaves a measurement and a report from the
   // PREVIOUS expectation beside it, undated. The file itself stays byte-deterministic —

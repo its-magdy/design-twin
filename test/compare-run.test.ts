@@ -168,17 +168,17 @@ console.log("the plan — which one (plan-binding.ts's rule over the project's d
     JSON.stringify(Object.keys(files)) === JSON.stringify(["src/A.tsx", "src/shell/Sidebar.tsx"]) && files["src/A.tsx"] === digest("src/A.tsx") && files["src/shell/Sidebar.tsx"] === digest("src/shell/Sidebar.tsx"));
   check(`[plans] …an alias/package mapModule → ONE input note naming them (got ${codeOf(one)}, ${skipped.length})`,
     codeOf(one).startsWith(`design/plan/${S}.json `) && skipped.length === 1);
-  // the notes the CLI prints, in the order it reads its inputs: the measured file's, the set's (older --out spelling), the
+  // the notes the CLI prints, in the order it reads its inputs: the measured file's, the
   // plan's skipped modules, then the baseline's
   p.put(`design/verify/${S}.report.json`, "{ not json");
   p.put(`design/verify/${S}.png`, "png");
   const handmade = p.put(`design/verify/${S}.measured.json`, malformed<VerifyMeasured>({ ...measure(), runId: "run-m", artifacts: [`design/verify/${S}.png`], probe: "handmade" }));
   p.put(`design/verify/${S}.status.json`, status({ screen: "Garden", runId: "run-m", measuredSha256: sha(handmade) }));
-  const ordered = ran(gatherCompareRun(p.expFile, path.join(p.root, mRel), { out: path.join(p.root, "design/verify", S) }, p.root));
-  const kinds = (ordered?.notes ?? []).map((n) => n.includes(": measured.probe") ? "measured" : n.startsWith("--out ") ? "set"
+  const ordered = ran(gatherCompareRun(p.expFile, path.join(p.root, mRel), { out: path.join(p.root, "design/verify") }, p.root));
+  const kinds = (ordered?.notes ?? []).map((n) => n.includes(": measured.probe") ? "measured"
     : n.includes("mapModule path(s) not hashed") ? "plan" : n.includes("no coverage baseline") ? "baseline" : `other: ${n}`);
-  check(`[notes] in reading order: measured file, set, plan, baseline (got ${JSON.stringify(kinds)})`,
-    JSON.stringify(kinds) === JSON.stringify(["measured", "set", "plan", "baseline"]));
+  check(`[notes] in reading order: measured file, plan, baseline (got ${JSON.stringify(kinds)})`,
+    JSON.stringify(kinds) === JSON.stringify(["measured", "plan", "baseline"]));
   const inputKinds = (ordered?.options.inputNotes ?? []).map((n) => n.startsWith("measured.probe") ? "measured" : n.includes("mapModule") ? "plan" : "other");
   check(`[notes] compare's input notes: the measured file's, then the plan's (got ${JSON.stringify(inputKinds)})`, JSON.stringify(inputKinds) === JSON.stringify(["measured", "plan"]));
   fs.rmSync(p.root, { recursive: true, force: true });

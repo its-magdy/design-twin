@@ -99,7 +99,6 @@ export function gatherCompareRun(expFile: string, measuredFile: string, flags: C
   const frameId = expectation.frame && expectation.frame.nodeId;
   const set = openVerifySet(expFile, frameId, flags.out, root);
   if ("error" in set) return refuse(`error  ${set.error}`);
-  for (const n of set.notes) note(n);
   const { name: setName, outBase, statusBase } = set;
   // the run status of the set: ONE status base, the expectation's (<its dir>/<set>, statusBaseOf) — the live status in the
   // run cache, else the published <dir>/<set>.status.json — the key every writer of the set's run uses (--status, --wait,

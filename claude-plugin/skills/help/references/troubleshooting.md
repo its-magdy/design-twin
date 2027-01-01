@@ -253,7 +253,7 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
   is the user's to run, and the verifier stops its own server with `kill <pid>`, `kill -- -<pgid>` or `pkill -P <pid>`.
 - **`verify-screen` / `verify-probe` exit 2: "… is not named for its node"** → every set is `<Layer>__<id>` (a variant
   `<Layer>__<id>.<slug>`). Re-run `--expect`, which names the set, or rename the set's files by hand.
-- **"--out takes the verify directory"** / **"--force is gone"** → `--out` names the directory, never the set; a
+- **"--out takes the verify directory"** → `--out` names the directory, never the set; a
   second set of one node is `--expect --variant <slug>`.
 - **Audit flags a lot of `small-touch-target` / `fixed-size-text`** → thresholds differ per platform
   (web 24px, iOS 44pt, Android 48dp) — make sure `--platform` matches the stack. Visual size can stay
