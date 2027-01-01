@@ -643,7 +643,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
         // (words in blocks of their own have no white space between them; which lines they are on is probe-lines.ts's to read)
         const packed = (t: string): string => (input.capture || input.mapped ? flatWords(t) : t.replace(/\s+/g, "").toLowerCase());
         const whole = item.whole === true || (own.mixed && item.words !== undefined && packed(wordsOf(all, el)) === packed(item.words));
-        /** not the capture nor its check, which read a text as they always did */
+        /** not the capture nor its check */
         const judged = !input.capture && !input.mapped;
         const pieces: Piece[] = controlText(typo) !== null ? [] : whole ? all : Array.from(typo.childNodes).flatMap((n): Piece[] => (n.nodeType === 3 ? [{ n, by: typo }] : judged && n.nodeType === 1 && (n as PageElement).tagName.toLowerCase() === "br" ? [{ n: null, by: typo }] : []));
         if (item.whole) {
@@ -801,7 +801,7 @@ export function measureElements(input: MeasureInput): MeasureResult[] {
           if (pen) {
             const bearings = (by: PageElement, text: string): { chars: string[]; start: (ch: string) => number; stop: (ch: string) => number } => {
               const bs = getComputedStyle(by), tt = bs.getPropertyValue("text-transform").trim(), cased = (t: string): string => (tt === "uppercase" ? t.toUpperCase() : tt === "lowercase" ? t.toLowerCase() : t);
-              // (the one value is empty with tabular figures, a font feature or no kerning. The capture and its check read it as before)
+              // (the one value is empty with tabular figures, a font feature or no kerning. The capture and its check read the one value only)
               const font = bs.getPropertyValue("font") || (input.capture || input.mapped ? "" : ["font-style", "font-weight", "font-size", "font-family"].map((k) => bs.getPropertyValue(k).trim()).join(" "));
               const inFont = (ch: string): ReturnType<PageCanvasContext["measureText"]> => {
                 pen.font = font;

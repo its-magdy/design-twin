@@ -7,7 +7,7 @@
 // module still declares the page globals it uses (`declare const document: PageDocument`, …) itself — a declaration is
 // module-local and erased too.
 //
-// One set for the four modules: each member is here because one of them reads it (the union of what they use), typed as
+// One set for all of them: each member is here because one of them reads it (the union of what they use), typed as
 // the browser has it.
 
 /** a box in viewport coordinates — a DOMRect's edges, or one the probe computes itself (a generated label's box) */
@@ -328,13 +328,13 @@ export interface PageWindow {
   __dtBeh?: BehState;
   /** the measurement pass's document token (an init script sets it per document) */
   __dtProbeDoc?: string;
-  /** hideChildren's undo list (probe-capture.ts): per element hidden for a screenshot, the style attribute of every
-   *  element it changed as it was (null: none) */
   /** the element a capture's screenshot is taking alone (probe-capture.ts showAlone): the attribute it is marked by,
    *  the style attribute of every element changed, and the sheet that hides the rest with the roots it was adopted into */
   __dtAlone?: { el: PageElement; mark: string; styles: Array<[PageElement, string | null]>; sheet: PageSheet; roots: Array<{ adoptedStyleSheets: PageSheet[] }> };
   /** paintArrow's: the style attribute of a <select> as it was (null: none) */
   __dtArrow?: WeakMap<PageElement, { style: string | null }>;
+  /** hideChildren's undo list (probe-capture.ts): per element hidden for a screenshot, the style attribute of every
+   *  element it changed as it was (null: none) */
   __dtHidden?: WeakMap<PageElement, Array<[PageElement, string | null]>>;
   scrollTo(opts: { top: number; left: number; behavior: string }): void;
 }
