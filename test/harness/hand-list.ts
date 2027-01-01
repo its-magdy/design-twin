@@ -175,6 +175,84 @@ export const cases: Case[] = [{
     ok(`[DRY-LOSS] a rebuild of an untouched layer adds no sentence (${json(quiet)}; ${json(done.r)})`, done.r.ok && done.r.applied[0]?.created?.texts === 1 && quiet?.warnings === undefined && done.r.warnings === undefined && done.r.applied[0].rebuilt === undefined);
   },
 }, {
+  name: "re-send: an instance's property the designer changed is listed with its outcome, and an untouched instance lists none (#558)",
+  async run() {
+    const go = (props: Spec | undefined, more: Spec = {}): Spec => page({ component: "Button", name: "Go", handle: "go", ...(props ? { props } : {}), ...more });
+    const set = (p: Spec) => (n: FakeNode): void => { call(n, "setProperties", p); };
+    type Row = readonly [what: string, was: Spec, edit: ((n: FakeNode) => void) | null, now: Spec, want: string];
+    const ROWS: readonly Row[] = [
+      ["a label, another property changed in the spec", go({ Label: "Save", Icon: false }), set({ "Label#1:0": "Submit" }), go({ Label: "Save", Icon: true }), "Go: replaces property 'Label'"],
+      ["a label, the spec's opacity changed", go({ Label: "Save" }), set({ "Label#1:0": "Submit" }), go({ Label: "Save" }, { opacity: 0.5 }), "Go: keeps property 'Label'"],
+      ["a label the spec now gives too", go({ Label: "Save" }), set({ "Label#1:0": "Submit" }), go({ Label: "Submit" }), "none"],
+      ["a label bound to a variable", go({ "Label#1:0": "Save" }), set({ "Label#1:0": { type: "VARIABLE_ALIAS", id: "VariableID:30:9" } }), go({ "Label#1:0": "Save now" }), "Go: replaces property 'Label'"],
+      ["a default the spec leaves out", go({ Label: "Save" }), set({ "Icon#1:1": true }), go({ Label: "Send" }), "Go: keeps property 'Icon'"],
+      ["a default, with no `props` before", go(undefined), set({ "Label#1:0": "Submit" }), go({ Label: "Send" }), "Go: replaces property 'Label'"],
+      ["a variant the spec gives", go({ Size: "Large" }), set({ Size: "Medium" }), go({ Size: "Large", Label: "Go" }), "Go: replaces property 'Size'"],
+      ["a variant the spec leaves out", go({ Label: "Save" }), set({ Size: "Large" }), go({ Label: "Save" }, { opacity: 0.5 }), "Go: keeps property 'Size'"],
+      ["a swapped layer", go({ Glyph: "Badge" }), set({ "Glyph#1:2": "6:4" }), go({ Glyph: "Badge", Icon: true }), "Go: replaces property 'Glyph'"],
+      ["a label, built as another component", go({ Label: "Save" }), set({ "Label#1:0": "Submit" }), page({ component: "Badge", name: "Go", handle: "go" }), "Go: loses property 'Label'"],
+      ["a label, dropped", go({ Label: "Save" }), set({ "Label#1:0": "Submit" }), page(), "Go: loses property 'Label'"],
+      ["nothing, every kind of property given", go({ Label: "Save", Size: "Large", Icon: true, Glyph: "Badge" }), null, go({ Label: "Send", Size: "Large", Icon: true, Glyph: "Badge" }), "none"],
+      ["nothing, a swap given by its key", go({ Glyph: "local-5:3" }), null, go({ Glyph: "local-5:3", Icon: true }), "none"],
+      ["nothing, no property given", go(undefined), null, go({ Label: "Send" }), "none"],
+      ["nothing, its variant named by its id", page({ component: "5:6", name: "Go", handle: "go" }), null, page({ component: "5:6", name: "Go", handle: "go", opacity: 0.5 }), "none"],
+      ["a library component's label", page({ component: "e".repeat(40), name: "Go", handle: "go", props: { Initials: "AB" } }), set({ "Initials#2:0": "CD" }), page({ component: "e".repeat(40), name: "Go", handle: "go", props: { Initials: "AZ" } }), "Go: replaces property 'Initials'"],
+      ["nothing on a library component", page({ component: "e".repeat(40), name: "Go", handle: "go" }), null, page({ component: "e".repeat(40), name: "Go", handle: "go", opacity: 0.5 }), "none"],
+    ];
+    for (const [what, was, edit, now, want] of ROWS) {
+      const w = await file();
+      await build(w, was);
+      if (edit) edit(named(w, "Go"));
+      const { dry, r, row } = await both(w, now);
+      ok(`[HAND-PROPS] ${what}: ${want} (${said(row?.handEdits)}; dry ${said(dry?.handEdits)}; ${String(r.error)})`, r.ok && said(row?.handEdits) === want && said(dry?.handEdits) === want);
+    }
+    // The component changed since: a property it no longer has, a new default, a second property of the same name.
+    type Defs = Record<string, { type: string; defaultValue: unknown }>;
+    for (const [what, change, now] of [
+      ["a property the component no longer has", (d: Defs) => { delete d["Label#1:0"]; }, go(undefined)],
+      ["a new default", (d: Defs) => { d["Icon#1:1"] = { type: "BOOLEAN", defaultValue: true }; }, go({ Label: "Save" }, { opacity: 0.5 })],
+      ["a second property of that name", (d: Defs) => { d["Label#8:0"] = { type: "TEXT", defaultValue: "Other" }; }, go({ "Label#1:0": "Save" })],
+    ] as const) {
+      const w = await file();
+      await build(w, go({ Label: "Save" }));
+      const main = named(w, "Go").mainComponent, owner = isObj(main) && isObj(main.parent) ? main.parent : {};
+      change(owner.componentPropertyDefinitions as Defs);
+      const { dry, r, row } = await both(w, now);
+      ok(`[HAND-PROPS] ${what}: nobody touched the instance, so none (${said(row?.handEdits)}; dry ${said(dry?.handEdits)}; ${String(r.error)})`, r.ok && row?.handEdits === undefined && dry?.handEdits === undefined);
+    }
+    // Words typed in an instance: under a property they are that property's; else no write sets them, so they stay.
+    for (const [refs, want] of [[{ characters: "Label#1:0" }, "Go: replaces property 'Label'"], [null, "Go: keeps words"]] as const) for (const props of [undefined, { Label: "Save" }]) {
+      const w = await file();
+      await build(w, go(props));
+      const n = named(w, "Go"), id = "I" + String(n.id) + ";1:2";
+      w.raw(n).children = [{ id, type: "TEXT", name: "In it", characters: "Mine", componentPropertyReferences: refs } as FakeNode];
+      w.raw(n).overrides = [{ id, overriddenFields: ["characters"] }];
+      if (refs) call(n, "setProperties", { "Label#1:0": "Mine" });
+      const { dry, r, row } = await both(w, go({ Label: "Send" }));
+      ok(`[HAND-PROPS] words typed in it${refs ? ", a property's" : ""}${props ? "" : ", no `props` before"}: ${want} (${said(row?.handEdits)}; dry ${said(dry?.handEdits)}; ${String(r.error)})`, r.ok && said(row?.handEdits) === want && said(dry?.handEdits) === want);
+    }
+    // Built anew: the card, the dry run and the reply name it in one sentence.
+    const w = await file(true);
+    const first = await carded(w, [tree(go({ Label: "Save" }))]);
+    await press(w, first.card, "apply");
+    await first.reply;
+    call(named(w, "Go"), "setProperties", { "Label#1:0": "Submit" });
+    const other = page({ component: "Badge", name: "Go", handle: "go" }), dry = await dryRun(w, tree(other)), { reply, card } = await carded(w, [tree(other)]);
+    await press(w, card, "apply");
+    const r = await reply, loss = "'Go' is built anew, and what was set by hand on it (property 'Label') is lost";
+    ok(`[HAND-PROPS] built anew: said on the card, in the dry run and in the reply (${json(dry?.warnings)}; ${json(r.warnings ?? r.error)})`, r.ok && (card.lines ?? []).some((l) => lineText({ ...l, ops: [] }).includes(loss)) && (dry?.warnings ?? [])[0]?.endsWith(loss) === true && json(r.warnings) === json(["ops[0]: " + String((dry?.warnings ?? [])[0])]));
+  },
+}, {
+  name: "re-send: a long layer name is cut in the list and in every sentence alike (#558)",
+  async run() {
+    const w = await file(), long = "A paragraph of body copy that names its own layer", cut = long.slice(0, 39) + "…";
+    await build(w, page(text(long), text("B " + long)));
+    named(w, long).opacity = 0.5; named(w, "B " + long).characters = "Mine";
+    const { dry, r, row } = await both(w, page(text(long), text("B " + long, ANEW)));
+    ok(`[HAND-LIST] in the list (${said(row?.handEdits)})`, r.ok && said(row?.handEdits) === cut + ": keeps opacity | " + ("B " + long).slice(0, 39) + "…: keeps words" && json(dry?.handEdits) === json(row?.handEdits));
+    ok(`[HAND-LIST] …and where a text only keeps its words (${json(r.warnings)})`, (r.warnings ?? [])[0]?.endsWith("'" + ("B " + long).slice(0, 39) + "…' is built anew; it keeps the words “Mine” the designer gave it by hand") === true && json(r.warnings) === json(["ops[0]: " + String((dry?.warnings ?? [])[0])]));
+  },
+}, {
   name: "re-send: reading for the list gives Figma its turn back, and a layer deleted in that turn is left out (#558)",
   async run() {
     const w = await file();

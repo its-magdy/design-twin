@@ -399,8 +399,11 @@ screens.
     drawing, a copy, another kind of layer) takes nothing over: said the same way, with every layer of the spec inside
     it counted that has any of the above changed (a frame that becomes a text takes its layers with it), and for an
     instance what Figma lists as overridden, inside it and on the instance itself (a fill, stroke, effects or corners
-    of its own; not the words and visibility its `props` give, and not its size, which Figma lists whenever the spec
-    gives one: that is read against the spec's `box`). Not read, because nothing recorded says what a build left
+    of its own; not words and visibility a property decides, and not its size, which Figma lists whenever the spec
+    gives one: that is read against the spec's `box`) and its component properties (`propEdits`): each held to the value
+    the stored `props` give it, else to the default of its main component, which is looked up before the update is planned
+    and read as it is now; a swapped layer by the names a spec can give that component. One the component no longer has, or
+    that cannot be told, is not said. Not read, because nothing recorded says what a build left
     there: the layers of a drawing (its markup's) and a copy with its layers (its source's, as it was then; of a copy,
     only the name, opacity and visibility its own spec gives), a layer's place and its order in its frame, and smaller
     settings no spec gives (layout grids, export settings, corner smoothing, a list's nesting level). A number the spec
@@ -412,7 +415,8 @@ screens.
     Both also list every layer that is other than its stored spec (`handEdits`, `handsOf`), each change under what the write
     does with it: kept unless the update sets that field, replaced when it does, lost when the layer goes or is built anew
     without it, or when new words leave a part's formatting no place (they take the first character's). It goes by the
-    word: a stroke whose colour alone the update sets is replaced. Nothing recorded says who made a change, so a `patch` of
+    word: a stroke whose colour alone the update sets is replaced, and so is any property the spec gives when one of them
+    changes (`props` is set whole). Nothing recorded says who made a change, so a `patch` of
     the agent's own counts. One the new spec makes too is left out, and a component set's own frame, which Figma draws, is not
     read. It is read once the batch is to run, before its first op, and not for the card. The list is always on: it reads each layer
     once more, about 20 fields, in turns of 50 ms with Figma's own work between them, so a large design does not stand still.

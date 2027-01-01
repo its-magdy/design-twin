@@ -26,7 +26,7 @@ instead of building a second one:
   built anew (a text's font, size, line height, letter spacing, case, underline, text style, link, list, paragraph
   spacing, alignment; a text's or a frame's stroke, effects, size, rotation, constraints, blend mode,
   opacity, visibility; a frame's fill, corner radius, auto-layout and clipping; an instance's overrides, its own fill
-  and stroke among them): the review card and `warnings` name each, "'Total' is built anew, and what was set by hand on
+  and stroke among them, and properties): the review card and `warnings` name each, "'Total' is built anew, and what was set by hand on
   it (font size and line height) is lost" (the card names five layers and counts the rest; for a frame that becomes
   another kind of layer it also counts the edited layers inside it). Prototype links go with a text or a frame built
   anew whoever made them, you with `setReactions` or the designer: the card and `warnings` say so, and you send them

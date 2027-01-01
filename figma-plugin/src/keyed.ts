@@ -42,7 +42,7 @@ import { fontOf, nodeKind, type TreeFont, type TreeNodeSpec } from "../../bridge
 import { keyBuilt, PARENT_DATA, readIndex, readOld, SPEC_DATA, stampNode } from "./keyed-store";
 import { applyPatch, fontsToKeep, keepText, resolvePatchNode, restoring, type PatchTarget } from "./patch";
 import { asLeft, backFrom, guarded, ShownChanged, stillAsShown } from "./card-guard";
-import { carriedFrom, carryOver, editsSaid, firstEdits, insideEdits, linksLost, lostBy, stylesToLookUp, type Carried, type HeldStyles, type StyleOf } from "./hand-edits";
+import { carriedFrom, carryOver, cut, editsSaid, firstEdits, insideEdits, linksLost, lostBy, namesOf, propEdits, short, stylesToLookUp, swapsToLookUp, type Carried, type HeldProps, type HeldStyles, type StyleOf } from "./hand-edits";
 import { DECORATION, LETTER_SPACING, LINE_HEIGHT, TEXT_CASE } from "./text-runs";
 import { buildSubtree, checkMade, createdCount, madeFrom, madeNodes, newMade, placeAgain, stampAll, standing, type TreeTarget } from "./tree";
 import { componentKey, componentRootOf } from "../../bridge/src/component-spec.ts";
@@ -106,10 +106,9 @@ const byHand = (l: Loss): boolean => l.lost.length > 0 || l.inside > 0;
 const linksWhere = (l: Loss): string => [...(l.linked ? ["on it"] : []), ...(l.linkedInside ? ["on " + l.linkedInside + (l.linkedInside === 1 ? " layer" : " layers") + " inside it"] : [])].join(" and ");
 /** What the layer `name`, built anew, loses, in a sentence the card, the dry run and the reply all say; null: nothing. */
 function lossSaid(layer: string, l: Loss): string | null {
-  const name = layer.length > 40 ? layer.slice(0, 39) + "…" : layer;
   const hand = byHand(l), links = linksWhere(l);
   if (!hand && !links) return null;
-  return "'" + name + "' is built anew" + (hand ? ", and what was set by hand " + lossWhere(l) + " is lost" : "") + (links ? (hand ? "; " : ", and ") + "the prototype links " + links + " are not made again, whoever made them" : "");
+  return cut(layer) + " is built anew" + (hand ? ", and what was set by hand " + lossWhere(l) + " is lost" : "") + (links ? (hand ? "; " : ", and ") + "the prototype links " + links + " are not made again, whoever made them" : "");
 }
 /** The same for the agent, in the dry run and the reply's `warnings`: where the spec has the layer, its id, why it is built
  *  anew, what to send again, and what a text takes over from the old one. The new id is the reply's alone (`rebuilt`). */
@@ -121,7 +120,7 @@ function rebuildsSaid(plan: Plan<SceneNode>, carried: ReadonlyMap<number, Carrie
     const loss = l ? lossSaid(from.name, l) : null;
     const kept = c ? [...(c.words !== undefined ? ["the words " + quoted(c.words)] : []), ...(c.colour ? ["the colour"] : []), ...(c.name !== undefined ? ["the name"] : [])] : [];
     if (loss === null && !kept.length) continue;
-    out.set(i, b.path + " (" + from.id + ", " + (b.why || "it changed") + "): " + (loss !== null ? loss : "'" + from.name + "' is built anew") + (l && linksWhere(l) ? " (send them again with `setReactions`)" : "") +
+    out.set(i, b.path + " (" + from.id + ", " + (b.why || "it changed") + "): " + (loss !== null ? loss : cut(from.name) + " is built anew") + (l && linksWhere(l) ? " (send them again with `setReactions`)" : "") +
       (kept.length ? "; it keeps " + listed(kept) + " the designer gave it by hand" : ""));
   }
   return out;
@@ -171,26 +170,52 @@ function stylesWanted(old: OldNode<SceneNode>, styleOf: StyleOf, out: string[] =
   for (const c of old.children) stylesWanted(c, styleOf, out);
   return out;
 }
+/** What was looked up before the hand edits of a result can be told (hand-edits.ts). */
+interface Held { styles: HeldStyles; props: HeldProps }
+/** The hand edits on an instance that its spec's own fields do not say: its properties, and what it overrides. */
+function instanceEdits(n: InstanceNode, s: TreeNodeSpec, held: Held): string[] {
+  return propEdits(n, s, held.props).concat(insideEdits(n, s) || []);
+}
+/** The main components of a result's instances, and the components their swap properties show. */
+async function lookUpProps(old: OldNode<SceneNode>): Promise<HeldProps> {
+  const mains = new Map<string, ComponentNode>(), swaps = new Map<string, readonly string[] | null>();
+  const instances = [...oldNodes(old).values()].map((o) => [o.ref, o.spec] as const).filter((x): x is readonly [InstanceNode, TreeNodeSpec] => x[0].type === "INSTANCE");
+  await Promise.all(instances.map(async ([n]) => {
+    try { const main = await n.getMainComponentAsync(); if (main) mains.set(n.id, main); } catch { /* then its defaults cannot be told */ }
+  }));
+  const held: HeldProps = { mains, swaps };
+  const ids = new Set(instances.filter(([n]) => !n.removed).flatMap(([n, s]) => swapsToLookUp(n, s, held)));
+  await Promise.all([...ids].map(async (id) => {
+    let c: BaseNode | null = null;
+    try { c = await figma.getNodeByIdAsync(id); } catch { c = null; }
+    swaps.set(id, c && c.type === "COMPONENT" ? namesOf(c) : null);
+  }));
+  return held;
+}
 /** A result as it is now and its update to `spec`, for the write and its dry run alike. Null: it was deleted meanwhile; no
  *  `plan`: its stored spec cannot be read. */
-async function readPlan(root: SceneNode, key: string, spec: TreeNodeSpec, styleOf: StyleOf): Promise<{ old: OldNode<SceneNode>; plan: Plan<SceneNode>; held: HeldStyles } | { plan: null } | null> {
+async function readPlan(root: SceneNode, key: string, spec: TreeNodeSpec, styleOf: StyleOf): Promise<{ old: OldNode<SceneNode>; plan: Plan<SceneNode>; held: Held } | { plan: null } | null> {
   let old = readOld(root, key);
   // A text in a text style the new spec no longer names: the batch did not
   // resolve that style, so the ones the text is in are looked up here, and what was set by hand over them can be told
   // (#320). The result is read and planned again after the wait: nothing read before it is used.
-  const held = new Map<string, TextStyle | null>();
+  // (Its instances' main components too, for what their properties show while nobody sets them.)
+  const styles = new Map<string, TextStyle | null>();
   const wanted = old ? stylesWanted(old, styleOf) : [];
-  if (wanted.length) {
+  const instances = old ? [...oldNodes(old).keys()].some((n) => n.type === "INSTANCE") : false;
+  let props: HeldProps = { mains: new Map(), swaps: new Map() };
+  if (old && (wanted.length || instances)) {
+    if (instances) props = await lookUpProps(old);
     const got = await Promise.all(wanted.map((id) => figma.getStyleByIdAsync(id).then((st) => (st && st.type === "TEXT" ? st : null), () => null)));
-    wanted.forEach((id, i) => { const st = got[i]; held.set(id, st === undefined ? null : st); });
+    wanted.forEach((id, i) => { const st = got[i]; styles.set(id, st === undefined ? null : st); });
     if (!inDocument(root)) return null;
     old = readOld(root, key);
   }
-  return old ? { old, plan: planUpdate(old, spec), held } : { plan: null };
+  return old ? { old, plan: planUpdate(old, spec), held: { styles, props } } : { plan: null };
 }
 /** What each layer `plan` builds anew carries over from the one it replaces, and what of that one is lost; why one cannot be
  *  built anew (`problems`). */
-function readLosses(old: OldNode<SceneNode>, plan: Plan<SceneNode>, styleOf: StyleOf, held: HeldStyles): { carried: Map<number, Carried>; loses: Map<number, Loss>; problems: string[] } {
+function readLosses(old: OldNode<SceneNode>, plan: Plan<SceneNode>, styleOf: StyleOf, held: Held): { carried: Map<number, Carried>; loses: Map<number, Loss>; problems: string[] } {
   const carried = new Map<number, Carried>();
   const loses = new Map<number, Loss>();
   const problems: string[] = [];
@@ -204,7 +229,7 @@ function readLosses(old: OldNode<SceneNode>, plan: Plan<SceneNode>, styleOf: Sty
     const linkedInside = o ? linkedIn(o) - (linksLost(o.ref, o.spec) ? 1 : 0) : 0;
     const links = linked || linkedInside ? { ...(linked ? { linked } : {}), ...(linkedInside ? { linkedInside } : {}) } : null;
     if (from.type === "TEXT" && nodeKind(b.spec) === "TEXT") {
-      const c = carriedFrom(from, b.was, b.spec, styleOf, held);
+      const c = carriedFrom(from, b.was, b.spec, styleOf, held.styles);
       if (c && "problem" in c) problems.push(b.path + ": " + label(from) + " has to be built anew (" + (b.why || "it changed") + "), but " + c.problem + "; " + c.way + ", then send it again");
       else {
         if (c) carried.set(i, c);
@@ -214,8 +239,12 @@ function readLosses(old: OldNode<SceneNode>, plan: Plan<SceneNode>, styleOf: Sty
     }
     // Any other layer built anew takes nothing over: what was set by hand on it, in it (the layers of the spec below
     // it, an instance's own), goes with the old one.
-    const lost = lostBy(from, b.was, nodeKind(b.spec) === nodeKind(b.was) ? b.spec : null, styleOf, held);
-    if (from.type === "INSTANCE") for (const e of insideEdits(from, b.was) || []) if (lost.indexOf(e) < 0) lost.push(e);
+    const lost = lostBy(from, b.was, nodeKind(b.spec) === nodeKind(b.was) ? b.spec : null, styleOf, held.styles);
+    if (from.type === "INSTANCE") {
+      // A property the new one is given the same value of is not lost.
+      const given = nodeKind(b.spec) === "INSTANCE" ? propEdits(from, { ...b.was, props: { ...b.was.props, ...b.spec.props } }, held.props) : null;
+      for (const e of instanceEdits(from, b.was, held)) if (lost.indexOf(e) < 0 && !(given && e.indexOf("property ") === 0 && given.indexOf(e) < 0)) lost.push(e);
+    }
     const inside = o ? editedBelow(o, styleOf, held) : 0;
     if (lost.length || inside || links) loses.set(i, { lost, inside, ...links });
   }
@@ -253,7 +282,7 @@ const NOT_READ = "changes inside a drawing (`svg`) or a copy (`clone`), and a la
  *  (#558): a kept layer's stays unless the update sets that field, one built anew has what it carries over, one that goes
  *  has nothing. One the new spec makes too is not listed. Null when there is none. Each layer is read once, and Figma gets
  *  its turn back after every READ_MS of it: a large design never stands still for the list. */
-async function handsOf(old: OldNode<SceneNode>, plan: Plan<SceneNode>, carried: ReadonlyMap<number, Carried>, loses: ReadonlyMap<number, Loss>, goes: ReadonlySet<string>, styleOf: StyleOf, held: HeldStyles): Promise<HandEditList | null> {
+async function handsOf(old: OldNode<SceneNode>, plan: Plan<SceneNode>, carried: ReadonlyMap<number, Carried>, loses: ReadonlyMap<number, Loss>, goes: ReadonlySet<string>, styleOf: StyleOf, held: Held): Promise<HandEditList | null> {
   const updates = new Map(plan.updates.map((u) => [u.ref, u] as const));
   const builds = new Map<SceneNode, number>();
   plan.builds.forEach((b, i) => { if (b.replaces) builds.set(b.replaces, i); });
@@ -261,8 +290,8 @@ async function handsOf(old: OldNode<SceneNode>, plan: Plan<SceneNode>, carried: 
   const read = (o: OldNode<SceneNode>): void => {
     const n = o.ref;
     // A set's frame is Figma's own (combineAsVariants), and laid out again with its variants: not held to the spec.
-    const edits = n.type === "COMPONENT_SET" ? [] : editsSaid(n, o.spec, styleOf, held, false, o.edits || []);
-    if (n.type === "INSTANCE") for (const e of insideEdits(n, o.spec) || []) if (edits.indexOf(e) < 0) edits.push(e);
+    const edits = n.type === "COMPONENT_SET" ? [] : editsSaid(n, o.spec, styleOf, held.styles, false, o.edits || []);
+    if (n.type === "INSTANCE") for (const e of instanceEdits(n, o.spec, held)) if (edits.indexOf(e) < 0) edits.push(e);
     if (edits.length) {
       const keeps: string[] = [], replaces: string[] = [], gone: string[] = [];
       const i = builds.get(n), u = updates.get(n);
@@ -274,19 +303,23 @@ async function handsOf(old: OldNode<SceneNode>, plan: Plan<SceneNode>, carried: 
       else if (!u) keeps.push(...edits);
       else {
         let after: string[] | null = null, first: string[] | null = null;
+        // Its properties now: every one the spec gives a value is set again with the one that changes (`reset`).
+        const inst = n.type === "INSTANCE" ? n : null, sets = !!u.set && !!u.set.props;
+        const props = inst ? propEdits(inst, o.spec, held.props) : [], then = inst && sets ? propEdits(inst, u.spec, held.props) : props;
+        const reset = inst && sets ? propEdits(inst, u.spec, held.props, true) : [];
         for (const e of edits) {
-          // Words typed in an instance, under the values its `props` set: read from its overrides, never against the spec.
-          if (n.type === "INSTANCE" && e === "words" && u.set && u.set.props) replaces.push(e);
-          else if (setsWord(u, e)) {
-            if (!after) after = editsSaid(n, u.spec, styleOf, held, true);
+          if (props.indexOf(e) >= 0) {
+            if (then.indexOf(e) >= 0) (reset.indexOf(e) >= 0 ? replaces : keeps).push(e);
+          } else if (setsWord(u, e)) {
+            if (!after) after = editsSaid(n, u.spec, styleOf, held.styles, true);
             if (after.indexOf(e) >= 0) replaces.push(e);
           } else if (n.type === "TEXT" && u.set && u.set.text !== undefined && (e === "colour" || e === "link" || e === "list" || e === "text style" || TYPE_WORDS[e])) {
-            if (!first) first = firstEdits(n, o.spec, styleOf, held);
+            if (!first) first = firstEdits(n, o.spec, styleOf, held.styles);
             (first.indexOf(e) >= 0 ? keeps : gone).push(e);
           } else keeps.push(e);
         }
       }
-      if (keeps.length || replaces.length || gone.length) layers.push({ id: n.id, name: n.name, ...(keeps.length ? { keeps } : {}), ...(replaces.length ? { replaces } : {}), ...(gone.length ? { loses: gone } : {}) });
+      if (keeps.length || replaces.length || gone.length) layers.push({ id: n.id, name: short(n.name), ...(keeps.length ? { keeps } : {}), ...(replaces.length ? { replaces } : {}), ...(gone.length ? { loses: gone } : {}) });
     }
   };
   let since = Date.now();
@@ -301,10 +334,10 @@ async function handsOf(old: OldNode<SceneNode>, plan: Plan<SceneNode>, carried: 
 }
 /** How many nodes below `o` the designer changed by hand: whatever of each is other than its spec made it (hand-edits.ts
  *  editsSaid; an instance's overrides too), not only what a pairing looks at (`edited`). */
-function editedBelow(o: OldNode<SceneNode>, styleOf: StyleOf, held: HeldStyles): number {
+function editedBelow(o: OldNode<SceneNode>, styleOf: StyleOf, held: Held): number {
   let n = 0;
   for (const c of o.children) {
-    const changed = c.edited === true || editsSaid(c.ref, c.spec, styleOf, held).length > 0 || (c.ref.type === "INSTANCE" && (insideEdits(c.ref, c.spec) || []).length > 0);
+    const changed = c.edited === true || editsSaid(c.ref, c.spec, styleOf, held.styles).length > 0 || (c.ref.type === "INSTANCE" && instanceEdits(c.ref, c.spec, held).length > 0);
     n += (changed ? 1 : 0) + editedBelow(c, styleOf, held);
   }
   return n;

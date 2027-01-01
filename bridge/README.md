@@ -1582,7 +1582,8 @@ same key comes back and the result is still in the file, it is updated instead o
   the whole text or a part of it; for a text and a frame: stroke, effects, size, truncation, rotation, constraints,
   blend mode, opacity and visibility; for a frame also its fill, corner radius, auto-layout (gap and
   padding included) and clipping; for an instance: what was overridden inside it and on the instance itself (its own
-  fill, stroke, effects, corners), its size where the spec gives one, and its opacity. Prototype links go with a text
+  fill, stroke, effects, corners), each component property with another value than the spec (or, left out of it, the
+  component's default) gives it ("property 'Label'"), its size where the spec gives one, and its opacity. Prototype links go with a text
   or a frame built anew whoever made them, the designer or a `setReactions` op, so they are not called set by hand:
   the card says "the prototype links on it are not made again, whoever made them", and `warnings` says to send them
   again with `setReactions` (the reply's `rebuilt` gives the new id of each layer `warnings` names, by its old one). A frame that becomes another
@@ -1594,7 +1595,8 @@ same key comes back and the result is still in the file, it is updated instead o
   and export settings. The reply and the dry run also list every layer that is other than the spec it was last built from,
   by hand or by a `patch` of yours, in `handEdits: {layers: [{id, name, keeps?, replaces?, loses?}], notRead}`: what was changed, in
   the card's words, by what the write does with it (`keeps` it, `replaces` it with the new spec's value, or `loses` it: the
-  layer goes, or new words leave a word's formatting no place). A change the new spec makes too is not listed, nor one on
+  layer goes, or new words leave a word's formatting no place). An instance's `props` are set whole, so one changed by
+  hand is replaced when any of them changes. A name past 40 characters is cut. A change the new spec makes too is not listed, nor one on
   a component set's own frame; with none there is no `handEdits`. New `runs`
   over words they edited, or new words over a text they coloured in part, are refused;
 - a frame whose children change order is reordered, and a layer the designer added inside keeps its place;

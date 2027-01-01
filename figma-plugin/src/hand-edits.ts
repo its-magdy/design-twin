@@ -15,7 +15,7 @@ import { gradientIs } from "./gradient-of";
 import { boundId as boundTo } from "./kept";
 import { leftoverPaint } from "./text-paint";
 import { DECORATION, LETTER_SPACING, LINE_HEIGHT, runFontName, TEXT_CASE } from "./text-runs";
-import { setFills } from "./util";
+import { propNames, setFills } from "./util";
 
 const near = (a: number, b: number): boolean => Math.abs(a - b) <= 0.6 / 255;
 /** The layer editsSaid is reading, with its bindings read once: each read of a node crosses to Figma, and every number field
@@ -496,9 +496,101 @@ export function editsSaid(n: SceneNode, s: TreeNodeSpec, styleOf: StyleOf, held?
     ...(has("hidden") && !(copy && s.hidden === undefined) ? ["visibility"] : []), ...(has("opacity") && !(copy && s.opacity === undefined) ? ["opacity"] : [])];
 }
 
+/** What the properties of a result's instances are held to, looked up before the update is planned (keyed.ts): each one's
+ *  main component, by the instance's id, and every name a spec can give the components their swap properties show, by
+ *  that component's id (null: Figma did not hand it back). */
+export interface HeldProps { mains: ReadonlyMap<string, ComponentNode>; swaps: ReadonlyMap<string, readonly string[] | null> }
+const own = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
+/** The names a spec can give `c`: its id, key and name, and its set's when it is the set's default variant. */
+export function namesOf(c: ComponentNode): string[] {
+  const set = c.parent && c.parent.type === "COMPONENT_SET" ? c.parent : null;
+  return [c.id, c.key, c.name, ...(set && set.defaultVariant.id === c.id ? [set.id, set.key, set.name] : [])];
+}
+/** The component or set whose property definitions `main`'s instances have. */
+const ownerOf = (main: ComponentNode): ComponentNode | ComponentSetNode => (main.parent && main.parent.type === "COMPONENT_SET" ? main.parent : main);
+/** The value the spec's `props` give the property `key` (by its key, or its name when only one has it: tree-refs.ts mapProps);
+ *  undefined when they give none, null when which one they mean cannot be told. */
+function givenTo(s: TreeNodeSpec, key: string, keys: readonly string[]): string | boolean | undefined | null {
+  const given: Readonly<Record<string, unknown>> = s.props || {};
+  const value = (k: string): string | boolean | null => { const v = given[k]; return typeof v === "string" || typeof v === "boolean" ? v : null; };
+  if (own(given, key)) return value(key);
+  const bare = (k: string): string => { const i = k.lastIndexOf("#"); return i > 0 ? k.slice(0, i) : k; };
+  const name = bare(key);
+  if (!own(given, name) || keys.indexOf(name) >= 0) return undefined;
+  return keys.filter((k) => bare(k) === name).length > 1 ? null : value(name);
+}
+/** What the property `key` of `n` shows while nobody sets it: its component's default, and a variant's what the component
+ *  `s` names shows. Read as it is now, so a default changed since is every instance's. Undefined when it cannot be told. */
+function defaultOf(n: InstanceNode, s: TreeNodeSpec, key: string, type: string, held: HeldProps): string | boolean | undefined {
+  const main = held.mains.get(n.id);
+  if (!main) return undefined;
+  try {
+    const owner = ownerOf(main), ref = s.component;
+    if (type !== "VARIANT") { const d = owner.componentPropertyDefinitions; return own(d, key) ? (d[key] as ComponentPropertyDefinitions[string]).defaultValue : undefined; }
+    if (owner.type !== "COMPONENT_SET" || ref === undefined) return undefined;
+    const is = (c: ComponentNode | ComponentSetNode): boolean => c.id === ref || c.key === ref || c.name === ref;
+    const start = is(owner) ? owner.defaultVariant : owner.children.filter((c): c is ComponentNode => c.type === "COMPONENT" && is(c))[0];
+    const values = start && start.variantProperties;
+    return values && own(values, key) ? values[key] : undefined;
+  } catch { return undefined; } // (Figma throws on a set with errors, and on a library variant whose set it does not have)
+}
+/** The swap properties' components to look up on `n` before its properties can be told against `s`: those of each one that
+ *  is not the very id it is held to. */
+export function swapsToLookUp(n: InstanceNode, s: TreeNodeSpec, held: HeldProps): string[] {
+  const out: string[] = [];
+  try {
+    const now = n.componentProperties, keys = Object.keys(now);
+    for (const k of keys) {
+      const p = now[k];
+      if (!p || p.type !== "INSTANCE_SWAP" || typeof p.value !== "string") continue;
+      const given = givenTo(s, k, keys), want = given === undefined ? defaultOf(n, s, k, p.type, held) : given;
+      if (typeof want !== "string" || want === p.value) continue;
+      out.push(p.value);
+      if (given === undefined) out.push(want);
+    }
+  } catch { /* then none is compared */ }
+  return out;
+}
+/** The component properties of the instance `n` whose value is other than a build of `s` gives them, as the designer calls
+ *  each. `given`: only those `s` gives a value. One its component no longer has is no edit, nor one that cannot be told. */
+export function propEdits(n: InstanceNode, s: TreeNodeSpec, held: HeldProps, given = false): string[] {
+  // Swapped by a property of the component it is in: its own properties are then another component's.
+  if (s.propRefs && s.propRefs.mainComponent !== undefined) return [];
+  const out: string[] = [];
+  try {
+    const now = n.componentProperties, keys = Object.keys(now), names = propNames(keys);
+    for (const k of keys) {
+      const p = now[k];
+      if (!p || (typeof p.value !== "string" && typeof p.value !== "boolean")) continue;
+      const set = givenTo(s, k, keys);
+      if (set === null || (given && set === undefined)) continue;
+      const want = set === undefined ? defaultOf(n, s, k, p.type, held) : set;
+      if (want === undefined) continue;
+      // A value a write sets is never bound to a variable.
+      const bound = set !== undefined && !!p.boundVariables && !!p.boundVariables.value;
+      if (!bound && (p.value === want || (p.type === "INSTANCE_SWAP" && sameSwap(p.value, want, set === undefined, held)))) continue;
+      out.push("property " + cut(names.get(k) || k));
+    }
+  } catch { return []; }
+  return out;
+}
+/** Whether the component with the id `now` is the one `want` names (`byId`: by its id, as a default does), or that cannot be
+ *  told. One that was not looked up was swapped in since. */
+function sameSwap(now: string | boolean, want: string | boolean, byId: boolean, held: HeldProps): boolean {
+  const names = held.swaps.get(String(now));
+  if (names === undefined) return false;
+  if (names === null || !byId) return names === null || names.indexOf(String(want)) >= 0;
+  const other = held.swaps.get(String(want));
+  return !other || other[1] === names[1]; // the same key: a library's, under two ids
+}
+/** A layer's or a property's name as a list or a sentence has room for it (a text nobody named has all its words for a
+ *  name); `cut`: in quotes. */
+export const short = (name: string): string => (name.length > 40 ? name.slice(0, 39) + "…" : name);
+export const cut = (name: string): string => "'" + short(name) + "'";
+
 /** What the designer changed by hand on an instance and inside it, as Figma lists it (`overrides`), by their name for
- *  it. The values a spec's `props` set are the properties' (words, visibility, a swapped layer), so with `props` those
- *  are not counted. Of the instance itself, its look counts (a fill, a stroke, effects, corners of its own); its opacity
+ *  it. Words and visibility a property decides are that property's (propEdits), never said again here; where that cannot be
+ *  told they are not counted when the spec sets `props`. Of the instance itself, its look counts (a fill, a stroke, effects, corners of its own); its opacity
  *  and visibility are read against the spec (handEdits), and its size is listed whenever the spec gives one, or its
  *  content grows (lookEdits reads it where the spec fixes it). Null when Figma cannot say. */
 export function insideEdits(n: InstanceNode, s: TreeNodeSpec): string[] | null {
@@ -519,11 +611,27 @@ export function insideEdits(n: InstanceNode, s: TreeNodeSpec): string[] | null {
   const PROPS = ["characters", "styledTextSegments", "visible"];
   const OWN = ["opacity", "visible"];
   const out: string[] = [];
+  let below: Map<string, SceneNode> | null = null, keys: string[] | null = null;
+  /** Whether a property of `n` decides the field `f` of its layer `id`; null when that cannot be told. */
+  const byProp = (id: string, f: string): boolean | null => {
+    try {
+      if (!below) { below = new Map(); const all = below, add = (x: SceneNode): void => { all.set(x.id, x); if ("children" in x) x.children.forEach(add); }; n.children.forEach(add); }
+      if (!keys) keys = Object.keys(n.componentProperties);
+      const x = below.get(id);
+      if (!x) return null;
+      const refs = "componentPropertyReferences" in x ? x.componentPropertyReferences : null, key = refs && (f === "visible" ? refs.visible : refs.characters);
+      return !!key && keys.indexOf(key) >= 0;
+    } catch { return null; }
+  };
   for (const o of list) {
-    const own = o.id === n.id;
+    const itself = o.id === n.id;
     for (const f of o.overriddenFields as readonly string[]) {
-      const word = Object.prototype.hasOwnProperty.call(WORDS_OF, f) ? WORDS_OF[f] : undefined;
-      if (word === undefined || (own ? OWN.indexOf(f) >= 0 : byProps && PROPS.indexOf(f) >= 0)) continue;
+      const word = own(WORDS_OF, f) ? WORDS_OF[f] : undefined;
+      if (word === undefined || (itself && OWN.indexOf(f) >= 0)) continue;
+      if (!itself && PROPS.indexOf(f) >= 0) {
+        const decided = f === "styledTextSegments" ? null : byProp(o.id, f);
+        if (decided === null ? byProps : decided) continue;
+      }
       if (out.indexOf(word) < 0) out.push(word);
     }
   }
