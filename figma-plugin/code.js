@@ -13004,6 +13004,8 @@
     if (len > 0) return t.getRangeAllFontNames(0, len);
     return t.fontName !== figma.mixed ? [t.fontName] : [];
   }
+  var STYLE_AXES = [[["slnt", "ital"], /ital|obliq|slant/i], [["wdth"], /cond|compress|narrow|expand|extend|wide/i]];
+  var styleDecides = (k, from, to) => k === "wght" || STYLE_AXES.some(([axes, says]) => axes.indexOf(k) >= 0 && (says.test(from) || says.test(to)));
   function fontParts(t, font) {
     if (!font || font.family === void 0 && font.weight === void 0 && font.variationSettings === void 0) return [];
     const given = { ...font.family !== void 0 ? { family: font.family } : {}, ...font.weight !== void 0 ? { weight: font.weight } : {}, ...font.variationSettings ? { variationSettings: font.variationSettings } : {} };
@@ -13011,7 +13013,7 @@
       const vs = f.variationSettings || {}, own5 = {};
       if (!given.variationSettings && (font.family === void 0 || font.family === f.family)) for (const k of Object.keys(vs)) {
         const v = vs[k];
-        if (v !== void 0 && !(k === "wght" && font.weight !== void 0)) own5[k] = v;
+        if (v !== void 0 && !(font.weight !== void 0 && styleDecides(k, f.style, font.weight))) own5[k] = v;
       }
       return runFontName(given.variationSettings ? given : { ...given, variationSettings: own5 }, { family: f.family, weight: f.style });
     };

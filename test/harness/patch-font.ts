@@ -55,11 +55,26 @@ export const cases: Case[] = [{
     ok(`[PATCH-FONT] the off values turn each back (${read()})`, off.ok && read() === json([REGULAR, 20, { unit: "AUTO" }, { unit: "PERCENT", value: 2 }, "ORIGINAL", "NONE", "LEFT", "TOP"]));
     const axis = await send(w, [patch(t, { variationSettings: { wght: 560 } })]);
     ok(`[PATCH-FONT] a variable font's axis, in the family and weight it has (${json(t.fontName)})`, axis.ok && json(t.fontName) === json({ ...REGULAR, variationSettings: { wght: 560 } }));
-    // A weight alone leaves the other axes, part by part; the weight's own axis, and every one under another family, goes.
+    // A weight alone leaves the axes its style does not decide, part by part; the weight's own axis, and every one under another family, goes.
     const axes = (): string => parts(t, "fontName");
     t.fontName = { ...REGULAR, variationSettings: { wght: 560, opsz: 32 } };
     const bolder = await send(w, [patch(t, { weight: "Bold" })]);
     ok(`[PATCH-FONT] a weight alone keeps the other axes (${axes()}; ${String(bolder.error)})`, bolder.ok && axes() === "Pay now=" + json({ ...BOLD, variationSettings: { opsz: 32 } }));
+    // A style that is italic, or has a width, decides that axis too: on, off, and from one to the other. One no name decides stays.
+    const styles = ["Regular", "Bold", "Bold Italic", "Condensed Bold", "Condensed Oblique", "Expanded"].map((style) => ["Flex", style] as const);
+    const v = await reviewed({ rich: true, fonts: styles });
+    await send(v, [{ op: "createTree", tree: { name: "S", children: [{ text: "Pay now", name: "Total" }] } }]);
+    for (const [family, style] of styles) await v.figma.loadFontAsync?.({ family, style });
+    const u = named(v, "Total");
+    const all = { wght: 400, slnt: 0, ital: 0, wdth: 100, opsz: 32 }, { slnt, ital, wdth, opsz } = all;
+    for (const [from, to, want] of [
+      ["Regular", "Bold Italic", { wdth, opsz }], ["Bold Italic", "Regular", { wdth, opsz }], ["Regular", "Condensed Bold", { slnt, ital, opsz }], ["Condensed Bold", "Regular", { slnt, ital, opsz }],
+      ["Condensed Bold", "Expanded", { slnt, ital, opsz }], ["Bold Italic", "Condensed Oblique", { opsz }], ["Regular", "Bold", { slnt, ital, wdth, opsz }],
+    ] as const) {
+      u.fontName = { family: "Flex", style: from, variationSettings: all };
+      const x = await send(v, [patch(u, { weight: to })]);
+      ok(`[PATCH-FONT] ${from} to ${to}: the axes the style decides are left to it (${parts(u, "fontName")}; ${String(x.error)})`, x.ok && parts(u, "fontName") === "Pay now=" + json({ family: "Flex", style: to, variationSettings: want }));
+    }
     call(t, "setRangeFontName", 0, 3, { ...REGULAR, variationSettings: { opsz: 14 } });
     const mixedAxes = await send(w, [patch(t, { family: "Inter", weight: "Semi Bold" })]);
     ok(`[PATCH-FONT] …each part its own, with the family it has named too (${axes()}; ${String(mixedAxes.error)})`, mixedAxes.ok && axes() === `Pay=${json({ family: "Inter", style: "Semi Bold", variationSettings: { opsz: 14 } })}  now=${json({ family: "Inter", style: "Semi Bold", variationSettings: { opsz: 32 } })}`);

@@ -300,8 +300,9 @@ screens.
    carries no ids, no `parentId` and no references between ops.
 2. **Patch ops for changing.** Existing nodes are changed by id, through a typed op table.
    A text's `font` is set in place (#558): each field the patch gives on the whole text, the ones it leaves out as they
-   are, run by run (a family alone keeps each run's weight, and every font that makes must load; a weight alone keeps its other variable-font axes). A text with a text style
-   on it, or on a part of it, refuses the fields the style decides: a raw font would take it out of the design system, which
+   are, run by run (a family alone keeps each run's weight, and every font that makes must load; a weight alone keeps the
+   variable-font axes its style does not decide: `wght` goes, `slnt` and `ital` when the old or the new style name says
+   italic or oblique, `wdth` when either says a width). A text with a text style on it, or on a part of it, refuses the fields the style decides: a raw font would take it out of the design system, which
    a patch does not do by the way. Another style (`styles.text`) or an edit of the style (`setStyle`) says what is meant.
    `align` and `valign` are no style's and are set. `font.color` is refused: `fills` is the colour's one field.
 3. **No eval.** The plugin never runs code an agent sent. Every write is a row in a fixed, typed table.

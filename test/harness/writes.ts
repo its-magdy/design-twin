@@ -111,9 +111,10 @@ async function writableOn(nodes: Record<string, FakeNode>, editorType?: string) 
 // ---- tree specs (createTree): a file whose nodes behave like Figma's where a tree build leans on it.
 
 const AVAILABLE_FONTS = [["Inter", "Regular"], ["Inter", "Bold"], ["Inter", "Semi Bold"], ["Roboto", "Regular"]] as const;
-/** Inter is a variable family here, Roboto a static one (getFontFamilyVariationAxes: null); any other family throws. */
+/** Inter and Flex (slant and width too) are variable families here, Roboto a static one (getFontFamilyVariationAxes: null); any other family throws. */
 const fontAxes = (family: string): string[] | null => {
   if (family === "Inter") return ["wght", "opsz"];
+  if (family === "Flex") return ["wght", "slnt", "ital", "wdth", "opsz"];
   if (family === "Roboto") return null;
   throw new Error("in Figma: unknown font family " + family);
 };
