@@ -134,6 +134,10 @@ list of merged PRs.
   is set (#560). They named the saved token, or `FIGMA_BRIDGE_TOKEN`, while the bridge read the file. The status JSON has
   a new `tokenFile`. A token file that is missing, unreadable or empty stops every bridge: status now says so (`problem`,
   no fingerprint) and doctor fails its token line, where both reported the next source as in use.
+- The React Native token file lists a style's several shadows in the order `boxShadow` needs. React Native paints the
+  first of the list on top, as CSS does, and Figma the last, so a style with two or more drop (or inner) shadows was
+  stacked upside down. Those lists are now in reverse of Figma's, as in `tokens.css`; run `tokens --native react-native`
+  again to get them. The Compose, SwiftUI and Flutter files keep Figma's order.
 - A text style whose weight is a number beside a slant (`350 Italic`) keeps that weight in the native token files and
   in what `verify` expects. It was read as the regular weight, 400; `tokens.css` already had 350.
 - The README's quickstart and the setup guide's prerequisites say before the first build that a web build is measured

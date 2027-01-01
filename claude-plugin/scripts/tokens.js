@@ -2588,7 +2588,8 @@ function rnEffects(L, effects, type) {
   L.push(
     "",
     "/** Figma effect styles. A shadow list is the boxShadow style (React Native 0.76+, New Architecture); blurRadius is Figma's",
-    " *  radius. A blur (\u2026Blur, \u2026BackgroundBlur) is Figma's value: the blur filter takes half of it. */",
+    " *  radius. Several shadows are in reverse of Figma's list: boxShadow paints its first on top, as CSS does, and Figma its last.",
+    " *  A blur (\u2026Blur, \u2026BackgroundBlur) is Figma's value: the blur filter takes half of it. */",
     `export const ${v} = {`
   );
   for (const e of effects) {
@@ -2597,7 +2598,7 @@ function rnEffects(L, effects, type) {
       L.push(`  ${e.id}: ${num(e.radius)},`);
       continue;
     }
-    L.push(`  ${e.id}: [${e.shadows.map((x) => `{ offsetX: ${num(x.x)}, offsetY: ${num(x.y)}, blurRadius: ${num(x.radius)}, spreadDistance: ${num(x.spread)}, color: ${str(hexOf(x.color))}${x.inner ? ", inset: true" : ""} }`).join(", ")}],`);
+    L.push(`  ${e.id}: [${[...e.shadows].reverse().map((x) => `{ offsetX: ${num(x.x)}, offsetY: ${num(x.y)}, blurRadius: ${num(x.radius)}, spreadDistance: ${num(x.spread)}, color: ${str(hexOf(x.color))}${x.inner ? ", inset: true" : ""} }`).join(", ")}],`);
   }
   L.push("} as const;");
 }

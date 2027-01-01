@@ -192,6 +192,25 @@ const fx = (styles: EffectStyle[], extra: Partial<TokensDoc> = {}): Record<(type
     r["react-native"].text.includes(`card: [{ offsetX: 2, offsetY: 4, blurRadius: 8, spreadDistance: -1, color: "#00000040" }],`)
     && r["react-native"].text.includes(`cardInner: [{ offsetX: 0, offsetY: 1, blurRadius: 0, spreadDistance: 0, color: "#ffffff", inset: true }],`));
   check("[fx] no warnings for plain shadows", PLATFORMS.every((p) => r[p].warnings.length === 0));
+  // Several shadows: Figma paints its last effect on top. React Native's boxShadow paints its first on top, as CSS
+  // does, so that list is reversed (drop and inner each); the other files keep Figma's order.
+  const two = fx([{ name: "Lift", effects: [
+    { type: "drop_shadow", color: "#111111", radius: 1 }, { type: "inner_shadow", color: "#333333", radius: 3 },
+    { type: "drop_shadow", color: "#222222", radius: 2 }, { type: "inner_shadow", color: "#444444", radius: 4 }] }]);
+  /** The order the shadows of the member that starts at `member` are written in, by their blur radius (1 to 4). */
+  const orderOf = (text: string, member: RegExp): string => {
+    const at = member.exec(text);
+    if (!at) return "no such member";
+    const rest = text.slice(at.index + at[0].length);
+    const end = rest.search(/\n\s*(?:\/\*\*|\/\/|\}|\)\s*$|val |static |public )/m);
+    return [...rest.slice(0, end < 0 ? undefined : end).matchAll(/(?:blurRadius: |radius = |radius: )(\d)/g)].map((m) => m[1] ?? "?").join("");
+  };
+  const rn = two["react-native"].text;
+  check(`[fx] react-native: two drop shadows are written last first, and two inner ones too (${orderOf(rn, /\blift: \[/)} / ${orderOf(rn, /\bliftInner: \[/)})`,
+    orderOf(rn, /\blift: \[/) === "21" && orderOf(rn, /\bliftInner: \[/) === "43" && /in reverse of Figma's list/.test(rn));
+  check(`[fx] compose and flutter keep Figma's order, last on top (${orderOf(two.compose.text, /val lift: List<Shadow> = listOf\(/)} / ${orderOf(two.flutter.text, /List<BoxShadow> lift = \[/)})`,
+    orderOf(two.compose.text, /val lift: List<Shadow> = listOf\(/) === "12" && orderOf(two.compose.text, /val liftInner: List<Shadow> = listOf\(/) === "34" && orderOf(two.flutter.text, /List<BoxShadow> lift = \[/) === "12");
+  check(`[fx] swiftui keeps Figma's order too (${orderOf(two.swiftui.text, /static let lift: \[ShadowToken\] = \[/)})`, orderOf(two.swiftui.text, /static let lift: \[ShadowToken\] = \[/) === "12");
 }
 {
   const r = fx([{ name: "Glass", effects: [{ type: "background_blur", radius: 30 }, { type: "layer_blur", radius: 4 }, { type: "layer_blur", radius: 9 }] }]);

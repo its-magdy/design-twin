@@ -61,7 +61,8 @@ it to a mode — read from that mode's theme object explicitly rather than the a
 equivalent — use the exported `asset` instead of approximating. `blendMode` has partial/no RN support —
 flag it. `rotation` is DEGREES, Figma positive = counter-clockwise → `transform:[{rotate:'${-rotation}deg'}]`;
 `flipped` → `{scaleX:-1}`. Shadows: `boxShadow` style prop (New Architecture, RN 0.76+) behaves like CSS
-incl. spread & `inset` (`x y radius spread color`); legacy → `shadow*` (iOS) / `elevation` (Android).
+incl. spread & `inset` (`x y radius spread color`), and like CSS paints the first of several on top: write Figma's
+`effects[]` in reverse (`effectTokens` lists are reversed already); legacy → `shadow*` (iOS) / `elevation` (Android).
 `filter` landed alongside `boxShadow` in **0.76**, `mixBlendMode` (plus `outline*`, `boxSizing`,
 `display:'contents'`) in **0.77**; all are New-Architecture-only. Check the project's RN version in
 `package.json` before emitting any of them, and flag rather than silently degrade.
