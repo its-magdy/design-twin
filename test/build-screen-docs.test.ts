@@ -30,6 +30,9 @@ const skill = withRefs("claude-plugin/skills/build-screen/SKILL.md", [
 // The extract skill also links references of its own, which build-screen does not load.
 const extractDocs = withRefs("claude-plugin/skills/extract/SKILL.md", [...extractRefs,
   ...["cli", "mcp", "pulls", "what-landed", "resolve-screen"].map((n) => `claude-plugin/skills/extract/references/${n}.md`)]);
+// The help skill states a rule in its SKILL.md or in a reference it links (troubleshooting.md has checks of its own).
+const helpRefs = ["setup", "cli", "bridge-port", "pull-output"].map((n) => `claude-plugin/skills/help/references/${n}.md`);
+const helpDocs = withRefs("claude-plugin/skills/help/SKILL.md", helpRefs);
 // Each web profile sends its reader to web-common.md for the rules both share, so a web profile states a rule when it
 // or web-common.md does.
 const twRaw = read("claude-plugin/skills/build-screen/profiles/web-tailwind.md");
@@ -715,7 +718,7 @@ console.log("build-screen docs (assets):");
 console.log("build-screen docs:");
 {
   const rd = (rel: string): string => flat(read(rel));
-  const docs = [rd("bridge/README.md"), skill, extractDocs, rd("claude-plugin/skills/help/SKILL.md")].join(" ");
+  const docs = [rd("bridge/README.md"), skill, extractDocs, helpDocs].join(" ");
   const src = (rel: string): string => read(rel);
   // Each new flag a doc mentions is registered in the script's own OPTIONS.
   const flags: ReadonlyArray<readonly [string, string, string]> = [
@@ -767,7 +770,7 @@ console.log("build-screen docs (quick keys + export docs):");
   const exists = (rel: string): boolean => fs.existsSync(path.join(root, rel));
   const irRaw = read("claude-plugin/skills/build-screen/references/ir-fields.md");
   const ext = extractDocs;
-  const help = rd("claude-plugin/skills/help/SKILL.md");
+  const help = helpDocs;
   const readme = rd("bridge/README.md");
   const norm = (t: string): string => t.replace(/\r\n/g, "\n").trim();
   // The mdFiles under claude-plugin/skills and agents, for the "no wrong key anywhere" guards.
@@ -1052,7 +1055,7 @@ console.log("build-screen docs:");
   check("verify skill: paintedBy's known miss — a sibling/overlay painting over the element may pass; children painting all of it → no painter",
     /A sibling or overlay painting over the element is not seen \(it may pass\)/.test(verifySkill) && /its own children paint all over gets no painter/.test(verifySkill));
   const readme20 = flat(read("bridge/README.md"));
-  const help20 = flat(read("claude-plugin/skills/help/SKILL.md"));
+  const help20 = helpDocs;
   const extract20 = extractDocs;
   const audit20 = flat(read("claude-plugin/skills/audit-design/SKILL.md"));
   check("README + help: an owning MCP server exits when its client goes away, unless its socket was used, then idles out on FIGMA_DAEMON_IDLE_MIN",
@@ -1065,7 +1068,8 @@ console.log("build-screen docs:");
   // No doc tells you to pull into bare `design` — that is the outDir trap (a second export tree beside
   // design/export/ that doctor, cross-check, audit and build-screen never read). `dtwin pull` defaults to design/export.
   {
-    const trapDocs = ["bridge/README.md", "claude-plugin/skills/help/SKILL.md", "claude-plugin/skills/extract/SKILL.md", "ARCHITECTURE.md", "README.md"];
+    const trapDocs = ["bridge/README.md", "claude-plugin/skills/help/SKILL.md", "claude-plugin/skills/extract/SKILL.md", "ARCHITECTURE.md", "README.md", ...helpRefs,
+      ...["cli", "mcp", "pulls", "what-landed"].map((n) => `claude-plugin/skills/extract/references/${n}.md`)];
     // A command line or inline-code span: `dtwin design …`, `dtwin pull design …`, `figma-pull.ts design …` — the trap
     // is named only in a sentence that says never to (e.g. "never `dtwin pull design …`").
     const trap = /(?:dtwin|figma-pull\.ts)(?: pull)? \.?\/?design(?:\/)?(?=[\s`"']|$)/;
