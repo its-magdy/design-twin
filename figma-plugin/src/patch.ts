@@ -215,12 +215,17 @@ function fontsOf(t: TextNode): FontName[] {
   return t.fontName !== figma.mixed ? [t.fontName] : [];
 }
 
-/** The font each part of a text is in once a patch's `font` is set: a family or weight it leaves out stays the part's own.
+/** The font each part of a text is in once a patch's `font` is set: a family or weight it leaves out stays the part's own,
+ *  and so do its variable-font axes while the family does, but for the weight's (`wght`) when a weight is given.
  *  Empty when it changes neither; one entry when the whole text is in one. */
 function fontParts(t: TextNode, font: PatchFont | undefined): Array<{ start: number; end: number; name: FontName }> {
   if (!font || (font.family === undefined && font.weight === undefined && font.variationSettings === undefined)) return [];
   const given = { ...(font.family !== undefined ? { family: font.family } : {}), ...(font.weight !== undefined ? { weight: font.weight } : {}), ...(font.variationSettings ? { variationSettings: font.variationSettings } : {}) };
-  const of = (f: FontName): FontName => runFontName(given, { family: f.family, weight: f.style });
+  const of = (f: FontName): FontName => {
+    const vs = f.variationSettings || {}, own: Record<string, number> = {};
+    if (!given.variationSettings && (font.family === undefined || font.family === f.family)) for (const k of Object.keys(vs)) { const v = vs[k]; if (v !== undefined && !(k === "wght" && font.weight !== undefined)) own[k] = v; }
+    return runFontName(given.variationSettings ? given : { ...given, variationSettings: own }, { family: f.family, weight: f.style });
+  };
   const len = t.characters.length;
   if (t.fontName !== figma.mixed) return [{ start: 0, end: len, name: of(t.fontName) }];
   const parts = t.getStyledTextSegments(["fontName"]).map((s) => ({ start: s.start, end: s.end, name: of(s.fontName) }));

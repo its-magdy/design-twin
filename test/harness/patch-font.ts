@@ -55,6 +55,19 @@ export const cases: Case[] = [{
     ok(`[PATCH-FONT] the off values turn each back (${read()})`, off.ok && read() === json([REGULAR, 20, { unit: "AUTO" }, { unit: "PERCENT", value: 2 }, "ORIGINAL", "NONE", "LEFT", "TOP"]));
     const axis = await send(w, [patch(t, { variationSettings: { wght: 560 } })]);
     ok(`[PATCH-FONT] a variable font's axis, in the family and weight it has (${json(t.fontName)})`, axis.ok && json(t.fontName) === json({ ...REGULAR, variationSettings: { wght: 560 } }));
+    // A weight alone leaves the other axes, part by part; the weight's own axis, and every one under another family, goes.
+    const axes = (): string => parts(t, "fontName");
+    t.fontName = { ...REGULAR, variationSettings: { wght: 560, opsz: 32 } };
+    const bolder = await send(w, [patch(t, { weight: "Bold" })]);
+    ok(`[PATCH-FONT] a weight alone keeps the other axes (${axes()}; ${String(bolder.error)})`, bolder.ok && axes() === "Pay now=" + json({ ...BOLD, variationSettings: { opsz: 32 } }));
+    call(t, "setRangeFontName", 0, 3, { ...REGULAR, variationSettings: { opsz: 14 } });
+    const mixedAxes = await send(w, [patch(t, { family: "Inter", weight: "Semi Bold" })]);
+    ok(`[PATCH-FONT] …each part its own, with the family it has named too (${axes()}; ${String(mixedAxes.error)})`, mixedAxes.ok && axes() === `Pay=${json({ family: "Inter", style: "Semi Bold", variationSettings: { opsz: 14 } })}  now=${json({ family: "Inter", style: "Semi Bold", variationSettings: { opsz: 32 } })}`);
+    const given = await send(w, [patch(t, { weight: "Bold", variationSettings: { wght: 600 } })]);
+    ok(`[PATCH-FONT] …axes given are the whole text's (${axes()})`, given.ok && axes() === "Pay now=" + json({ ...BOLD, variationSettings: { wght: 600 } }));
+    t.fontName = { ...REGULAR, variationSettings: { opsz: 32 } };
+    const other = await send(w, [patch(t, { family: "Roboto" })]);
+    ok(`[PATCH-FONT] …another family has none of them (${axes()}; ${String(other.error)})`, other.ok && axes() === "Pay now=" + json({ family: "Roboto", style: "Regular" }));
     const words = await send(w, [patch(t, { size: 18 }, { text: "Pay later" })]);
     ok(`[PATCH-FONT] with new words in the same patch: both (${String(t.characters)}, ${String(t.fontSize)})`, words.ok && t.characters === "Pay later" && t.fontSize === 18);
   },

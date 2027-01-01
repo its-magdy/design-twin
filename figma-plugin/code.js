@@ -13005,7 +13005,14 @@
   function fontParts(t, font) {
     if (!font || font.family === void 0 && font.weight === void 0 && font.variationSettings === void 0) return [];
     const given = { ...font.family !== void 0 ? { family: font.family } : {}, ...font.weight !== void 0 ? { weight: font.weight } : {}, ...font.variationSettings ? { variationSettings: font.variationSettings } : {} };
-    const of = (f) => runFontName(given, { family: f.family, weight: f.style });
+    const of = (f) => {
+      const vs = f.variationSettings || {}, own5 = {};
+      if (!given.variationSettings && (font.family === void 0 || font.family === f.family)) for (const k of Object.keys(vs)) {
+        const v = vs[k];
+        if (v !== void 0 && !(k === "wght" && font.weight !== void 0)) own5[k] = v;
+      }
+      return runFontName(given.variationSettings ? given : { ...given, variationSettings: own5 }, { family: f.family, weight: f.style });
+    };
     const len = t.characters.length;
     if (t.fontName !== figma.mixed) return [{ start: 0, end: len, name: of(t.fontName) }];
     const parts = t.getStyledTextSegments(["fontName"]).map((s) => ({ start: s.start, end: s.end, name: of(s.fontName) }));
