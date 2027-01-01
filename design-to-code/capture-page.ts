@@ -64,7 +64,7 @@ import { PAGE_MAP_SCHEMA, drawnButtons, lostOf, pageMapTree, type PageMap } from
 import { verifyCapture } from "./capture-verify-run.ts";
 
 const TOOL = "capture-page";
-const USAGE =
+export const USAGE =
   "usage:\n" +
   `  ${scriptCmd(TOOL)} --url <url> [--width 1280[,390,…]] [--height 800] [--root <css selector>] [--name <slug>]\n` +
   "      [--out design/capture] [--project <dir>] [--ready <selector> | none] [--timeout <ms>] [--browser-path <executable>]\n" +
@@ -82,8 +82,9 @@ const USAGE =
   "                              map does not name, the candidate components, and the ops\n" +
   "        <name>@<width>.paths.json   the page map: the element each node of the spec was made from (for --verify)\n" +
   "        <name>@<width>.candidates/<n>-<tag>.tree.json   a COMPONENT spec per part repeated with no component (a card, a\n" +
-  "                              row), a TEXT property per text that differs; making it does not replace the occurrences (map\n" +
-  "                              the new component to its code, then capture again)\n" +
+  "                              row), a TEXT property per text that differs; making it does not replace the occurrences\n" +
+  "                              (swap each for an instance with figma_write {op:\"replaceWithInstance\"}, or map the new\n" +
+  "                              component to its code, then capture again)\n" +
   "      and prints one summary line (with how much was skipped, dropped and approximated), then the figma_write ops as JSON (several widths: one batch, all or nothing).\n" +
   "      --name: the files' slug (letters, digits, . _ -; default from the URL's path, else its host). The root of each spec\n" +
   "      is the frame '<name> @<width>' keyed capture:<name>@<width>, so sending it again updates that frame in place.\n" +
@@ -126,6 +127,11 @@ const MAX_WALK = 5000;
 const SCROLL_CAP_MS = 10_000, IMAGE_WAIT_MS = 5_000, CLOSE_MS = 5_000;
 
 /** Why a capture stopped (exit 4 or 5), with nothing written. */
+/** The report's note on its candidate components: how to make one, and the two ways to replace its occurrences. */
+export const CANDIDATES_NOTE = "a candidate is a part repeated with no component: send its specFile as figma_write {op:\"createTree\", treeFile} to make it a component. " +
+  "That does not replace its occurrences in the screen: swap each for an instance with figma_write {op:\"replaceWithInstance\", nodeId, component} (its paths say which frames they are; dry run first), " +
+  "or map the new component to its code component (design/codeconnect.local.json), then capture again";
+
 export class CaptureError extends Error {
   readonly exit: 4 | 5;
   constructor(message: string, exit: 4 | 5) { super(message); this.exit = exit; }
@@ -978,7 +984,7 @@ export async function main(argv: string[]): Promise<number> {
       namedUnmapped: r.namedUnmapped,
       candidates: r.candidates.map((c) => ({ name: c.name, count: c.count, nodes: c.nodes, paths: c.paths, specFile: candidateRel(r.doc.width, c) })),
     })),
-    candidatesNote: "a candidate is a part repeated with no component: send its specFile as figma_write {op:\"createTree\", treeFile} to make it a component. That does not replace its occurrences in the screen: map the new component to its code component (design/codeconnect.local.json), then capture again",
+    candidatesNote: CANDIDATES_NOTE,
     images: [...imageFiles],
     notWritten: "a gradient that Figma cannot draw (one that repeats, is tiled, stays with the window or is in the letters of a text) and the shadow of a box that paints nothing (each width's notes say how many of which), pseudo-element content (::before/::after), transforms and filters, and a button label, a select's arrow or a textarea's resize handle that could not be read: not captured",
     ops,

@@ -116,7 +116,7 @@ try {
     // (verbs.ts, and the README on a word that is not a folder).
     const NAMED_NOT_RUN = ["dtwin list children", "dtwin screenshot", "dtwin pull --as-library", "dtwin export", "dtwin whomai",
       "dtwin ls", "dtwin check", "dtwin lst", "dtwin lsit", "dtwin LIST", "dtwin whoami x"];
-    const routed = new Set(VERB_DEFS.filter((v) => v.to === "routed").map((v) => v.word));
+    const routed = new Set<string>(VERB_DEFS.filter((v) => v.to === "routed").map((v) => v.word));
     const files = WHERE.flatMap((w) => {
       const at = path.join(ROOT, w);
       if (!fs.existsSync(at)) return [];

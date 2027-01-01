@@ -13,6 +13,7 @@ import { check, report } from "./assert.ts";
 import { DISK_READS, LIVE_READS, MCP_TOOLS, WRITES, planeOf } from "../bridge/src/mcp-tools.ts";
 import { MCP_HELP } from "../bridge/src/cli-commands.ts";
 import { WRITE_OPS, WRITE_OP_NAMES } from "../bridge/src/commands.ts";
+import { CANDIDATES_NOTE, USAGE as CAPTURE_USAGE } from "../design-to-code/capture-page.ts";
 
 const REPO = path.join(import.meta.dirname, "..");
 const NAMES: readonly string[] = MCP_TOOLS.map((t) => t.name);
@@ -175,6 +176,39 @@ console.log("figma_write's ops, wherever they are listed:");
   const described = String(tools.find((t) => t.name === "figma_write")?.description ?? "");
   const silent = ops.filter((o) => !new RegExp("(?<![A-Za-z])" + o + "(?![A-Za-z])").test(described));
   check(`figma_write's description names every op${say("missing", silent)}`, silent.length === 0);
+}
+
+// A captured page's candidate component does not replace its occurrences by being made. Every text that says so gives
+// the ways there are: the op that swaps a hand-built copy for an instance, and mapping then capturing again (#561:
+// capture-page's usage and its report's note, and the README, gave only the second, from before the op existed).
+console.log("a capture's candidates, and the op that swaps their copies:");
+{
+  // The swap op by what it takes, not by its name: the one op that requires a layer and a component.
+  const swaps = WRITE_OP_NAMES.filter((op) => ["nodeId", "component"].every((f) => (WRITE_OPS[op].required as readonly string[]).includes(f)));
+  const swap = swaps[0] ?? "(none)";
+  check(`one write op takes a layer and a component: ${swaps.join(", ")}`, swaps.length === 1);
+  const texts: Record<string, string> = {
+    "capture-page --help": flat(CAPTURE_USAGE),
+    "the capture report's candidatesNote": CANDIDATES_NOTE,
+    "bridge/README.md": doc("bridge/README.md"),
+    "docs/write-plane-spec.md": doc("docs/write-plane-spec.md"),
+    "the design-in-figma skill": doc("claude-plugin/skills/design-in-figma/SKILL.md"),
+  };
+  for (const [name, text] of Object.entries(texts)) {
+    // From where it says that making the component leaves the copies: the next few sentences.
+    const at = /does(?: not|n't) replace (?:its|the)(?: captured)? (?:occurrences|copies)/.exec(text)?.index ?? -1;
+    const said = at < 0 ? "" : text.slice(at, at + 420);
+    check(`${name}: where it says the copies stay, it names ${swap} and mapping then capturing again`,
+      said.includes(swap) && /map (?:it|the (?:new )?component)/.test(said) && /capture again/.test(said));
+  }
+  // An op these two name as {op:"…"} is one the server takes, with what it requires beside it.
+  for (const [name, text] of [["capture-page --help", CAPTURE_USAGE], ["candidatesNote", CANDIDATES_NOTE]] as const) {
+    const named = [...text.matchAll(/\{op:"([A-Za-z]+)"([^}]*)\}/g)].map((m) => ({ op: m[1] ?? "", rest: m[2] ?? "" }));
+    const bad = named.filter((n) => !(WRITE_OP_NAMES as readonly string[]).includes(n.op)).map((n) => n.op);
+    check(`${name}: every {op:"…"} it gives is a figma_write op${say("unknown", bad)}`, named.length > 0 && bad.length === 0);
+  }
+  const given = /\{op:"replaceWithInstance"([^}]*)\}/.exec(CANDIDATES_NOTE)?.[1] ?? "";
+  check("candidatesNote gives the swap op with what it requires", WRITE_OPS.replaceWithInstance.required.every((f) => given.includes(f)));
 }
 
 report();

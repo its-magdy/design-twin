@@ -11287,8 +11287,9 @@ var USAGE = `usage:
                               map does not name, the candidate components, and the ops
         <name>@<width>.paths.json   the page map: the element each node of the spec was made from (for --verify)
         <name>@<width>.candidates/<n>-<tag>.tree.json   a COMPONENT spec per part repeated with no component (a card, a
-                              row), a TEXT property per text that differs; making it does not replace the occurrences (map
-                              the new component to its code, then capture again)
+                              row), a TEXT property per text that differs; making it does not replace the occurrences
+                              (swap each for an instance with figma_write {op:"replaceWithInstance"}, or map the new
+                              component to its code, then capture again)
       and prints one summary line (with how much was skipped, dropped and approximated), then the figma_write ops as JSON (several widths: one batch, all or nothing).
       --name: the files' slug (letters, digits, . _ -; default from the URL's path, else its host). The root of each spec
       is the frame '<name> @<width>' keyed capture:<name>@<width>, so sending it again updates that frame in place.
@@ -11329,6 +11330,7 @@ var MAX_WALK = 5e3;
 var SCROLL_CAP_MS = 1e4;
 var IMAGE_WAIT_MS = 5e3;
 var CLOSE_MS = 5e3;
+var CANDIDATES_NOTE = 'a candidate is a part repeated with no component: send its specFile as figma_write {op:"createTree", treeFile} to make it a component. That does not replace its occurrences in the screen: swap each for an instance with figma_write {op:"replaceWithInstance", nodeId, component} (its paths say which frames they are; dry run first), or map the new component to its code component (design/codeconnect.local.json), then capture again';
 var CaptureError = class extends Error {
   exit;
   constructor(message, exit) {
@@ -12243,7 +12245,7 @@ ${USAGE}`);
       namedUnmapped: r.namedUnmapped,
       candidates: r.candidates.map((c) => ({ name: c.name, count: c.count, nodes: c.nodes, paths: c.paths, specFile: candidateRel(r.doc.width, c) }))
     })),
-    candidatesNote: 'a candidate is a part repeated with no component: send its specFile as figma_write {op:"createTree", treeFile} to make it a component. That does not replace its occurrences in the screen: map the new component to its code component (design/codeconnect.local.json), then capture again',
+    candidatesNote: CANDIDATES_NOTE,
     images: [...imageFiles],
     notWritten: "a gradient that Figma cannot draw (one that repeats, is tiled, stays with the window or is in the letters of a text) and the shadow of a box that paints nothing (each width's notes say how many of which), pseudo-element content (::before/::after), transforms and filters, and a button label, a select's arrow or a textarea's resize handle that could not be read: not captured",
     ops
@@ -12255,8 +12257,10 @@ ${USAGE}`);
 }
 if (import.meta.main) runCli(main, { name: TOOL, errorLine: (e) => `${TOOL}: ${errMsg(e)}` });
 export {
+  CANDIDATES_NOTE,
   CaptureError,
   ImageBudget,
+  USAGE,
   captureWidth,
   keptShot,
   main,
