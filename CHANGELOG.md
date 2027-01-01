@@ -134,6 +134,18 @@ list of merged PRs.
   is set (#560). They named the saved token, or `FIGMA_BRIDGE_TOKEN`, while the bridge read the file. The status JSON has
   a new `tokenFile`. A token file that is missing, unreadable or empty stops every bridge: status now says so (`problem`,
   no fingerprint) and doctor fails its token line, where both reported the next source as in use.
+- Hints and help texts that said what the code no longer does (#561):
+  - The note about a daemon from before plugin versions said to restart it with `dtwin serve --stop`, which the CLI
+    refuses. It says `dtwin --stop`.
+  - The plugin window's hint under **Review each change first** lists everything that waits with the box clear. A
+    change to a locked layer, a change by rule and a delete of a layer Claude Code did not make were missing.
+  - `dtwin seed --help` names `<outDir>/export/design-system.json`, which a run reads first, before the flat layout's.
+  - `capture-page --help`, the capture report's `candidatesNote` and the README say a candidate's copies can be swapped
+    in place with `replaceWithInstance`. They gave only mapping the component and capturing again.
+  - The hooks description names the fourth thing the `screen-builder` gate blocks on, a hand edit of
+    `verification.recorded`.
+  - The audit-design skill sent the reader to a comment in `audit.js` for the report's schema. The shipped script has
+    no comments; the skill's own list is complete.
 
 ## [0.4.0] - 2026-12-30
 

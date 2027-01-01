@@ -1360,4 +1360,29 @@ console.log("input fields: border on an inner frame:");
   check("[runs] runs that are not whole are read as far as they go, not a crash", on(mixed([part("a", "#000000")], { runs: odd as Runs })).findings.length >= 0);
 }
 
+// The report's top-level keys, in three places: what audit() returns, the header comment of audit.ts (which calls
+// itself the only schema) and the list in the audit-design skill (#561: the header had lost crossFile, gridAssumed,
+// gridMismatch and nodeIds).
+console.log("\naudit \u2014 the report's top-level keys, wherever they are listed:");
+{
+  const ROOT = path.join(import.meta.dirname, "..");
+  const login = readFixture(path.join(import.meta.dirname, "fixtures", "audit", "flawed-login.json"), isScreenExport);
+  // An override that matches nothing, so the one optional key is written too.
+  const written = Object.keys(audit({ doc: login, label: "Login" }, { platform: "ios", overrides: [{ code: "missing-font", severity: "warning", reason: "fonts are licensed", decidedBy: "user" }] }));
+  const plain = Object.keys(audit({ doc: login, label: "Login" }, { platform: "ios" }));
+  const src = fs.readFileSync(path.join(ROOT, "design-to-code", "audit.ts"), "utf8");
+  const header = src.slice(src.indexOf("// Returns ONE object, whose full shape is"), src.indexOf("// There is no \x60exportedAt\x60"));
+  const inHeader = [...header.matchAll(/^\/\/ {3}([A-Za-z]+) /gm)].map((m) => m[1] ?? "");
+  const skill = fs.readFileSync(path.join(ROOT, "claude-plugin", "skills", "audit-design", "SKILL.md"), "utf8").replace(/\s+/g, " ");
+  const listed = /The JSON's top level is \x60\{([^}]*)\}\x60 \(plus \x60([A-Za-z]+)\x60 when/.exec(skill);
+  const inSkill = listed ? [...(listed[1] ?? "").split(",").map((k) => k.trim()), listed[2] ?? ""] : [];
+  const diff = (a: string[], b: string[]): string => { const d = [...a.filter((k) => !b.includes(k)).map((k) => "-" + k), ...b.filter((k) => !a.includes(k)).map((k) => "+" + k)]; return d.length ? " (" + d.join(" ") + ")" : ""; };
+  check("audit() writes its optional key only when an override was not applied (" + written.length + " keys, " + plain.length + " without)", written.length > 10 && written.filter((k) => !plain.includes(k)).join() === "overridesUnmatched");
+  check("the header comment of audit.ts names every key written, in the order written, and no other" + diff(written, inHeader), inHeader.join() === written.join());
+  check("the audit-design skill lists the same keys" + diff(written, inSkill), [...inSkill].sort().join() === [...written].sort().join());
+  // The shipped script is a bundle without its source's comments: the skill must not send a reader to one.
+  const shipped = fs.readFileSync(path.join(ROOT, "claude-plugin", "scripts", "audit.js"), "utf8");
+  check("the skill does not point at a header comment the shipped audit.js does not have", !/header comment of \x60audit\.js\x60/.test(skill) || shipped.includes("Returns ONE object, whose full shape is"));
+}
+
 report();

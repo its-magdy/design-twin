@@ -199,8 +199,9 @@ report the pair once, not once per screen.
    `overridesUnmatched` when an override was not applied) — `questions` is an array of plain strings and
    `findings` entries are `{severity, code, message, nodeId?, nodeName?, screen?, path?}` plus
    per-code extras. Note there is **no** `exportedAt`/`manifest`/`screen` at that level: those belong
-   to the export document you passed in, not to the audit. The header comment of `audit.js` is the
-   full schema.
+   to the export document you passed in, not to the audit. That list is every top-level
+   key; `crossFile` is the cross-check run on the same screen, and its `notChecked` says which checks a missing
+   file left out.
 
    Pass several layer files at once to audit a flow. `--grid` is the design's SPACING step: read it off
    the spacing scale in `design/export/design-system/tokens.json` (FLOAT variables in a spacing
