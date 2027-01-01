@@ -96,7 +96,7 @@ case "$1 $2" in
   *) echo "unexpected: gh $*" >&2; exit 64 ;;
 esac
 `, { mode: 0o755 });
-    const step = (tag: string, view: string, create: number): { code: number; calls: string[] } => {
+    const step = (tag: string, view: string, create: number): { code: number | null; calls: string[] } => {
       fs.writeFileSync(calls, "");
       // -e, as Actions runs a step with no `shell:`
       const p = Bun.spawnSync(["bash", "-e", path.join(tmp, "step.sh")], {
