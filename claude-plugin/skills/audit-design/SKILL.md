@@ -1,6 +1,6 @@
 ---
 name: audit-design
-description: Reviews a Figma export the way a senior frontend / iOS / Android engineer does before any code is written — token and typography binding, spacing grid, sizing and responsiveness, component variants and interaction states (hover/pressed/focus/disabled/error), loading/empty/error screens, content edge cases, touch targets, contrast, font scaling, dark mode, RTL, platform chrome and safe areas, assets and effects that won't translate — and turns every gap into a concrete question for the designer. Use this whenever the user asks whether a design is ready to build, what's missing from a Figma file/frame, to review or QA a design handoff, to check a design before implementation, or to list questions for the designer — and run it as the first step before building a non-trivial screen with build-screen. Produces design/audit/<screen>.md and .json; never writes app code.
+description: Reviews a Figma export the way a senior engineer does before any code is written (tokens, states, loading/empty/error screens, accessibility, assets) and turns every gap into a question for the designer. Use whenever the user asks whether a design is ready to build, what's missing from a Figma file or frame, to review or QA a design handoff, or to list questions for the designer, and as the first step before building a non-trivial screen with build-screen. Writes design/audit/<screen>.md and .json; never app code.
 argument-hint: "[screen name | path to the screen's export] [--live]"
 context: fork
 agent: general-purpose

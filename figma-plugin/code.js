@@ -485,7 +485,7 @@
     {
       name: "css",
       flag: "--css",
-      describe: "Include Figma's OWN computed CSS per node (getCSSAsync) \u2014 the design-to-code oracle. One async call per node, so larger/slower; use for a screen you're implementing.",
+      describe: "Figma's own computed CSS per node (slower).",
       scopes: WALK
     },
     {
@@ -494,31 +494,31 @@
       // longer "current page": collect.ts reads measurements from the page(s) actually exported.
       name: "measurements",
       flag: "--measurements",
-      describe: "Include measurement redlines (spacing specs the designer placed) for the exported page(s). Reading them does not require Dev Mode.",
+      describe: "The designer's measurement redlines.",
       scopes: WALK
     },
     {
       name: "pluginData",
       flag: "--plugin-data",
-      describe: "Include own-scope plugin data (getPluginData) stamped on nodes \u2014 round-trip metadata. Usually empty unless the write plane wrote it.",
+      describe: "This plugin's own data on nodes.",
       scopes: WALK
     },
     {
       name: "motion",
       flag: "--motion",
-      describe: "Include motion/animation reads (timelines, manual keyframe tracks, animations, applied animation styles). Free via the Plugin API; useful for Slides/prototype animation. Can be verbose.",
+      describe: "Animation reads (verbose).",
       scopes: WALK
     },
     {
       name: "sharedData",
       flag: "--shared-data",
-      describe: "Include cross-plugin shared data (getSharedPluginData) \u2014 notably Tokens Studio applied tokens (the semantic token layer on files without native Figma Variables). Free; per-node.",
+      describe: "Shared plugin data, e.g. Tokens Studio's applied tokens.",
       scopes: WALK
     },
     {
       name: "variantVisuals",
       flag: "--variant-visuals",
-      describe: "Walk each COMPONENT_SET's variant children and record their real layout/fills/radius/tokens/css \u2014 the master-component source of truth, not the component-set wrapper's own selection-chrome visuals. One node walk per variant; noticeably slower on large systems.",
+      describe: "Each variant's real layout, fills, radius and tokens (slower).",
       scopes: [...WALK, "designSystem", "library"]
     },
     {
@@ -526,7 +526,7 @@
       // skips the per-node SVG/PNG pass, and a fallback is a render the caller asked for by name.
       name: "fallbacks",
       flag: "--fallbacks",
-      describe: "Render each visible node whose look code cannot express (a noise/glass/texture/shader effect, a shader paint, a progressive blur, a diamond gradient, a linear-burn/dodge blend, text on a path) to a 2x PNG (covering its `renderBox` when it has one, else its `box`), pointed at by the node's `fallback` (assets/<id>_fallback.png). A container flattened into one asset (an icon frame) gets one when any visible descendant does. The node keeps its children and fields; the PNG is there to use when the effect is load-bearing. One render per such node.",
+      describe: "A 2x PNG (`fallback`) of each node code cannot draw: shader/glass/noise effects, progressive blur, text on a path.",
       scopes: WALK
     },
     {
@@ -537,7 +537,7 @@
       // frame limit. Opt-IN to skipping, so the default stays exactly as it was.
       name: "skipAssets",
       flag: "--no-assets",
-      describe: "Skip the per-node SVG/PNG render pass \u2014 the dominant cost on a big file. Structure, layout and tokens are unaffected; skipped nodes stay leaves marked `assetSkipped: true`. Asset BYTES are stripped from MCP results anyway, so this is usually pure savings here.",
+      describe: "Skip per-node SVG/PNG renders (the main cost); such nodes carry `assetSkipped: true`.",
       scopes: WALK
     }
   ];

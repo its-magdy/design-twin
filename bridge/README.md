@@ -1290,8 +1290,9 @@ the current page):
 | `seedTokens` | `file` (the project's `tokens.dtcg.json`, `tokens.resolver.json` or `tokens.css`, below) | `collection` (for a `tokens.dtcg.json` or a CSS file: the collection's name; `Tokens` when absent) |
 
 In Claude Code, the `designtwin` plugin's `design-in-figma` skill tells an agent which op fits which job, the dry-run
-rule, and carries this grammar in a reference file the agent reads only when it is about to write, so the tool's own
-description is only the op names with a line each, the dry-run rule and a pointer to that reference. A refused batch
+rule, and carries this grammar in reference files the agent reads only when it is about to write (`references/grammar.md`,
+then the topic files its job needs), so the tool's own description is only the op names with a line each, the dry-run
+rule and a pointer to that grammar. A refused batch
 names each offending field by path, so a client without the skill can still correct a call.
 
 **A batch is checked whole, and put back on failure as far as it can be.** Every op is checked before the first one runs (names, nodes, fonts, the fields each
@@ -1363,7 +1364,7 @@ name another frame's flow has on the page is refused. Each op keeps what it repl
 a batch that fails; a destination the same batch deletes, moves or drops from a keyed re-send is refused, and the
 flow ops of one batch are checked in order against each other. Not written yet, each refused by name:
 variable, conditional and media actions, and media triggers. A frame's overlay settings (position, background) are
-read-only to plugins in Figma's API. The full grammar is in the skill's `references/grammar.md`, under Prototype.
+read-only to plugins in Figma's API. The full grammar is in the skill's `references/prototype.md`.
 
 `createTree` creates a whole screen in one op. `tree` is the root frame, written the way the read export writes a
 node: the same field names and values, defaults left out, no ids and no parent references. A node is a `FRAME`, a
@@ -1544,7 +1545,7 @@ with `figma_export_url {url: "<root id>", writeToDisk: true}` — with the verif
 through first, as the capture does) and `verify-screen --compare`, and prints its verdict (shadows and gradients are compared by value too), what it did not compare (what the
 capture could not write, pictures) and the compare's headline; the verify set and its report are under `<out>/verify/` (by default
 `design/capture/verify/<Layer>__<id>.report.json`), never in `design/verify/`.
-The design-in-figma skill, Capture a page.
+The whole procedure is in the design-in-figma skill's `references/capture.md`.
 
 **Re-send updates in place.** A root `key` is stored on the result (as this plugin's own plugin data: the key and each
 node's own spec fields on every node it builds, and the root's id under the key on the document). When a spec with the

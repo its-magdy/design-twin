@@ -14,7 +14,8 @@
 // bridge modules are imported directly, typed by their own source.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { CallToolRequestSchema, type ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import { CallToolRequestSchema, ListToolsRequestSchema, type ListToolsResult, type ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import { slimSchema } from "./slim-schema.ts";
 import { MCP_TOOLS, planeOf, type McpToolName } from "./mcp-tools.ts";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z, type ZodRawShape } from "zod";
@@ -287,7 +288,7 @@ async function screenAnswer(tool: string, a: WriteArgs & { format?: "outline" | 
   const limit = inlineLimitChars();
   const source: OutlineSource = { screen: r.screen, screenName: r.screen.screen || r.screenName, sourceFile: r.sourceFile, variableCount: r.variables?.variables?.length, assetCount: r.assets?.length };
   const durationMs = run.durationMs().total;
-  const onward = `format:"json" returns the raw node JSON inline when it fits; writeToDisk:true writes the full JSON export, the source of truth, with its assets.`;
+  const onward = `format:"json" gives the raw node JSON inline if it fits; writeToDisk:true writes the full JSON (the source of truth) and its assets.`;
   const more = (level: OutlineLevel) => (level === "sections" ? `call ${tool === "figma_export_url" ? "this tool" : "figma_export_url"} with a section's id for its outline; ` : "") + onward;
   const fits = compactJsonWithin({ ...stripAssets(r), durationMs: run.durationMs() }, limit) !== null;
   if (fits || a.writeToDisk === false) {
@@ -301,7 +302,7 @@ async function screenAnswer(tool: string, a: WriteArgs & { format?: "outline" | 
 }
 
 const formatShape = {
-  format: z.enum(["outline", "json"]).optional().describe("How a screen comes back inline. Default \"outline\": one line per node with repeated styles hoisted, falling back to layout only, then a list of sections, when it is too big (the first line names the level; the text says how to get more). \"json\": the raw node JSON, as it is written to disk. A screen too big to return as JSON is still written to disk on its own."),
+  format: z.enum(["outline", "json"]).optional().describe("Inline form. \"outline\" (default): one line per node; layout only, then a list of sections, when too big (the first line says which). \"json\": the raw node JSON."),
 };
 
 // Shared by every export tool, so the pair cannot end up declared on some and not others — the exact
@@ -328,12 +329,13 @@ function tolerantStringArray() {
 }
 
 const clientShape = {
-  client: z.string().optional().describe("WHICH connected Figma file to talk to — a connId (from figma_list_clients), a fileKey, or part of the file's name. The bridge accepts one connection per open Figma file, so a design file and the library it draws on can both be connected at once. Omit with one file connected, or for a link. With several, omitting is an ERROR listing the choices rather than a guess — an export from the wrong file is indistinguishable from a correct one."),
+  // The whole rule is said once, in the server's `instructions`; every tool's copy is the short form.
+  client: z.string().optional().describe("Connected file, when several are: a connId, a fileKey or part of its name."),
 };
 
 const writeShape = {
-  writeToDisk: z.boolean().optional().describe("Write the export to disk and return a compact index (counts + file paths) instead of the node payloads. REQUIRED to get asset bytes — they are never returned inline — and the right choice for anything beyond one small frame. Omitted: a result that fits the client's output cap comes back inline, a larger one is written to disk automatically (the note says so). false: never write — a result too large to return is an error."),
-  outDir: z.string().optional().describe("Directory for writeToDisk, relative to the directory this MCP server was started in (i.e. your project). Default: FIGMA_EXPORT_DIR or 'design/export'."),
+  writeToDisk: z.boolean().optional().describe("true: write to disk and return file paths (needed for asset bytes). Omitted: written only when too big to inline. false: never write."),
+  outDir: z.string().optional().describe("Where to write, inside the project. Default: FIGMA_EXPORT_DIR or design/export."),
 };
 
 // ---- read options, per export tool (opt-in; each costs extra Plugin-API work) ----
@@ -354,6 +356,8 @@ function planned<P extends ReadPlan>(p: P | ReadRefusal): P {
 }
 
 const READ_ONLY = { readOnlyHint: true } as const;
+/** A node named by id or by link: the help of every argument that takes one. */
+const NODE_ID_ARG = "Node id ('123:456' or '123-456') or figma.com URL with ?node-id=";
 
 // figma_status reports the verdict on the export on disk (export-verdict.ts — the one `dtwin doctor` formats) so an
 // agent can see how stale, and how mixed, its LAST EXPORT is without shelling out. That is distinct from bridge
@@ -364,7 +368,9 @@ import { readExportVerdict, statusSnapshot } from "./export-verdict.ts";
 // drifts from it.
 import pkg from "../package.json" with { type: "json" };
 const server = new McpServer({ name: "designtwin", version: pkg.version }, {
-  instructions: "An answer too long to return whole is shortened, never cut mid-JSON: `shortened` comes first, says how much each list is missing (`leftOut`) and names a `file` with the whole answer. Read that file (offset and limit, or a search) before you conclude that something is not there.",
+  // Said once here, not in every tool: how one of several connected files is named, and what a shortened answer is.
+  instructions: "`client` on a figma_* tool names one of several connected Figma files: a connId (figma_list_clients), a fileKey or part of the file's name. With several connected, a call without it (and without a link) is refused with the choices, never guessed. " +
+    "An answer too long to return whole is shortened, never cut mid-JSON: `shortened` comes first, says how much each list is missing (`leftOut`) and names a `file` with the whole answer. Read that file (offset and limit, or a search) before you conclude that something is not there.",
 });
 
 // The one place every answer leaves by, an error and the SDK's own refusal of bad arguments included: no answer is longer
@@ -375,6 +381,16 @@ const NARROWER: { [T in McpToolName]?: string } = {
 };
 const setHandler = server.server.setRequestHandler.bind(server.server);
 server.server.setRequestHandler = ((schema: typeof CallToolRequestSchema, handler: Parameters<typeof setHandler<typeof CallToolRequestSchema>>[1]) => {
+  // The listing, which every session pays for: each input schema without the keywords that state a default (slim-schema.ts).
+  if ((schema as unknown) === ListToolsRequestSchema) {
+    setHandler(ListToolsRequestSchema, async (req, extra) => {
+      // `handler` is the SDK's own for this schema, whatever the parameter's type says; its answer is checked below.
+      const r = await handler(req as never, extra);
+      if (!("tools" in r) || !Array.isArray(r.tools)) return r;
+      return { ...r, tools: (r.tools as ListToolsResult["tools"]).map((t) => ({ ...t, inputSchema: slimSchema(t.inputSchema) })) };
+    });
+    return;
+  }
   if (schema !== CallToolRequestSchema) { setHandler(schema, handler); return; }
   setHandler(schema, async (req, extra) => {
     const r = await handler(req, extra);
@@ -427,7 +443,8 @@ function nearestArg(key: string, known: readonly string[]): string | null {
 registerTool(
   "figma_status",
   {
-    description: "Check which Figma files are connected to the bridge, and which page each has open. Several files can be connected at once (one per open Figma file running the plugin) — the `clients` array lists them, and each row's connId is what you pass as `client` to every other tool. Also reports the export on disk, if any, as `snapshot`: the newest stamp's exportedAt/ageMs/sourceFile, `stale` (older than `staleAfterMs`), `sources` (the screens of each Figma file, and the design system, each with its own age) and `problems` (files there but unusable) — so an agent can tell whether it's about to read a stale or mixed snapshot — plus `lastScreenExport` (the newest screen in pages/index.json) and `lastWrite` (the last file this server wrote, and whether that was an implicit spill). When nothing is connected it also returns `setup`: whether the plugin's files are installed, the manifest to import, and the one-time import steps to walk the user through (the import itself is a click in Figma desktop that no tool can make; `dtwin plugin import` in a terminal does the rest).",
+    description:
+      "Which Figma files are connected and the page each has open: `clients` (a row's connId is the `client` of the other tools). Also the export on disk as `snapshot` (its age, `stale`, per-source `sources`, unusable `problems`), `lastScreenExport` and `lastWrite`. With nothing connected, `setup` gives the one-time plugin import steps to walk the user through.",
     inputSchema: { ...clientShape },
     annotations: READ_ONLY,
   },
@@ -479,13 +496,7 @@ registerTool(
   "figma_list_clients",
   {
     description:
-      "WHICH Figma files are currently connected to the bridge — the discovery step before addressing " +
-      "one. Each row gives a connId (the routing key), the file name, its fileKey when available, the " +
-      "open page, and how long it has been connected. Pass any of connId / fileKey / part of the file " +
-      "name as `client` on the other tools. The bridge accepts one connection per open Figma file, so a " +
-      "design file and the library it draws on can be driven in the same session without either " +
-      "displacing the other. Costs nothing — it reads the bridge's own registry and never touches the " +
-      "plugin, so it answers even while every connected file is busy with a long export.",
+      "The Figma files connected to the bridge: each row's connId, file name, fileKey, open page and time connected; a connId, a fileKey or part of the name is the `client` of the other tools. Reads the bridge's registry, never the plugin, so it answers even during a long export.",
     annotations: READ_ONLY,
   },
   guarded(async () => {
@@ -514,12 +525,7 @@ registerTool(
   "figma_whoami",
   {
     description:
-      "Identity and liveness of ONE connected plugin: a per-run instanceId, the file/page name, whether " +
-      "figma.fileKey is available, and how long its socket has been up. Use figma_list_clients to see " +
-      "every connected file; use this to interrogate one of them. A CHANGED instanceId across two calls " +
-      "addressing the same file means Figma tore down and re-ran the plugin runtime (the connection " +
-      "survived, the runtime did not) — worth knowing if a long-idle file starts behaving oddly. Costs " +
-      "nothing (no page load, no node walk, no assets).",
+      "Identity of ONE connected plugin: a per-run instanceId, the file and page, whether figma.fileKey is available, how long its socket has been up. An instanceId that changed between two calls to the same file means Figma re-ran the plugin. Reads no node.",
     inputSchema: { ...clientShape },
     annotations: READ_ONLY,
   },
@@ -545,18 +551,15 @@ registerTool(
   "figma_get_changes",
   {
     description:
-      "What changed in the open file since the plugin started (its live change feed), as {cursor, oldest, dropped, watching, summary, changes}. " +
-      "`summary` lists nodes created / deleted / changed (with the properties) / transient, and the same for styles; `changes` are the records. " +
-      "The loop: keep `cursor` and pass it as `since` next time; re-pull a changed node with figma_export_url (a created one: its parentId) or its page, " +
-      "and on dropped:true (records missed: the feed keeps the last 1000, or the plugin restarted) re-pull what you depend on. " +
-      "Re-pull too a page marked `partial` in `watching.pages` (watched only after your cursor), and, when the reply has `omitted` " +
-      "(too big to inline: records or summary entries left out), every page in `watching.pages` — or read it all with `dtwin changes`. " +
-      "Under a very small output limit the reply is only {cursor, dropped:true}. " +
-      "Limits: only pages that have been the current page since the plugin started, or that a review card removing a layer there waited on, are watched (`watching.pages`); nothing before it started; " +
-      "styles are this file's own, never a library's; a delete names only the removed top node, not its children. Costs nothing (no node read).",
+      "What changed in the open file since the plugin started: {cursor, oldest, dropped, watching, summary, changes}. " +
+      "`summary` lists nodes and styles created / deleted / changed (with the properties); `changes` are the records. " +
+      "Pass `cursor` as `since` next time; re-pull a changed node with figma_export_url (a created one: its parentId, or figma_export_full if that is a page). " +
+      "Also re-pull what you depend on when dropped:true (records missed), a page `partial` in or missing from `watching.pages`, " +
+      "and every watched page when the reply has `omitted` (too big to inline; `dtwin changes` reads it all). " +
+      "Only pages that have been the current page since the plugin started are watched; styles are this file's own; a delete names only the removed top node.",
     inputSchema: {
       ...clientShape,
-      since: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().describe("Only the records after this cursor (an earlier call's `cursor`)."),
+      since: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().describe("Only the records after this `cursor`."),
     },
     annotations: READ_ONLY,
   },
@@ -575,18 +578,13 @@ registerTool(
   "figma_list_pages",
   {
     description:
-      "CHEAP structural index of the open file: pages, and (depth 2) their top-level frames with " +
-      "id/name/type/size/childCount. No assets, no node properties, and no recursion except a capped text walk of " +
-      "same-name, same-size frames: those also carry the same `title` / `distinctTexts` figma_list_children gives " +
-      "(same plugin read as `dtwin list`; frames with no twin are never walked; at most ~40000 node reads for the whole " +
-      "listing, 20000 for titles and 20000 for distinctTexts — past that, a warning names the rows left without). " +
-      "Call this FIRST to decide WHICH " +
-      "page or frame to export, then pass those ids to figma_export_full({page}) or figma_export_url. " +
-      "depth 1 is near-free (page names only, loads nothing); depth 2 loads every page, which Figma " +
-      "warns can be slow on large files — still far cheaper than an export.",
+      "CHEAP index of the open file: pages, and (depth 2) their top-level frames with id/name/type/size/childCount. " +
+      "Call it FIRST to choose what to export, then pass ids to figma_export_url or figma_export_full({page}). " +
+      "Frames that share a name and size also carry the `title` / `distinctTexts` figma_list_children gives. " +
+      "depth 2 loads every page: slow on a large file, still far cheaper than an export.",
     inputSchema: {
       ...clientShape,
-      depth: z.union([z.literal(1), z.literal(2)]).optional().describe("1 = page names only (near-free). 2 = pages + their top-level frames (default)."),
+      depth: z.literal([1, 2]).optional().describe("1: page names only (near-free). 2 (default): pages and their top-level frames."),
     },
     annotations: READ_ONLY,
   },
@@ -603,16 +601,10 @@ registerTool(
   "figma_list_libraries",
   {
     description:
-      "The SLOWEST discovery read (a few seconds to ~15 s: it walks every instance and makes one Figma call per enabled library variable collection; about 2 s when no libraries are enabled): which design libraries this file draws on — the local file's own published " +
-      "assets plus every ENABLED team library — with each one's variable collections and how many of " +
-      "its components this file uses. Not part of the default discovery order (figma_status -> " +
-      "figma_list_pages -> figma_list_children -> figma_export_url): call it to learn which library owns a " +
-      "token, or before a CLI `dtwin pull --as-library`. Limits worth knowing: component " +
-      "counts are USAGE-derived (Figma exposes no API to enumerate a library's full contents), and " +
-      "libraries can only be enabled from the Figma UI — never via API — so results reflect whatever " +
-      "was enabled at call time. An EMPTY result is a normal outcome (free plan, or no library " +
-      "enabled), not a failure; check `warnings`. Requires a plugin built with the 'teamlibrary' " +
-      "permission — re-import the plugin in Figma if this returns nothing.",
+      "The SLOWEST discovery read (a few seconds to ~15 s: it walks every instance and makes one Figma call per enabled library variable collection; about 2 s when no libraries are enabled): " +
+      "the design libraries this file draws on (its own published assets and every ENABLED team library), each with its variable collections and how many of its components this file uses. " +
+      "Not part of the default discovery order (figma_status -> figma_list_pages -> figma_list_children -> figma_export_url): call it to learn which library owns a token, or before a CLI `dtwin pull --as-library`. " +
+      "An EMPTY result is normal: the reply says what to check.",
     inputSchema: { ...clientShape },
     annotations: READ_ONLY,
   },
@@ -653,12 +645,13 @@ registerTool(
   "figma_list_children",
   {
     description:
-      "CHEAP listing of ONE node's DIRECT children (id/name/type/size/childCount/hasChildren) — no recursion, no " +
-      "assets. Rows that share name + size also carry a `title` (first visible text), with one warning per group; when their titles match too, `distinctTexts` (up to 3 texts that row shows and its twins do not). Titles and distinctTexts each have a read budget for the whole listing (20000 node reads each) — past them, a warning names the rows left without. Use it to drill into a frame that figma_list_pages surfaced before committing to a full " +
-      "export of it. Accepts a bare node id or a figma.com URL containing ?node-id=.",
+      "CHEAP listing of ONE node's DIRECT children (id/name/type/size/childCount/hasChildren): no recursion, no assets. " +
+      "Rows that share name + size also carry a `title` (first visible text), with one warning per group; when their titles match too, `distinctTexts` (up to 3 texts that row shows and its twins do not). " +
+      "Titles and distinctTexts each have a read budget for the whole listing (20000 node reads each) — past them, a warning names the rows left without. " +
+      "Use it to look inside a frame before exporting it.",
     inputSchema: {
       ...clientShape,
-      nodeId: z.string().describe("A node id like '123:456' / '123-456', or a figma.com design URL containing ?node-id=..."),
+      nodeId: z.string().describe(NODE_ID_ARG),
     },
     annotations: READ_ONLY,
   },
@@ -673,16 +666,12 @@ registerTool(
   "figma_export_full",
   {
     description:
-      "Export the design system (component + token catalog — always spans the WHOLE file) plus frame " +
-      "trees. Frames default to the CURRENT page; pass page:[ids] to export named page(s), or " +
-      "allPages:true to walk every page. Large — call figma_list_pages first to pick a target, and " +
-      "pass writeToDisk:true for anything beyond a quick look: it writes the export to your project " +
-      "and returns a compact index, which is the only way to get asset bytes and avoids the result " +
-      "cap truncating the tree.",
+      "Export the design system (component + token catalog of the WHOLE file) plus frame trees: the CURRENT page by default, `page` for named pages, allPages:true for every page. " +
+      "Large: pick a target with figma_list_pages first, and pass writeToDisk:true for more than a quick look.",
     inputSchema: {
       ...clientShape,
-      allPages: z.boolean().optional().describe("Export frame trees from every page. Can be very large and slow (measured >15 min on a 25-page file) — prefer `page` with ids from figma_list_pages, or the dtwin CLI."),
-      page: tolerantStringArray().optional().describe("Export these page(s) by id (preferred) or exact name, instead of the current page. Ids come from figma_list_pages. Cannot be combined with allPages — passing both is refused rather than silently resolved. An unknown or ambiguous name fails with the available pages listed."),
+      allPages: z.boolean().optional().describe("Every page's frame trees. Very large and slow: prefer `page`, or the dtwin CLI."),
+      page: tolerantStringArray().optional().describe("Page(s) to export instead of the current one: ids (figma_list_pages) or exact names. Not with allPages."),
       ...readOptsShapeFor("pages"),
       ...writeShape,
     },
@@ -707,21 +696,11 @@ registerTool(
   "figma_export_design_system",
   {
     description:
-      "Export ONLY the design system — variables, styles, local + library components, hygiene report — " +
-      "with no page/frame walk and therefore no assets (assets are exported per-node during that walk). " +
-      "The cheap sibling of figma_export_full for callers who just want tokens/styles/components. One " +
-      "tradeoff: on a file that CONSUMES a library this returns that file's OWN tokens, styles and components " +
-      "plus only the library variables something in the file references (flagged remote:true) — never the " +
-      "library's catalog; for that, run `dtwin pull --as-library \"<name>\"` (CLI) inside the library file. " +
-      "A design-system export takes ~15–40 s on a real file and reports progress only to clients that send a " +
-      "progress token. Pass writeToDisk:true for the design-system/ split. " +
-      "Each catalogued component/variant carries its own fills/strokes/effects/cornerRadius/opacity/blendMode " +
-      "(componentsLocal[].visuals) — components DEFINED in this file only, not ones consumed from a published " +
-      "library (pull dtwin --as-library on the source library file for those). Pass variantVisuals:true " +
-      "to also attach each COMPONENT_SET's variants' REAL layout/fills/radius/tokens (componentsLocal[].variants) " +
-      "— the master-component source of truth, not the set wrapper's own selection-chrome visuals. It is the " +
-      "ONE read option this tool accepts (the others need a node/page walk this tool skips); one extra node " +
-      "walk per variant, so it is slower on a large design system.",
+      "Export ONLY the design system: variables, styles, local + library components, hygiene report. No page walk, so no assets. " +
+      "On a file that CONSUMES a library this is that file's OWN tokens, styles and components plus the library variables it references (remote:true), " +
+      "never the library's catalog: for that, run `dtwin pull --as-library \"<name>\"` (CLI) in the library file. " +
+      "Takes ~15–40 s on a real file and reports progress only to clients that send a progress token. " +
+      "Components defined in this file carry their own visuals (componentsLocal[].visuals); variantVisuals:true adds each variant's (componentsLocal[].variants).",
     inputSchema: { ...clientShape, ...readOptsShapeFor("designSystem"), ...writeShape },
     annotations: READ_ONLY,
   },
@@ -736,7 +715,8 @@ registerTool(
 registerTool(
   "figma_export_selection",
   {
-    description: "Export the current selection. Inline it answers with an outline (one line per node, repeated styles hoisted; layout only or a section list when too big, and the first line says which). format:\"json\" returns the raw node JSON; writeToDisk:true writes the full JSON export, variables and assets.",
+    description:
+      "Export the current selection. Inline it answers with an outline (see `format`); format:\"json\" returns the raw node JSON; writeToDisk:true writes the full JSON export, variables and assets.",
     inputSchema: { ...clientShape, ...readOptsShapeFor("selection"), ...formatShape, ...writeShape },
     annotations: READ_ONLY,
   },
@@ -750,15 +730,12 @@ registerTool(
   "figma_export_url",
   {
     description:
-      "Given a Figma design URL (containing ?node-id=...) or a bare node id, read that node from the " +
-      "open file (it leaves the designer's selection, viewport and page alone). Inline it answers with an outline: one line per node, repeated styles hoisted; " +
-      "layout only or a list of sections when too big, and the first line says which. format:\"json\" returns the raw " +
-      "node JSON; writeToDisk:true writes the full JSON export, variables and assets. This is the " +
-      "'paste a link and ask about it' path. Requires the file the link points to be OPEN in the Figma " +
-      "desktop app with the plugin running (the bridge reads the live file — it cannot fetch a link cold).",
+      "Read one node of the open file by a Figma design URL (with ?node-id=) or a bare node id, leaving the designer's selection, viewport and page alone. " +
+      "The linked file must be OPEN in Figma desktop with the plugin running (a link is never fetched cold). " +
+      "Inline it answers with an outline (see `format`); format:\"json\" returns the raw node JSON; writeToDisk:true writes the full JSON export, variables and assets.",
     inputSchema: {
       ...clientShape,
-      url: z.string().describe("A figma.com design/file URL with ?node-id=..., or a bare node id like '123:456' / '123-456'."),
+      url: z.string().describe(NODE_ID_ARG),
       ...readOptsShapeFor("node"),
       ...formatShape,
       ...writeShape,
@@ -777,17 +754,12 @@ registerTool(
   "figma_screenshot",
   {
     description:
-      "On-demand PNG of ONE node — the visual-validation counterpart to figma_export_* (which already " +
-      "attach a whole-frame reference PNG to every exported root). Use this to check a SPECIFIC " +
-      "component/instance buried in a dense screen against the code you generated for it, without " +
-      "re-exporting or walking the whole frame. Mirrors Figma's own get_screenshot tool (single-node " +
-      "scope, called on demand after get_metadata/figma_list_children, as a validation step) rather " +
-      "than pre-rendering every node up front. Pass writeToDisk:true to get the actual PNG file — " +
-      "REQUIRED, since asset bytes are never returned inline.",
+      "PNG of ONE node, on demand: check a specific component or instance in a dense screen against the code you generated, without re-exporting the frame " +
+      "(an export already attaches a reference PNG of each root). Pass writeToDisk:true to get the PNG file: image bytes are never returned inline.",
     inputSchema: {
       ...clientShape,
-      nodeId: z.string().describe("A node id like '123:456' / '123-456', or a figma.com design URL containing ?node-id=..."),
-      scale: z.number().positive().max(MAX_SCREENSHOT_SCALE).optional().describe("Override the default render scale (auto, capped at 2048px on the longest side). At most 4."),
+      nodeId: z.string().describe(NODE_ID_ARG),
+      scale: z.number().positive().max(MAX_SCREENSHOT_SCALE).optional().describe("Render scale (max 4). Default: auto, at most 2048px on the longest side."),
       ...readOptsShapeFor("screenshot"), // none: a screenshot renders a PNG and walks nothing
       ...writeShape,
     },
@@ -944,11 +916,21 @@ function previewWrites(ops: WriteOp[], settings: PluginWriteSettings, impact: Im
     const bulkByRule = ops.some((o) => o.op === "patchWhere");
     return reviewDecision({ checkbox: review.checkbox, sourceEdits, bulkByRule, lockedLayers: locked ? locked.count : 0, existingDeletes, layers: ids.size + follows, sinceApproval: review.layers });
   })() : null;
+  // What a count means is said only when a step has it: a note on every dry run about fields that are not there is paid for each time.
+  const has = (k: keyof (typeof steps)[number]): boolean => steps.some((s) => s[k] !== undefined);
   const sourceNote = impact.asked
     ? impact.reply
-      ? "A patchWhere's `match` counts what its rule matches per page, with a few samples and the `token` a real run over " + RULE_TOKEN_MIN + " matches must send back. A source edit's `affects` counts what follows it: the layers that use the variable or style (directly or through an alias or a style), the instances of a main component; a create table's `plan` lists the names it would create and the ones the file has, updated in place; a `bind: true` spec's `bind` counts what the file would bind; a createTree's `slotsLeft` counts the slots (instance-swap properties) its instances give no component, so they keep their default; a keyed re-send's `changedLayers` counts the existing layers it would change. " +
+      ? (has("match") ? "`match` counts what the rule matches per page, with a few samples and the `token` a real run over " + RULE_TOKEN_MIN + " matches must send back. " : "") +
+        (has("affects") ? "`affects` counts what follows the edit: the layers that use the variable or style (directly or through an alias or a style), the instances of a main component. " : "") +
+        (has("plan") ? "`plan` lists the names it would create, and the ones the file has, updated in place. " : "") +
+        (has("bind") ? "`bind` counts what the file would bind. " : "") +
+        (has("slotsLeft") ? "`slotsLeft` counts the slots (instance-swap properties) given no component, so they keep their default. " : "") +
+        (has("changedLayers") ? "`changedLayers` counts the existing layers a keyed re-send would change. " : "") +
         (impact.reply.warnings && impact.reply.warnings.length ? "Some pages could not be read, so a count may be low: " + impact.reply.warnings.join("; ") + ". " : "")
-      : "How much a source edit carries to (which names of a create table the file has already, what a `bind: true` spec binds) is read by the plugin, and none answered (" + impact.why + "); connect it and dry-run again to see it. "
+      // Refused for a step this dry run already calls invalid: the refusal is on that step, and is not said again.
+      : steps.some((s) => s.invalid !== undefined) && impact.why.includes("bad writeImpact args")
+        ? "The plugin counts what a batch carries to only once every step is valid: fix each `invalid` and dry-run again. "
+        : "How much a source edit carries to (which names of a create table the file has already, what a `bind: true` spec binds) is read by the plugin, and none answered (" + impact.why + "); connect it and dry-run again to see it. "
     : "";
   return {
     dryRun: true,
@@ -965,9 +947,9 @@ function previewWrites(ops: WriteOp[], settings: PluginWriteSettings, impact: Im
     ...(editsAllowed === false ? { wouldRefuse: EDITS_OFF_MESSAGE } : {}),
     ...(wait ? { wouldWait: wait.wait, ...(wait.wait ? { waitReason: wait.reason } : {}) } : {}),
     ...(review && review.waiting ? { waitingTicket: review.waiting } : {}),
-    note: "Nothing was changed. Once applied, a batch is undone only by the designer's Cmd-Z in Figma (one step per batch, except that each component property it declares, edits or deletes ends a step: the reply's undoSteps says how many). " + sourceNote +
-      (wait && wait.wait ? "A real write WAITS for the designer's answer in the plugin window (" + wait.reason + "): the call returns {pending, ticket} if they have not answered within " + Math.round(REVIEW_HOLD / 1000) + " s — then call figma_write {ticket} until it answers, and tell the user it waits for them. " : "") +
-      (review && review.waiting ? "Another write is waiting for the designer now (ticket '" + review.waiting + "'): a real write is refused until it ends. " : "") +
+    note: "Nothing was changed. Once applied, only the designer's Cmd-Z in Figma undoes it (one step, but each component property it declares, edits or deletes ends a step: the reply's undoSteps says how many). " + sourceNote +
+      (wait && wait.wait ? "A real write WAITS for the designer's answer in the plugin window (see waitReason): the call returns {pending, ticket} if they have not answered within " + Math.round(REVIEW_HOLD / 1000) + " s — then call figma_write {ticket} until it answers, and tell the user it waits for them. " : "") +
+      (review && review.waiting ? "Another write is waiting for the designer now (waitingTicket): a real write is refused until it ends. " : "") +
       (editsAllowed === false
         ? "A real write would be REFUSED right now: 'Allow edits' is off in the Design Twin plugin window — ask the designer to tick it, then re-call without dryRun."
         : editsAllowed === null
@@ -1084,8 +1066,9 @@ function writeReply(sent: WriteResult, seeds: readonly SeedRecord[]) {
     // No op index when the batch stopped for no op of its own ('Allow edits' turned off once the create tables ran).
     const at = r.failedAt !== undefined ? ` at op ${r.failedAt}${r.failedOp ? " (" + r.failedOp + ")" : ""}` : "";
     const lines = [`Write failed${at}: ${r.error}`];
-    if (restored.length) lines.push(`${restored.length} earlier change(s) were undone (values put back, created nodes removed, moved nodes returned):\n` + JSON.stringify(restored, null, 2));
-    if (applied.length) lines.push(`${applied.length} earlier op(s) stay applied (not undone):\n` + JSON.stringify(applied, null, 2));
+    if (restored.length) lines.push(`${restored.length} earlier change(s) were undone (values put back, created nodes removed, moved nodes returned):\n` + JSON.stringify(restored));
+    if (applied.length) lines.push(`${applied.length} earlier op(s) stay applied (not undone):\n` + JSON.stringify(applied));
+    if (r.warnings?.length) lines.push("Warnings:\n" + JSON.stringify(r.warnings));
     const text = lines.join("\n");
     // Too long to go back whole: as JSON, whose lists can be cut without a list breaking off mid-entry (fit-reply.ts).
     if (text.length > inlineLimitChars()) return errorResult(JSON.stringify({ error: lines[0], applied, note: "`applied` stays in the file (not undone); `restored` was undone.", ...(r.warnings ? { warnings: r.warnings } : {}), restored }));
@@ -1099,8 +1082,7 @@ function writeReply(sent: WriteResult, seeds: readonly SeedRecord[]) {
 const writeOpsSchema = z.array(writeOpShape)
   // Writes are not transactional and cannot be undone from here, so a runaway batch is bounded:
   // 50 ops is several screens' worth of frames/text, and a larger job is simply several calls.
-  .max(MAX_WRITE_OPS, `at most ${MAX_WRITE_OPS} ops per call — split a larger job into several calls (writes cannot be undone from here)`)
-  .describe(`Ordered list of write operations (each must have an \`op\` field). At most ${MAX_WRITE_OPS} per call.`);
+  .max(MAX_WRITE_OPS, `at most ${MAX_WRITE_OPS} ops per call — split a larger job into several calls (writes cannot be undone from here)`);
 // …and the same list as a JSON string, which some clients send for an array (tolerantStringArray). A string that is not
 // a JSON array is refused as it is: there is no bare form of a batch.
 const tolerantWriteOps = z.preprocess((v: unknown): unknown => {
@@ -1115,21 +1097,21 @@ registerTool(
       // Kept short on purpose (spec decision 19): every listing of the tools pays for it. The spec, patch and style
       // fields, the replies and the limits are the designtwin plugin's design-in-figma skill (references/grammar.md),
       // and a field this summary leaves out is still checked: the refusal names it by path.
-      "Apply a batch of typed ops to the open Figma file (≤50, in order). Checked whole before anything runs; one Cmd-Z undoes a batch, but each component property it declares, edits or deletes ends a step (the reply's `undoSteps`); a failure partway lists what was put back (`restored`) and what stays (`applied`). Ops: " +
-      "createTree {tree|treeFile, page?, section?, createPage?, createSection?, bind?}: a whole screen as one nested spec in the read export's field names (component+props, variables, text styles; a root `key` makes a re-send update it in place; bind:true binds raw values to the one variable or text style equal to each; a node {type:\"SVG\", svg|svgFile, color?} draws an icon from SVG markup); createPage/createSection make a page or section the file lacks; a root of type COMPONENT, or COMPONENT_SET with a variant table, makes a local component that later specs use by name, updated in place when its name is sent again | " +
-      "patch {nodeId, set}: change the given fields of an existing node. An image is a fill {type:\"image\", file|hash}: a PNG/JPEG/GIF path, or a hash the file has | " +
-      "patchWhere {where:{text|fill|variable|instanceOf|name}, scope?, set, token?}: the same patch on every layer a rule matches (scope selection|page|file|[pages]); its dry run counts per page and gives a token, needed over " + RULE_TOKEN_MIN + " matches | " +
-      "setVariable {variable, values|value} / setStyle {style, set}: change a local variable or style once; everything bound to it follows | " +
-      "createVariables {collection, modes?, variables:[[name, type, …a value per mode]]} / createStyles {styles:[{name, kind, set}]}: variables or styles as one table, first in a batch; a name the file has updates in place | " +
-      "seedTokens {file, collection?}: those tables from the project's tokens.dtcg.json, tokens.resolver.json or tokens.css | " +
-      "setVariableMode {nodeId, collection, mode} / clearVariableMode {nodeId, collection}: a frame's variable mode | " +
-      "setReactions {nodeId, reactions} / setFlowStart {nodeId, name} / clearFlowStart {nodeId}: a layer's prototype links (read form, replaced whole) and flow starts | " +
-      "move {nodeId, parentId, index?} / delete {nodeId}: a layer, not a locked one or one inside an instance; deleting one this session did not create waits for the designer | " +
-      "replaceWithInstance {nodeId, component, props?}: swap a hand-built copy for an instance, keeping matching texts and variant values; alone in its batch | " +
-      "createFrame, createText, setFill, setText: one node or property per op. " +
-      "The full spec and patch grammar is the designtwin plugin's design-in-figma skill (references/grammar.md); a refused batch names each offending field by path, with candidates for a name. " +
-      "Dry-run first (dryRun:true), show the user the preview, apply only after they agree, for anything that OVERWRITES (patch, patchWhere, setFill, setText, the mode, prototype and source ops), moves or deletes, or re-sends a keyed createTree, a component or a create table. " +
-      "The plugin's 'Allow edits' must be ticked by the designer (a dry run reports editsAllowed). A write may wait for their review (dry run: wouldWait): on {pending, ticket}, call figma_write {ticket} (not the ops) until it answers; cancel:true withdraws it.",
+      "Apply a batch of typed ops to the open Figma file (≤50, in order), checked whole before anything runs. One Cmd-Z undoes a batch (the reply's `undoSteps` when more); a failure partway lists what was put back (`restored`) and what stays (`applied`). Ops: " +
+      "createTree {tree|treeFile, page?, section?, createPage?, createSection?, bind?}: a screen as one nested spec in the read export's field names (component+props, variables, text styles). A root `key` makes a re-send update it in place; bind:true binds raw values to the one variable or text style equal to each; a node {type:\"SVG\", svg|svgFile, color?} draws an icon; a COMPONENT root, or COMPONENT_SET with a variant table, makes a local component later specs use by name | " +
+      "patch {nodeId, set}: change fields of a node; an image is a fill {type:\"image\", file|hash} | " +
+      "patchWhere {where:{text|fill|variable|instanceOf|name}, scope?, set, token?}: that patch on every layer a rule matches (scope selection|page|file|[pages]); its dry run counts the matches and gives the token needed over " + RULE_TOKEN_MIN + " | " +
+      "setVariable {variable, values|value} / setStyle {style, set}: edit a local variable or style; what is bound to it follows | " +
+      "createVariables {collection, modes?, variables:[[name, type, …a value per mode]]} / createStyles {styles:[{name, kind, set}]}: one table, first in a batch; a name the file has updates in place | " +
+      "seedTokens {file, collection?}: those tables from tokens.dtcg.json, tokens.resolver.json or tokens.css | " +
+      "setVariableMode {nodeId, collection, mode} / clearVariableMode {nodeId, collection} | " +
+      "setReactions {nodeId, reactions} / setFlowStart {nodeId, name} / clearFlowStart {nodeId}: prototype links (read form, replaced whole), flow starts | " +
+      "move {nodeId, parentId, index?} / delete {nodeId}: not a locked layer or one inside an instance | " +
+      "replaceWithInstance {nodeId, component, props?}: swap a hand-built copy for an instance; alone in its batch | " +
+      "createFrame, createText, setFill, setText: one node or property each. " +
+      "A refusal names each offending field by path; the full grammar is the designtwin plugin's design-in-figma skill. " +
+      "Unless a batch only creates new things (a re-sent keyed createTree, component or create table does not), dry-run it first (dryRun:true) and apply once the user agrees to the preview. " +
+      "The designer must tick the plugin's 'Allow edits' (a dry run reports editsAllowed). A write may wait for their review (dry run: wouldWait): on {pending, ticket}, call figma_write {ticket} (not the ops) until it answers; cancel:true withdraws it.",
     inputSchema: {
       ...clientShape,
       // Constrain `op` to the ops the plugin actually implements (writeOpsSchema). Optional only for a ticket poll.
@@ -1137,7 +1119,7 @@ registerTool(
       // A write waiting for the designer's review, asked about again (or withdrawn): figma-plugin/src/review.ts.
       ticket: z.string().optional(),
       cancel: z.boolean().optional(),
-      dryRun: z.boolean().optional().describe("true = validate the batch and return a preview of what each op would create/overwrite, WITHOUT touching the Figma file (needs no plugin connection; when one is connected it also reports editsAllowed — false means a real write would be refused)."),
+      dryRun: z.boolean().optional().describe("true: check and preview the batch, changing nothing (no plugin needed)."),
     },
     // destructiveHint MUST stay true. Per the MCP schema it asserts, when false, that "the tool
     // performs only additive updates" — but setFill/setText/patch/setVariableMode OVERWRITE properties on nodes the
@@ -1273,7 +1255,7 @@ const exportDirShape = {
     .string()
     .optional()
     .describe(
-      "Directory holding the design export, relative to the directory this server was started in. Default: FIGMA_EXPORT_DIR, else this project's export (design/export, or design/ on the older flat layout)."
+      "The export's directory. Default: FIGMA_EXPORT_DIR, else design/export."
     ),
 };
 
@@ -1281,10 +1263,10 @@ registerTool(
   "design_get_component",
   {
     description:
-      "Read ONE component out of the design export on disk, with its real variant node trees. Handle is the component's stable publish `key` (preferred — survives renames), its node id, or its exact name (an ambiguous name is an ERROR listing the keys, never a guess). Use this when building a screen and you need one component's actual variant visuals: the catalog is deliberately slim, so every COMPONENT_SET's heavy per-variant node trees live in their own file and this is the tool that follows that pointer. When the trees are too big to return, `detail.shortened.file` is the file that has them. Needs NO Figma connection and costs nothing — it reads files an earlier export already wrote.",
+      "Read ONE component from the design export on disk with its real variant node trees, for when building a screen needs its actual variant visuals. When the trees are too big to return, `detail.shortened.file` is the file that has them. Needs NO Figma connection.",
     inputSchema: {
-      handle: z.string().describe("Component publish key, node id, or exact name. Keys come from design_drift_lint or the components.local.json catalog."),
-      diff: z.boolean().optional().describe("COMPONENT_SET only: return `diff` INSTEAD of the whole variant trees — the default variant and, per other variant, only the layer fields that differ from it (layers matched by name path), plus `byProperty`: which variant property value changes which fields on which layer. The CLI's get-component --diff."),
+      handle: z.string().describe("The component's publish `key` (preferred: survives renames), node id, or exact name (ambiguous: an error listing the keys)."),
+      diff: z.boolean().optional().describe("COMPONENT_SET only: return `diff` instead of the variant trees: what each variant changes from the default one, and `byProperty` (which property value changes which fields on which layer)."),
       ...exportDirShape,
     },
     annotations: READ_ONLY,
@@ -1332,12 +1314,12 @@ registerTool(
   "design_drift_lint",
   {
     description:
-      "Check a codeconnect.local.json map against the design export for DRIFT, and report snapshot staleness. Joins on the stable publish `key`, so it catches the case Figma's own Code Connect ships silently (its node-id join misses renamed/republished components — issue #337): orphaned map entries, unmapped components, stale or uncovered props, kind/enum mismatches. Also warns when the export on disk is older than --max-age. Run it before building a screen (so you find out the map is wrong BEFORE generating code against it) and in CI/pre-commit. Needs NO Figma connection.",
+      "Check a codeconnect.local.json map against the design export on disk for DRIFT, joined on the stable publish `key`: orphaned map entries, unmapped components, stale or uncovered props, kind/enum mismatches; also warns when the export is stale. Run it before building a screen and in CI. Needs NO Figma connection.",
     inputSchema: {
-      map: z.string().optional().describe("Path to the map, relative to the server's start directory. Default: design/codeconnect.local.json (or a root codeconnect.local.json an older project still has)."),
-      maxAgeHours: z.number().optional().describe("Warn if the export snapshot is older than this many hours. Omit for the built-in default."),
-      catalogs: tolerantStringArray().optional().describe("More component catalog file(s) the map may point into, relative to the server's start directory — the CLI's --catalog (e.g. a library's components.json kept outside the export). components.library.json and every pulled library are read without it."),
-      screens: tolerantStringArray().optional().describe("Screen export JSON file(s) (e.g. design/export/pages/<Page>/<Screen>__<id>.json), relative to the server's start directory — the CLI's --screen. Adds `screenCoverage`: how many of the component sets placed on THOSE screens your map covers (by key), with the same warnings the CLI prints. The number that matters before building a screen."),
+      map: z.string().optional().describe("The map's path. Default: design/codeconnect.local.json."),
+      maxAgeHours: z.number().optional().describe("Warn when the export is older than this many hours."),
+      catalogs: tolerantStringArray().optional().describe("More component catalog files the map may point into, e.g. a library's components.json outside the export."),
+      screens: tolerantStringArray().optional().describe("Screen export JSON files. Adds `screenCoverage`: how many of the component sets on those screens the map covers."),
       ...exportDirShape,
     },
     annotations: READ_ONLY,

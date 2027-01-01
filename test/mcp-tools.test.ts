@@ -76,6 +76,49 @@ await client.connect(clientSide);
 const { tools } = await client.listTools();
 await client.close();
 const published = (tool: string): string[] => Object.keys(tools.find((t) => t.name === tool)?.inputSchema.properties ?? {});
+
+// What every session pays before it calls anything: each tool's description and input schema, as a client lists them.
+// The total has a budget. A tool or an option that needs more words takes them from another, or the budget is raised on
+// purpose, in review.
+console.log("the tool listing's size:");
+{
+  /** Characters of description + input schema over all tools. It was 39,618 before the listing was halved. */
+  const DEFINITION_BUDGET = 19_600;
+  const sizes = tools.map((t) => ({ name: t.name, chars: (t.description ?? "").length + JSON.stringify(t.inputSchema).length }));
+  const total = sizes.reduce((n, t) => n + t.chars, 0);
+  const perTool = sizes.toSorted((a, b) => b.chars - a.chars).map((t) => `${t.name} ${t.chars}`).join(", ");
+  check(`description + input schema over all ${tools.length} tools is ${total} characters (about ${Math.ceil(total / 4)} tokens), within ${DEFINITION_BUDGET}` +
+    (total > DEFINITION_BUDGET ? ` — ${total - DEFINITION_BUDGET} over. Per tool, largest first: ${perTool}. Shorten a description or a .describe() text in bridge/src/figma-mcp.ts or bridge/src/read-opts.ts` : ""),
+  total <= DEFINITION_BUDGET);
+  // The listed schema leaves out what states a default (bridge/src/slim-schema.ts), and nothing that restricts a call.
+  const listed = JSON.stringify(tools.map((t) => t.inputSchema));
+  check("no listed schema carries `$schema`, `propertyNames` or an empty `additionalProperties`", !/"\$schema"|"propertyNames"|"additionalProperties":\{\}/.test(listed));
+  check("every tool still refuses an argument it does not declare (additionalProperties: false)", tools.every((t) => t.inputSchema.additionalProperties === false));
+  const { slimSchema } = await import("../bridge/src/slim-schema.ts");
+  const slimmed = slimSchema({
+    $schema: "http://json-schema.org/draft-07/schema#", type: "object", additionalProperties: false,
+    properties: {
+      // an argument may be named like a keyword: it is an argument
+      propertyNames: { type: "object", propertyNames: { type: "string" }, additionalProperties: {} },
+      closed: { type: "object", propertyNames: { pattern: "^x" }, additionalProperties: { type: "string" } },
+      four: { type: "array", items: [{ type: "number" }, { type: "number" }], additionalItems: false, minItems: 2, maxItems: 2 },
+      mixed: { type: "array", items: [{ type: "number" }, { type: "string" }], additionalItems: false, minItems: 2, maxItems: 2 },
+      // a literal is data, whatever its keys are called
+      literal: { const: { additionalProperties: {} }, enum: [{ $schema: "x", additionalProperties: {} }], default: { propertyNames: { type: "string" } } },
+    },
+  });
+  check("slimSchema drops only what states a default, and keeps every restriction",
+    JSON.stringify(slimmed) === JSON.stringify({
+      type: "object", additionalProperties: false,
+      properties: {
+        propertyNames: { type: "object" },
+        closed: { type: "object", propertyNames: { pattern: "^x" }, additionalProperties: { type: "string" } },
+        four: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 },
+        mixed: { type: "array", items: [{ type: "number" }, { type: "string" }], additionalItems: false, minItems: 2, maxItems: 2 },
+        literal: { const: { additionalProperties: {} }, enum: [{ $schema: "x", additionalProperties: {} }], default: { propertyNames: { type: "string" } } },
+      },
+    }));
+}
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 const at = (v: unknown, ...keys: string[]): unknown => keys.reduce<unknown>((o, k) => (isRec(o) ? o[k] : undefined), v);
 
@@ -192,7 +235,7 @@ console.log("a capture's candidates, and the op that swaps their copies:");
     "the capture report's candidatesNote": CANDIDATES_NOTE,
     "bridge/README.md": doc("bridge/README.md"),
     "docs/write-plane-spec.md": doc("docs/write-plane-spec.md"),
-    "the design-in-figma skill": doc("claude-plugin/skills/design-in-figma/SKILL.md"),
+    "the design-in-figma skill (references/capture.md)": doc("claude-plugin/skills/design-in-figma/references/capture.md"),
   };
   for (const [name, text] of Object.entries(texts)) {
     // From where it says that making the component leaves the copies: the next few sentences.

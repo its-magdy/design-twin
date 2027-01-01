@@ -34,8 +34,8 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
   update still holds the bridge, and this dtwin does not work through another version. Nothing was sent and nothing
   was stopped. Run `dtwin --stop` (with `FIGMA_BRIDGE_PORT` set when the message names it), quit and reopen every
   Claude Code that was open since before the update, then run the command again. For "a newer dtwin", update the one
-  that asked instead. The rest of the upgrade (the Figma plugin, this Claude Code plugin) is under Upgrading in the
-  `help` skill.
+  that asked instead. The rest of the upgrade (the Figma plugin, this Claude Code plugin) is under Upgrading in
+  `setup.md`, beside this file.
 - **"plugin vX is older than this Y bridge" / a manifest change didn't take** → `dtwin plugin update` (any `dtwin`
   that starts a bridge does it too), turn on **Plugins → Development → Hot reload plugin**, then reopen the plugin —
   no re-import (with hot reload off, Figma keeps running the code it loaded). Still old? It was imported from
@@ -80,7 +80,7 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
   - `update dtwin` (red, and the section opens itself; scroll down to it in a small window) — most likely the dtwin
     that is running is older than the plugin and cannot prove it is yours. Update it
     (`bun add -g @design-twin/dtwin@latest` or `brew upgrade dtwin`), then `dtwin --stop` and quit and reopen Claude
-    Code, so nothing old holds the port. The whole order is under Upgrading in the `help` skill.
+    Code, so nothing old holds the port. The whole order is under Upgrading in `setup.md`, beside this file.
   - `not dtwin` (red) — another program answered on 8787-8789 and could not prove it holds the token. Nothing was
     sent to it. Stop it, or start dtwin on another of the three ports (`FIGMA_BRIDGE_PORT`).
   - `not answering` — something took the connection but did not finish it (a busy dtwin, or another program

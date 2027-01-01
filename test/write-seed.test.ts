@@ -238,7 +238,7 @@ void (async () => {
     put("small.dtcg.json", { a: { $type: "number", $value: 1 } });
     const offReply = await call({ ops: [{ op: "seedTokens", file: "small.dtcg.json", collection: "Off" }] });
     check(`edits turned off partway: no "at op undefined", the seeded table folded (got ${JSON.stringify(offReply.text.slice(0, 200))})`, offReply.isError
-      && /^Write failed: 'Allow edits' was turned off/.test(offReply.text) && !offReply.text.includes("undefined") && offReply.text.includes('"seeded": "small.dtcg.json"') && offReply.text.includes('"created": [\n'));
+      && /^Write failed: 'Allow edits' was turned off/.test(offReply.text) && !offReply.text.includes("undefined") && offReply.text.includes('[{"seeded":"small.dtcg.json",') && offReply.text.includes('"created":[['));
 
     // ---- files saved with a byte-order mark (#290): a token file, a resolver and its set, a spec
     const MARK = "\ufeff";
