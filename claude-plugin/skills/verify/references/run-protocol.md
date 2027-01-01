@@ -32,9 +32,7 @@ bun --no-install --no-env-file "<scripts>/verify-screen.js" --status <Layer>__<i
 `<Layer>__<id>` is the verify set's name (a variant's `<Layer>__<id>.<slug>` too), and the set has one status, keyed
 by that name in the expectation's directory. `--status` and `--wait` take that name as written, else the
 screen's node id or exact layer name, which they resolve to the node's set; a query that names no set is exit 2
-with its candidates, and `--status` refuses a node that has only legacy-named sets (exit 2: run
-`verify-screen.js --migrate --apply`, then `--status <Layer>__<id>`). A run already open under a legacy name can
-still be waited on and ended under that name; `--migrate` renames the set once the run has ended.
+with its candidates.
 
 Use the run id you were given. Only when you were given none does your first call use `--new-run` instead of `--run`
 (it prints `run <id> rev <n>`) — starting a new run while the caller holds an id forks it, and the caller's

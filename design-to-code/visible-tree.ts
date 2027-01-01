@@ -232,20 +232,6 @@ function walkVisible(root: IrNode | null | undefined, fn: WalkVisitor, opts?: Wa
   walk(root, fn, true, opts);
 }
 
-/** Every node id the designer switched off (the node and its whole subtree), in tree order. */
-function hiddenIds(roots: readonly IrNode[] | null | undefined): string[] {
-  const out: string[] = [];
-  for (const r of roots || []) walkWithHidden(r, (n, c) => { if (c.hidden && n.id) out.push(n.id); });
-  return out;
-}
-
-/** The TOP of each hidden subtree — the layers that actually carry the flag under a visible parent. */
-function hiddenRoots(roots: readonly IrNode[] | null | undefined): IrNode[] {
-  const out: IrNode[] = [];
-  for (const r of roots || []) walkWithHidden(r, (n, c) => { if (c.hidden && !c.parentHidden) out.push(n); });
-  return out;
-}
-
 /** What walkNodes hands its visitor beside the node. */
 export interface NodeContext { parent: IrNode | null; hidden: boolean; hiddenRoot: boolean; insideInstance: string | null }
 export type NodeVisitor = (n: IrNode, ctx: NodeContext) => void;
@@ -289,4 +275,4 @@ function visibility(roots: readonly IrNode[] | null | undefined): Visibility {
   return { visible, hidden, hiddenRoots };
 }
 
-export { hiddenSelf, isHidden, isIconInk, layerOpacity, throughLayers, paintedInside, walkWithHidden, walkVisible, walkNodes, visibility, hiddenIds, hiddenRoots };
+export { hiddenSelf, isHidden, isIconInk, layerOpacity, throughLayers, paintedInside, walkWithHidden, walkVisible, walkNodes, visibility };

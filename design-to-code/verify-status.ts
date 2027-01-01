@@ -86,8 +86,8 @@ isVerifyStatusV2.expected = "a verify status @2 {schema, screen, runId, rev, pha
 /** The LIVE status of `<base>` (design/verify/<S>): `<run cache>/<S>.status.json`. */
 export const liveStatusFile = (base: string): string => path.join(runCacheDir(path.dirname(base)), setFile(path.basename(base), "status"));
 
-/** A status file read: a v2 status, "v1" (an older hand-written one), or null (absent, unreadable, or neither). */
-export function readStatusFile(file: string): VerifyStatusV2 | "v1" | null {
+/** A status file read: a v2 status, or null (absent, unreadable, or no v2 status: one written by hand is none). */
+export function readStatusFile(file: string): VerifyStatusV2 | null {
   const r = readJson(file, anyJson);
   if (!("doc" in r)) return null;
   if (isVerifyStatusV2(r.doc)) return r.doc;
@@ -99,11 +99,16 @@ export function readStatusFile(file: string): VerifyStatusV2 | "v1" | null {
       ...(isMeasuredCode(code) ? { code } : {}), ...(isCodeBefore(codeBefore) ? { codeBefore } : {}) };
     if (isVerifyStatusV2(kept)) return kept;
   }
-  return isJsonObject(r.doc) && r.doc.schema === undefined && typeof r.doc.phase === "string" ? "v1" : null;
+  return null;
+}
+/** A file that holds a status with no `schema` (written by hand): readStatusFile reads it as none. */
+export function isSchemaLessStatus(file: string): boolean {
+  const r = readJson(file, anyJson);
+  return "doc" in r && isJsonObject(r.doc) && r.doc.schema === undefined && typeof r.doc.phase === "string";
 }
 
 /** The commands a refusal names for the open run `open` of `<base>`: wait for it, and end it `failed` — by the set's name,
- *  basename(base) (a migrated set's status still says its old name in `screen`). */
+ *  basename(base). */
 export function runCommands(base: string, open: { runId: string }): { waitIt: string; endIt: string } {
   const vs = scriptCmd("verify-screen"), S = shellArg(path.basename(base)), id = shellArg(open.runId), dir = shellArg(path.resolve(path.dirname(base)));
   return { waitIt: `${vs} --wait ${S} --run ${id} --dir ${dir}`, endIt: `${vs} --status ${S} --phase failed --run ${id} --dir ${dir}` };
@@ -115,5 +120,5 @@ export function openRunSets(verifyDir: string): string[] {
   let files: fs.Dirent[];
   try { files = fs.readdirSync(runCacheDir(verifyDir), { withFileTypes: true }); } catch { return []; }
   return files.filter((e) => e.isFile() && setBaseOf(e.name, "status") !== null).map((e) => setBaseOf(e.name, "status") ?? e.name)
-    .filter((name) => { const st = readStatusFile(liveStatusFile(path.join(verifyDir, name))); return st !== null && st !== "v1" && !TERMINAL_PHASES.includes(st.phase); }).sort();
+    .filter((name) => { const st = readStatusFile(liveStatusFile(path.join(verifyDir, name))); return st !== null && !TERMINAL_PHASES.includes(st.phase); }).sort();
 }

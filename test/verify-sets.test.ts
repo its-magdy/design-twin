@@ -1,16 +1,16 @@
-// test/verify-sets.test.ts — a verify set's files (design-to-code/verify-sets.ts): the path of each file of a set, the
-// --migrate journal's, which files only the verify tools write, and the run cache's place — what verify-screen, the probe,
-// verify-run, --migrate and the verifier's guard all spell from here. The name grammar is screen-key.test.ts's.
+// test/verify-sets.test.ts — a verify set's files (design-to-code/verify-sets.ts): the path of each file of a set,
+// which files only the verify tools write, and the run cache's place — what verify-screen, the probe,
+// verify-run and the verifier's guard all spell from here. The name grammar is screen-key.test.ts's.
 // Run with:  bun test/verify-sets.test.ts
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { VERIFY_DIR } from "../bridge/src/project-layout.ts";
 import { CACHE_NAME, RUN_CACHE_SEGMENTS, runCacheOf } from "../design-to-code/run-cache.ts";
-import { SET_FILE, allSets, isJournalFile, isToolOwned, journalFile, openVerifySet, setBaseOf, setFile, setNameOfFile, siblingFile } from "../design-to-code/verify-sets.ts";
+import { SET_FILE, allSets, isToolOwned, openVerifySet, setBaseOf, setFile, setNameOfFile, siblingFile } from "../design-to-code/verify-sets.ts";
 import { check, report } from "./assert.ts";
 
-console.log("setFile / journalFile — each file of a set, by kind:");
+console.log("setFile — each file of a set, by kind:");
 {
   const base = path.join("design", "verify", "Plots__1_1.w320");
   check("[setFile] the base and the kind's suffix", setFile(base, "expected") === base + ".expected.json" && setFile(base, "report") === base + ".report.json"
@@ -23,9 +23,6 @@ console.log("setFile / journalFile — each file of a set, by kind:");
   check("[siblingFile] a report → its markdown or its expectation; a file of another kind is left as it is",
     siblingFile(setFile(base, "report"), "report", "reportMd") === setFile(base, "reportMd") && siblingFile(setFile(base, "report"), "report", "expected") === setFile(base, "expected")
     && siblingFile("design/verify/x.png", "report", "reportMd") === "design/verify/x.png");
-  check("[journal] a --migrate journal: <verifyDir>/.migrate-<set>.json, and only that is one",
-    journalFile("design/verify", "Plots__1_1") === path.join("design/verify", ".migrate-Plots__1_1.json")
-    && isJournalFile(".migrate-Plots__1_1.json") && !isJournalFile("Plots__1_1.migrate.json") && !isJournalFile(".migrate-.json"));
 }
 
 console.log("isToolOwned — the files only the verify tools write (never by hand, never copied in by --publish):");
@@ -33,7 +30,6 @@ console.log("isToolOwned — the files only the verify tools write (never by han
   const owned = ["expected", "expectedPrev", "report", "reportMd", "status"] as const;
   check("[owned] the expectation, the previous one, the report and its markdown, the status — base and variant sets alike",
     owned.every((k) => isToolOwned(path.basename(setFile("Plots__1_1", k))) && isToolOwned(path.basename(setFile("Plots__1_1.w320-dialog", k)))));
-  check("[owned] a --migrate journal", isToolOwned(".migrate-Plots__1_1.json"));
   check("[owned] case is not a way around it (macOS and Windows file names ignore case)", isToolOwned("Plots__1_1.REPORT.JSON") && isToolOwned("Plots__1_1.Expected.Json"));
   const free = ["measured", "evidence", "diff", "forcedColors"] as const;
   check("[not owned] the measured file, the evidence, the probe's diff and forced-colors shots — a verifier writes or stages them",
@@ -61,7 +57,7 @@ console.log("openVerifySet — the set an expectation file opens, where its file
   check("[open] --out <dir>/<set> (the older spelling): taken, with a note naming the directory",
     !("error" in old) && old.outBase === path.join(other, "Plots__1_1.w320") && old.notes.length === 1 && old.notes[0] === `--out ${path.join(other, "Plots__1_1.w320")} names the set: pass the directory ${other}`);
   const legacy = openVerifySet(path.join(dir, "Nick.expected.json"), "1:1", undefined);
-  check("[open] a legacy-named expectation is refused (--migrate)", "error" in legacy && /legacy-named verify set/.test(legacy.error));
+  check("[open] an expectation not named for its node is refused", "error" in legacy && /is not named for its node/.test(legacy.error));
   const wrong = openVerifySet(exp, "9:9", undefined);
   check("[open] a set named for another node than the frame is refused", "error" in wrong && /is named for node 1:1, its frame is 9:9/.test(wrong.error));
   const nick = openVerifySet(exp, "1:1", path.join(other, "Nick"));

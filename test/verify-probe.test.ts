@@ -31,7 +31,9 @@ import * as VP from "../design-to-code/verify-probe.ts";
 import * as SG from "../design-to-code/screen-gate.ts";
 import type { Match, MatchPool, NoMatch, ResolvedFrame } from "../design-to-code/probe-match.ts";
 import type { Candidate, CollectOutput, ElemFlags, MeasureResult, SizedCandidate } from "../design-to-code/probe-page.ts";
-import { errorKind, installHint, installedInProject, resolvePlaywright } from "../design-to-code/verify-probe.ts";
+import { errorKind } from "../design-to-code/verify-probe.ts";
+import * as BR from "../design-to-code/probe-browser.ts";
+import { LAUNCH_ARGS, installHint, installedInProject, resolvePlaywright } from "../design-to-code/probe-browser.ts";
 import { closeCapped, launchPid } from "../design-to-code/probe-session.ts";
 import type { VerifySpec } from "../design-to-code/types.ts";
 import { must } from "./fixtures.ts";
@@ -431,7 +433,7 @@ const project = (name: string, pkgs: Array<[string, string, string]>, files: Rec
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "dt-probe-noinstall-"));
     const env: NodeJS.ProcessEnv = { ...process.env, BUN_CONFIG_REGISTRY: `http://127.0.0.1:${registry.port}/`, npm_config_registry: `http://127.0.0.1:${registry.port}/`, BUN_INSTALL_CACHE_DIR: path.join(cwd, "cache") };
     delete env.BUN_OPTIONS;
-    const src = `const m = await import(${JSON.stringify(path.join(import.meta.dirname, "..", "design-to-code", "verify-probe.ts"))});`
+    const src = `const m = await import(${JSON.stringify(path.join(import.meta.dirname, "..", "design-to-code", "probe-browser.ts"))});`
       + ` console.log(JSON.stringify({ pw: m.resolvePlaywright(${JSON.stringify(none)}), axe: m.resolveAxe(${JSON.stringify(none)}) }));`;
     const { done } = runAsync(process.execPath, ["-e", src], { cwd, env, timeoutMs: 60_000 });
     const r = await done;
@@ -443,7 +445,7 @@ const project = (name: string, pkgs: Array<[string, string, string]>, files: Rec
   }
   {
     // packageDirInProject: what is looked at before anything is resolved
-    const pdp = (VP as Partial<typeof VP>).packageDirInProject;
+    const pdp = (BR as Partial<typeof BR>).packageDirInProject;
     const nested = path.join(onlyTest, "apps", "web");
     fs.mkdirSync(path.join(nested, "node_modules", "playwright"), { recursive: true }); // a directory with no package.json: not a package
     t("packageDirInProject: <dir>/node_modules/<name> with a package.json, from the project up through its ancestors; none → null",
@@ -508,7 +510,7 @@ const project = (name: string, pkgs: Array<[string, string, string]>, files: Rec
   const goneSt = readStatus(path.join(goneProj, "design", "verify", "Orders__1_1"));
   const goneId = /^run {4}(\S+) — this probe's own \(no --run\)/m.exec(goneRun.stderr)?.[1] ?? "";
   t("…run without --run, that exit 4 ends the probe's own run: `failed` rev 2 'probe exit 4 — nothing written', the run the stderr named; no durable status published", () =>
-    goneId !== "" && goneSt !== null && goneSt !== "v1" && goneSt.runId === goneId && goneSt.phase === "failed" && goneSt.rev === 2 && goneSt.detail === "probe exit 4 — nothing written"
+    goneId !== "" && goneSt !== null && goneSt.runId === goneId && goneSt.phase === "failed" && goneSt.rev === 2 && goneSt.detail === "probe exit 4 — nothing written"
     && !fs.existsSync(path.join(goneProj, "design", "verify", "Orders__1_1.status.json")));
   const usage = runSync(process.execPath, [PROBE_CLI, "--url", "http://127.0.0.1:1/"]);
   t("[CLI] --url without --expected → exit 2 (usage)", () => usage.status === 2);
@@ -531,8 +533,8 @@ const project = (name: string, pkgs: Array<[string, string, string]>, files: Rec
   const legacyExp = path.join(outVerify, "Orders.expected.json");
   fs.writeFileSync(legacyExp, JSON.stringify(exp()));
   const legacy = probeOut(legacyExp);
-  t("[out] a legacy-named --expected (Orders.expected.json) → exit 2 naming verify-screen --migrate, no run started, no status", () =>
-    untouched(legacy, path.join(outVerify, "Orders")) && /is a legacy-named verify set — run verify-screen --migrate/.test(legacy.stderr));
+  t("[out] an --expected not named for its node (Orders.expected.json) → exit 2, no run started, no status", () =>
+    untouched(legacy, path.join(outVerify, "Orders")) && /is not named for its node .* re-run --expect/.test(legacy.stderr));
   const otherExp = path.join(outVerify, "Orders__9_9.expected.json");
   fs.writeFileSync(otherExp, JSON.stringify(exp()));
   const other = probeOut(otherExp);
@@ -544,7 +546,7 @@ const project = (name: string, pkgs: Array<[string, string, string]>, files: Rec
   const staged = probeOut(outExp, "--out", path.join(outProj, "stage") + path.sep);
   const stagedSt = readStatus(path.join(outVerify, "Orders__1_1"));
   t("[out] --out <a new dir>/ goes on (exit 4 from the stub); the run's status is the expectation's set's (design/verify/Orders__1_1), not the out dir's", () =>
-    staged.status === 4 && stagedSt !== null && stagedSt !== "v1" && stagedSt.phase === "failed" && stagedSt.runId === (/^run {4}(\S+)/m.exec(staged.stderr)?.[1] ?? "")
+    staged.status === 4 && stagedSt !== null && stagedSt.phase === "failed" && stagedSt.runId === (/^run {4}(\S+)/m.exec(staged.stderr)?.[1] ?? "")
     && readStatus(path.join(outProj, "stage", "Orders__1_1")) === null);
 
   // --ready defaults to the frame's tag; --ready none opts out; a probe of that stubbed project ends at exit 4 after it
@@ -926,14 +928,8 @@ module.exports = { chromium: { async launch() { return { version: () => "1.0", c
       aheadBad.every((r) => r.status === 2 && r.stderr.startsWith(`verify-probe: the ${VP.PLAN_AHEAD_NOTE} (for the probe's own tests only) must be a number of milliseconds, 0 or more, got '`) && !/^run {4}/m.test(r.stderr)));
     const aheadOk = runSync(process.execPath, [PLAN_AHEAD, script, "5000", ...goneArgs]);
     t(`[plan clock] …${what} under a number is accepted (the probe goes on: exit 4 from the stub)`, () => aheadOk.status === 4 && !aheadOk.stderr.includes(VP.PLAN_AHEAD_NOTE));
-    // …and the script run as a command (as a consumer runs it) has no such clock: the variable that once set it, with a
-    // value that was refused then, changes nothing
-    const OLD_ENV = "DESIGNTWIN_TEST_PLAN_AHEAD_MS";
-    const plain = runSync(process.execPath, [script, ...goneArgs]);
-    const withEnv = ["soon", "-1", "5000"].map((v) => runSync(process.execPath, [script, ...goneArgs], { env: { ...process.env, [OLD_ENV]: v } }));
-    t(`[plan clock] ${what} run as a command ignores ${OLD_ENV} (any value: the exit code of a run without it, nothing said of it)`, () =>
-      plain.status === 4 && withEnv.every((r) => r.status === plain.status && !r.stderr.includes(OLD_ENV) && !r.stderr.includes(VP.PLAN_AHEAD_NOTE) && !r.stdout.includes(OLD_ENV)));
-    t(`[plan clock] …and ${what} reads no environment variable of that family for it: its text names none (${OLD_ENV}, or any DESIGNTWIN_TEST_PLAN name)`, () =>
+    // …and the script run as a command (as a consumer runs it) has no such clock
+    t(`[plan clock] …and ${what} reads no environment variable for it: its text names no DESIGNTWIN_TEST_PLAN name`, () =>
       !/DESIGNTWIN_TEST_PLAN/.test(fs.readFileSync(script, "utf8")));
   }
   const helpText = runSync(process.execPath, [PROBE_CLI, "--help"]);
@@ -977,7 +973,7 @@ module.exports = { chromium: { async launch() { return { version: () => "1.0", c
   t("--max-time above 2147483647 (1e16, 2^31) → exit 2 with the usage line, before any status write or browser; no RangeError", () =>
     [hugeMax, edgeMax].every((r) => r.status === 2 && r.stderr.startsWith("verify-probe: --max-time must be a positive number of milliseconds, at most 2147483647\n") && !/RangeError|\n\s+at /.test(r.stderr) && !/^run {4}/m.test(r.stderr)));
   t("browserPathError: null for an executable file (this node binary)", () => {
-    const f = (VP as Partial<typeof VP>).browserPathError;
+    const f = (BR as Partial<typeof BR>).browserPathError;
     return f !== undefined && f(process.execPath) === null && typeof f(missing) === "string";
   });
 }
@@ -2620,7 +2616,7 @@ block("behaviour helpers", () => {
   });
 });
 t("[axe] resolveAxe: the PROJECT's axe-core (here the repo's devDependency) with its version; a project without it → not installed (optional)", () => {
-  const ra = (VP as Partial<typeof VP>).resolveAxe;
+  const ra = (BR as Partial<typeof BR>).resolveAxe;
   if (!ra) return false;
   const repo = ra(path.join(import.meta.dirname, ".."));
   const empty = fs.mkdtempSync(path.join(os.tmpdir(), "dt-noaxe-"));
@@ -2890,6 +2886,6 @@ t("behaviourLine: --behaviour off says so; a run lists fail/warn/pass/not-run, a
   }
 }
 
-check("[LAUNCH_ARGS] the probe's chromium flags include --disable-lcd-text (grayscale text AA; the e2e suites that render references import the same list)", VP.LAUNCH_ARGS.includes("--disable-lcd-text"));
+check("[LAUNCH_ARGS] the probe's chromium flags include --disable-lcd-text (grayscale text AA; the e2e suites that render references import the same list)", LAUNCH_ARGS.includes("--disable-lcd-text"));
 
 report();

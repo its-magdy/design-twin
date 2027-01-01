@@ -1359,9 +1359,6 @@ function runCli(main2, o, argv = process.argv.slice(2)) {
   }
 }
 
-// design-to-code/proc.ts
-var pause = new Int32Array(new SharedArrayBuffer(4));
-
 // design-to-code/cli-args.ts
 var SELF = fileURLToPath(import.meta.url);
 var shellQuote = (p) => /["$`\\!]/.test(p) ? `'${p.replaceAll("'", `'\\''`)}'` : `"${p}"`;
@@ -1484,7 +1481,7 @@ function readStatusFile(file) {
     };
     if (isVerifyStatusV2(kept)) return kept;
   }
-  return isJsonObject(r.doc) && r.doc.schema === void 0 && typeof r.doc.phase === "string" ? "v1" : null;
+  return null;
 }
 function runCommands(base, open) {
   const vs = scriptCmd("verify-screen"), S = shellArg(path5.basename(base)), id = shellArg(open.runId), dir = shellArg(path5.resolve(path5.dirname(base)));
@@ -1499,7 +1496,7 @@ function openRunSets(verifyDir) {
   }
   return files.filter((e) => e.isFile() && setBaseOf(e.name, "status") !== null).map((e) => setBaseOf(e.name, "status") ?? e.name).filter((name) => {
     const st = readStatusFile(liveStatusFile(path5.join(verifyDir, name)));
-    return st !== null && st !== "v1" && !TERMINAL_PHASES.includes(st.phase);
+    return st !== null && !TERMINAL_PHASES.includes(st.phase);
   }).sort();
 }
 
@@ -1545,7 +1542,6 @@ var SET_FILE = {
 };
 var setFile = (base, kind) => base + SET_FILE[kind];
 var setBaseOf = (file, kind) => file.endsWith(SET_FILE[kind]) ? file.slice(0, -SET_FILE[kind].length) : null;
-var EXPECTED_SUFFIX = SET_FILE.expected;
 var TRAILING_SEP = path6.sep === "\\" ? /[\\/]+$/ : /\/+$/;
 var NAMING_KINDS = ["expected", "report", "measured"];
 var namedBy = (f) => {
@@ -1588,7 +1584,7 @@ function stemHolders(verifyDir, stems, open) {
   return stems.map((stem) => {
     const set = onDisk.has(stem) ? void 0 : open.find((n) => parseSetName(n)?.stem === stem);
     const st = set !== void 0 ? readStatusFile(liveStatusFile(path6.join(verifyDir, set))) : null;
-    if (set === void 0 || st === null || st === "v1") return stem;
+    if (set === void 0 || st === null) return stem;
     return `an open run ${st.runId} under ${set} (no file of it yet; end it: ${runCommands(path6.join(verifyDir, set), st).endIt})`;
   }).join(", ");
 }
@@ -1637,19 +1633,16 @@ function nodeArtefacts(root, dirs = {}) {
   const setIds = (name) => setIdsOf(name, setFacts(verifyAbs, name));
   const setNode = (name) => setNodeOf(name, setFacts(verifyAbs, name));
   function setHolders(nodeId, runs) {
-    const stems = /* @__PURE__ */ new Set(), conflicted = [], legacy2 = [];
+    const stems = /* @__PURE__ */ new Set(), conflicted = [];
     for (const name of [.../* @__PURE__ */ new Set([...verifySets(verifyAbs), ...runs])].sort()) {
       const ids = setIds(name);
       if (!ids.includes(nodeId)) continue;
       const p = parseSetName(name);
-      if (p === null) {
-        legacy2.push(name);
-        continue;
-      }
+      if (p === null) continue;
       stems.add(p.stem);
       if (ids.length > 1) conflicted.push({ name, ids });
     }
-    return { stems: [...stems].sort(), conflicted, legacy: legacy2 };
+    return { stems: [...stems].sort(), conflicted };
   }
   function auditReports() {
     let files;
@@ -1692,7 +1685,7 @@ function nodeArtefacts(root, dirs = {}) {
   }
   function claimSet(nodeId, o) {
     const runs = open();
-    const { stems, conflicted, legacy: legacy2 } = setHolders(nodeId, runs);
+    const { stems, conflicted } = setHolders(nodeId, runs);
     const shown = (names) => stemHolders(verifyAbs, names, runs);
     const mixed = conflicted[0];
     if (mixed !== void 0) {
@@ -1706,29 +1699,29 @@ function nodeArtefacts(root, dirs = {}) {
     if (o.target !== void 0) {
       const others = stems.filter((s) => s !== o.target);
       if (others.length) return already("verify set", nodeId, others, shown(others));
-      return { ok: true, name: o.target, existing: stems.includes(o.target), legacy: legacy2 };
+      return { ok: true, name: o.target, existing: stems.includes(o.target) };
     }
     if (stems.length > 1) return several("verify set", nodeId, stems, shown(stems));
     const have = stems[0];
-    return { ok: true, name: have ?? screenStem(o.layerName ?? "", nodeId), existing: have !== void 0, legacy: legacy2 };
+    return { ok: true, name: have ?? screenStem(o.layerName ?? "", nodeId), existing: have !== void 0 };
   }
   function claimPlan(nodeId, o) {
     const held = plansOf(nodeId).map((p) => p.file);
     if (held.length > 1) return several("plan", nodeId, held);
     const target = o.target !== void 0 ? abs(o.target) : void 0;
     const have = held[0];
-    if (have !== void 0) return target === void 0 || abs(have) === target ? { ok: true, name: have, existing: true, legacy: [] } : already("plan", nodeId, held);
+    if (have !== void 0) return target === void 0 || abs(have) === target ? { ok: true, name: have, existing: true } : already("plan", nodeId, held);
     const s = claimSet(nodeId, { layerName: o.layerName });
     if (!s.ok) return s;
     const name = spell(planDir, s.name + ".json");
     if (target !== void 0 && path7.basename(target) !== path7.basename(name)) return { ok: false, why: `a new plan of node ${nodeId} is named by its node: ${name}, not ${path7.basename(target)}`, holders: [], reason: "misnamed" };
-    return { ok: true, name, existing: false, legacy: [] };
+    return { ok: true, name, existing: false };
   }
   function claimAudit(nodeId, target) {
     const t = abs(target);
     const own = path7.basename(t, ".json");
     const held = auditsOf(nodeId).filter((f) => abs(f) !== t && !own.startsWith(path7.basename(f, ".json") + "."));
-    return held.length ? already("audit report", nodeId, held) : { ok: true, name: target, existing: false, legacy: [] };
+    return held.length ? already("audit report", nodeId, held) : { ok: true, name: target, existing: false };
   }
   function claim2(kind, nodeId, o = {}) {
     if (kind === "plan") return claimPlan(nodeId, o);
@@ -1746,10 +1739,7 @@ function nodeArtefacts(root, dirs = {}) {
     idlessPlans: () => plans().plans.filter((p) => p.nodeId === null).map((p) => p.file),
     setIds,
     setNode,
-    setsOf: (nodeId) => {
-      const h = setHolders(nodeId, open());
-      return { stems: h.stems, legacy: h.legacy };
-    },
+    setsOf: (nodeId) => ({ stems: setHolders(nodeId, open()).stems }),
     auditsOf,
     auditFor,
     claim: claim2
@@ -2376,13 +2366,7 @@ function defaultAmong(v, modes, collections) {
   const byKey = v.collectionKey ? collections.find((c) => c.key === v.collectionKey && hasDefault(c)) : void 0;
   return (byKey ?? (v.collection === void 0 ? void 0 : collections.find((c) => c.name === v.collection && hasDefault(c))))?.default;
 }
-var isLegacyRgba = (x) => !!x && typeof x === "object" && "r" in x && "g" in x && "b" in x && typeof x.r === "number" && typeof x.g === "number" && typeof x.b === "number";
-function readColour(raw) {
-  if (typeof raw === "string") return parseHex(raw);
-  if (!isLegacyRgba(raw)) return null;
-  const a = raw.a === void 0 ? 1 : Number(raw.a);
-  return { r: raw.r * 255, g: raw.g * 255, b: raw.b * 255, a: Number.isNaN(a) ? 1 : a };
-}
+var readColour = (raw) => typeof raw === "string" ? parseHex(raw) : null;
 var readNumber = (raw) => {
   const n = typeof raw === "number" ? raw : typeof raw === "string" && NUMERIC_TEXT.test(raw) ? Number(raw) : NaN;
   return Number.isFinite(n) ? n : null;
@@ -2523,34 +2507,12 @@ function renameOver(from, to) {
     }
   }
 }
-function syncDir(dir) {
-  if (process.platform === "win32") return;
-  try {
-    const fd = fs10.openSync(dir, "r");
-    try {
-      fs10.fsyncSync(fd);
-    } finally {
-      fs10.closeSync(fd);
-    }
-  } catch {
-  }
-}
 function writeFileAtomic(file, data, opts = {}) {
   const dir = path10.dirname(path10.resolve(file));
   fs10.mkdirSync(dir, { recursive: true });
   const tmp = file + tmpSuffix();
   try {
-    if (opts.sync) {
-      const fd = fs10.openSync(tmp, "wx", opts.mode);
-      try {
-        fs10.writeFileSync(fd, data);
-        fs10.fsyncSync(fd);
-      } finally {
-        fs10.closeSync(fd);
-      }
-    } else {
-      fs10.writeFileSync(tmp, data, { flag: "wx", ...opts.mode === void 0 ? {} : { mode: opts.mode } });
-    }
+    fs10.writeFileSync(tmp, data, { flag: "wx", ...opts.mode === void 0 ? {} : { mode: opts.mode } });
     if (opts.mode !== void 0) fs10.chmodSync(tmp, opts.mode);
     renameOver(tmp, file);
   } catch (e) {
@@ -2560,7 +2522,6 @@ function writeFileAtomic(file, data, opts = {}) {
     }
     throw e;
   }
-  if (opts.sync) syncDir(dir);
 }
 
 // bridge/src/json-file.ts

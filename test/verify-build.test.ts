@@ -24,14 +24,14 @@ import { planStatus } from "../design-to-code/plan-status.ts";
 import { compare } from "../design-to-code/verify-compare.ts";
 import { buildExpectation } from "../design-to-code/verify-expect.ts";
 import { STYLE_KEYS } from "../design-to-code/verify-shared.ts";
-import type { BehaviourCheck, CodeConnectMap, MeasuredBehaviour, MeasuredNode, MeasuredStyles, Plan, PlanComputedStatus, PlanHookRecord, PlanTokenRow, PlanVerification } from "../design-to-code/types.ts";
+import type { BehaviourCheck, CodeConnectMap, MeasuredBehaviour, MeasuredNode, MeasuredStyles, Plan, PlanComputedStatus, PlanHookRecord, PlanTokenRow, PlanVerification, PlanVerificationRecord } from "../design-to-code/types.ts";
 import { check, report } from "./assert.ts";
 import { hookRunsScript } from "./plugin-invocation.ts";
 import { codeOfFiles, codeMap, must, parseAs, readFixture, screenExport } from "./fixtures.ts";
 import { isPlan, isVerifyExpectation, isVerifyReport, parsePlan } from "../design-to-code/doc-guards.ts";
 import { isScreenExport } from "../design-to-code/export-shape.ts";
 import { isCodeConnectMap } from "../design-to-code/map-validate-core.ts";
-import { isJsonObject } from "../design-to-code/types.ts";
+import { PLAN_VERIFICATION_RECORD_SCHEMA, isJsonObject } from "../design-to-code/types.ts";
 import { planLockFile } from "../design-to-code/run-cache.ts";
 
 const HOOK = path.join(import.meta.dirname, "..", "design-to-code", "verify-build.ts");
@@ -309,7 +309,7 @@ check("static-only needs a reason", has(problems({}, { verification: { mode: "st
 console.log("verification.recorded — the tool's block:");
 {
   const EDITED = (k: string): string => `verification.recorded.${k} is tool-owned and was edited — re-run verify-screen --compare --record-plan (or restore the block); residuals go in deviations[]`;
-  const LACKS = (held: string, lacks: string): string => `verification.recorded has no schema but holds ${held}, which only a @2 record writes; it lacks ${lacks} — re-run verify-screen --compare --record-plan (or restore the block); residuals go in deviations[]`;
+  const LACKS = (lacks: string): string => `verification.recorded is not a record as --record-plan writes it; it lacks ${lacks} — re-run verify-screen --compare --record-plan (or restore the block); residuals go in deviations[]`;
   // a recorded@2 block as --record-plan writes it (its report is not on disk here, so only its shape is checked)
   const REC = { schema: "designtwin/plan-verification-record@2", by: "verify-screen --record-plan", at: "2026-10-07T12:00:00.000Z", report: "design/verify/login.report.json",
     reportSha256: "0".repeat(64), verdict: "pass", headline: "PASS", counts: { high: 0, medium: 0, low: 0, accepted: 0, notMeasured: 0, inferred: 0 },
@@ -324,7 +324,7 @@ console.log("verification.recorded — the tool's block:");
     "plan" in parsePlan({ verification: { recorded: { ...REC, residuals: [], verdict: 3 } } }));
   // (the one problem left is that its report is not on disk, which is a warning of its own)
   const NOT_ON_DISK = "plan.verification.recorded names design/verify/login.report.json, which is not on disk (renamed or deleted) — the record cannot be checked against its report: " +
-    "run verify-screen --migrate for a legacy-named verify set, else re-run verify-screen --compare --record-plan";
+    "re-run verify-screen --compare --record-plan";
   const asWritten = problems(FILES, planWith({ coverage: { rendered: ["default"], notChecked: [] }, recorded: REC }));
   check(`the record as written → no block, and the readers take mode/artifacts/deltas/a11y from it (no 'mode' warning, nothing missing; got ${JSON.stringify(asWritten)})`,
     recordBlocks({ coverage: { rendered: ["default"], notChecked: [] }, recorded: REC }).length === 0 && JSON.stringify(asWritten) === JSON.stringify([NOT_ON_DISK]));
@@ -336,42 +336,24 @@ console.log("verification.recorded — the tool's block:");
     JSON.stringify(recordBlocks({ recorded: { ...REC, counts: { ...REC.counts, high: "4" }, deltas: { high: 4 }, mode: "rendered-ish", artifacts: undefined } }))
       === JSON.stringify([EDITED("mode"), EDITED("artifacts"), EDITED("deltas"), EDITED("counts.high")]));
   check("…and a wrong schema string is an edit too", JSON.stringify(recordBlocks({ recorded: { ...REC, schema: "designtwin/plan-verification-record@3" } })) === JSON.stringify([EDITED("schema")]));
-  const v1 = { by: REC.by, at: REC.at, report: REC.report, reportSha256: REC.reportSha256, verdict: REC.verdict, headline: REC.headline, counts: REC.counts };
-  check("a recorded@1 block (only the keys the first record wrote) is accepted as written, and its plan reads mode … a11y from the top level as before",
-    recordBlocks({ mode: "rendered", artifacts: ["design/verify/login.png"], deltas: [], recorded: v1 }).length === 0 && recordBlocks({ recorded: { ...v1, behaviourHeadline: "B" } }).length === 0
-    && has(problems(FILES, planWith({ mode: "static-only", recorded: v1 })), /^verification\.mode is "static-only" with no `reason`/));
-  check(`a schema-less block holding a key the first record never wrote is a @2 block with its schema removed → BLOCKS (got ${JSON.stringify(recordBlocks({ recorded: { ...v1, mode: "rendered" } }))})`,
-    JSON.stringify(recordBlocks({ recorded: { ...v1, mode: "rendered" } })) === JSON.stringify([LACKS("`mode`", "`schema`, `artifacts`, `deltas`")])
-    && JSON.stringify(recordBlocks({ recorded: { ...v1, mode: "rendered", note: "hand" } })) === JSON.stringify([EDITED("note"), LACKS("`mode`", "`schema`, `artifacts`, `deltas`")]));
-  // …and a key the block lacks is missing, not edited: ONE message (a first-format record with `a11y` moved inside)
-  const moved = recordBlocks({ recorded: { ...v1, a11y: REC.a11y } });
-  check(`a schema-less block with only \`a11y\` added → ONE block saying the @2 keys are missing, not four "edited" (got ${JSON.stringify(moved)})`,
-    JSON.stringify(moved) === JSON.stringify([LACKS("`a11y`", "`schema`, `mode`, `artifacts`, `deltas`")])
+  // a key a schema-less block lacks is missing, not edited: ONE message
+  const { schema: _s, mode: _m, artifacts: _ar, deltas: _d, a11y: _a, renderer: _r, ...partial } = REC;
+  const schemaless = recordBlocks({ recorded: partial });
+  check(`a block with no schema → ONE block naming the keys it lacks (got ${JSON.stringify(schemaless)})`,
+    JSON.stringify(schemaless) === JSON.stringify([LACKS("`schema`, `mode`, `artifacts`, `deltas`")])
+    && JSON.stringify(recordBlocks({ recorded: { ...partial, mode: "rendered", note: "hand" } })) === JSON.stringify([EDITED("note"), LACKS("`schema`, `artifacts`, `deltas`")])
     && JSON.stringify(recordBlocks({ recorded: { ...REC, mode: undefined } })) === JSON.stringify([EDITED("mode")]));
-  // a block holding nothing a record writes is not a record: it is told so, once
-  const handOnly = recordBlocks({ recorded: { note: "x", residuals: [] } });
-  check(`a block with none of the first record's keys → ONE block saying it holds only keys no record writes (got ${JSON.stringify(handOnly)})`,
-    JSON.stringify(handOnly) === JSON.stringify(["verification.recorded holds only `note`, `residuals`, which no record writes — remove them, or re-run verify-screen --compare --record-plan (it writes the block); residuals go in deviations[], anything else in notes"])
-    && recordBlocks({ recorded: { note: "x" } })[0]?.startsWith("verification.recorded holds only `note`, which no record writes — remove it, or re-run") === true
-    && recordBlocks({ recorded: {} }).length === 0);
   // the open deltas [] of a record of ANOTHER report, beside a report that lists some: the record is not this build's
   const other = verificationContradictions(planWith({ recorded: { ...REC, deltas: [] } }), [reportRef({ rel: "design/verify/other.report.json", deltas: [{ nodeId: "1:2", field: "width", severity: "medium", expected: 10, actual: 12 }] })]);
   check(`a recorded deltas [] beside another report that lists a delta → the record is of another report, record it (got ${JSON.stringify(other)})`,
     other.length === 1 && /^verification\.recorded\.deltas is \[\] but design\/verify\/other\.report\.json lists 1 delta\(s\) — the record is of another report; if design\/verify\/other\.report\.json is this build's, record it \(bun --no-install --no-env-file .*verify-screen\.\w+.* --compare --record-plan\)$/.test(other[0] ?? "")
     && verificationContradictions(planWith({ recorded: { ...REC, deltas: [] } }), [reportRef({ rel: REC.report, deltas: [{ nodeId: "1:2", field: "width", severity: "medium", expected: 10, actual: 12 }] })]).length === 0);
-  // a key no record writes does not make a recorded@1 a @2 block: ONE block naming it, the plan read the older way
-  const v1Hand = recordBlocks({ mode: "rendered", artifacts: ["design/verify/login.png"], deltas: [], recorded: { ...v1, note: "hand", residuals: [] } });
-  check(`a recorded@1 with keys no record writes → ONE block naming them and what to do, not one per @2 key it lacks (got ${JSON.stringify(v1Hand)})`,
-    v1Hand.length === 1 && (v1Hand[0] ?? "") === "verification.recorded is a record in the first format (no schema) with `note`, `residuals` added by hand, which verify-screen --compare --record-plan never writes — "
-      + "remove them, or re-run verify-screen --compare --record-plan (it rewrites the block in the current format and drops them); residuals go in deviations[], anything else in notes"
-    && !has(problems(FILES, planWith({ mode: "rendered", artifacts: ["design/verify/login.png"], deltas: [], recorded: { ...v1, note: "hand" } })), /^verification\.recorded\.mode|ignored — verification\.recorded/));
   const { a11y: _dropped, ...noA11y } = REC;
   check("beside a recorded@2 with no a11y (its behaviour checks did not run) a top-level a11y is read, not ignored",
     !has(problems(FILES, planWith({ coverage: { rendered: ["default"], notChecked: [] }, a11y: { tool: "manual", violations: 0 }, recorded: noA11y })), /ignored — verification\.recorded|has no a11y/)
     && has(problems(FILES, planWith({ coverage: { rendered: ["default"], notChecked: [] }, recorded: noA11y })), /^verification\.recorded has no a11y/));
-  check("beside a recorded@1 the top-level mode/deltas are the record's (no 'ignored' warning); a hand headline is ignored, with one warning",
-    !has(problems(FILES, planWith({ mode: "rendered", artifacts: ["design/verify/login.png"], deltas: [], recorded: v1 })), /ignored — verification\.recorded/)
-    && has(problems(FILES, planWith({ mode: "rendered", artifacts: ["design/verify/login.png"], deltas: [], headline: "PASS", recorded: v1 })), /^verification\.headline is ignored — verification\.recorded is the record/));
+  check("beside a record a hand headline at the top level is ignored, with one warning",
+    has(problems(FILES, planWith({ headline: "PASS", recorded: REC })), /^verification\.headline is ignored — verification\.recorded is the record/));
   check("beside a recorded@2 the top-level artifacts/a11y are ignored, with one warning naming both — and a broken top-level artifacts is not read",
     has(problems(FILES, planWith({ artifacts: { shot: "x" }, a11y: { violations: 9 }, recorded: REC })), /^verification\.artifacts, verification\.a11y are ignored — verification\.recorded is the record/)
     && !has(problems(FILES, planWith({ artifacts: { shot: "x" }, a11y: { violations: 9 }, recorded: REC })), /artifacts must be an array/));
@@ -1540,8 +1522,8 @@ console.log("behaviour/a11y in the Stop hook (warnings only):");
   // mtimes): the one verification.recorded.report names, else the latest measuredAt; mtime only breaks a tie
   {
     const sp = (rel: string, measuredAt: string | null, mtimeMs: number, fail: number): ReportRef => reportRef({ rel, matchedBy: "name", measuredAt, mtimeMs, shippedProbe: true, behaviour: beh(fail, ["a11y.name"]) });
-    // (a recorded@1 block: the a11y number is still read from verification's top level)
-    const rec1 = (report: string) => ({ by: "verify-screen --record-plan" as const, at: "2026-10-07T12:00:00.000Z", report, reportSha256: "0".repeat(64), verdict: "pass", headline: "PASS",
+    // (a record with no a11y: the number is read from verification's top level)
+    const rec1 = (report: string): PlanVerificationRecord => ({ schema: PLAN_VERIFICATION_RECORD_SCHEMA, mode: "rendered", artifacts: [], deltas: [], by: "verify-screen --record-plan", at: "2026-10-07T12:00:00.000Z", report, reportSha256: "0".repeat(64), verdict: "pass", headline: "PASS",
       counts: { high: 0, medium: 0, low: 0, accepted: 0, notMeasured: 0, inferred: 0 } });
     const plan = (recordedReport?: string): Plan => ({ verification: { mode: "rendered", a11y: { violations: 99 }, ...(recordedReport === undefined ? {} : { recorded: rec1(recordedReport) }) } });
     const against = (ws: string[] | null): string => (dis(ws)[0] ?? "").replace(/^verification\.a11y records 99 violations but (\S+) behaviour has .*$/, "$1");
@@ -1597,13 +1579,6 @@ console.log("behaviour/a11y in the Stop hook (warnings only):");
   const l3 = bw({ verification: { mode: "rendered", a11y: { violations: 0 } } }, [twinA, twinB, clean]) ?? [];
   check("one warning per other report FILE: two failing files sharing a basename → two warnings (no grouping by name)",
     l3.length === 2 && (l3[0] ?? "").startsWith("design/verify/a/Crates@320.report.json: behaviour/a11y — 4 failures") && (l3[1] ?? "").startsWith("design/verify/b/Crates@320.report.json: behaviour/a11y — 2 failures"));
-  // a report under a name outside `<Layer>__<id>` / `<Layer>__<id>.<variant>` is still read, and named for --migrate
-  const legacyW = verifyBuild.legacySetWarnings({ nodeId: "80:1" }, undefined, [narrow, clean, darkOff, earlier3, reportRef({ rel: "design/verify/Crates__80_1.report.json" }), reportRef({ rel: "design/verify/Crates__80_1.dark.report.json" })]);
-  check(`legacy-named reports (a nickname, @320, a dotted nickname, -r1) each warn once; <Layer>__<id> and <Layer>__<id>.dark do not (got ${JSON.stringify(legacyW)})`,
-    JSON.stringify(legacyW) === JSON.stringify(["Crates@320", "Crates", "Crates.dark", "Crates-r1"].map((s) => `legacy-named verify set ${s} for node 80:1 — run verify-screen --migrate`)));
-  check("…with no node id known, it names the plan's screen",
-    JSON.stringify(verifyBuild.legacySetWarnings({}, undefined, [clean])) === JSON.stringify(["legacy-named verify set Crates for this plan's screen — run verify-screen --migrate"])
-    && verifyBuild.legacySetWarnings({}, path.join("design", "plan", "Crates__80_1.json"), [clean])[0]?.includes("node 80:1") === true);
   {
     // [variant] a variant's report that names no node and has no expectation beside it is the plan's node's by its set name
     const vroot = project({ "design/verify/Crates__80_1.dark.report.json": JSON.stringify({ verdict: "pass" }), "design/verify/Crates__80_1.report.json": JSON.stringify({ verdict: "pass" }) }, { nodeId: "80:1" });
@@ -2024,7 +1999,7 @@ void build(tmp).then(async (results) => {
   }
 
   {
-    // the printed migration retires the old set (`<old>.expected.json.retired`) and keeps its
+    // a set retired by hand (`<old>.expected.json.retired`) keeps its
     // report as history. locateReports must not read that report: an old fail would keep the plan failed forever.
     const root = project({}, { screenName: "Sample Screen", nodeId: "1:2", file: "design/export/pages/P/Sample_Screen__1_2.json" });
     const v = path.join(root, "design", "verify");

@@ -40,8 +40,6 @@ try {
     if (help !== undefined) check(`${v}: the spawned page is the table's page (no full-usage fallthrough)`, r.stdout.trim() === help);
     if (help !== undefined && !OWN_HELP_ROUTED.includes(v) && v !== "seed" && v !== "mcp") check(`${v}: verbHelp answers with the row's page`, verbHelp([v, "--help"]) === help);
   }
-  check("OWN_HELP_ROUTED is exactly the routed verbs without a page of their own",
-    JSON.stringify(OWN_HELP_ROUTED) === JSON.stringify(VERB_DEFS.filter((v) => v.to === "routed" && !("help" in v)).map((v) => v.word)));
   const full = run(["help", "--help"]);
   check("`dtwin help --help` prints the full usage", full.status === 0 && full.stdout.startsWith("dtwin — pull a design") && full.stdout.includes("dtwin --stop"));
   check("`dtwin --help` carries every verb row's summary line, in row order", full.stdout.includes(COMMAND_SUMMARY + "\n"));

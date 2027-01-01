@@ -70,9 +70,8 @@ calls and can bind variables. A create with no `parentId` lands on the current p
     `handles` maps each `handle` to its node's id, `unbound` counts raw colours, spacing, radii and stroke weights where
     a variable could stand, effects bound to no variable and under no effect style, and texts with no text style, and `pageCreated` / `sectionCreated` are the ids of a page or
     section this op made ([Pages and sections](#pages-and-sections)).
-  - a keyed re-send: `{id, key, changed?: [{id, handle?, fields}], created?, removed?, notRemoved?, reordered?, handles?}`, or
-    `{id, key, unchanged: true}`. `notRemoved`: ids of layers your spec dropped that stay, as an earlier plugin made them
-    and they may be the designer's copies; only the designer removes them.
+  - a keyed re-send: `{id, key, changed?: [{id, handle?, fields}], created?, removed?, reordered?, handles?}`, or
+    `{id, key, unchanged: true}`.
   - with `bind: true`, either one also carries `bind: {bound, instanced, unbound, ambiguous?, styles?}` (and no `unbound` of its
     own): the raw values bound, the instances the spec places, the raw values left, `ambiguous: {count, samples:
     [{path, field, value, candidates}]}` (at most 5 samples) for values several variables or styles matched, and

@@ -111,7 +111,7 @@ function designSystemDirOf(firstFile: string | undefined, named: string | undefi
 /** The screen files and the flags, resolved (see the top of the file); `errors` when a variables file is there but
  *  unusable. A screen, a design-system split file or a named map that is broken ends the CLI (readDocFile). */
 export function readScreenInputs(files: readonly string[], flags: ScreenInputsFlags = {}): { inputs: ScreenInputs } | { errors: string[] } {
-  const ctx = variablesContext(files, flags.variables, { sliceFallback: true });
+  const ctx = variablesContext(files, flags.variables);
   if (ctx.invalid.length) return { errors: ctx.invalid.map((bad) => `error  variables: '${bad.file}' ${bad.error}`) };
   const notes: string[] = [];
   if (ctx.variablesPath) notes.push(`variables: ${ctx.variablesPath}`);

@@ -8701,7 +8701,6 @@ function runSync(cmd, args, o = {}) {
   if (!valid(r)) r.lost = `output failed its check after ${r.attempts} run(s) (stdout ${r.stdout.length} B, status ${r.status})`;
   return r;
 }
-var pause = new Int32Array(new SharedArrayBuffer(4));
 
 // design-to-code/cli-args.ts
 var SELF = fileURLToPath(import.meta.url);
@@ -12912,7 +12911,11 @@ function readStatusFile(file) {
     };
     if (isVerifyStatusV2(kept)) return kept;
   }
-  return isJsonObject(r.doc) && r.doc.schema === void 0 && typeof r.doc.phase === "string" ? "v1" : null;
+  return null;
+}
+function isSchemaLessStatus(file) {
+  const r = readJson(file, anyJson);
+  return "doc" in r && isJsonObject(r.doc) && r.doc.schema === void 0 && typeof r.doc.phase === "string";
 }
 function runCommands(base, open) {
   const vs = scriptCmd("verify-screen"), S = shellArg(path8.basename(base)), id = shellArg(open.runId), dir = shellArg(path8.resolve(path8.dirname(base)));
@@ -12927,7 +12930,7 @@ function openRunSets(verifyDir) {
   }
   return files.filter((e) => e.isFile() && setBaseOf(e.name, "status") !== null).map((e) => setBaseOf(e.name, "status") ?? e.name).filter((name) => {
     const st = readStatusFile(liveStatusFile(path8.join(verifyDir, name)));
-    return st !== null && st !== "v1" && !TERMINAL_PHASES.includes(st.phase);
+    return st !== null && !TERMINAL_PHASES.includes(st.phase);
   }).sort();
 }
 
@@ -12973,10 +12976,9 @@ var SET_FILE = {
 };
 var setFile = (base, kind) => base + SET_FILE[kind];
 var setBaseOf = (file, kind) => file.endsWith(SET_FILE[kind]) ? file.slice(0, -SET_FILE[kind].length) : null;
-var EXPECTED_SUFFIX = SET_FILE.expected;
 function setNameOfFile(file) {
   const b = path9.basename(file);
-  return b.endsWith(EXPECTED_SUFFIX) ? b.slice(0, -EXPECTED_SUFFIX.length) : b.endsWith(".json") ? b.slice(0, -".json".length) : b;
+  return b.endsWith(SET_FILE.expected) ? b.slice(0, -SET_FILE.expected.length) : b.endsWith(".json") ? b.slice(0, -".json".length) : b;
 }
 function statusBaseOf(expectedFile) {
   return path9.join(path9.dirname(expectedFile), setNameOfFile(expectedFile));
@@ -13003,16 +13005,16 @@ function outBaseOf(out, setName, defaultDir, root) {
   if (path9.basename(out) === setName) return { base: out, dir: path9.dirname(out), deprecated: true };
   return { error: `--out ${out} is not a directory (a new one ends in "/") \u2014 ${why}` };
 }
-function expectationSetProblem(expectedFile, frameNodeId, verifyDir) {
+function expectationSetProblem(expectedFile, frameNodeId) {
   const name = setNameOfFile(expectedFile);
   const p = parseSetName(name);
-  if (p === null) return `${expectedFile} is a legacy-named verify set \u2014 run verify-screen --migrate --dir ${verifyDir}, then use ${path9.join(verifyDir, "<the new name it prints>")}${EXPECTED_SUFFIX}`;
+  if (p === null) return `${expectedFile} is not named for its node (<Layer>__<id>, a variant <Layer>__<id>.<slug>) \u2014 re-run --expect (it names the set), or rename the set's files by hand`;
   if (frameNodeId !== void 0 && p.nodeId !== frameNodeId) return `${expectedFile} is named for node ${p.nodeId}, its frame is ${frameNodeId} \u2014 re-run --expect for the frame (it names the set)`;
   return null;
 }
 function openVerifySet(expectedFile, frameNodeId, out, root) {
   const dir = path9.dirname(expectedFile);
-  const problem = expectationSetProblem(expectedFile, frameNodeId, dir);
+  const problem = expectationSetProblem(expectedFile, frameNodeId);
   if (problem !== null) return { error: problem };
   const name = setNameOfFile(expectedFile);
   const ob = outBaseOf(out, name, dir, root);
@@ -13060,7 +13062,7 @@ function stemHolders(verifyDir, stems, open) {
   return stems.map((stem) => {
     const set = onDisk.has(stem) ? void 0 : open.find((n) => parseSetName(n)?.stem === stem);
     const st = set !== void 0 ? readStatusFile(liveStatusFile(path9.join(verifyDir, set))) : null;
-    if (set === void 0 || st === null || st === "v1") return stem;
+    if (set === void 0 || st === null) return stem;
     return `an open run ${st.runId} under ${set} (no file of it yet; end it: ${runCommands(path9.join(verifyDir, set), st).endIt})`;
   }).join(", ");
 }
@@ -13350,19 +13352,16 @@ function nodeArtefacts(root, dirs = {}) {
   const setIds = (name) => setIdsOf(name, setFacts(verifyAbs, name));
   const setNode = (name) => setNodeOf(name, setFacts(verifyAbs, name));
   function setHolders(nodeId, runs) {
-    const stems = /* @__PURE__ */ new Set(), conflicted = [], legacy2 = [];
+    const stems = /* @__PURE__ */ new Set(), conflicted = [];
     for (const name of [.../* @__PURE__ */ new Set([...verifySets(verifyAbs), ...runs])].sort()) {
       const ids = setIds(name);
       if (!ids.includes(nodeId)) continue;
       const p = parseSetName(name);
-      if (p === null) {
-        legacy2.push(name);
-        continue;
-      }
+      if (p === null) continue;
       stems.add(p.stem);
       if (ids.length > 1) conflicted.push({ name, ids });
     }
-    return { stems: [...stems].sort(), conflicted, legacy: legacy2 };
+    return { stems: [...stems].sort(), conflicted };
   }
   function auditReports() {
     let files;
@@ -13405,7 +13404,7 @@ function nodeArtefacts(root, dirs = {}) {
   }
   function claimSet(nodeId, o) {
     const runs = open();
-    const { stems, conflicted, legacy: legacy2 } = setHolders(nodeId, runs);
+    const { stems, conflicted } = setHolders(nodeId, runs);
     const shown = (names) => stemHolders(verifyAbs, names, runs);
     const mixed = conflicted[0];
     if (mixed !== void 0) {
@@ -13419,29 +13418,29 @@ function nodeArtefacts(root, dirs = {}) {
     if (o.target !== void 0) {
       const others = stems.filter((s) => s !== o.target);
       if (others.length) return already("verify set", nodeId, others, shown(others));
-      return { ok: true, name: o.target, existing: stems.includes(o.target), legacy: legacy2 };
+      return { ok: true, name: o.target, existing: stems.includes(o.target) };
     }
     if (stems.length > 1) return several("verify set", nodeId, stems, shown(stems));
     const have = stems[0];
-    return { ok: true, name: have ?? screenStem(o.layerName ?? "", nodeId), existing: have !== void 0, legacy: legacy2 };
+    return { ok: true, name: have ?? screenStem(o.layerName ?? "", nodeId), existing: have !== void 0 };
   }
   function claimPlan(nodeId, o) {
     const held = plansOf(nodeId).map((p) => p.file);
     if (held.length > 1) return several("plan", nodeId, held);
     const target = o.target !== void 0 ? abs(o.target) : void 0;
     const have = held[0];
-    if (have !== void 0) return target === void 0 || abs(have) === target ? { ok: true, name: have, existing: true, legacy: [] } : already("plan", nodeId, held);
+    if (have !== void 0) return target === void 0 || abs(have) === target ? { ok: true, name: have, existing: true } : already("plan", nodeId, held);
     const s = claimSet(nodeId, { layerName: o.layerName });
     if (!s.ok) return s;
     const name = spell(planDir, s.name + ".json");
     if (target !== void 0 && path11.basename(target) !== path11.basename(name)) return { ok: false, why: `a new plan of node ${nodeId} is named by its node: ${name}, not ${path11.basename(target)}`, holders: [], reason: "misnamed" };
-    return { ok: true, name, existing: false, legacy: [] };
+    return { ok: true, name, existing: false };
   }
   function claimAudit(nodeId, target) {
     const t = abs(target);
     const own = path11.basename(t, ".json");
     const held = auditsOf(nodeId).filter((f) => abs(f) !== t && !own.startsWith(path11.basename(f, ".json") + "."));
-    return held.length ? already("audit report", nodeId, held) : { ok: true, name: target, existing: false, legacy: [] };
+    return held.length ? already("audit report", nodeId, held) : { ok: true, name: target, existing: false };
   }
   function claim2(kind, nodeId, o = {}) {
     if (kind === "plan") return claimPlan(nodeId, o);
@@ -13459,10 +13458,7 @@ function nodeArtefacts(root, dirs = {}) {
     idlessPlans: () => plans().plans.filter((p) => p.nodeId === null).map((p) => p.file),
     setIds,
     setNode,
-    setsOf: (nodeId) => {
-      const h = setHolders(nodeId, open());
-      return { stems: h.stems, legacy: h.legacy };
-    },
+    setsOf: (nodeId) => ({ stems: setHolders(nodeId, open()).stems }),
     auditsOf,
     auditFor,
     claim: claim2
@@ -13616,34 +13612,12 @@ function renameOver(from, to) {
     }
   }
 }
-function syncDir(dir) {
-  if (process.platform === "win32") return;
-  try {
-    const fd = fs13.openSync(dir, "r");
-    try {
-      fs13.fsyncSync(fd);
-    } finally {
-      fs13.closeSync(fd);
-    }
-  } catch {
-  }
-}
 function writeFileAtomic(file, data, opts = {}) {
   const dir = path14.dirname(path14.resolve(file));
   fs13.mkdirSync(dir, { recursive: true });
   const tmp = file + tmpSuffix();
   try {
-    if (opts.sync) {
-      const fd = fs13.openSync(tmp, "wx", opts.mode);
-      try {
-        fs13.writeFileSync(fd, data);
-        fs13.fsyncSync(fd);
-      } finally {
-        fs13.closeSync(fd);
-      }
-    } else {
-      fs13.writeFileSync(tmp, data, { flag: "wx", ...opts.mode === void 0 ? {} : { mode: opts.mode } });
-    }
+    fs13.writeFileSync(tmp, data, { flag: "wx", ...opts.mode === void 0 ? {} : { mode: opts.mode } });
     if (opts.mode !== void 0) fs13.chmodSync(tmp, opts.mode);
     renameOver(tmp, file);
   } catch (e) {
@@ -13653,7 +13627,6 @@ function writeFileAtomic(file, data, opts = {}) {
     }
     throw e;
   }
-  if (opts.sync) syncDir(dir);
 }
 
 // bridge/src/node-id.ts
@@ -13690,6 +13663,7 @@ function readStatusAt(base) {
   for (const file of [liveStatusFile(base), statusFile(base)]) {
     const status = readStatusFile(file);
     if (status !== null) return { file, status };
+    if (isSchemaLessStatus(file)) return null;
   }
   return null;
 }
@@ -13704,7 +13678,7 @@ var RunEnded = class extends Error {
   }
 };
 function endedRun(prev, runId) {
-  return prev && prev !== "v1" && prev.runId === runId && TERMINAL_PHASES.includes(prev.phase) ? new RunEnded(prev.runId, prev.phase, prev.detail) : null;
+  return prev && prev.runId === runId && TERMINAL_PHASES.includes(prev.phase) ? new RunEnded(prev.runId, prev.phase, prev.detail) : null;
 }
 var RunOpen = class extends Error {
   constructor(base, open) {
@@ -13727,13 +13701,13 @@ var RunReplaced = class extends Error {
   }
 };
 function replacedRun(prev, runId) {
-  return prev && prev !== "v1" && prev.runId !== runId ? new RunReplaced(runId, prev) : null;
+  return prev && prev.runId !== runId ? new RunReplaced(runId, prev) : null;
 }
 function abandonedRun(prev, runId) {
-  return prev && prev !== "v1" && prev.runId !== runId && !TERMINAL_PHASES.includes(prev.phase) && prev.ownRun && (processState(prev.ownRun) === "gone" || overdue(prev.ownRun)) ? prev : null;
+  return prev && prev.runId !== runId && !TERMINAL_PHASES.includes(prev.phase) && prev.ownRun && (processState(prev.ownRun) === "gone" || overdue(prev.ownRun)) ? prev : null;
 }
 function otherOpenRun(prev, runId) {
-  return prev && prev !== "v1" && prev.runId !== runId && !TERMINAL_PHASES.includes(prev.phase) ? prev : null;
+  return prev && prev.runId !== runId && !TERMINAL_PHASES.includes(prev.phase) ? prev : null;
 }
 function openRun(base, prev, runId) {
   const open = otherOpenRun(prev, runId);
@@ -13784,7 +13758,7 @@ function writeStatus(base, p, hooks = {}) {
       put(endDoc);
       hooks.abandoned?.(endDoc);
     }
-    const same = prev && prev !== "v1" && prev.runId === p.runId ? prev : null;
+    const same = prev && prev.runId === p.runId ? prev : null;
     lock.assertMine();
     const w = hooks.before ? { ...p, ...hooks.before() } : p;
     const pick = (k) => {
@@ -13799,7 +13773,7 @@ function writeStatus(base, p, hooks = {}) {
     const phase = w.probeFailed !== void 0 && failures !== void 0 && failures >= PROBE_ATTEMPTS ? "failed" : w.phase;
     const detail = w.probeFailed !== void 0 && failures !== void 0 ? `${w.detail ?? ""} (${probeAttemptNote(failures, w.probeFailed)})` : w.detail ?? "";
     const ownRun = w.ownRun ?? (same && (writer.run === "own" || TERMINAL_PHASES.includes(phase)) ? same.ownRun : void 0);
-    const over = writer.run === "named" && prev && prev !== "v1" && prev.runId !== p.runId ? { runId: prev.runId, phase: prev.phase, at: prev.at } : same?.replaced;
+    const over = writer.run === "named" && prev && prev.runId !== p.runId ? { runId: prev.runId, phase: prev.phase, at: prev.at } : same?.replaced;
     const doc = {
       schema: STATUS_SCHEMA,
       screen: path15.basename(base),
@@ -15445,8 +15419,8 @@ var USAGE = `usage:
       renders <url> in the PROJECT's Playwright (chromium), matches every expectation row (tag \u2192 shared path \u2192 alias \u2192
       text \u2192 text-ordinal \u2192 --position), and writes <out>.measured.json + <out>.png for verify-screen --compare.
       --out is the directory the files go to (default: the expectation's; a new one ends in "/"): <out> is <dir>/<the
-      expectation's set name>, never another name (any other --out basename is exit 2). A legacy-named expectation, or one
-      named for another node than its frame, is refused (exit 2: verify-screen --migrate / re-run --expect) before anything
+      expectation's set name>, never another name (any other --out basename is exit 2). An expectation not named
+      <Layer>__<id>[.<slug>], or named for another node than its frame, is refused (exit 2: re-run --expect) before anything
       starts. --viewport defaults to the frame's w\xD7h; --project to cwd.
       Every measurement belongs to a run, and measured.runId names it. --run <id> (from verify-screen --status \u2026 --new-run):
       that run. Without --run the probe starts a run of its own (\`run <id>\` on stderr) and ends it \u2014 \`done\` with the files
@@ -16058,30 +16032,19 @@ if (import.meta.main) cli();
 export {
   BEHAVIOUR_OFF_ENV,
   BODY_WAIT_MS,
-  INIT_SCRIPT,
-  LAUNCH_ARGS,
   PLAN_AHEAD_NOTE,
-  PLAYWRIGHT_PACKAGES,
   behaviourLine,
-  browserPathError,
   buildFrom,
   cli,
   docTokenWithin,
   driveOutcome,
   errorKind,
   foreignTags,
-  installHint,
-  installedInProject,
   isNavigationAway,
-  isPlaywrightModule,
   linkHref,
   loadFailureWhy,
   main,
-  packageDirInProject,
   planTaggingOff,
-  projectRequire,
-  resolveAxe,
-  resolvePlaywright,
   runProbe
 };
 /*! visual-diff.ts — colorDelta, antialiased and hasManySiblings are a port of pixelmatch v6.0.0 (index.js,

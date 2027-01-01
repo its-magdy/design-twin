@@ -574,19 +574,14 @@ export interface PlanRecordCounts { high: number; medium: number; low: number; a
 export interface PlanRecordedDelta { nodeId: string; field: string; severity: "high" | "medium"; expected?: JsonValue; actual?: JsonValue }
 /** report.behaviour.summary as a plan records it — violations = summary.fail, warnings = summary.warn, report = the report.json it came from */
 export interface PlanA11yRecord { tool?: string; violations?: number; warnings?: number; report?: string }
-/** The first record (no `schema`): only the report's facts; mode … a11y sat at verification's top level, beside the
- *  agent's keys. Still read (the top-level keys are the fallback); the next --record-plan rewrites it as @2. */
-export interface PlanVerificationRecordV1 {
-  schema?: undefined;
-  by: "verify-screen --record-plan"; at: string; report: string; reportSha256: string; verdict: string; headline: string;
-  behaviourHeadline?: string;
-  counts: PlanRecordCounts;
-}
 /** The tool-owned record of one --compare run, written whole by plan-record.ts recordPlan() — a closed set
  *  (doc-guards.ts recordProblems): verify-build blocks on a key outside it, a value of the wrong kind, or a
  *  verdict/headline/count that the report it names (same sha256) does not say. */
-export interface PlanVerificationRecord extends Omit<PlanVerificationRecordV1, "schema"> {
+export interface PlanVerificationRecord {
   schema: typeof PLAN_VERIFICATION_RECORD_SCHEMA;
+  by: "verify-screen --record-plan"; at: string; report: string; reportSha256: string; verdict: string; headline: string;
+  behaviourHeadline?: string;
+  counts: PlanRecordCounts;
   /** "static-only" + the measured file's reason (no renderer) when nothing was rendered */
   mode: "rendered" | "static-only";
   reason?: string;
@@ -606,7 +601,7 @@ export interface InferredRow {
 }
 /** A plan's verification block. `recorded` is the tool's (--compare --record-plan writes it whole), `hook` is
  *  verify-build's, everything else is the agent's. Readers take mode … a11y from a recorded@2 block and fall back to
- *  the top-level keys below only without one (a hand-written or native plan, a recorded@1 plan): beside a recorded@2
+ *  the top-level keys below only without one (a hand-written or native plan): beside a recorded@2
  *  those keys — and a hand headline/verdict — are ignored, with a warning (verification-evidence.ts verificationFacts). */
 export interface PlanVerification {
   /** the fallback for a plan with no recorded@2 — as are reason, renderer, artifacts, deltas and a11y */
@@ -625,7 +620,7 @@ export interface PlanVerification {
   verdict?: string | { verdict?: string };
   hook?: PlanHookRecord;
   /** what `verify-screen --compare --record-plan` recorded (tool-owned; the report is the verdict) */
-  recorded?: PlanVerificationRecord | PlanVerificationRecordV1;
+  recorded?: PlanVerificationRecord;
   // A model-written verification block often carries more (interactionScript, typecheck, dataDtNode,
   // interactions, …): nothing reads those, and the hook's rewrite carries them through untouched.
 }
@@ -1513,9 +1508,8 @@ export interface VerifyInteractionResult extends VerifyInteraction { result: Int
   activation?: string; detectedBy?: string; revealedBy?: string;
   /** the other side's disagreeing claim that this result overrides */
   overridden?: string }
-/** One of measured.artifacts as --compare found it on disk. `listedAs`: the path the measured file lists, when the row reads
- *  the file under its set's new name instead (renamed by verify-screen --migrate after the run). */
-export interface ArtifactCheck { path?: string; exists: boolean; image: boolean; sha256?: string; listedAs?: string }
+/** One of measured.artifacts as --compare found it on disk. */
+export interface ArtifactCheck { path?: string; exists: boolean; image: boolean; sha256?: string }
 /** One screen export of an expectation built from several (a flow): its first root's node id, its file (project-relative)
  *  and its content hash. */
 export interface ExportInput { nodeId?: string; file: string; contentSha256: string }

@@ -1,11 +1,10 @@
 // plan-status.ts — a plan's status, COMPUTED and never stored, and whether the build-screen Stop hook still has work on
-// it. ONE module both the hook (verify-build.ts: its fast path, its printed status, --status) and verify-screen --migrate
-// (verify-migrate.ts: the status a rename must not change) ask.
+// it. The one module the hook (verify-build.ts: its fast path, its printed status, --status) asks.
 //
 // Three facts decide a status: the lifecycle a PERSON sets in `status` ("pending" — the default — "awaiting-user",
 // "abandoned"; a "verified"/"static-only" an older hook stored is ignored); the hook's record (verification.hook, written
-// by verify-build) against the plan and its code now — the planHash (content-hash.ts hookHashOf: the current formula or
-// the older one) and each code file's content hash; and what the verify report(s) located for the plan say
+// by verify-build) against the plan and its code now — the planHash (content-hash.ts hookHashMatches)
+// and each code file's content hash; and what the verify report(s) located for the plan say
 // (verify-locate.ts locateReports, which asks node-artefacts.ts which sets are the node's), with whether a passing one
 // still holds judged by report-freshness.ts. Precedence, first match wins: abandoned | awaiting-user → failed → pending →
 // blocked → stale → what the report says. No clock decides a status: the Stop hook's 12 h scope (verify-build isStale) is
@@ -14,7 +13,7 @@ import path from "node:path";
 import { PLAN_DIR } from "../bridge/src/project-layout.ts";
 import { ifDefined } from "../bridge/src/json-util.ts";
 import { scriptCmd } from "./cli-args.ts";
-import { fileHashes, hookHashOf, planCodeFiles } from "./content-hash.ts";
+import { fileHashes, hookHashMatches, planCodeFiles } from "./content-hash.ts";
 import { recordedEdits } from "./plan-record.ts";
 import { verificationEvidence } from "./verification-evidence.ts";
 import { WAIVERS_CHANGED, reportFreshness, staleText } from "./report-freshness.ts";
@@ -55,7 +54,7 @@ export function rootOfPlan(file: string, fallback?: string): string {
 
 /** The Stop hook's record against the plan and its code now:
  *  - unchecked: no record (or no result);
- *  - plan-changed: its planHash is not the plan's (under either formula) — the plan changed after the check;
+ *  - plan-changed: its planHash is not the plan's — the plan changed after the check;
  *  - blocked: its last check blocked, on `blocking`;
  *  - edited: it passed, and verification.recorded was edited by hand since (the planHash leaves verification out; the
  *    hook's next check blocks on it);
@@ -119,7 +118,7 @@ export function planStatus(root: string, o: { cached?: CachedBytes | undefined; 
   function hook(plan: Plan): HookState {
     const h = plan.verification && plan.verification.hook;
     if (!h || !h.result) return { kind: "unchecked" };
-    const matches = hookHashOf(h, plan) !== null;
+    const matches = hookHashMatches(h, plan);
     if (h.planHash && !matches) return { kind: "plan-changed" };
     if (h.result !== "pass") return { kind: "blocked", blocking: h.blocking && h.blocking.length ? h.blocking : ["the hook's last check blocked"] };
     const d = h.files ? codeDiff(plan, h.files) : { changed: [], unhashed: [] };

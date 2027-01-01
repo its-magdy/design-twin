@@ -216,9 +216,6 @@ function runCli(main2, o, argv = process.argv.slice(2)) {
   }
 }
 
-// design-to-code/proc.ts
-var pause = new Int32Array(new SharedArrayBuffer(4));
-
 // design-to-code/catalog-input.ts
 function isManifest(doc, payloadKey) {
   return isJsonObject(doc) && isJsonObject(doc.files) && !Array.isArray(doc[payloadKey]);
@@ -1253,13 +1250,7 @@ function baseValue(v, collections, def) {
   const m = def !== void 0 && (v.values || {})[def] !== void 0 ? def : defaultModeName(v, collections);
   return m === void 0 ? void 0 : (v.values || {})[m];
 }
-var isLegacyRgba = (x) => !!x && typeof x === "object" && "r" in x && "g" in x && "b" in x && typeof x.r === "number" && typeof x.g === "number" && typeof x.b === "number";
-function readColour(raw) {
-  if (typeof raw === "string") return parseHex(raw);
-  if (!isLegacyRgba(raw)) return null;
-  const a = raw.a === void 0 ? 1 : Number(raw.a);
-  return { r: raw.r * 255, g: raw.g * 255, b: raw.b * 255, a: Number.isNaN(a) ? 1 : a };
-}
+var readColour = (raw) => typeof raw === "string" ? parseHex(raw) : null;
 var readNumber = (raw) => {
   const n = typeof raw === "number" ? raw : typeof raw === "string" && NUMERIC_TEXT.test(raw) ? Number(raw) : NaN;
   return Number.isFinite(n) ? n : null;

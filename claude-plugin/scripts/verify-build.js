@@ -415,24 +415,8 @@ function planHash(plan) {
   delete copy.verification;
   return sha256Hex(JSON.stringify(copy)).slice(0, 16);
 }
-function legacyPlanHash(plan) {
-  const copy = structuredClone({ ...plan || {} });
-  delete copy.status;
-  delete copy.waivers;
-  delete copy.descopes;
-  if (isRecord(copy.verification)) {
-    const v = { ...copy.verification };
-    delete v.hook;
-    if (Object.keys(v).length) copy.verification = v;
-    else delete copy.verification;
-  }
-  return sha256Hex(JSON.stringify(copy)).slice(0, 16);
-}
-function hookHashOf(hook, plan) {
-  const h = hook && typeof hook.planHash === "string" ? hook.planHash : null;
-  if (h === null) return null;
-  if (h === planHash(plan)) return "current";
-  return h === legacyPlanHash(plan) ? "legacy" : null;
+function hookHashMatches(hook, plan) {
+  return !!hook && typeof hook.planHash === "string" && hook.planHash === planHash(plan);
 }
 
 // design-to-code/audit-gate.ts
@@ -672,16 +656,6 @@ var RECORD_FIELDS = {
   a11y: recOpt(isJsonObject)
 };
 var RECORD_KEYS = Object.keys(RECORD_FIELDS);
-var RECORD_V1_KEYS = ["by", "at", "report", "reportSha256", "verdict", "headline", "behaviourHeadline", "counts"];
-function recordV2OnlyKeys(rec) {
-  return Object.keys(rec).filter((k) => !RECORD_V1_KEYS.includes(k) && RECORD_KEYS.includes(k));
-}
-function isRecordV2Shaped(rec) {
-  return rec.schema !== void 0 || recordV2OnlyKeys(rec).length > 0;
-}
-function recordV1HandKeys(rec) {
-  return isRecordV2Shaped(rec) ? [] : Object.keys(rec).filter((k) => !RECORD_KEYS.includes(k));
-}
 function recordProblems(rec) {
   const out = recClosed(rec, "", RECORD_FIELDS);
   if (isJsonObject(rec.counts)) out.push(...recClosed(rec.counts, "counts.", RECORD_COUNTS));
@@ -690,7 +664,7 @@ function recordProblems(rec) {
   return out;
 }
 function isVerificationRecord(x) {
-  return isJsonObject(x) && isRecordV2Shaped(x) && recordProblems(x).length === 0;
+  return isJsonObject(x) && recordProblems(x).length === 0;
 }
 var reqStr = (v) => typeof v === "string" && v.trim() !== "";
 function isPlanWaiver(x) {
@@ -1414,7 +1388,6 @@ function runSync(cmd, args, o = {}) {
   if (!valid(r)) r.lost = `output failed its check after ${r.attempts} run(s) (stdout ${r.stdout.length} B, status ${r.status})`;
   return r;
 }
-var pause = new Int32Array(new SharedArrayBuffer(4));
 
 // design-to-code/cli-args.ts
 var SELF = fileURLToPath(import.meta.url);
@@ -1538,7 +1511,7 @@ function readStatusFile(file) {
     };
     if (isVerifyStatusV2(kept)) return kept;
   }
-  return isJsonObject(r.doc) && r.doc.schema === void 0 && typeof r.doc.phase === "string" ? "v1" : null;
+  return null;
 }
 function runCommands(base, open) {
   const vs = scriptCmd("verify-screen"), S = shellArg(path7.basename(base)), id = shellArg(open.runId), dir = shellArg(path7.resolve(path7.dirname(base)));
@@ -1553,7 +1526,7 @@ function openRunSets(verifyDir) {
   }
   return files.filter((e) => e.isFile() && setBaseOf(e.name, "status") !== null).map((e) => setBaseOf(e.name, "status") ?? e.name).filter((name) => {
     const st = readStatusFile(liveStatusFile(path7.join(verifyDir, name)));
-    return st !== null && st !== "v1" && !TERMINAL_PHASES.includes(st.phase);
+    return st !== null && !TERMINAL_PHASES.includes(st.phase);
   }).sort();
 }
 
@@ -1603,7 +1576,6 @@ var siblingFile = (file, from, to) => {
   const b = setBaseOf(file, from);
   return b === null ? file : setFile(b, to);
 };
-var EXPECTED_SUFFIX = SET_FILE.expected;
 var TRAILING_SEP = path8.sep === "\\" ? /[\\/]+$/ : /\/+$/;
 var NAMING_KINDS = ["expected", "report", "measured"];
 var namedBy = (f) => {
@@ -1646,7 +1618,7 @@ function stemHolders(verifyDir, stems, open) {
   return stems.map((stem) => {
     const set = onDisk.has(stem) ? void 0 : open.find((n) => parseSetName(n)?.stem === stem);
     const st = set !== void 0 ? readStatusFile(liveStatusFile(path8.join(verifyDir, set))) : null;
-    if (set === void 0 || st === null || st === "v1") return stem;
+    if (set === void 0 || st === null) return stem;
     return `an open run ${st.runId} under ${set} (no file of it yet; end it: ${runCommands(path8.join(verifyDir, set), st).endIt})`;
   }).join(", ");
 }
@@ -1695,19 +1667,16 @@ function nodeArtefacts(root, dirs = {}) {
   const setIds = (name) => setIdsOf(name, setFacts(verifyAbs, name));
   const setNode = (name) => setNodeOf(name, setFacts(verifyAbs, name));
   function setHolders(nodeId, runs) {
-    const stems = /* @__PURE__ */ new Set(), conflicted = [], legacy2 = [];
+    const stems = /* @__PURE__ */ new Set(), conflicted = [];
     for (const name of [.../* @__PURE__ */ new Set([...verifySets(verifyAbs), ...runs])].sort()) {
       const ids = setIds(name);
       if (!ids.includes(nodeId)) continue;
       const p = parseSetName(name);
-      if (p === null) {
-        legacy2.push(name);
-        continue;
-      }
+      if (p === null) continue;
       stems.add(p.stem);
       if (ids.length > 1) conflicted.push({ name, ids });
     }
-    return { stems: [...stems].sort(), conflicted, legacy: legacy2 };
+    return { stems: [...stems].sort(), conflicted };
   }
   function auditReports() {
     let files;
@@ -1750,7 +1719,7 @@ function nodeArtefacts(root, dirs = {}) {
   }
   function claimSet(nodeId, o) {
     const runs = open();
-    const { stems, conflicted, legacy: legacy2 } = setHolders(nodeId, runs);
+    const { stems, conflicted } = setHolders(nodeId, runs);
     const shown = (names) => stemHolders(verifyAbs, names, runs);
     const mixed = conflicted[0];
     if (mixed !== void 0) {
@@ -1764,29 +1733,29 @@ function nodeArtefacts(root, dirs = {}) {
     if (o.target !== void 0) {
       const others = stems.filter((s) => s !== o.target);
       if (others.length) return already("verify set", nodeId, others, shown(others));
-      return { ok: true, name: o.target, existing: stems.includes(o.target), legacy: legacy2 };
+      return { ok: true, name: o.target, existing: stems.includes(o.target) };
     }
     if (stems.length > 1) return several("verify set", nodeId, stems, shown(stems));
     const have = stems[0];
-    return { ok: true, name: have ?? screenStem(o.layerName ?? "", nodeId), existing: have !== void 0, legacy: legacy2 };
+    return { ok: true, name: have ?? screenStem(o.layerName ?? "", nodeId), existing: have !== void 0 };
   }
   function claimPlan(nodeId, o) {
     const held = plansOf(nodeId).map((p) => p.file);
     if (held.length > 1) return several("plan", nodeId, held);
     const target = o.target !== void 0 ? abs(o.target) : void 0;
     const have = held[0];
-    if (have !== void 0) return target === void 0 || abs(have) === target ? { ok: true, name: have, existing: true, legacy: [] } : already("plan", nodeId, held);
+    if (have !== void 0) return target === void 0 || abs(have) === target ? { ok: true, name: have, existing: true } : already("plan", nodeId, held);
     const s = claimSet(nodeId, { layerName: o.layerName });
     if (!s.ok) return s;
     const name = spell(planDir, s.name + ".json");
     if (target !== void 0 && path9.basename(target) !== path9.basename(name)) return { ok: false, why: `a new plan of node ${nodeId} is named by its node: ${name}, not ${path9.basename(target)}`, holders: [], reason: "misnamed" };
-    return { ok: true, name, existing: false, legacy: [] };
+    return { ok: true, name, existing: false };
   }
   function claimAudit(nodeId, target) {
     const t = abs(target);
     const own = path9.basename(t, ".json");
     const held = auditsOf(nodeId).filter((f) => abs(f) !== t && !own.startsWith(path9.basename(f, ".json") + "."));
-    return held.length ? already("audit report", nodeId, held) : { ok: true, name: target, existing: false, legacy: [] };
+    return held.length ? already("audit report", nodeId, held) : { ok: true, name: target, existing: false };
   }
   function claim2(kind, nodeId, o = {}) {
     if (kind === "plan") return claimPlan(nodeId, o);
@@ -1804,10 +1773,7 @@ function nodeArtefacts(root, dirs = {}) {
     idlessPlans: () => plans().plans.filter((p) => p.nodeId === null).map((p) => p.file),
     setIds,
     setNode,
-    setsOf: (nodeId) => {
-      const h = setHolders(nodeId, open());
-      return { stems: h.stems, legacy: h.legacy };
-    },
+    setsOf: (nodeId) => ({ stems: setHolders(nodeId, open()).stems }),
     auditsOf,
     auditFor,
     claim: claim2
@@ -1880,7 +1846,7 @@ var TOOL_KEYS = ["mode", "reason", "renderer", "artifacts", "deltas", "a11y"];
 function verificationFacts(v) {
   const top = v && typeof v === "object" ? v : {};
   const rec = top.recorded;
-  if (!isJsonObject(rec) || !isRecordV2Shaped(rec)) {
+  if (!isJsonObject(rec)) {
     return { at: "verification", a11yAt: "verification", record: null, mode: top.mode, reason: top.reason, renderer: top.renderer, artifacts: top.artifacts, deltas: top.deltas, a11y: top.a11y };
   }
   const r = rec;
@@ -2009,7 +1975,7 @@ function missingEvidence(plan, f) {
 function recordWarnings(plan, located, cwd) {
   const r = recordedReport(plan, cwd);
   if (r.kind === "missing") {
-    return [`plan.verification.recorded names ${r.report}, which is not on disk (renamed or deleted) \u2014 the record cannot be checked against its report: run verify-screen --migrate for a legacy-named verify set, else re-run verify-screen --compare --record-plan`];
+    return [`plan.verification.recorded names ${r.report}, which is not on disk (renamed or deleted) \u2014 the record cannot be checked against its report: re-run verify-screen --compare --record-plan`];
   }
   const out = [];
   if (r.kind === "rewritten") out.push(`plan.verification records an older run of ${r.report} \u2014 re-run ${scriptCmd("verify-screen")} --compare --record-plan (the report is the verdict)`);
@@ -2022,10 +1988,9 @@ function recordedShadowWarnings(plan) {
   const v = plan.verification;
   const rec = v && typeof v === "object" ? v.recorded : void 0;
   if (!v || !isJsonObject(rec)) return [];
-  const v2 = isRecordV2Shaped(rec);
-  if (v2 && !isVerificationRecord(rec)) return [];
+  if (!isVerificationRecord(rec)) return [];
   const top = Object.keys(v);
-  const keys = [...v2 ? TOOL_KEYS.filter((k) => top.includes(k) && rec[k] !== void 0) : [], ...HAND_VERDICT_KEYS.filter((k) => top.includes(k))];
+  const keys = [...TOOL_KEYS.filter((k) => top.includes(k) && rec[k] !== void 0), ...HAND_VERDICT_KEYS.filter((k) => top.includes(k))];
   return keys.length ? [`verification.${keys.join(", verification.")} ${keys.length > 1 ? "are" : "is"} ignored \u2014 verification.recorded is the record (${scriptCmd("verify-screen")} --compare --record-plan writes it); remove ` + (keys.length > 1 ? "them" : "it") + " from the top level: a residual goes in deviations[] (with the why), anything else in notes"] : [];
 }
 var A11Y = /\b(a11y|axe|accessib)/i;
@@ -3298,34 +3263,12 @@ function renameOver(from, to) {
     }
   }
 }
-function syncDir(dir) {
-  if (process.platform === "win32") return;
-  try {
-    const fd = fs13.openSync(dir, "r");
-    try {
-      fs13.fsyncSync(fd);
-    } finally {
-      fs13.closeSync(fd);
-    }
-  } catch {
-  }
-}
 function writeFileAtomic(file, data, opts = {}) {
   const dir = path13.dirname(path13.resolve(file));
   fs13.mkdirSync(dir, { recursive: true });
   const tmp = file + tmpSuffix();
   try {
-    if (opts.sync) {
-      const fd = fs13.openSync(tmp, "wx", opts.mode);
-      try {
-        fs13.writeFileSync(fd, data);
-        fs13.fsyncSync(fd);
-      } finally {
-        fs13.closeSync(fd);
-      }
-    } else {
-      fs13.writeFileSync(tmp, data, { flag: "wx", ...opts.mode === void 0 ? {} : { mode: opts.mode } });
-    }
+    fs13.writeFileSync(tmp, data, { flag: "wx", ...opts.mode === void 0 ? {} : { mode: opts.mode } });
     if (opts.mode !== void 0) fs13.chmodSync(tmp, opts.mode);
     renameOver(tmp, file);
   } catch (e) {
@@ -3335,7 +3278,6 @@ function writeFileAtomic(file, data, opts = {}) {
     }
     throw e;
   }
-  if (opts.sync) syncDir(dir);
 }
 
 // bridge/src/json-file.ts
@@ -3427,41 +3369,9 @@ function recordFacts(report, reportAt) {
 }
 var COUNT_KEYS = ["high", "medium", "low", "accepted", "notMeasured", "inferred"];
 var RECORD_FACT_KEYS = ["verdict", "headline", "behaviourHeadline", "mode", "reason", "renderer", "deltas", "a11y"];
-function recordedV1Edits(rec, cwd) {
-  const report = reportRecordNames(rec.report, rec.reportSha256, cwd);
-  if (!report || typeof rec.report !== "string") return [];
-  const said = recordFacts(report, recordedRel(rec.report, cwd) ?? rec.report);
-  const edited = [];
-  for (const k of ["verdict", "headline", "behaviourHeadline"]) if (rec[k] === void 0 !== (said[k] === void 0) || canonical(rec[k]) !== canonical(said[k])) edited.push(k);
-  const counts = rec.counts;
-  if (!isJsonObject(counts)) edited.push("counts");
-  else for (const k of COUNT_KEYS) if (counts[k] !== said.counts[k]) edited.push(`counts.${k}`);
-  return edited.map((k) => ({
-    fact: `verification.recorded.${k} is not what the report its reportSha256 names says (a hand edit, or an older record of a report another --compare rewrote)`,
-    advice: "re-run verify-screen --compare --record-plan (it rewrites the block in the current format), or restore the block; residuals go in deviations[]"
-  }));
-}
 function recordedEdits(plan, cwd) {
-  return recordedEditFacts(plan, cwd).map((e) => `${e.fact} \u2014 ${e.advice}`);
-}
-function recordedEditFacts(plan, cwd) {
   const rec = plan.verification && typeof plan.verification === "object" ? plan.verification.recorded : void 0;
   if (!isJsonObject(rec)) return [];
-  const added = recordV1HandKeys(rec);
-  if (added.length) {
-    const named = added.map((k) => `\`${k}\``).join(", ");
-    const them = added.length > 1 ? "them" : "it";
-    if (!Object.keys(rec).some((k) => RECORD_V1_KEYS.includes(k)))
-      return [{
-        fact: `verification.recorded holds only ${named}, which no record writes`,
-        advice: `remove ${them}, or re-run verify-screen --compare --record-plan (it writes the block); residuals go in deviations[], anything else in notes`
-      }];
-    return [{
-      fact: `verification.recorded is a record in the first format (no schema) with ${named} added by hand, which verify-screen --compare --record-plan never writes`,
-      advice: `remove ${them}, or re-run verify-screen --compare --record-plan (it rewrites the block in the current format and drops ${them}); residuals go in deviations[], anything else in notes`
-    }];
-  }
-  if (!isRecordV2Shaped(rec)) return recordedV1Edits(rec, cwd);
   const all = recordProblems(rec);
   const lacks = rec.schema === void 0 ? all.filter((k) => RECORD_KEYS.includes(k) && rec[k] === void 0) : [];
   const edited = all.filter((k) => !lacks.includes(k));
@@ -3476,11 +3386,8 @@ function recordedEditFacts(plan, cwd) {
     }
   }
   const advice = "re-run verify-screen --compare --record-plan (or restore the block); residuals go in deviations[]";
-  const out = edited.map((k) => ({ fact: `verification.recorded.${k} is tool-owned and was edited`, advice }));
-  if (lacks.length) {
-    const held = recordV2OnlyKeys(rec).map((k) => `\`${k}\``).join(", ");
-    out.push({ fact: `verification.recorded has no schema but holds ${held}, which only a @2 record writes; it lacks ${lacks.map((k) => `\`${k}\``).join(", ")}`, advice });
-  }
+  const out = edited.map((k) => `verification.recorded.${k} is tool-owned and was edited \u2014 ${advice}`);
+  if (lacks.length) out.push(`verification.recorded is not a record as --record-plan writes it; it lacks ${lacks.map((k) => `\`${k}\``).join(", ")} \u2014 ${advice}`);
   return out;
 }
 
@@ -4398,7 +4305,7 @@ function planStatus(root, o = {}) {
   function hook(plan) {
     const h = plan.verification && plan.verification.hook;
     if (!h || !h.result) return { kind: "unchecked" };
-    const matches = hookHashOf(h, plan) !== null;
+    const matches = hookHashMatches(h, plan);
     if (h.planHash && !matches) return { kind: "plan-changed" };
     if (h.result !== "pass") return { kind: "blocked", blocking: h.blocking && h.blocking.length ? h.blocking : ["the hook's last check blocked"] };
     const d = h.files ? codeDiff(plan, h.files) : { changed: [], unhashed: [] };
@@ -5214,7 +5121,6 @@ function checkPlan({ plan, file }, cwd, opts) {
   const evidence = verificationEvidence(plan, reports, { cwd, planFile: file });
   warnings.push(...evidence.shapeWarnings());
   warnings.push(...evidence.behaviourWarnings());
-  warnings.push(...legacySetWarnings(plan, file, reports));
   warnings.push(...deviationWarnings(plan));
   warnings.push(...deviationConflicts(plan));
   warnings.push(...validatePlanHeader(plan));
@@ -5238,13 +5144,6 @@ function auditGateWarnings(plan, cwd, exp, planFile) {
     out.push(`${v.auditFile}: this plan's auditGate.overridden still names blockers by the old positional id \u2014 a position shifts when an earlier blocker is fixed or a new one appears, so an old id can silently cover a different blocker. ${via.length ? "Replace each with its stable id and check it is the blocker you meant" : "None of them covers a current blocker \u2014 if one was meant for a blocker listed as not overridden, write that blocker's stable id instead"}: ${parts.join("; ")}`);
   }
   return out;
-}
-function legacySetWarnings(plan, planFile, reports) {
-  const nodeId = planNode(plan, planFile);
-  return reports.flatMap((r) => {
-    const set = setBaseOf(path20.posix.basename(r.rel), "report") ?? path20.posix.basename(r.rel);
-    return parseSetName(set) === null ? [`legacy-named verify set ${set} for ${nodeId ? `node ${nodeId}` : "this plan's screen"} \u2014 run verify-screen --migrate`] : [];
-  });
 }
 var USAGE = [
   `usage: ${scriptCmd("verify-build")}                     (Stop hook: reads the hook JSON from stdin when stdin is not a terminal)`,
@@ -5281,8 +5180,7 @@ var USAGE = [
   "     descopes[], by content hash (no report / a pre-@2 report / other design, code or waivers ->",
   "     unverified); verified-with-deviations when every report passes and >=1 says 'pass-with-deviations'.",
   `     A stored "verified" is ignored. waivers[]/descopes[] and verification{} are not part of the hook's`,
-  "     planHash (a hook record with the older formula, which hashed verification, is still accepted); a hand",
-  "     edit of verification.recorded reopens the plan all the same.",
+  "     planHash; a hand edit of verification.recorded reopens the plan all the same.",
   "Every non-verified status carries a non-empty why: the hook's state AND what the report says (a",
   "report too old to trust is named with its schema). --json prints {plan, status, why, reasons, reports}."
 ].join("\n");
@@ -5492,7 +5390,6 @@ export {
   deviationConflicts,
   deviationWarnings,
   isStale2 as isStale,
-  legacySetWarnings,
   main,
   validatePlanHeader
 };

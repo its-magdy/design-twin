@@ -1,6 +1,6 @@
 // Offline tests for design-to-code/plan-record.ts (`verify-screen --compare --record-plan` writes
 // plan.verification.recorded, the tool-owned block, whole) and the verify-build side of it: planHash does not cover
-// `verification` (the legacy formula is still accepted), the recorded-report sha warning, the block on a hand-edited
+// `verification`, the recorded-report sha warning, the block on a hand-edited
 // record and the warning on the record's keys left at the top level.
 //   bun test/plan-record.test.ts
 import fs from "node:fs";
@@ -15,7 +15,7 @@ import { planLockFile } from "../design-to-code/run-cache.ts";
 import { checkPlan } from "../design-to-code/verify-build.ts";
 import { planStatus } from "../design-to-code/plan-status.ts";
 import type { ReportRef } from "../design-to-code/verify-locate.ts";
-import { fileHashes, legacyPlanHash, planCodeFiles, planCodeSkipped, planHash } from "../design-to-code/content-hash.ts";
+import { fileHashes, planCodeFiles, planCodeSkipped } from "../design-to-code/content-hash.ts";
 import { compare } from "../design-to-code/verify-compare.ts";
 import { buildExpectation } from "../design-to-code/verify-expect.ts";
 import { STYLE_KEYS } from "../design-to-code/verify-shared.ts";
@@ -209,7 +209,7 @@ console.log("recordPlan:");
 {
   // a report of lows only: deltas [] is the record, not a "copy them" gap
   const lowsOnly: VerifyReportV2 = { ...rep, deltas: rep.deltas.filter((d) => d.severity === "low") };
-  const v: PlanVerification = { mode: "rendered", deltas: [], recorded: { by: "verify-screen --record-plan", at: NOW, report: REPORT, reportSha256: "x", verdict: "pass", headline: "", counts: { high: 0, medium: 0, low: 2, accepted: 0, notMeasured: 0, inferred: 0 } } };
+  const v: PlanVerification = { recorded: { schema: "designtwin/plan-verification-record@2", by: "verify-screen --record-plan", at: NOW, report: REPORT, reportSha256: "x", verdict: "pass", headline: "", counts: { high: 0, medium: 0, low: 2, accepted: 0, notMeasured: 0, inferred: 0 }, mode: "rendered", artifacts: [], deltas: [] } };
   const refRow: ReportRef = { rel: REPORT, matchedBy: "name", schema: "designtwin/verify-report@2", verdict: lowsOnly.verdict, headline: null, why: [], deltas: lowsOnly.deltas, measuredAt: null, mtimeMs: 0,
     inputs: { exportContentSha256: null, expectationSha256: null, code: null, waiversSha256: null }, behaviour: null, shippedProbe: false };
   check("a recorded plan with deltas [] beside its report's 2 lows → no 'verification.deltas is [] but … lists 2' contradiction",
@@ -217,7 +217,7 @@ console.log("recordPlan:");
     && contradictions({ verification: { mode: "rendered", deltas: [] } }, [refRow]).length === 1);
 }
 
-console.log("the record is replaced whole; a recorded@1 plan is migrated; a static-only run; one format-preserving plan writer:");
+console.log("the record is replaced whole; a hand-filled plan; a static-only run; one format-preserving plan writer:");
 {
   // hand rows in deltas, a non-array deltas, a stale hand headline/verdict: no detector of its own any more — the
   // top-level deltas is the record's key (moved, one note); a hand headline/verdict is left, and verify-build says it is ignored
@@ -277,82 +277,27 @@ console.log("the record is replaced whole; a recorded@1 plan is migrated; a stat
     !back.blocking.some((b) => /verification\.recorded/.test(b)) && !back.warnings.some((w) => /records an older run/.test(w)));
 }
 {
-  // a recorded@1 plan (no schema; mode … a11y at the top level, as the first record wrote them), closed by the hook:
-  // read with the fallback, then migrated by the first record — the hook's hash does not cover verification, so it stays closed
+  // a plan filled by hand (no record; mode … a11y at the top level), closed by the hook: read from the top level, then
+  // replaced by the first record — the hook's hash does not cover verification, so it stays closed
   const root = project();
   const p = planOf(root);
-  const v1 = { mode: "rendered", coverage: { rendered: ["default"], notChecked: [] }, renderer: "playwright-chromium",
+  const byHand = { mode: "rendered", coverage: { rendered: ["default"], notChecked: [] }, renderer: "playwright-chromium",
     artifacts: [REPORT, "design/verify/Crates.report.md", "design/verify/Crates.png"], deltas: [{ nodeId: "80:2", field: "background", severity: "high", expected: "#5b5fc7ff", actual: "#ff0000ff" }],
-    a11y: { tool: "axe-core 4.13.0", violations: 1, warnings: 1, report: REPORT },
-    recorded: { by: "verify-screen --record-plan", at: NOW, report: REPORT, reportSha256: sha256(fs.readFileSync(path.join(root, REPORT))), verdict: rep.verdict, headline: rep.headline,
-      behaviourHeadline: rep.behaviour.headline, counts: { high: 1, medium: 1, low: 2, accepted: 1, notMeasured: 0, inferred: 0 } } };
-  fs.writeFileSync(path.join(root, REL), JSON.stringify({ ...p, verification: v1 }, null, 2) + "\n");
+    a11y: { tool: "axe-core 4.13.0", violations: 1, warnings: 1, report: REPORT } };
+  fs.writeFileSync(path.join(root, REL), JSON.stringify({ ...p, verification: byHand }, null, 2) + "\n");
   runHook(root);
   const facts = verificationFacts(planOf(root).verification);
   const res = checkPlan({ plan: planOf(root), file: path.join(root, REL) }, root);
-  check(`recorded@1 is read with the fallback: the top-level keys, no block, no 'ignored' warning (got at ${facts.at}, mode ${String(facts.mode)}; blocking ${JSON.stringify(res.blocking)})`,
-    facts.at === "verification" && facts.record === null && facts.mode === "rendered" && JSON.stringify(facts.artifacts) === JSON.stringify(v1.artifacts)
+  check(`with no record the facts are the top-level keys: no block, no 'ignored' warning (got at ${facts.at}, mode ${String(facts.mode)}; blocking ${JSON.stringify(res.blocking)})`,
+    facts.at === "verification" && facts.record === null && facts.mode === "rendered" && JSON.stringify(facts.artifacts) === JSON.stringify(byHand.artifacts)
     && !res.blocking.some((b) => /verification\.recorded/.test(b)) && !res.warnings.some((w) => /is ignored|are ignored/.test(w)) && !openOf(root));
   const r = recordPlan(REL, rep, REPORT, { cwd: root, now: NOW });
   const v = must(planOf(root).verification, "verification");
-  check(`the first record migrates it: the top-level mode/renderer/artifacts/deltas/a11y are gone, ONE note names them, recorded is @2 (got keys ${JSON.stringify(Object.keys(v))}; ${JSON.stringify(r.notes)})`,
-    r.written && JSON.stringify(Object.keys(v)) === JSON.stringify(["coverage", "recorded", "hook"]) && r.notes.length === 1
+  check(`the first record replaces them: the top-level mode/renderer/artifacts/deltas/a11y are gone, ONE note names them, recorded is @2 (got keys ${JSON.stringify(Object.keys(v))}; ${JSON.stringify(r.notes)})`,
+    r.written && JSON.stringify(Object.keys(v)) === JSON.stringify(["coverage", "hook", "recorded"]) && r.notes.length === 1
     && (r.notes[0] ?? "").startsWith("verification.mode, verification.renderer, verification.artifacts, verification.deltas, verification.a11y: the record's keys are kept in verification.recorded now")
     && isVerificationRecord(v.recorded) && v.recorded.mode === "rendered" && v.recorded.renderer === "playwright-chromium" && v.recorded.a11y?.violations === 1);
-  check("…and the plan stays closed (planHash leaves verification out; no re-stamp needed)", !openOf(root) && !r.notes.some((n) => /re-stamped/.test(n)));
-}
-{
-  // a first-format record compared with the report its sha256 names: an untouched one (as the first writer wrote it)
-  // passes; a @2 block stripped to the first-format keys with its verdict/headline/counts edited blocks, one message per
-  // key; with the report rewritten since (sha differs) there is nothing to compare with
-  const root = project();
-  const p = planOf(root);
-  const EDITED_V1 = (k: string): string => `verification.recorded.${k} is not what the report its reportSha256 names says (a hand edit, or an older record of a report another --compare rewrote) — re-run verify-screen --compare --record-plan (it rewrites the block in the current format), or restore the block; residuals go in deviations[]`;
-  const v1 = { by: "verify-screen --record-plan", at: NOW, report: REPORT, reportSha256: sha256(fs.readFileSync(path.join(root, REPORT))), verdict: rep.verdict, headline: rep.headline,
-    behaviourHeadline: rep.behaviour.headline, counts: { high: 1, medium: 1, low: 2, accepted: 1, notMeasured: 0, inferred: 0 } };
-  const put = (recorded: JsonObject): void => fs.writeFileSync(path.join(root, REL), JSON.stringify({ ...p, verification: { ...p.verification, deltas: [], recorded } }, null, 2) + "\n");
-  const v1Blocks = (): string[] => checkPlan({ plan: planOf(root), file: path.join(root, REL) }, root).blocking.filter((b) => /verification\.recorded/.test(b));
-  put(v1);
-  check(`an untouched first-format record of the report on disk → no block (got ${JSON.stringify(v1Blocks())})`, v1Blocks().length === 0);
-  // the block --record-plan writes now, stripped down to the first-format keys: the same values, so no block either
-  recordPlan(REL, rep, REPORT, { cwd: root, now: NOW });
-  const full = must(planOf(root).verification?.recorded, "recorded");
-  const stripped: JsonObject = { by: full.by, at: full.at, report: full.report, reportSha256: full.reportSha256, verdict: full.verdict, headline: full.headline,
-    ...(full.behaviourHeadline !== undefined ? { behaviourHeadline: full.behaviourHeadline } : {}), counts: { ...full.counts } };
-  put(stripped);
-  check(`a current block stripped to the first-format keys, values untouched → no block (got ${JSON.stringify(v1Blocks())})`, v1Blocks().length === 0);
-  put({ ...stripped, verdict: "pass" });
-  check(`…its verdict then edited → BLOCKS on verdict (got ${JSON.stringify(v1Blocks())})`, JSON.stringify(v1Blocks()) === JSON.stringify([EDITED_V1("verdict")]));
-  put({ ...stripped, verdict: "pass", headline: "PASS", counts: { ...v1.counts, high: 0, medium: 0 } });
-  const many = v1Blocks();
-  check(`…verdict, headline and two counts edited → one block each (got ${JSON.stringify(many)})`,
-    JSON.stringify(many) === JSON.stringify([EDITED_V1("verdict"), EDITED_V1("headline"), EDITED_V1("counts.high"), EDITED_V1("counts.medium")]));
-  // the report rewritten since the record (sha mismatch): an older record, not an edited one — no compare, the older-run warning
-  put({ ...stripped, verdict: "pass" });
-  fs.writeFileSync(path.join(root, REPORT), JSON.stringify({ ...rep, headline: rep.headline + " (re-run)" }, null, 2) + "\n");
-  const older = checkPlan({ plan: planOf(root), file: path.join(root, REL) }, root);
-  check(`the report rewritten since (sha differs) + an edited first-format verdict → no block, the older-run warning (got ${JSON.stringify(older.blocking)})`,
-    !older.blocking.some((b) => /verification\.recorded/.test(b)) && older.warnings.some((w) => w.startsWith(`plan.verification records an older run of ${REPORT}`)));
-  fs.rmSync(path.join(root, REPORT));
-  check("…and no report on disk at all → no block", v1Blocks().length === 0);
-}
-{
-  // a recorded@1 block a person added keys to that no record writes: ONE block naming them (not one per @2 key it
-  // lacks), the plan still read the older way; the next record drops them
-  const root = project();
-  const p = planOf(root);
-  fs.writeFileSync(path.join(root, REL), JSON.stringify({ ...p, verification: { ...p.verification, deltas: [], recorded: {
-    by: "verify-screen --record-plan", at: NOW, report: REPORT, reportSha256: sha256(fs.readFileSync(path.join(root, REPORT))), verdict: rep.verdict, headline: rep.headline,
-    counts: { high: 1, medium: 1, low: 2, accepted: 1, notMeasured: 0, inferred: 0 }, residuals: [{ nodeId: "80:2", why: "shadow" }], note: "checked by hand" } } }, null, 2) + "\n");
-  const blocks = checkPlan({ plan: planOf(root), file: path.join(root, REL) }, root).blocking.filter((b) => /verification\.recorded/.test(b));
-  check(`a recorded@1 with hand keys \`residuals\`, \`note\` → ONE block naming both and what to do (got ${JSON.stringify(blocks)})`,
-    blocks.length === 1 && (blocks[0] ?? "").startsWith("verification.recorded is a record in the first format (no schema) with `residuals`, `note` added by hand, which verify-screen --compare --record-plan never writes — remove them, or re-run verify-screen --compare --record-plan")
-    && /residuals go in deviations\[\]/.test(blocks[0] ?? "") && verificationFacts(planOf(root).verification).at === "verification");
-  const r = recordPlan(REL, rep, REPORT, { cwd: root, now: NOW });
-  const recKeys = Object.keys(must(planOf(root).verification?.recorded, "recorded"));
-  check(`…the next record drops them with one note, and nothing blocks on the record (got ${JSON.stringify(r.notes)})`,
-    r.notes.some((n) => n.startsWith("verification.recorded held `residuals`, `note`, which --record-plan does not write — dropped")) && !recKeys.includes("residuals") && !recKeys.includes("note")
-    && !checkPlan({ plan: planOf(root), file: path.join(root, REL) }, root).blocking.some((b) => /verification\.recorded/.test(b)));
+  check("…and the plan stays closed (planHash leaves verification out)", !openOf(root));
 }
 {
   // a static-only measured file → the report says so, and the record is static-only + the why, no renderer
@@ -406,35 +351,7 @@ console.log("the hook's record of a plan's code:");
   check("the hook records exactly these files (planCodeFiles)", JSON.stringify(c.verification?.hook?.files) === JSON.stringify(fileHashes(planCodeFiles(c), root)));
 }
 
-console.log("recording a plan the old hook closed, project-relative paths only:");
-{
-  // the hook closed this plan under the legacy formula (it covered verification); the first --record-plan after the
-  // upgrade rewrites verification — the record re-stamps the hook's hash in the same write, so the plan stays closed
-  const root = project();
-  runHook(root);
-  const p = planOf(root);
-  const hook = must(p.verification?.hook, "hook");
-  hook.planHash = legacyPlanHash(p);
-  fs.writeFileSync(path.join(root, REL), JSON.stringify(p, null, 2) + "\n");
-  check("setup: closed under the legacy hash", !openOf(root) && !statusOf(root).reasons.some((x) => /plan changed after the hook/.test(x)));
-  const r = recordPlan(REL, rep, REPORT, { cwd: root, now: NOW });
-  const after = planOf(root);
-  const st = statusOf(root);
-  check(`after the first --record-plan: still closed, not pending (got ${st.status}: ${st.reasons.join(" | ").slice(0, 160)})`,
-    r.written && !openOf(root) && !st.reasons.some((x) => /plan changed after the hook/.test(x)));
-  check("…the hook's planHash is now the current formula's, the rest of the hook record is untouched, and a note says so",
-    after.verification?.hook?.planHash === planHash(after) && after.verification.hook.result === "pass"
-    && JSON.stringify(after.verification.hook.files) === JSON.stringify(hook.files) && r.notes.some((n) => /an older plan hash that also covered verification/.test(n) && /re-stamped/.test(n)));
-  const quiet = runSync(process.execPath, [HOOK], { cwd: root, input: JSON.stringify({ cwd: root }) });
-  check("…and the Stop hook's fast path stays silent on it", quiet.status === 0 && quiet.stderr === "");
-  // a hash that matches NEITHER formula (the plan changed after the hook) is never re-stamped: the plan stays pending
-  const q = planOf(root);
-  must(q.verification?.hook, "hook").planHash = "0000000000000000";
-  fs.writeFileSync(path.join(root, REL), JSON.stringify(q, null, 2) + "\n");
-  const r2 = recordPlan(REL, { ...rep, headline: rep.headline + " (again)" }, REPORT, { cwd: root, now: NOW });
-  check("control: a hook hash matching neither formula is left alone (still pending, no re-stamp note)",
-    planOf(root).verification?.hook?.planHash === "0000000000000000" && openOf(root) && !r2.notes.some((n) => /re-stamped/.test(n)));
-}
+console.log("recording a plan, project-relative paths only:");
 {
   // a report or artifact outside the project — the plan records project-relative paths only
   const root = project();
@@ -501,11 +418,10 @@ console.log("verify-build on the record: a hand edit of it blocks; its keys left
   const reordered: unknown = planOf(root).verification?.recorded;
   check(`the record's keys reordered (top level, a11y, counts, delta rows), values unchanged → no block (got ${JSON.stringify(recordBlocks())})`,
     recordBlocks().length === 0 && isJsonObject(reordered) && Object.keys(reordered)[0] === "a11y" && isJsonObject(reordered.a11y) && Object.keys(reordered.a11y)[0] === "report");
-  // a @2 block with its schema removed is not a recorded@1: it holds keys that record never wrote
   write((_, rec) => { delete rec.schema; });
   const noSchema = recordBlocks();
-  check(`the schema removed from a @2 block → still a @2 block, and it BLOCKS once, saying the schema is missing (got ${JSON.stringify(noSchema)})`,
-    noSchema.length === 1 && /^verification\.recorded has no schema but holds `mode`, .*`artifacts`.*, which only a @2 record writes; it lacks `schema` — re-run verify-screen --compare --record-plan \(or restore the block\); residuals go in deviations\[\]$/.test(noSchema[0] ?? ""));
+  check(`the schema removed from a record → it BLOCKS once, saying the schema is missing (got ${JSON.stringify(noSchema)})`,
+    noSchema.length === 1 && /^verification\.recorded is not a record as --record-plan writes it; it lacks `schema` — re-run verify-screen --compare --record-plan \(or restore the block\); residuals go in deviations\[\]$/.test(noSchema[0] ?? ""));
   // --status says blocked at once for a closed plan whose record was edited (the hook's next check would block)
   write((_, rec) => { rec.verdict = "pass"; });
   const edited = statusOf(root);

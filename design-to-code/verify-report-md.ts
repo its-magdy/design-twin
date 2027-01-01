@@ -121,14 +121,12 @@ export function reportToMarkdown(r: VerifyReportV2): string {
   for (const l of r.limits || []) L.push(`- ${l}`);
   return L.join("\n") + "\n";
 }
-/** One of report.artifacts as the md lists it: its path; "(listed as <old>)" when --compare read it under the set's migrated
- *  name (ArtifactCheck.listedAs); "(missing on disk)" when --compare did not find it. */
+/** One of report.artifacts as the md lists it: its path; "(missing on disk)" when --compare did not find it. */
 function artifactText(a: VerifyReportV2["artifacts"][number]): string {
   if (typeof a === "string") return mdText(a);
   if (!a.path) return "";
-  const listed = "listedAs" in a && a.listedAs ? ` (listed as ${mdText(a.listedAs)})` : "";
   const missing = "exists" in a && !a.exists ? " (missing on disk)" : "";
-  return mdText(a.path) + listed + missing;
+  return mdText(a.path) + missing;
 }
 /** The title, the three headlines, what was measured against what, how the probe reached the screen, the build served,
  *  the artefacts the report lists and why the verdict is not a pass. */

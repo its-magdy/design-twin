@@ -214,9 +214,6 @@ function runCli(main2, o, argv = process.argv.slice(2)) {
   }
 }
 
-// design-to-code/proc.ts
-var pause = new Int32Array(new SharedArrayBuffer(4));
-
 // design-to-code/catalog-input.ts
 function isManifest(doc, payloadKey) {
   return isJsonObject(doc) && isJsonObject(doc.files) && !Array.isArray(doc[payloadKey]);
@@ -1093,34 +1090,12 @@ function renameOver(from, to) {
     }
   }
 }
-function syncDir(dir) {
-  if (process.platform === "win32") return;
-  try {
-    const fd = fs3.openSync(dir, "r");
-    try {
-      fs3.fsyncSync(fd);
-    } finally {
-      fs3.closeSync(fd);
-    }
-  } catch {
-  }
-}
 function writeFileAtomic(file, data, opts = {}) {
   const dir = path4.dirname(path4.resolve(file));
   fs3.mkdirSync(dir, { recursive: true });
   const tmp = file + tmpSuffix();
   try {
-    if (opts.sync) {
-      const fd = fs3.openSync(tmp, "wx", opts.mode);
-      try {
-        fs3.writeFileSync(fd, data);
-        fs3.fsyncSync(fd);
-      } finally {
-        fs3.closeSync(fd);
-      }
-    } else {
-      fs3.writeFileSync(tmp, data, { flag: "wx", ...opts.mode === void 0 ? {} : { mode: opts.mode } });
-    }
+    fs3.writeFileSync(tmp, data, { flag: "wx", ...opts.mode === void 0 ? {} : { mode: opts.mode } });
     if (opts.mode !== void 0) fs3.chmodSync(tmp, opts.mode);
     renameOver(tmp, file);
   } catch (e) {
@@ -1130,7 +1105,6 @@ function writeFileAtomic(file, data, opts = {}) {
     }
     throw e;
   }
-  if (opts.sync) syncDir(dir);
 }
 
 // bridge/src/file-lock.ts

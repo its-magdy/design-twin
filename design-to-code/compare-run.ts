@@ -1,7 +1,7 @@
 // compare-run.ts — what one `verify-screen --compare` reads before compare() runs: the expectation and the measured file,
 // the set they belong to, and every fact on disk compare()'s options carry (verify-compare.ts CompareOptions) — the
-// measured file's dropped blocks, the --interactions evidence, the artefacts as they are on disk (a set renamed by --migrate
-// after its run), the run status, the plan and its code hashes, the coverage baseline and the visual diff's place.
+// measured file's dropped blocks, the --interactions evidence, the artefacts as they are on disk, the run
+// status, the plan and its code hashes, the coverage baseline and the visual diff's place.
 //
 // gatherCompareRun returns those inputs and the notes the CLI prints, or the one refusal that stops the run before
 // anything is compared or written (exit 2). verify-screen's compareMain is then parse → gather → compare → write → print.
@@ -29,8 +29,7 @@ import type { ArtifactCheck, CodeInputs, InteractionEvidence, MeasuredComponent,
 import type { CompareOptions } from "./verify-compare.ts";
 import type { Expectation } from "./verify-shared.ts";
 import { measuredByHand, readStatusAt, statusFile } from "./verify-run.ts";
-import type { VerifyStatusV2 } from "./verify-run.ts";
-import { openVerifySet, setFile, underRoot, verifySets } from "./verify-sets.ts";
+import { openVerifySet, setFile, underRoot } from "./verify-sets.ts";
 
 /** --compare's flags, as parsed. */
 export interface CompareRunFlags { out?: string | undefined; interactions?: string | undefined; against?: string | undefined; plan?: string | undefined; recordPlan?: boolean | undefined }
@@ -51,28 +50,6 @@ export interface CompareRun {
 /** Why the run stops before anything is compared or written (exit 2): `message` is the line(s) to print as they are;
  *  `notes` what was noted before it. */
 export interface CompareRunRefusal { ok: false; message: string; notes: string[] }
-
-/** Where an artefact the measured file lists under its set's OLD name is now — `<dir>/<set><rest>` — when the set was
- *  renamed (verify-screen --migrate) after the run that wrote it; else null. Every condition holds or nothing is taken:
- *  the listed file is gone; the run's status (v2) names the set by another name (`screen`, the old one, which no live set
- *  of the dir holds now, in any case); the measured file is that run's (its runId) and the very file the run recorded (its sha); the
- *  listed file was in the set's own dir and carries the old name's prefix (`<old>.` / `<old>-`); the renamed file exists.
- *  Never a screenshot of another set, never one that is not on disk. `listed` is project-relative (under `root`). */
-export function migratedArtifact(listed: string, o: { root: string; setName: string; verifyDir: string; status: VerifyStatusV2 | "v1" | null; measuredRun: string | undefined; measuredSha: string }): string | null {
-  const at = (p: string): string => underRoot(p, o.root);
-  const st = o.status;
-  if (fs.existsSync(at(listed)) || st === null || st === "v1" || st.screen === o.setName) return null;
-  if (o.measuredRun === undefined || st.runId !== o.measuredRun || st.measuredSha256 !== o.measuredSha) return null;
-  if (path.resolve(o.root, path.dirname(listed)) !== path.resolve(o.verifyDir)) return null;
-  const base = path.basename(listed);
-  if (!base.startsWith(st.screen + ".") && !base.startsWith(st.screen + "-")) return null;
-  // in any case: on a case-insensitive disk `garden.*` are `Garden.*` — a live set under the old name in another case owns them
-  const old = st.screen.toLowerCase();
-  if (verifySets(o.verifyDir).some((n) => n.toLowerCase() === old)) return null;
-  // the listed path's own directory spelling, the new name in place of the old
-  const candidate = listed.slice(0, listed.length - base.length) + o.setName + base.slice(st.screen.length);
-  return fs.existsSync(at(candidate)) ? candidate : null;
-}
 
 /** The --interactions file read: the list, the components and the unchecked `inferred` value — or why it is refused. The
  *  object form ({interactions:[…], components:[…], inferred:[…]}, the verifier's evidence.json) may carry any of the lists;
@@ -115,8 +92,8 @@ export function gatherCompareRun(expFile: string, measuredFile: string, flags: C
   const evidence = flags.interactions !== undefined && flags.interactions !== "" ? interactionsOf(flags.interactions, at(flags.interactions)) : null;
   if (evidence && "error" in evidence) return refuse(evidence.error);
 
-  // the expectation's set name is the report's: a legacy name, or one of another node than its frame, is refused before
-  // anything is compared or written (--migrate renames a legacy set; --expect names the set by its frame). --out defaults
+  // the expectation's set name is the report's: a name outside the grammar, or one of another node than its frame, is refused before
+  // anything is compared or written (--expect names the set by its frame). --out defaults
   // to the expectation's own directory, as the probe's does (openVerifySet): the report and its implicit --against
   // baseline are the set's, beside the measured file and the status the probe wrote
   const frameId = expectation.frame && expectation.frame.nodeId;
@@ -131,25 +108,12 @@ export function gatherCompareRun(expFile: string, measuredFile: string, flags: C
   const found = readStatusAt(statusBase);
   const status = found ? { file: found.file === statusFile(statusBase) ? path.basename(found.file) : `${path.basename(found.file)} (live, ${found.file})`, status: found.status, screen: setName } : null;
 
-  // an artefact listed under the set's old name (renamed by --migrate after its run) is read under the new one — only by
-  // migratedArtifact's rule, and said so
-  const measuredRun = typeof measured.runId === "string" && measured.runId ? measured.runId : undefined;
   const measuredSha = sha(at(measuredFile));
-  const migrated = (listed: string): string | null => migratedArtifact(listed, { root, setName, verifyDir: path.dirname(expFile), status: found ? found.status : null, measuredRun, measuredSha });
-  const artifactNotes: string[] = [];
-  const movedNote = (listed: string, now: string): void => {
-    const n = `${listed} is listed under the set's name before --migrate (run ${measuredRun ?? "?"}) — read as ${now}`;
-    artifactNotes.push(n);
-    note(n);
-  };
   // Artifacts are checked on disk, under the project root, so a report can never cite a screenshot that does not exist.
   const artifactCheck: ArtifactCheck[] = (measured.artifacts || []).map((a) => {
-    const listed = typeof a === "string" ? a : a && a.path;
-    const moved = listed ? migrated(listed) : null;
-    if (listed && moved !== null) movedNote(listed, moved);
-    const p = moved ?? listed;
+    const p = typeof a === "string" ? a : a && a.path;
     const exists = !!p && fs.existsSync(at(p));
-    return { ...ifDefined("path", p), exists, image: !!p && /\.(png|jpe?g|webp)$/i.test(p), ...ifDefined("sha256", exists ? sha(at(p)) : undefined), ...(moved !== null ? { listedAs: listed } : {}) };
+    return { ...ifDefined("path", p), exists, image: !!p && /\.(png|jpe?g|webp)$/i.test(p), ...ifDefined("sha256", exists ? sha(at(p)) : undefined) };
   });
 
   // tie the report to the code it measured — the plan (design/plan/*.json) for this frame lists the files; their content
@@ -177,7 +141,7 @@ export function gatherCompareRun(expFile: string, measuredFile: string, flags: C
   // the code that was measured (report-freshness.ts stamp): the chosen plan's files[] and every module its
   // anchors/components map (a shared shell), as the measured file recorded them — or, for one written by hand, as the run
   // status that recorded this very file did — and git HEAD (the waivers/descopes hash is the plan binding's, in compare)
-  const st = found && found.status !== "v1" && found.status.measuredSha256 === measuredSha ? found.status : null;
+  const st = found && found.status.measuredSha256 === measuredSha ? found.status : null;
   const measuredCode = measured.code ?? (measuredByHand(measured) ? st?.code : undefined);
   const stamped = reportFreshness(root).stamp(planHit, { code: measuredCode, staticOnly: measured.mode === "static-only", frames: flowFrames(expectation),
     expectation: at(expFile), report: at(setFile(outBase, "report")) });
@@ -208,20 +172,16 @@ export function gatherCompareRun(expFile: string, measuredFile: string, flags: C
     else if (!r.missing) note(`${own} ${r.error} — no coverage baseline this round (it is about to be overwritten)`);
   }
 
-  // the diff PNG the probe recorded — as recorded, else the same name beside the measured file (a published stage), else
-  // under the set's new name (migratedArtifact)
+  // the diff PNG the probe recorded — as recorded, else the same name beside the measured file (a published stage)
   const vd: unknown = measured.visual && measured.visual.ran ? measured.visual.diff : undefined;
   let visualDiff: { path: string; exists: boolean } | null = null;
   if (typeof vd === "string" && vd) {
     const beside = path.join(path.dirname(measuredFile), path.basename(vd));
     const asRecorded = fs.existsSync(at(vd)), besideIt = fs.existsSync(at(beside));
-    const moved = asRecorded || besideIt ? null : migrated(vd);
-    if (moved !== null) movedNote(vd, moved);
-    visualDiff = asRecorded ? { path: vd, exists: true } : besideIt ? { path: beside.split(path.sep).join("/"), exists: true }
-      : moved !== null ? { path: moved, exists: true } : { path: vd, exists: false };
+    visualDiff = asRecorded ? { path: vd, exists: true } : besideIt ? { path: beside.split(path.sep).join("/"), exists: true } : { path: vd, exists: false };
   }
 
-  const inputNotes = [...readable.notes, ...compareNotes, ...artifactNotes];
+  const inputNotes = [...readable.notes, ...compareNotes];
   const options: CompareOptions = {
     status,
     ...(readable.dropped.includes("behaviour") ? { behaviourMalformed: true } : {}), ...(readable.dropped.includes("visual") ? { visualMalformed: true } : {}),

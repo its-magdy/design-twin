@@ -179,20 +179,6 @@ export function runAsync(cmd: string, args: readonly string[], o: AsyncOpts = {}
   return { child, done };
 }
 
-// ---- writing our own stdout / stderr without loss
-// Bun (1.4.2, Linux too): once process.stdout exists the fd is non-blocking, and console.* / write() data that meets a
-// full pipe (a slow reader: CI log shipper, `| less`, the runner forwarding) is DROPPED, not queued (cf. oven-sh/bun
-// #41782). Node queues it but exit() drops the queue. writeAll blocks until every byte is in the pipe.
-const pause = new Int32Array(new SharedArrayBuffer(4));
-export function writeAll(fd: number, data: string | Uint8Array): void {
-  let buf = typeof data === "string" ? Buffer.from(data) : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
-  while (buf.length > 0) {
-    try { const n = fs.writeSync(fd, buf); buf = buf.subarray(n); }
-    catch (e) { if ((e as NodeJS.ErrnoException).code === "EAGAIN") Atomics.wait(pause, 0, 0, 2); else throw e; }
-  }
-}
-
 // ---- the queued console and the exit helpers: bridge/src/stdio.ts (shared with the dtwin CLI, the MCP server and the
 // daemon, which cannot import design-to-code), re-exported so every design-to-code caller keeps importing proc.ts.
-export { installQueuedConsole, flushStdio, CliExit, exitCli, runCli, exitFlushed } from "../bridge/src/stdio.ts";
-export type { RunCliOpts } from "../bridge/src/stdio.ts";
+export { installQueuedConsole, exitCli, runCli, exitFlushed } from "../bridge/src/stdio.ts";

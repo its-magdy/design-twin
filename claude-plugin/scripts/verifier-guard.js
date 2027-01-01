@@ -365,9 +365,6 @@ function runCli(main2, o, argv = process.argv.slice(2)) {
   }
 }
 
-// design-to-code/proc.ts
-var pause = new Int32Array(new SharedArrayBuffer(4));
-
 // design-to-code/cli-args.ts
 var SELF = fileURLToPath(import.meta.url);
 var shellQuote = (p) => /["$`\\!]/.test(p) ? `'${p.replaceAll("'", `'\\''`)}'` : `"${p}"`;
@@ -446,13 +443,10 @@ var SET_FILE = {
   /** an expectation moved aside: history, never a live set (allSets) */
   retired: ".expected.json.retired"
 };
-var EXPECTED_SUFFIX = SET_FILE.expected;
-var JOURNAL_RE = /^\.migrate-.+\.json$/i;
-var isJournalFile = (fileName) => JOURNAL_RE.test(fileName);
 var TOOL_OWNED_KINDS = ["expected", "expectedPrev", "report", "reportMd", "status"];
 function isToolOwned(fileName) {
   const f = fileName.toLowerCase();
-  return isJournalFile(f) || TOOL_OWNED_KINDS.some((k) => f.endsWith(SET_FILE[k]));
+  return TOOL_OWNED_KINDS.some((k) => f.endsWith(SET_FILE[k]));
 }
 var TRAILING_SEP = path3.sep === "\\" ? /[\\/]+$/ : /\/+$/;
 
@@ -489,7 +483,7 @@ function writeVerdict(file, ctx) {
   }
   if (after(segs, VERIFY_DIR2) >= 0) {
     if (!handWriteRefused(segs[segs.length - 1] ?? "")) return null;
-    return `${file} is the verify tools' own (the expectation, report, status, diff and migration journal), never written by hand. Report progress with \`${scriptCmd("verify-screen")} --status <Layer>__<id> --phase <phase> --run <id>\`; the caller runs --expect and --compare.`;
+    return `${file} is the verify tools' own (the expectation, report, status and diff), never written by hand. Report progress with \`${scriptCmd("verify-screen")} --status <Layer>__<id> --phase <phase> --run <id>\`; the caller runs --expect and --compare.`;
   }
   return `the visual-verifier measures, it never edits app code: it writes only design/verify/ (its measured file and screenshots) and the run cache node_modules/.cache/designtwin-verify/ (stage/<runId>/ for evidence, scratch/ for throwaway scripts). ${file} is outside both. Put a scratch script in node_modules/.cache/designtwin-verify/scratch/, and report a defect in the build as a measurement or a note \u2014 never fix it.`;
 }
@@ -714,15 +708,8 @@ var REASON = {
   install: "installing or reinstalling dependencies is the user's call, never the verifier's \u2014 and `npm ci`/`npm install` clear node_modules/.cache, the live status and your staged evidence with it. Write status `blocked` with the command as the detail and hand it back to the caller.",
   upgrade: "`bun upgrade` replaces the user's own bun \u2014 the one every project and tool of theirs runs on \u2014 and is the user's call, never the verifier's. Write status `blocked` with the command as the detail and hand it back to the caller.",
   playwright: `installing Playwright or its browsers is the user's call (it edits the project's dependencies and downloads ~150 MB). No usable renderer (\`${scriptCmd("verify-probe")} --check\` exit 3): stop and ask the user, with the install line the probe printed and its cost.`,
-  sandbox: 'a permission denial is not a sandbox violation: never bypass the sandbox. Retry a transient no-verdict denial unchanged (at most twice); otherwise write status `blocked` and hand back "blocked on permissions: done / remaining" with a narrow allow rule for the owner to add.',
-  migrate: "`verify-screen --migrate` renames verify sets and rewrites the plans in design/plan/ \u2014 the caller's call, never the verifier's. Name the legacy-named set (and its node id) in your hand-back instead."
+  sandbox: 'a permission denial is not a sandbox violation: never bypass the sandbox. Retry a transient no-verdict denial unchanged (at most twice); otherwise write status `blocked` and hand back "blocked on permissions: done / remaining" with a narrow allow rule for the owner to add.'
 };
-var VERIFY_SCREEN = /(^|[\\/])verify-screen\.[cm]?[jt]s$/i;
-var SCRIPT_RUNNERS = /* @__PURE__ */ new Set(["node", "bun", "deno", "tsx", "ts-node", "npx", "pnpx", "bunx", "yarn", "pnpm", "npm"]);
-function runsMigrate(words, p) {
-  const s = words.findIndex((w) => VERIFY_SCREEN.test(w));
-  return s >= 0 && (s === 0 || SCRIPT_RUNNERS.has(p)) && words.slice(s + 1).some((w) => w === "--migrate" || w.startsWith("--migrate="));
-}
 var playwrightInstall = (words, i) => {
   const sub = words[firstArg(words, i)] ?? "";
   return sub === "install" || sub === "install-deps";
@@ -899,7 +886,6 @@ function commandVerdict(cmd, line, depth, ps, vars = new Vars([], ps)) {
   const p = prog(words[0] ?? "");
   const args = words.slice(1);
   if (!p) return null;
-  if (runsMigrate(words, p)) return REASON.migrate;
   if (SHELLS.has(p)) {
     const c = args.findIndex((a) => /^-[a-z]*c[a-z]*$/i.test(a) || a === "--command");
     const body = c >= 0 ? args[c + 1] === "--" ? args[c + 2] : args[c + 1] : void 0;
@@ -1109,8 +1095,7 @@ var USAGE = [
   "",
   "Refuses, for the designtwin:visual-verifier subagent only: a file write outside design/verify/ and the run cache",
   "(node_modules/.cache/designtwin-verify/), or to a tool-owned file in design/verify/; a pattern kill (pkill, killall, \u2026);",
-  "a dependency install, `bun upgrade` or a Playwright browser install; a Bash or PowerShell call with dangerouslyDisableSandbox;",
-  "verify-screen --migrate (it renames verify sets and rewrites plans).",
+  "a dependency install, `bun upgrade` or a Playwright browser install; a Bash or PowerShell call with dangerouslyDisableSandbox.",
   "(A PowerShell call is judged like a Bash one; as for Bash, the files a command writes are not read.)",
   'A refusal is {"hookSpecificOutput":{"permissionDecision":"deny",\u2026}} on stdout; every answer exits 0.',
   "A call from any other agent, or a payload it cannot read, is allowed (the latter logged to stderr)."

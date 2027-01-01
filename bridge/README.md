@@ -270,7 +270,7 @@ It needs no bridge, plugin or free port. It never overwrites: an existing `targe
 `designtwin` entry in `.mcp.json` (or this server already registered under any other name), or an
 unparseable `.mcp.json` are all left alone and reported. The one exception is an entry of **ours** that
 can no longer start — its `bun` or `figma-mcp.ts` is gone (a deleted clone, a `brew upgrade` that removed
-the versioned bun it named), or it is a Node-era entry (`node …/bridge/dist/figma-mcp.js`), or bun runs it
+the versioned bun it named), or it runs on Node, or bun runs it
 without `--no-install --no-env-file`, or it names a versioned Homebrew folder that the next `brew upgrade` deletes, or it runs the package by name (`bunx @design-twin/dtwin mcp`, which fetches it
 from the registry or Bun's cache at every start): `--mcp` re-points that entry, under its own key and keeping its other
 fields, at this install, and prints `REPAIRED …` with what was wrong (`--dry-run` only prints it). The entry
@@ -457,7 +457,7 @@ open file is seen), then each file's `hello` (so it is named).
    found, the age of the last export (its newest stamp; stale past 24h), **which Figma files that export mixes**, the component map
    (`design/codeconnect.local.json`, or the older repo-root location), and the `.mcp.json`
    registration (a legacy `figma` key still works; new setups use `designtwin`). A registered entry that
-   cannot start — its command or `figma-mcp.ts` missing, Node-shaped (`node`, a `bridge/dist` script), bun
+   cannot start — its command or `figma-mcp.ts` missing, Node-shaped (`node`, `npx`), bun
    without `--no-install --no-env-file`, a path in a versioned Homebrew folder, a script in a `bunx` cache, or the package run by name
    (`bunx @design-twin/dtwin mcp`) — is a ✗ naming `dtwin init --mcp`,
    which repairs it. `${VAR}` and `${VAR:-default}` in the entry are expanded the way Claude Code does it; a variable not
@@ -1143,8 +1143,6 @@ the same values.
 On macOS, a process started without `TMPDIR` (many MCP clients pass on only a few variables) looks in your
 account's own temp directory, where a terminal's daemon is. On Linux, set `XDG_RUNTIME_DIR` for the MCP server
 as the terminal has it. A port-in-use error names the socket it looked for and which of the two is not set.
-A daemon started by an earlier dtwin version listens at `$TMPDIR/designtwin-<port>.sock`: `--stop`
-stops it too, and a port-in-use error names that socket.
 
 > **On Windows** the daemon listens on a named pipe, `\\.\pipe\designtwin-<port>-<hash>`, named from the
 > bridge token. A pipe cannot be made private to your account the way the socket's directory is (its
@@ -1609,10 +1607,8 @@ result into while the batch runs, a layer the batch has just built included: not
 fails, and the update is one Cmd-Z step. `page` and `section` must be left out or name the page and section the result is in (an update never moves it, nor makes a page or section). One key may appear
 once per batch. If the result was deleted, the key builds a new one.
 
-The reply lists only what changed: `{id, key, changed: [{id, handle?, fields}], created, removed, notRemoved, reordered, handles}`
-(each part only when there is any; `handles` only for nodes built now or newly given a handle; `notRemoved`: the ids
-of dropped nodes an earlier plugin version stamped without their own id, left in place since they cannot be told from a
-copy the designer made, for the designer to remove), or
+The reply lists only what changed: `{id, key, changed: [{id, handle?, fields}], created, removed, reordered, handles}`
+(each part only when there is any; `handles` only for nodes built now or newly given a handle), or
 `{id, key, unchanged: true}` when the spec is the one sent last time. A fix round of one text is a reply of about 25
 tokens.
 

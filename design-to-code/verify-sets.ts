@@ -6,7 +6,7 @@
 // and a variant: `<stem>.<slug>` (a dark theme, a narrow width), slug = runs of [a-z0-9] joined by single "-", at most
 // MAX_SLUG long, never a RESERVED_SLUGS word. A stem is safe() output and the id after its last "__", so it never holds
 // a "." — the part before the first "." is always the stem. Any other name (a nickname, `<Screen>@320`, `<Screen>-r1`)
-// is legacy: `verify-screen --migrate` renames it (verify-migrate.ts).
+// is no set name: --compare and the probe refuse it.
 //
 // A module of its own, under node-artefacts.ts (which names a node's stem from these sets) and screen-key.ts (which
 // resolves a query to a node first, through resolve-screen.ts).
@@ -55,7 +55,7 @@ export function variantOverlap(slug: string, others: Iterable<string>): string |
 /** A set name read by the grammar: its stem, the node id the stem carries, and its variant (null for the base set). */
 export interface SetName { stem: string; nodeId: string; variant: string | null }
 
-/** `<stem>` or `<stem>.<slug>` → its parts; null for any other name (a legacy one). */
+/** `<stem>` or `<stem>.<slug>` → its parts; null for any other name. */
 export function parseSetName(name: string): SetName | null {
   const dot = name.indexOf(".");
   const stem = dot < 0 ? name : name.slice(0, dot);
@@ -111,29 +111,22 @@ export const setFile = (base: string, kind: SetFileKind): string => base + SET_F
 export const setBaseOf = (file: string, kind: SetFileKind): string | null => (file.endsWith(SET_FILE[kind]) ? file.slice(0, -SET_FILE[kind].length) : null);
 /** The same set's file of kind `to`, from `file` of kind `from` (a report → its markdown); `file` as it is when it is not of kind `from`. */
 export const siblingFile = (file: string, from: SetFileKind, to: SetFileKind): string => { const b = setBaseOf(file, from); return b === null ? file : setFile(b, to); };
-export const EXPECTED_SUFFIX = SET_FILE.expected;
-
-/** A --migrate journal: `<verifyDir>/.migrate-<set>.json`, kept from before a rename's first move until its post-check
- *  passes (verify-migrate.ts). */
-export const journalFile = (verifyDir: string, set: string): string => path.join(verifyDir, `.migrate-${set}.json`);
-const JOURNAL_RE = /^\.migrate-.+\.json$/i;
-export const isJournalFile = (fileName: string): boolean => JOURNAL_RE.test(fileName);
 
 /** The kinds only the verify tools write: verify-screen's expectation (and the one it replaced), report and markdown, the
  *  run status. Not the measured file, the evidence or the probe's images — the verifier writes or stages those. */
 const TOOL_OWNED_KINDS: readonly SetFileKind[] = ["expected", "expectedPrev", "report", "reportMd", "status"];
-/** Whether file name `fileName` is one only the verify tools write — a tool-owned kind of any set, or a --migrate journal
+/** Whether file name `fileName` is one only the verify tools write — a tool-owned kind of any set
  *  — so it is never written by hand (verifier-guard.ts) nor copied in by --publish (verify-run.ts). Case is ignored:
  *  macOS and Windows file names ignore it. */
 export function isToolOwned(fileName: string): boolean {
   const f = fileName.toLowerCase();
-  return isJournalFile(f) || TOOL_OWNED_KINDS.some((k) => f.endsWith(SET_FILE[k]));
+  return TOOL_OWNED_KINDS.some((k) => f.endsWith(SET_FILE[k]));
 }
 
 /** The set name an expectation file gives: its basename without ".expected.json" (else without ".json"). */
 export function setNameOfFile(file: string): string {
   const b = path.basename(file);
-  return b.endsWith(EXPECTED_SUFFIX) ? b.slice(0, -EXPECTED_SUFFIX.length) : b.endsWith(".json") ? b.slice(0, -".json".length) : b;
+  return b.endsWith(SET_FILE.expected) ? b.slice(0, -SET_FILE.expected.length) : b.endsWith(".json") ? b.slice(0, -".json".length) : b;
 }
 
 /** THE status base of the set an expectation names: `<its dir>/<set name>` — the run cache key and the status lock every
@@ -180,12 +173,12 @@ export function outBaseOf(out: string | undefined, setName: string, defaultDir: 
   return { error: `--out ${out} is not a directory (a new one ends in "/") — ${why}` };
 }
 
-/** Why an expectation file cannot be compared or probed under its name, or null: a legacy name (not `<stem>` /
+/** Why an expectation file cannot be compared or probed under its name, or null: a name outside the grammar (not `<stem>` /
  *  `<stem>.<slug>`), or a name whose node id is not the expectation's frame's. */
-export function expectationSetProblem(expectedFile: string, frameNodeId: string | undefined, verifyDir: string): string | null {
+export function expectationSetProblem(expectedFile: string, frameNodeId: string | undefined): string | null {
   const name = setNameOfFile(expectedFile);
   const p = parseSetName(name);
-  if (p === null) return `${expectedFile} is a legacy-named verify set — run verify-screen --migrate --dir ${verifyDir}, then use ${path.join(verifyDir, "<the new name it prints>")}${EXPECTED_SUFFIX}`;
+  if (p === null) return `${expectedFile} is not named for its node (<Layer>__<id>, a variant <Layer>__<id>.<slug>) — re-run --expect (it names the set), or rename the set's files by hand`;
   if (frameNodeId !== undefined && p.nodeId !== frameNodeId) return `${expectedFile} is named for node ${p.nodeId}, its frame is ${frameNodeId} — re-run --expect for the frame (it names the set)`;
   return null;
 }
@@ -193,13 +186,13 @@ export function expectationSetProblem(expectedFile: string, frameNodeId: string 
 /** A set opened from its expectation file: its name, where its files go (`outBase`, `<dir>/<set>`), its ONE status base
  *  (statusBaseOf) and what opening it says (the older --out spelling) — or why it cannot be opened. */
 export type OpenedSet = { name: string; outBase: string; statusBase: string; notes: string[] } | { error: string };
-/** The set `expectedFile` names, for a run that writes its files (verify-screen --compare, verify-probe): a legacy name or
+/** The set `expectedFile` names, for a run that writes its files (verify-screen --compare, verify-probe): a name outside the grammar or
  *  one of another node than the frame (`frameNodeId`) is refused (expectationSetProblem); `--out` is read by outBaseOf
  *  with ONE default, the expectation's own directory — so the set's report, measured file and status all stay together
  *  wherever the cwd is. A relative --out is looked for under `root` (default: the cwd). */
 export function openVerifySet(expectedFile: string, frameNodeId: string | undefined, out: string | undefined, root?: string): OpenedSet {
   const dir = path.dirname(expectedFile);
-  const problem = expectationSetProblem(expectedFile, frameNodeId, dir);
+  const problem = expectationSetProblem(expectedFile, frameNodeId);
   if (problem !== null) return { error: problem };
   const name = setNameOfFile(expectedFile);
   const ob = outBaseOf(out, name, dir, root);
@@ -259,7 +252,7 @@ export function stemHolders(verifyDir: string, stems: readonly string[], open: r
   return stems.map((stem) => {
     const set = onDisk.has(stem) ? undefined : open.find((n) => parseSetName(n)?.stem === stem);
     const st = set !== undefined ? readStatusFile(liveStatusFile(path.join(verifyDir, set))) : null;
-    if (set === undefined || st === null || st === "v1") return stem;
+    if (set === undefined || st === null) return stem;
     return `an open run ${st.runId} under ${set} (no file of it yet; end it: ${runCommands(path.join(verifyDir, set), st).endIt})`;
   }).join(", ");
 }

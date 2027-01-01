@@ -20,7 +20,7 @@
 import { nearestNames, quoteList } from "./name-match.ts";
 import { effectsCheck, fillsCheck, isObj, nonNeg, objectProblems, oneOf, ref, str, type EffectSpec, type Rule, type TreeFill } from "./tree-spec.ts";
 // The effect fields are a tree spec node's too (`effects`): one shape, checked by one rule (tree-spec.ts effectsCheck).
-export { SHADOW_TOKEN_FIELDS, type EffectSpec, type ShadowTokenField } from "./tree-spec.ts";
+export type { EffectSpec } from "./tree-spec.ts";
 
 /** One value of a variable in one mode, as the read export writes it. */
 export type SourceValue = string | number | boolean | { aliasOf: string };

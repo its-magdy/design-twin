@@ -77,7 +77,6 @@ import type { ExportHit, ReportRef } from "./verify-locate.ts";
 import { staleText } from "./report-freshness.ts";
 import { exitFlushed, runCli } from "./proc.ts";
 import { DESIGN_DIR, LEGACY_MAP_FILE, MAP_FILE, PLAN_DIR, TARGET_FILE, listPlans } from "../bridge/src/project-layout.ts";
-import { parseSetName, setBaseOf } from "./verify-sets.ts";
 import { readHookInput as readHookPayload } from "./hook-input.ts";
 import { closedStatusOf, NO_CLAIM_MARK, sessionClaim } from "./session-claim.ts";
 import type { HookPayload, HookRead } from "./hook-input.ts";
@@ -524,7 +523,6 @@ function checkPlan({ plan, file }: PlanFile, cwd: string, opts?: CheckPlanOption
   const evidence = verificationEvidence(plan, reports, { cwd, planFile: file });
   warnings.push(...evidence.shapeWarnings());
   warnings.push(...evidence.behaviourWarnings());
-  warnings.push(...legacySetWarnings(plan, file, reports));
   warnings.push(...deviationWarnings(plan));
   warnings.push(...deviationConflicts(plan));
   warnings.push(...validatePlanHeader(plan));
@@ -559,19 +557,6 @@ function auditGateWarnings(plan: Plan, cwd: string, exp: ExportHit | null | unde
         "if one was meant for a blocker listed as not overridden, write that blocker's stable id instead"}: ${parts.join("; ")}`);
   }
   return out;
-}
-
-// ================================================================ the verify report behind a plan
-
-// A report found for this plan under a name outside the key grammar (`<Layer>__<id>`, `<Layer>__<id>.<variant>` —
-// screen-key.ts): a nickname, or an `@320` / `-r1` variant. It is still read (locateReports matches it by content); the
-// warning names it so `verify-screen --migrate` can give it the screen's key.
-function legacySetWarnings(plan: Plan, planFile: string | undefined, reports: ReportRef[]): string[] {
-  const nodeId = planNode(plan, planFile);
-  return reports.flatMap((r) => {
-    const set = setBaseOf(path.posix.basename(r.rel), "report") ?? path.posix.basename(r.rel);
-    return parseSetName(set) === null ? [`legacy-named verify set ${set} for ${nodeId ? `node ${nodeId}` : "this plan's screen"} — run verify-screen --migrate`] : [];
-  });
 }
 
 // ================================================================ CLI
@@ -611,8 +596,7 @@ const USAGE = [
   "     descopes[], by content hash (no report / a pre-@2 report / other design, code or waivers ->",
   "     unverified); verified-with-deviations when every report passes and >=1 says 'pass-with-deviations'.",
   "     A stored \"verified\" is ignored. waivers[]/descopes[] and verification{} are not part of the hook's",
-  "     planHash (a hook record with the older formula, which hashed verification, is still accepted); a hand",
-  "     edit of verification.recorded reopens the plan all the same.",
+  "     planHash; a hand edit of verification.recorded reopens the plan all the same.",
   "Every non-verified status carries a non-empty why: the hook's state AND what the report says (a",
   "report too old to trust is named with its schema). --json prints {plan, status, why, reasons, reports}.",
 ].join("\n");
@@ -820,7 +804,7 @@ async function main(argv: string[]): Promise<number> {
 // The hook's checks, exported for the tests that drive each one directly. Source scanning is code-scanner.ts's and token
 // names are token-naming.ts's; the locate / record / status functions are imported from their own modules.
 export {
-  checkPlan, anchorCoverage, validatePlanHeader, auditGateWarnings, legacySetWarnings, deviationWarnings, deviationConflicts,
+  checkPlan, anchorCoverage, validatePlanHeader, auditGateWarnings, deviationWarnings, deviationConflicts,
   isStale, main,
 };
 

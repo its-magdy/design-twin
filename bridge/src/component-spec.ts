@@ -39,7 +39,6 @@ export const RESERVED_KEY_PREFIX = "dtwin/";
 export const componentKey = (name: string): string => RESERVED_KEY_PREFIX + "component:" + name;
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const own = (o: Record<string, unknown>, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
 const at = (path: string, name: string): string => path + "[" + JSON.stringify(name) + "]";
 
 /** The component a spec's root makes (its type and name), or null when the root is a frame or a copy. */
@@ -138,9 +137,4 @@ export function propRefsShape(v: unknown): string | null {
 /** The VARIANT properties a variant's name holds ("Size=md, State=default" → Size, State), in order. */
 export function variantColumns(name: string): string[] {
   return name.split(", ").map((part) => { const i = part.indexOf("="); return i > 0 ? part.slice(0, i) : part; });
-}
-
-/** `o[k]` when `o` holds `k` itself (never a prototype's field: a name may be "constructor"). */
-export function ownField(o: unknown, k: string): unknown {
-  return isObj(o) && own(o, k) ? o[k] : undefined;
 }

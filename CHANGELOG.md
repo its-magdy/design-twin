@@ -56,6 +56,31 @@ list of merged PRs.
   and marketplace descriptions now say that Design Twin also writes to Figma, and name the `verify` and
   `design-in-figma` skills.
 
+### Removed
+
+- **What was kept for formats older than 0.1.0 is gone.** Only these are affected: a project or a daemon that a build
+  from before 0.1.0 made, and a project whose files were migrated from such a build's.
+  - `verify-screen --migrate` (and `--apply`), which renamed verify sets from before sets were named by node. An
+    expectation that is not named `<Layer>__<id>` is still refused: re-run `--expect`, or rename the set's files by hand.
+    `--status`, `--expect`, `resolve-screen` and the Stop hook no longer mention such sets. A migration that was cut
+    short (`design/verify/.migrate-<S>.json`) is no longer rolled back. A set that `--migrate` renamed keeps the old
+    file names inside its measured file, and `--compare` no longer finds its screenshots by them: measure the set again.
+  - A `verification.recorded` block with no `schema` is no longer read as an older record. The Stop hook blocks on it, and
+    `--compare --record-plan` writes it anew.
+  - A `<set>.status.json` with no `schema`, written by hand, is read as no status.
+  - A Stop hook record whose plan hash also covered `verification` no longer counts: the hook checks the plan again.
+  - In an export, `layout.itemSpacing`, `layout.paddingTop` (and the other three sides) and `grow: true` are no longer
+    read: `--expect` takes the gap and padding only from `gap` and `padding`. So are `truncated: true` and colours
+    written as `{r, g, b, a}` objects. Pull the screen again.
+  - A daemon listening directly in the temp folder: `dtwin --stop` does not stop it, and a port-in-use error does not
+    name its socket. End its process.
+  - An `.mcp.json` entry that names `figma-mcp.js`, `figma-mcp.mjs` or `figma-mcp.mts` is no longer taken for Design
+    Twin's, so `dtwin init --mcp` does not repair it. Remove the entry and run `dtwin init --mcp` again.
+  - The reply of a keyed re-send has no `notRemoved`. It listed layers stamped with a key but without their own id.
+    Such a layer is now treated as one the designer made.
+- `verify-screen --force` is an unknown flag. It did nothing but print that a second set of a node is
+  `--expect --variant <slug>`.
+
 ### Added
 
 - `capture-page` carries a page's shadows and gradients into Figma (#298). Before, both were left out and only counted,

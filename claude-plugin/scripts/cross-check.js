@@ -337,9 +337,6 @@ function runCli(main2, o, argv = process.argv.slice(2)) {
   }
 }
 
-// design-to-code/proc.ts
-var pause = new Int32Array(new SharedArrayBuffer(4));
-
 // design-to-code/catalog-input.ts
 function readDocFile(file, what, guard, hint) {
   return docOrExit(loadDocFile(file, what, guard, hint));
@@ -1360,7 +1357,7 @@ function sourcesOf(doc, docPath) {
   }
   return out;
 }
-function variablesContext(screenFiles, varsFile, opts) {
+function variablesContext(screenFiles, varsFile) {
   const invalid = [];
   const readTokens = (f) => {
     if (!f) return null;
@@ -1379,7 +1376,7 @@ function variablesContext(screenFiles, varsFile, opts) {
     const sibling = path4.join(path4.dirname(firstFile), MERGED_VARIABLES_FILE);
     if (fs6.existsSync(rootVars)) variablesPath = rootVars;
     else if (fs6.existsSync(sibling)) variablesPath = sibling;
-    else if (opts && opts.sliceFallback && files.length === 1 && own[0]) variablesPath = screenSiblingFile(String(firstFile), "vars");
+    else if (files.length === 1 && own[0]) variablesPath = screenSiblingFile(String(firstFile), "vars");
   }
   const variablesDoc = readTokens(variablesPath);
   let staleLegacy = null;
@@ -1426,7 +1423,7 @@ function designSystemDirOf(firstFile, named) {
   return fs7.existsSync(dir) && fs7.statSync(dir).isDirectory() ? { dir: shown(dir), given: false } : null;
 }
 function readScreenInputs(files, flags = {}) {
-  const ctx = variablesContext(files, flags.variables, { sliceFallback: true });
+  const ctx = variablesContext(files, flags.variables);
   if (ctx.invalid.length) return { errors: ctx.invalid.map((bad) => `error  variables: '${bad.file}' ${bad.error}`) };
   const notes = [];
   if (ctx.variablesPath) notes.push(`variables: ${ctx.variablesPath}`);
@@ -2046,13 +2043,7 @@ function defaultAmong(v, modes, collections) {
   const byKey = v.collectionKey ? collections.find((c) => c.key === v.collectionKey && hasDefault(c)) : void 0;
   return (byKey ?? (v.collection === void 0 ? void 0 : collections.find((c) => c.name === v.collection && hasDefault(c))))?.default;
 }
-var isLegacyRgba = (x) => !!x && typeof x === "object" && "r" in x && "g" in x && "b" in x && typeof x.r === "number" && typeof x.g === "number" && typeof x.b === "number";
-function readColour(raw) {
-  if (typeof raw === "string") return parseHex(raw);
-  if (!isLegacyRgba(raw)) return null;
-  const a = raw.a === void 0 ? 1 : Number(raw.a);
-  return { r: raw.r * 255, g: raw.g * 255, b: raw.b * 255, a: Number.isNaN(a) ? 1 : a };
-}
+var readColour = (raw) => typeof raw === "string" ? parseHex(raw) : null;
 var readNumber = (raw) => {
   const n = typeof raw === "number" ? raw : typeof raw === "string" && NUMERIC_TEXT.test(raw) ? Number(raw) : NaN;
   return Number.isFinite(n) ? n : null;

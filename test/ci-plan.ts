@@ -40,7 +40,7 @@ export const FULL_PATHS: readonly string[] = [
   "design-to-code/proc.ts", "design-to-code/kill-tree.ts", "bridge/src/stdio.ts", "bridge/src/daemon.ts", "bridge/src/daemon-auth.ts",
   // the other files that ask which OS they are on (test/run-suites.test.ts holds this list to the sources)
   "bridge/src/file-lock.ts", "bridge/src/doctor.ts", "bridge/src/plugin-install.ts", "bridge/src/token-store.ts", "bridge/src/settings.ts", "bridge/src/server-core.ts",
-  "bridge/src/atomic-write.ts", "bridge/src/mascot.ts", "bridge/src/bridge-holder.ts", "bridge/src/bridge-record.ts", "design-to-code/verify-migrate.ts", "design-to-code/tokens.ts",
+  "bridge/src/atomic-write.ts", "bridge/src/mascot.ts", "bridge/src/bridge-holder.ts", "bridge/src/bridge-record.ts", "design-to-code/tokens.ts",
   "design-to-code/verifier-guard.ts", "claude-plugin/build-scripts.ts",
 ];
 const POSIX = (f: string): string => f.replaceAll("\\", "/");

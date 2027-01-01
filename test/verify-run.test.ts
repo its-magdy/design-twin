@@ -53,7 +53,7 @@ await block("writeStatus / readStatus:", async () => {
     && !Number.isNaN(Date.parse(onDisk.at)) && onDisk.by === "orchestrator");
   fs.rmSync(VR.liveStatusFile(base));
   fs.writeFileSync(base + ".status.json", JSON.stringify({ screen: "Plots__1_1", phase: "done", detail: "measured 12 nodes", at: "2026-09-29T19:22:52Z" }));
-  safe("an older hand-written status {screen, phase, detail, at} reads as 'v1' (never trusted for shas)", () => VR.readStatus(base) === "v1");
+  safe("a hand-written status {screen, phase, detail, at} is no status", () => VR.readStatus(base) === null);
   safe("…and a write over it starts rev 1", () => VR.writeStatus(base, { runId: "run-c", phase: "starting", by: "agent" }).rev === 1);
 });
 
@@ -133,9 +133,8 @@ await block("admitWrite:", () => {
   const writers: Array<[string, VR.RunWriter]> = [["new", { run: "new" }], ["named", { run: "named" }], ["named+measuring", { run: "named", measuring: true }], ["own", { run: "own" }], ["own+measuring", { run: "own", measuring: true }]];
   const says = (a: VR.Admission): string => (a === null ? "ok" : "ends" in a ? `ends ${a.ends.runId}` : a.refused.name);
   // the status read → what each writer of run "run-me" gets: new, named, named+measuring, own, own+measuring
-  const rows: Array<[string, VR.VerifyStatusV2 | "v1" | null, string[]]> = [
+  const rows: Array<[string, VR.VerifyStatusV2 | null, string[]]> = [
     ["no status", null, ["ok", "ok", "ok", "ok", "ok"]],
-    ["an older hand-written (v1) status", "v1", ["ok", "ok", "ok", "ok", "ok"]],
     ["its own run, open", doc("run-me", "driving"), ["ok", "ok", "ok", "ok", "ok"]],
     ["its own run, ended (failed)", doc("run-me", "failed"), ["RunEnded", "RunEnded", "RunEnded", "RunEnded", "RunEnded"]],
     ["its own run, ended (done)", doc("run-me", "done"), ["RunEnded", "RunEnded", "RunEnded", "RunEnded", "RunEnded"]],
@@ -240,13 +239,19 @@ await block("verify-screen --status:", async () => {
   fs.rmSync(live);
   fs.writeFileSync(path.join(dir, "Plots__1_1.status.json"), JSON.stringify({ screen: "Plots__1_1", phase: "driving", detail: "hand-written", at: "2026-09-29T19:22:52Z" }));
   const c2 = cli("--status", "Plots__1_1", "--phase", "driving");
-  safe("no --run over an older hand-written (v1) status → exit 2", () => c2.status === 2 && /pass --run <id> or --new-run/.test(c2.stderr));
+  safe("no --run over a hand-written status → exit 2", () => c2.status === 2 && /pass --run <id> or --new-run/.test(c2.stderr));
   fs.rmSync(path.join(dir, "Plots__1_1.status.json"));
   safe("no --run and no status at all → exit 2", () => cli("--status", "Plots__1_1", "--phase", "starting").status === 2);
   safe("the published status is read when there is no live one (a v2 fallback)", () => {
     VR.publishStatus(path.join(dir, "Plots__1_1"), { schema: VR.STATUS_SCHEMA, screen: "Plots__1_1", runId: "run-old", rev: 4, phase: "done", detail: "", at: "2026-09-30T00:00:00Z", by: "agent" });
     const r = VR.readStatusAt(path.join(dir, "Plots__1_1"));
-    return r !== null && r.file === path.join(dir, "Plots__1_1.status.json") && r.status !== "v1" && r.status.runId === "run-old";
+    return r !== null && r.file === path.join(dir, "Plots__1_1.status.json") && r.status.runId === "run-old";
+  });
+  safe("…but not in place of a live one that has no schema: that is no status", () => {
+    fs.writeFileSync(live, JSON.stringify({ screen: "Plots__1_1", phase: "driving", detail: "hand-written", at: "2026-09-29T19:22:52Z" }));
+    const r = VR.readStatusAt(path.join(dir, "Plots__1_1"));
+    fs.rmSync(live);
+    return r === null;
   });
 });
 
@@ -257,7 +262,7 @@ await block("done — the probe's record of this run:", async () => {
   // the probe wrote `measured` naming the file it wrote; an agent heartbeat followed (the sha carries forward)
   VR.writeStatus(base, { runId: "run-p", phase: "measured", by: "verify-probe", measuredSha256: sha(path.join(dir, "Plots__1_1.measured.json")) });
   VR.writeStatus(base, { runId: "run-p", phase: "driving", by: "agent" });
-  safe("a later write of the same run still names the probe's measured sha", () => { const st = VR.readStatus(base); return st !== null && st !== "v1" && st.measuredSha256 === sha(path.join(dir, "Plots__1_1.measured.json")); });
+  safe("a later write of the same run still names the probe's measured sha", () => { const st = VR.readStatus(base); return st !== null && st.measuredSha256 === sha(path.join(dir, "Plots__1_1.measured.json")); });
   fs.writeFileSync(path.join(dir, "Plots__1_1.measured.json"), measuredFor(dir, { runId: "run-p", nodes: [{ nodeId: "9:9", styles: {} }] }));
   const d = cli("--status", "Plots__1_1", "--phase", "done", "--run", "run-p");
   safe("the measured file changed since the probe recorded it in this run → done refused, exit 1", () => d.status === 1 && /its run names a different measured file/.test(d.stderr));
@@ -292,10 +297,6 @@ await block("verify-screen --status --publish (staging):", async () => {
   safe("…and a ../ spelling of it → refused", () => "error" in VR.publishStaged(path.join(dir, "..", "verify"), dir));
   fs.unlinkSync(alias);
   fs.rmSync(path.join(stage, "Plots__1_1.report.json"));
-  fs.writeFileSync(path.join(stage, ".migrate-Plots__1_1.json"), "{}");
-  const journal = VR.publishStaged(stage, dir);
-  safe("a stage dir holding a --migrate journal (.migrate-<S>.json) → refused, nothing copied", () => "error" in journal && journal.error.includes(".migrate-Plots__1_1.json") && !fs.existsSync(path.join(dir, ".migrate-Plots__1_1.json")));
-  fs.rmSync(path.join(stage, ".migrate-Plots__1_1.json"));
   // statusRun writes the status between prepare and commit — a refused write aborts, publishing nothing
   const prep = VR.prepareStaged(stage, dir);
   const prepped = "files" in prep && fs.readFileSync(prep.tmpOf("Plots__1_1-dialog.png"), "utf8") === "changed" && fs.readFileSync(path.join(dir, "Plots__1_1-dialog.png"), "utf8") === "png bytes";
@@ -730,14 +731,6 @@ await block("[key] the set a --status / --wait query names:", async () => {
   const vLive = VR.liveStatusFile(path.join(dir, "Plots__1_1.dark"));
   safe(`[key] a variant set name → its own live status, beside the base set's (got ${v.status}: ${v.stderr.trim()})`, () =>
     v.status === 0 && vLive !== live && readStatusFile(vLive)?.screen === "Plots__1_1.dark" && readStatusFile(live)?.runId === runId);
-  // a node with only a legacy-named set: --status refuses (a run under the new name would start a second set)
-  fs.writeFileSync(path.join(dir, "Shed.expected.json"), JSON.stringify({ schema: "designtwin/verify-expectation@2", frame: { nodeId: "2:2", name: "Sheds" }, nodes: [] }));
-  const lg = cli("--status", "Sheds", "--phase", "starting", "--new-run");
-  safe(`[key] a node with only a legacy-named set → exit 2 with --migrate --apply, nothing written (got ${lg.status}: ${lg.stderr.trim()})`, () =>
-    lg.status === 2 && /legacy-named verify set\(s\) Shed of node 2:2, and none named Sheds__2_2 — .* --migrate --apply, then --status Sheds__2_2/.test(lg.stderr)
-    && !fs.existsSync(VR.liveStatusFile(path.join(dir, "Sheds__2_2"))) && !fs.existsSync(VR.liveStatusFile(path.join(dir, "Shed"))));
-  const lgName = cli("--status", "Shed", "--phase", "starting", "--new-run");
-  safe("[key] the legacy set's own name → exit 2, run --migrate", () => lgName.status === 2 && /Shed is a legacy-named verify set — run verify-screen --migrate --apply/.test(lgName.stderr));
   const near = cli("--status", "gardenplots", "--phase", "starting", "--new-run");
   safe(`[key] a whitespace-insensitive match names no set: exit 2, the candidate listed (got ${near.status}: ${near.stderr.trim()})`, () => near.status === 2 && /^ {2}1:1 {2}Garden Plots$/m.test(near.stderr));
 });
@@ -746,7 +739,7 @@ console.log("[key] a refusal's commands name the set by basename(base), not the 
 await block("[key] refusal commands:", async () => {
   const d = mk("dt-run-names-");
   const base = path.join(d, "Plots__1_1");
-  // a migrated set: its live status moved with it and still says the old name in `screen`
+  // a status whose own `screen` is another name than the set it is filed under
   const open: VR.VerifyStatusV2 = { schema: VR.STATUS_SCHEMA, screen: "Plots", runId: "run-old", rev: 2, phase: "measuring", detail: "", at: "2026-10-01T00:00:00Z", by: "agent" };
   const ro = new VR.RunOpen(base, open).message, nc = new VR.RunNotCurrent(base, "run-new", open).message;
   safe(`[key] RunOpen / RunNotCurrent say 'of Plots__1_1' and their --wait / --status commands name Plots__1_1, never the old name (got ${nc})`, () =>
@@ -826,40 +819,6 @@ await block("[key] fresh set name:", async () => {
   writeIndex(cwd, [{ name: "Garden Plots", id: "1:1" }, { name: "Garden Beds", id: "4:4" }]);
   const kept = cli("--status", "Plots__1_1", "--phase", "queued", "--new-run");
   safe(`[key] …an existing set's name is taken at --new-run though the index renamed its frame (got ${kept.status}: ${kept.stderr.trim()})`, () => kept.status === 0);
-});
-
-console.log("[key] a legacy-named set with an open run: its run can end under the old name, then --migrate renames it:");
-await block("[key] legacy set, open run:", async () => {
-  const { cwd, dir, cli } = project();
-  writeIndex(cwd, [{ name: "Plots", id: "1:1" }, { name: "Sheds", id: "2:2" }]);
-  fs.writeFileSync(path.join(dir, "Shed.expected.json"), JSON.stringify({ schema: "designtwin/verify-expectation@2", frame: { nodeId: "2:2", name: "Sheds" }, nodes: [] }));
-  const legacyBase = path.join(dir, "Shed");
-  VR.writeStatus(legacyBase, { runId: "run-legacy", phase: "measuring", by: "agent" });
-  const fresh = cli("--status", "Shed", "--phase", "queued", "--new-run");
-  safe(`[key] --status Shed --new-run → exit 2, the open run named with how to end it (got ${fresh.status}: ${fresh.stderr.trim()})`, () =>
-    fresh.status === 2 && /Shed is a legacy-named verify set, and its run run-legacy is open \(phase measuring\)/.test(fresh.stderr) && /--status Shed --phase failed --run run-legacy/.test(fresh.stderr)
-    && readStatusFile(VR.liveStatusFile(legacyBase))?.rev === 1);
-  const mid = cli("--status", "Shed", "--phase", "measured", "--run", "run-legacy");
-  safe(`[key] --status Shed --phase measured --run <its run> (not an end) → exit 2, nothing written (got ${mid.status})`, () => mid.status === 2 && readStatusFile(VR.liveStatusFile(legacyBase))?.rev === 1);
-  const other = cli("--status", "Shed", "--phase", "failed", "--run", "run-other");
-  safe(`[key] --status Shed --phase failed --run <another run> → exit 2 (got ${other.status})`, () => other.status === 2 && readStatusFile(VR.liveStatusFile(legacyBase))?.rev === 1);
-  const w = cli("--wait", "Shed", "--run", "run-legacy", "--timeout", "0.3", "--interval", "0.1");
-  safe(`[key] --wait Shed waits on the legacy set's live status, with the --migrate note (got ${w.status}: ${w.stderr.trim()})`, () =>
-    w.status === 5 && w.stderr.includes(`wait  run run-legacy on ${VR.liveStatusFile(legacyBase)}`) && /note {2}Shed is a legacy-named verify set — once run run-legacy ends, verify-screen --migrate renames it/.test(w.stderr));
-  const wOther = cli("--wait", "Shed", "--run", "run-other", "--timeout", "0.3", "--interval", "0.1");
-  safe(`[key] --wait Shed --run <another run> → exit 2 at once, naming the open run (no run but run-legacy can be under the old name) (got ${wOther.status}: ${wOther.stderr.trim()})`, () =>
-    wOther.status === 2 && /Shed is a legacy-named verify set, and its run run-legacy is open \(phase measuring\)/.test(wOther.stderr) && !wOther.stderr.includes("wait  run"));
-  const early = cli("--migrate", "--apply");
-  safe(`[key] --migrate --apply while the run is open skips the set (got ${early.status})`, () => early.status === 1 && fs.existsSync(path.join(dir, "Shed.expected.json")));
-  const end = cli("--status", "Shed", "--phase", "failed", "--run", "run-legacy", "--detail", "verifier gone");
-  safe(`[key] --status Shed --phase failed --run run-legacy ends the run → exit 0 (got ${end.status}: ${end.stderr.trim()})`, () =>
-    end.status === 0 && readStatusFile(VR.liveStatusFile(legacyBase))?.phase === "failed");
-  const wEnded = cli("--wait", "Shed", "--run", "run-legacy", "--timeout", "5", "--interval", "0.1");
-  safe(`[key] --wait Shed --run run-legacy after the run ended → its outcome (exit 1, failed, the detail), not a --migrate refusal (got ${wEnded.status}: ${wEnded.stderr.trim()})`, () =>
-    wEnded.status === 1 && /run run-legacy failed \(rev 2, .*\): verifier gone/.test(wEnded.stderr) && /note {2}Shed is a legacy-named verify set — verify-screen --migrate renames it/.test(wEnded.stderr));
-  const mig = cli("--migrate", "--apply");
-  safe(`[key] …then --migrate --apply renames Shed to Sheds__2_2 (got ${mig.status}: ${mig.stdout.trim()} ${mig.stderr.trim()})`, () =>
-    mig.status === 0 && fs.existsSync(path.join(dir, "Sheds__2_2.expected.json")) && !fs.existsSync(path.join(dir, "Shed.expected.json")));
 });
 
 console.log("verify-screen --wait:");
@@ -959,18 +918,18 @@ await block("verify-probe --run exit 3:", async () => {
   const p = runSync(process.execPath, [PROBE_TS, "--expected", path.join(dir, "Plots__1_1.expected.json"), "--url", "http://127.0.0.1:9/", "--project", noPw, "--run", "run-x"]);
   const st = VR.readStatus(base);
   safe("probe exit 3 with --run → the first failed attempt: rev bumped, phase measuring, probeFailures 1, detail names the attempt, the user's fix and the one re-run",
-    () => p.status === 3 && st !== null && st !== "v1" && st.runId === "run-x" && st.rev === 2 && st.phase === "measuring" && st.probeFailures === 1
+    () => p.status === 3 && st !== null && st.runId === "run-x" && st.rev === 2 && st.phase === "measuring" && st.probeFailures === 1
       && st.detail === "probe exit 3 — nothing written (failed probe attempt 1 of 2: ask the user to make a renderer available, then re-run the probe once in this run)");
   safe("…stderr: 'status run run-x measuring — failed probe attempt 1 of 2: ask the user to make a renderer available, then re-run the probe once in this run (--run run-x); the next failed attempt ends it failed'",
     () => p.stderr.includes("status run run-x measuring — failed probe attempt 1 of 2: ask the user to make a renderer available, then re-run the probe once in this run (--run run-x); the next failed attempt ends it failed"));
   // the agent's own write between the two attempts keeps the count (it carries forward within the run)
   VR.writeStatus(base, { runId: "run-x", phase: "renderer-ready", by: "agent", detail: "re-running the probe" });
   const kept = VR.readStatus(base);
-  safe("…a later write of the same run carries probeFailures forward", () => kept !== null && kept !== "v1" && kept.probeFailures === 1 && kept.phase === "renderer-ready");
+  safe("…a later write of the same run carries probeFailures forward", () => kept !== null && kept.probeFailures === 1 && kept.phase === "renderer-ready");
   const p2 = runSync(process.execPath, [PROBE_TS, "--expected", path.join(dir, "Plots__1_1.expected.json"), "--url", "http://127.0.0.1:9/", "--project", noPw, "--run", "run-x"]);
   const st2 = VR.readStatus(base);
   safe("the second failed attempt (exit 3 again) → the probe ends the run itself: phase failed, probeFailures 2, rev 4, by verify-probe, exit 3",
-    () => p2.status === 3 && st2 !== null && st2 !== "v1" && st2.runId === "run-x" && st2.phase === "failed" && st2.probeFailures === 2 && st2.rev === 4 && st2.by === "verify-probe"
+    () => p2.status === 3 && st2 !== null && st2.runId === "run-x" && st2.phase === "failed" && st2.probeFailures === 2 && st2.rev === 4 && st2.by === "verify-probe"
       && st2.detail === "probe exit 3 — nothing written (failed probe attempt 2 of 2: the probe ended the run failed)");
   safe("…stderr: 'status run run-x failed — failed probe attempt 2 of 2: the probe ended the run failed (a retry is a new run: --new-run)'",
     () => p2.stderr.includes("status run run-x failed — failed probe attempt 2 of 2: the probe ended the run failed (a retry is a new run: --new-run)"));
@@ -986,13 +945,13 @@ await block("probeFailed counting:", async () => {
   VR.writeStatus(base, { runId: "run-c1", phase: "measuring", by: "verify-probe", detail: "probe exit 4 — nothing written", probeFailed: 4 });
   VR.writeStatus(base, { runId: "run-c2", phase: "measuring", by: "verify-probe", detail: "probe exit 4 — nothing written", probeFailed: 4 });
   const other = VR.readStatus(base);
-  safe("another run's failed attempt counts from 1 (the count is per run)", () => other !== null && other !== "v1" && other.runId === "run-c2" && other.probeFailures === 1 && other.phase === "measuring");
+  safe("another run's failed attempt counts from 1 (the count is per run)", () => other !== null && other.runId === "run-c2" && other.probeFailures === 1 && other.phase === "measuring");
   const plain = VR.writeStatus(base, { runId: "run-c3", phase: "measuring", by: "agent" });
   safe("a run with no failed attempt has no probeFailures", () => plain.probeFailures === undefined);
   const raw: unknown = JSON.parse(fs.readFileSync(live, "utf8"));
   fs.writeFileSync(live, JSON.stringify({ ...(typeof raw === "object" && raw !== null ? raw : {}), probeFailures: "two" }));
   const mal = VR.readStatus(base);
-  safe("a malformed probeFailures is read as none counted, never the whole status", () => mal !== null && mal !== "v1" && mal.runId === "run-c3" && mal.probeFailures === undefined);
+  safe("a malformed probeFailures is read as none counted, never the whole status", () => mal !== null && mal.runId === "run-c3" && mal.probeFailures === undefined);
   const next = VR.writeStatus(base, { runId: "run-c3", phase: "measuring", by: "verify-probe", detail: "probe exit 4 — nothing written", probeFailed: 4 });
   safe("…and the next failed attempt counts from 1", () => next.probeFailures === 1 && next.phase === "measuring");
 
@@ -1077,10 +1036,10 @@ await block("verify-probe --run current:", async () => {
   const p4 = probe("run-old3");
   const st4 = VR.readStatus(base);
   safe("--run run-old3 over run-new3, which has ended (done) → taken: exit 3, the attempt counted in run-old3 (measuring rev 2, probeFailures 1)",
-    () => p4.status === 3 && st4 !== null && st4 !== "v1" && st4.runId === "run-old3" && st4.phase === "measuring" && st4.rev === 2 && st4.probeFailures === 1);
+    () => p4.status === 3 && st4 !== null && st4.runId === "run-old3" && st4.phase === "measuring" && st4.rev === 2 && st4.probeFailures === 1);
   if (p4.status !== 3) console.log(p4.stderr);
   safe("…its status names the run it replaced (replaced {run-new3, done}, carried to the attempt write), and the probe prints one note line saying so", () =>
-    st4 !== null && st4 !== "v1" && st4.replaced?.runId === "run-new3" && st4.replaced.phase === "done"
+    st4 !== null && st4.replaced?.runId === "run-new3" && st4.replaced.phase === "done"
       && p4.stderr.split("\n").filter((l) => l.startsWith("note  run run-old3 replaced run run-new3 (ended at done, ")).length === 1);
 
   // run-new4 is queued AND ends after the `measuring` write, before the exit-3 failed-attempt write: once its `measuring`
@@ -1120,8 +1079,8 @@ await block("writeStatus replaced:", async () => {
   safe("a named run's write over no status → no replaced", () => none.rev === 1 && none.replaced === undefined);
   fs.rmSync(live);
   fs.writeFileSync(base + ".status.json", JSON.stringify({ screen: "Plots__1_1", phase: "done", detail: "by hand", at: "2026-09-29T19:22:52Z" }));
-  const overV1 = VR.writeStatus(base, { runId: "run-z", phase: "queued", by: "agent" }, { writer: { run: "named" } });
-  safe("…over an older hand-written (v1) status → no replaced", () => overV1.rev === 1 && overV1.replaced === undefined);
+  const overHand = VR.writeStatus(base, { runId: "run-z", phase: "queued", by: "agent" }, { writer: { run: "named" } });
+  safe("…over a hand-written status → no replaced", () => overHand.rev === 1 && overHand.replaced === undefined);
   fs.rmSync(base + ".status.json");
 
   // a malformed replaced is dropped on read, never the whole status
@@ -1129,7 +1088,7 @@ await block("writeStatus replaced:", async () => {
   fs.writeFileSync(live, JSON.stringify({ ...(isJsonObject(parsed) ? parsed : {}), replaced: { runId: 7, phase: "done" } }, null, 2) + "\n");
   const bad = VR.readStatus(base);
   safe("a live status with a malformed replaced → read as v2 without it (not 'no status'); isVerifyStatusV2 refuses the malformed one", () =>
-    bad !== null && bad !== "v1" && bad.runId === "run-z" && bad.replaced === undefined && !VR.isVerifyStatusV2({ ...bad, replaced: { runId: 7, phase: "done" } }));
+    bad !== null && bad.runId === "run-z" && bad.replaced === undefined && !VR.isVerifyStatusV2({ ...bad, replaced: { runId: 7, phase: "done" } }));
 
   // the CLI: --status --run over a run that ended prints the note, and the durable copy `done` publishes keeps replaced
   VR.writeStatus(base, { runId: "run-z", phase: "blocked", by: "agent", detail: "blocked on permissions" });
@@ -1181,7 +1140,7 @@ await block("verify-probe own run:", async () => {
   const id2 = ownLine(p2.stderr);
   const st2 = VR.readStatus(base);
   safe("after that run ended → its own run: a new id on stderr ('run    <id> — this probe's own'), `measuring` then `failed` 'probe exit 3 — nothing written' (rev 2, by verify-probe); exit 3",
-    () => p2.status === 3 && /^\d{8}T\d{6}Z-[0-9a-f]{6}$/.test(id2) && st2 !== null && st2 !== "v1" && st2.runId === id2 && st2.phase === "failed" && st2.rev === 2
+    () => p2.status === 3 && /^\d{8}T\d{6}Z-[0-9a-f]{6}$/.test(id2) && st2 !== null && st2.runId === id2 && st2.phase === "failed" && st2.rev === 2
       && st2.by === "verify-probe" && st2.detail === "probe exit 3 — nothing written");
   if (p2.status !== 3) console.log(p2.stderr);
   safe("…the ended run is never reopened: nothing about run-v changed but that the live status now holds the new run; nothing published into design/verify", () =>
@@ -1191,13 +1150,13 @@ await block("verify-probe own run:", async () => {
   const id3 = ownLine(p3.stderr);
   const st3 = VR.readStatus(base);
   safe("…the re-run after its own run failed → another new run (a different id), failed rev 2 in turn", () =>
-    p3.status === 3 && id3 !== "" && id3 !== id2 && st3 !== null && st3 !== "v1" && st3.runId === id3 && st3.phase === "failed" && st3.rev === 2);
+    p3.status === 3 && id3 !== "" && id3 !== id2 && st3 !== null && st3.runId === id3 && st3.phase === "failed" && st3.rev === 2);
   // no Playwright at all: exit 3 before the first status write — no run is started for it
   const beforeNone = fs.readFileSync(live, "utf8");
   const p4 = probe(noPw);
   safe("no Playwright resolvable → exit 3 before the run's first write: no `run` line, the status byte-identical", () => p4.status === 3 && ownLine(p4.stderr) === "" && fs.readFileSync(live, "utf8") === beforeNone);
   safe("its own run records who started it: ownRun {pid of that probe, this host, startedAt} — carried to its `failed` write", () =>
-    st3 !== null && st3 !== "v1" && st3.ownRun?.pid === (p3.pid ?? -1) && st3.ownRun.host === os.hostname() && !Number.isNaN(Date.parse(st3.ownRun.startedAt)));
+    st3 !== null && st3.ownRun?.pid === (p3.pid ?? -1) && st3.ownRun.host === os.hostname() && !Number.isNaN(Date.parse(st3.ownRun.startedAt)));
 });
 
 // how a probe's own run ends: a throw, a stop signal, and (SIGKILL) the next probe that finds its pid gone
@@ -1218,7 +1177,7 @@ await block("verify-probe own run left open:", async () => {
   const args = (project: string): string[] => [PROBE_TS, "--expected", path.join(dir, "Plots__1_1.expected.json"), "--url", "http://127.0.0.1:9/", "--project", project];
   const throws = fakeProject("() => { throw new Error('fake'); }");
   const ownLine = (stderr: string): string => /^run {4}(\S+) — this probe's own \(no --run\)/m.exec(stderr)?.[1] ?? "";
-  const st = (): VR.VerifyStatusV2 | null => { const s = VR.readStatus(base); return s !== null && s !== "v1" ? s : null; };
+  const st = (): VR.VerifyStatusV2 | null => { const s = VR.readStatus(base); return s !== null ? s : null; };
 
   // a throw after `measuring` (a browser whose context cannot be opened for a reason that is not the browser being gone): exit 1, run failed
   const boom = fakeProject("async () => ({ version: () => '1.0', close: async () => {}, newBrowserCDPSession: async () => { throw new Error('no cdp'); }, " +
@@ -1335,7 +1294,7 @@ await block("writeStatus own run over another's:", async () => {
   const readBad = VR.readStatus(base);
   const refusedBad = ((): unknown => { try { VR.writeStatus(base, { runId: "run-b2", phase: "measuring", by: "verify-probe" }, { writer: { run: "own" } }); return null; } catch (e) { return e; } })();
   safe("a live status with a malformed ownRun → read as v2 without it (not 'no status'); the next probe without --run is refused in the verifier wording", () =>
-    readBad !== null && readBad !== "v1" && readBad.runId === "run-bad" && readBad.ownRun === undefined && refusedBad instanceof VR.RunOpen && /that run's verifier passes --run run-bad/.test(refusedBad.message));
+    readBad !== null && readBad.runId === "run-bad" && readBad.ownRun === undefined && refusedBad instanceof VR.RunOpen && /that run's verifier passes --run run-bad/.test(refusedBad.message));
 
   // the published copy carries no pid or host: the project commits it
   const withOwn = VR.writeStatus(base, { runId: "run-pub", phase: "done", by: "verify-probe", ownRun: own(process.pid) });
@@ -1406,7 +1365,7 @@ function probeFiles(dir: string, during?: () => void): { write: () => { measured
     calls: () => n, file,
   };
 }
-const v2 = (base: string): VR.VerifyStatusV2 | null => { const s = VR.readStatus(base); return s !== null && s !== "v1" ? s : null; };
+const v2 = (base: string): VR.VerifyStatusV2 | null => { const s = VR.readStatus(base); return s !== null ? s : null; };
 /** a stop hook that records how it is armed and disarmed */
 function stopHook(): VR.StopHook & { arms: number; disarms: number; fire(detail: string): void } {
   let stop: ((detail: string) => void) | null = null;

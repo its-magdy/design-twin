@@ -331,8 +331,8 @@ check("the frozen row on stderr as the probe words it: 'drive 70:45 on_click →
 const sF = status(FREEZE.base);
 const mFile = abs(FREEZE.base + ".measured.json");
 const mBytes = fs.existsSync(mFile) ? fs.readFileSync(mFile) : null;
-check(`the run's status after the freeze: measured, by verify-probe, rev 3 (starting → measuring → measured), its measuredSha256 the measured file's bytes and its time not before that file's (saw ${sF === null || sF === "v1" ? String(sF) : `${sF.phase} rev ${sF.rev}`})`,
-  runF !== "" && sF !== null && sF !== "v1" && sF.runId === runF && sF.phase === "measured" && sF.by === "verify-probe" && sF.rev === 3 && mBytes !== null
+check(`the run's status after the freeze: measured, by verify-probe, rev 3 (starting → measuring → measured), its measuredSha256 the measured file's bytes and its time not before that file's (saw ${sF === null ? "none" : `${sF.phase} rev ${sF.rev}`})`,
+  runF !== "" && sF !== null && sF.runId === runF && sF.phase === "measured" && sF.by === "verify-probe" && sF.rev === 3 && mBytes !== null
   && sF.measuredSha256 === crypto.createHash("sha256").update(mBytes).digest("hex") && Date.parse(sF.at) >= Math.floor(fs.statSync(mFile).mtimeMs));
 // the run's own copy of the expectation (the same bytes: the measured file's expectationSha256 names it), the report beside it
 const cF = await vs(["--compare", FREEZE.expected, FREEZE.base + ".measured.json", "--out", FREEZE.dir]);

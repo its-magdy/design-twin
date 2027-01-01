@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { variableResolver, defaultModeName, baseValue, readColour, type ModeRequest, type VariableSource } from "../design-to-code/variable-resolve.ts";
+import { variableResolver, defaultModeName, baseValue, type ModeRequest, type VariableSource } from "../design-to-code/variable-resolve.ts";
 import { toCSS, main as tokensMain } from "../design-to-code/tokens.ts";
 import { toNative } from "../design-to-code/tokens-native.ts";
 import { buildTokens } from "../design-to-code/plan-skeleton.ts";
@@ -187,7 +187,6 @@ console.log("composed — a colour plus a separate 0–100 opacity is ONE colour
     check(`[composed] ${r.what}`, (r.alpha === null ? c === null : near(c?.a, r.alpha) && c?.r === 255 && c.g === 0) && vars.resolve(v).value === r.hex);
   }
   check("[number] a number, or a string-number FLOAT; null for anything else", vars.number(vars.target("Op60")) === 60 && vars.number(vars.target("OpText")) === 40 && vars.number(vars.target("Red")) === null);
-  check("[colour] the legacy {r,g,b,a} spelling (0–1 channels) is a colour too", (() => { const c = readColour({ r: 1, g: 0.5, b: 0, a: 0.5 }); return !!c && c.r === 255 && c.g === 127.5 && c.a === 0.5; })());
 }
 
 // ---------------------------------------------------------------- every caller gives the same answer

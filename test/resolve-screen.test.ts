@@ -367,8 +367,8 @@ console.log("\nresolve-screen — a non-root dir says so; <Layer>__<a>_<b> basen
     fs.mkdirSync(verify, { recursive: true });
     fs.writeFileSync(path.join(verify, "JetRoles.expected.json"), JSON.stringify({ frame: { nodeId: "7314:87192", name: "positions " } }));
     const legacy = cliIn(proj, FIXTURE, "Jet Roles");
-    ok(`a legacy-named set of the node: the stem is still the derived one, and a note names the set and --migrate (got ${JSON.stringify(legacy.out.split("\n")[1])}; ${legacy.err.trim()})`,
-      legacy.out.split("\n")[1] === "stem positions___7314_87192" && /legacy-named verify set\(s\) of this node: JetRoles — verify-screen --migrate renames them to positions___7314_87192/.test(legacy.err));
+    ok(`a set of the node named outside the grammar: the stem is still the derived one (got ${JSON.stringify(legacy.out.split("\n")[1])}; ${legacy.err.trim()})`,
+      legacy.out.split("\n")[1] === "stem positions___7314_87192");
     fs.rmSync(path.join(verify, "JetRoles.expected.json"));
     fs.writeFileSync(path.join(verify, "Jet_Roles__7314_87192.expected.json"), JSON.stringify({ frame: { nodeId: "7314:87192", name: "Jet Roles" } }));
     const renamed = cliIn(proj, FIXTURE, "7314:87192");

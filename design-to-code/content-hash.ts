@@ -115,26 +115,10 @@ function planHash(plan: object | null | undefined): string {
   delete copy.status; delete copy.waivers; delete copy.descopes; delete copy.verification;
   return sha256Hex(JSON.stringify(copy)).slice(0, 16);
 }
-// The older formula: `verification` minus only `verification.hook`. Still ACCEPTED (hookHashOf) so no plan the hook
-// closed under it reopens on upgrade.
-function legacyPlanHash(plan: object | null | undefined): string {
-  const copy: Record<string, unknown> = structuredClone({ ...(plan || {}) });
-  delete copy.status; delete copy.waivers; delete copy.descopes;
-  if (isRecord(copy.verification)) {
-    const v: Record<string, unknown> = { ...copy.verification };
-    delete v.hook;
-    if (Object.keys(v).length) copy.verification = v; else delete copy.verification;
-  }
-  return sha256Hex(JSON.stringify(copy)).slice(0, 16);
-}
-// Which formula a hook record's planHash matches the plan under: "current", "legacy" (the older one — still accepted;
-// a writer that touches `verification` re-stamps it with planHash first, or its own write would reopen the plan) or
-// null (neither: the plan changed after the hook's check, or no planHash was recorded).
-function hookHashOf(hook: { planHash?: unknown } | null | undefined, plan: object | null | undefined): "current" | "legacy" | null {
-  const h = hook && typeof hook.planHash === "string" ? hook.planHash : null;
-  if (h === null) return null;
-  if (h === planHash(plan)) return "current";
-  return h === legacyPlanHash(plan) ? "legacy" : null;
+// Whether a hook record's planHash is the plan's now (false: the plan changed after the hook's check, or no planHash was
+// recorded).
+function hookHashMatches(hook: { planHash?: unknown } | null | undefined, plan: object | null | undefined): boolean {
+  return !!hook && typeof hook.planHash === "string" && hook.planHash === planHash(plan);
 }
 
 // Asset identity: "is this rendered image the asset the design placed here?" answered by content, whatever the file is
@@ -176,4 +160,4 @@ function assetIdentity(content: Uint8Array): string | null {
   return content.length ? `b:${sha256Hex(content).slice(0, 16)}` : null;
 }
 
-export { assetGeometry, assetIdentity, svgIdentity, stripPullTimes, exportContentSha256, fileHashes, planCodeFiles, planCodeSkipped, planCodeSkippedNote, planHash, legacyPlanHash, hookHashOf };
+export { assetGeometry, assetIdentity, svgIdentity, stripPullTimes, exportContentSha256, fileHashes, planCodeFiles, planCodeSkipped, planCodeSkippedNote, planHash, hookHashMatches };

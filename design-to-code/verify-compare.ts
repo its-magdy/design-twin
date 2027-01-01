@@ -401,11 +401,10 @@ export interface CompareOptions {
   /** where measured.visual.diff is now (the CLI resolves it beside the measured file when the recorded path is gone) */
   visualDiff?: { path: string; exists: boolean } | null;
   /** the set's run status (the CLI reads its one status base, beside the expectation) — an unfinished run, or one naming
-   *  another measured file, makes the verdict incomplete. A v1 (hand-written) status is never trusted, never judged. null = looked
+   *  another measured file, makes the verdict incomplete. null = looked
    *  for and none found: a measured file naming its runId is then unrecorded; undefined = not looked for. `screen` = the
-   *  set's name the CLI keyed the status by (basename of its base) — the name the advice's --status commands use: a
-   *  migrated set's status still says its old name in `status.screen` */
-  status?: { file: string; status: VerifyStatusV2 | "v1"; screen?: string } | null;
+   *  set's name the CLI keyed the status by (basename of its base) — the name the advice's --status commands use */
+  status?: { file: string; status: VerifyStatusV2; screen?: string } | null;
   /** the plan for this frame as --compare uses it (plan-binding.ts resolvePlan; absent = none): its waivers[] (a matching
    *  delta is accepted, still listed), descopes[] (a matching interaction leaves the graded set), anchors{} (`foldedInto`
    *  takes a layout-only wrapper out of the denominator) and navigate[] (against measured.reach); the sections that bound
@@ -2750,7 +2749,7 @@ function componentsAbsentOf(g: Pick<Graded, "comps" | "bySet">): Pick<Graded, "c
 /** the run's integrity (another or no expectation, other code, an unfinished run, another measured file) — ranked first in the verdict */
 function runIntegrity(cx: CompareCtx): Pick<Graded, "st" | "integrity" | "measuredRun"> {
   const { measured, opts } = cx;
-  const st = opts.status && opts.status.status !== "v1" ? opts.status.status : null;
+  const st = opts.status ? opts.status.status : null;
   // the measured file bound to the expectation on disk and to the run beside it (report-freshness.ts)
   const bound = bindMeasured({ expectationSha256: opts.expectationSha256, measured, measuredSha256: opts.measuredSha256, run: st });
   const has = (k: MeasuredReason["kind"]): MeasuredReason | undefined => bound.find((r) => r.kind === k);
@@ -2769,7 +2768,7 @@ function runIntegrity(cx: CompareCtx): Pick<Graded, "st" | "integrity" | "measur
     integrity.push(`the page was measured in ${emulationText(measured.emulate)}, but the expectation asks for ${emulationText(cx.expectation.emulate)}: re-measure`);
   // the code on disk is not (or cannot be shown to be) the code these numbers were read from
   for (const r of opts.codeReasons ?? []) integrity.push(codeText(r));
-  // a measured file that names its run, beside no status of that run (none found, a v1 file, another run's) —
+  // a measured file that names its run, beside no status of that run (none found, another run's) —
   // nothing recorded it as that run's (the probe's status write was refused, or another run has started since).
   // Only when compare looked for one (opts.status null or set; undefined = an in-process caller that passed none).
   const measuredRun = typeof measured.runId === "string" && measured.runId ? measured.runId : undefined;
@@ -2778,7 +2777,7 @@ function runIntegrity(cx: CompareCtx): Pick<Graded, "st" | "integrity" | "measur
   const S = screen !== undefined ? shellArg(screen) : "<Layer>__<id>";
   if (measuredRun !== undefined && opts.status !== undefined && (st === null || has("other-run"))) {
     integrity.push(`the measured file was taken in run ${measuredRun}, but ` +
-      `${st ? `${opts.status ? opts.status.file : "the status"} is run ${st.runId}` : opts.status && opts.status.status === "v1" ? `${opts.status.file} is an older hand-written status` : "no status file was found"} ` +
+      `${st ? `${opts.status ? opts.status.file : "the status"} is run ${st.runId}` : "no readable status file was found"} ` +
       `— ${INTEGRITY_PHRASES.unrecorded}; ` +
       // a run still open is the current one (never record this file over it). Beside an ended run, measure again: a
       // record of this run replaces that run in the status, and nothing here tells whether this run itself ended (a
@@ -3123,7 +3122,6 @@ function evidenceInputs(
   const buildRaw: unknown = measured.build;
   const buildNow = isBuildIdentity(buildRaw) ? buildRaw : undefined;
   if (buildRaw !== undefined && !buildNow && !inputNotes.some((n) => n.startsWith("measured.build "))) inputNotes.push("measured.build is not a build identity; ignored (build: unknown)");
-  if (opts.status && opts.status.status === "v1") inputNotes.push(`${opts.status.file} is an older hand-written status (no run id, no shas) — not checked; write it with verify-screen --status`);
   // the run the measured file names, else the run whose status beside it records this very file (its sha) — never a
   // run the file is not part of
   const runId = measuredRun ?? (st && st.measuredSha256 !== undefined && st.measuredSha256 === opts.measuredSha256 ? st.runId : undefined);

@@ -169,13 +169,7 @@ function framePosition(n: IrNode, frame: Partial<VerifyFrame> | null | undefined
 
 // Children that take part in the parent's flow: visible and not absolutely positioned.
 const inFlowChildren = (n: IrNode): IrNode[] => (Array.isArray(n.children) ? n.children : []).filter((c) => c && !c.hidden && !c.absolute);
-// `grow` is a number in the producer; `=== true` is an older export's spelling, still read.
-interface LegacyGrow { grow?: number | boolean; heightMode?: IrNode["heightMode"]; widthMode?: IrNode["widthMode"] }
-const growsAlong = (c: IrNode, dir: string): boolean => { const lc: LegacyGrow = c; return lc.grow === 1 || lc.grow === true || (dir === "column" ? lc.heightMode === "fill" : lc.widthMode === "fill"); };
-
-// the older layout spelling (itemSpacing, paddingTop/Right/Bottom/Left) is still read beside the producer's gap/padding[].
-interface LegacyLayout extends LayoutSpec { itemSpacing?: number; paddingTop?: number; paddingRight?: number; paddingBottom?: number; paddingLeft?: number }
-const PAD_KEYS = ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"] as const;
+const growsAlong = (c: IrNode, dir: string): boolean => c.grow === 1 || (dir === "column" ? c.heightMode === "fill" : c.widthMode === "fill");
 
 // per FIXED axis (no widthMode/heightMode for it), padding the design cannot show: padding + in-flow content
 // (sum + gaps on the main axis — the largest child when the list wraps — the largest child on the counter axis, or
@@ -215,15 +209,15 @@ function trackGap(L: LayoutSpec, dir: "row" | "column"): number {
 }
 
 /** a layout's padding as [top, right, bottom, left] (0 where unstated) */
-function padOf(L: LegacyLayout): number[] {
-  const pad = Array.isArray(L.padding) ? L.padding.slice(0, 4) : PAD_KEYS.map((k) => L[k]);
+function padOf(L: LayoutSpec): number[] {
+  const pad = Array.isArray(L.padding) ? L.padding.slice(0, 4) : [];
   return [0, 1, 2, 3].map((i) => { const v = pad[i]; return typeof v === "number" ? v : 0; });
 }
 /** The size of a box's in-flow content along one axis, padding excluded: the children and gaps along the main axis, the
  *  largest child across it. A WRAPPING list's main axis is its largest child (its padding sets the wrap point); its
  *  counter axis holds the stacked lines (wrapLines) when the main size is known. null = not computable (no box, a grid or
  *  absolute layout, no in-flow child, a child with no size). */
-function contentExtent(n: IrNode, L: LegacyLayout, ax: "x" | "y"): number | null {
+function contentExtent(n: IrNode, L: LayoutSpec, ax: "x" | "y"): number | null {
   const b = n.box;
   if (!b || L.display === "grid" || L.mode === "absolute") return null;
   const dir = L.flexDirection === "column" ? "column" : "row";
@@ -231,7 +225,7 @@ function contentExtent(n: IrNode, L: LegacyLayout, ax: "x" | "y"): number | null
   const sizes = flow.map((c) => (c.box ? (ax === "x" ? c.box.w : c.box.h) : undefined));
   if (!flow.length || !sizes.every(num)) return null;
   const spaced = L.justifyContent === "space-between" || L.justifyContent === "space-evenly" || L.justifyContent === "space-around";
-  const g = !spaced && typeof L.gap === "number" ? L.gap : typeof L.itemSpacing === "number" && !spaced ? L.itemSpacing : 0;
+  const g = !spaced && typeof L.gap === "number" ? L.gap : 0;
   const main = (dir === "row") === (ax === "x");
   const wraps = L.flexWrap === "wrap";
   if (main && !wraps) return sizes.reduce((s, v) => s + v, 0) + g * Math.max(0, flow.length - 1);
@@ -245,7 +239,7 @@ function contentExtent(n: IrNode, L: LegacyLayout, ax: "x" | "y"): number | null
   return Math.max(...sizes);
 }
 
-function paddingNotShown(n: IrNode, L: LegacyLayout, pad: readonly number[]): Array<{ sides: PadSide[]; why: string }> {
+function paddingNotShown(n: IrNode, L: LayoutSpec, pad: readonly number[]): Array<{ sides: PadSide[]; why: string }> {
   const b = n.box;
   if (!b || L.display === "grid" || L.mode === "absolute") return [];
   const dir = L.flexDirection === "column" ? "column" : "row";
@@ -654,22 +648,20 @@ function expectRadius({ n, spec, skip, paints }: NodeSpecCtx): void {
 /** the auto-layout gap and padding — never compared on an exported asset leaf, whose inset is baked into the file */
 function expectLayout(x: NodeSpecCtx): void {
   const { n, skip } = x;
-  const L: LegacyLayout | undefined = n.layout;
+  const L: LayoutSpec | undefined = n.layout;
   // an asset/geometry/assetSkipped leaf is one exported image — whatever padding/gap an older export inferred for it is
   // the inset already baked into the file (current exports carry no `layout` on such a leaf). Never compared.
   if (L && typeof L === "object" && (n.asset || n.geometry || n.assetSkipped)) {
     const BAKED = "inset baked into the exported asset";
-    const g = typeof L.gap === "number" ? L.gap : typeof L.itemSpacing === "number" ? L.itemSpacing : undefined;
-    if (g !== undefined) skip("gap", g, BAKED);
-    const pad = Array.isArray(L.padding) ? L.padding.slice(0, 4) : PAD_KEYS.some((k) => typeof L[k] === "number") ? PAD_KEYS.map((k) => L[k]) : null;
+    if (typeof L.gap === "number") skip("gap", L.gap, BAKED);
+    const pad = Array.isArray(L.padding) ? L.padding.slice(0, 4) : null;
     if (pad && pad.some((v) => typeof v === "number" && v !== 0)) skip("padding", pad.map((v) => (typeof v === "number" ? v : 0)), BAKED);
   } else if (L && typeof L === "object" && x.capture && L.inferred) {
     // verify after write: a frame the capture wrote without auto-layout, whose layout Figma inferred — its gap and padding
     // are Figma's reading of where the children sit, which their positions are compared for instead
     const INFERRED = "an inferred layout (the frame has no auto-layout): its gap and padding are a reading of the children's positions, which are compared instead";
-    const g = typeof L.gap === "number" ? L.gap : typeof L.itemSpacing === "number" ? L.itemSpacing : undefined;
-    if (g !== undefined) skip("gap", g, INFERRED);
-    const pad = Array.isArray(L.padding) ? L.padding.slice(0, 4) : PAD_KEYS.some((k) => typeof L[k] === "number") ? PAD_KEYS.map((k) => L[k]) : null;
+    if (typeof L.gap === "number") skip("gap", L.gap, INFERRED);
+    const pad = Array.isArray(L.padding) ? L.padding.slice(0, 4) : null;
     if (pad && pad.some((v) => typeof v === "number" && v !== 0)) skip("padding", pad.map((v) => (typeof v === "number" ? v : 0)), INFERRED);
   } else if (L && typeof L === "object") {
     expectGap(x, L);
@@ -677,9 +669,9 @@ function expectLayout(x: NodeSpecCtx): void {
   }
 }
 /** the stored gap, when it separates laid-out children (otherwise it is auto-layout slack, listed with why) */
-function expectGap({ n, spec, skip }: NodeSpecCtx, L: LegacyLayout): void {
-  const g = typeof L.gap === "number" ? L.gap : typeof L.itemSpacing === "number" ? L.itemSpacing : undefined;
-  if (g !== undefined) {
+function expectGap({ n, spec, skip }: NodeSpecCtx, L: LayoutSpec): void {
+  const g = L.gap;
+  if (typeof g === "number") {
     // A stored gap is only a GAP when it separates laid-out children. Three shapes where it is not
     // (real pulls showed `gap 200 → 16`, `gap 146`, `gap 160` that were all Figma auto-layout slack):
     const dir = L.flexDirection === "column" ? "column" : "row";
@@ -699,10 +691,8 @@ function expectGap({ n, spec, skip }: NodeSpecCtx, L: LegacyLayout): void {
   }
 }
 /** the padding (top, right, bottom, left), less the sides the design cannot show (paddingSkip) */
-function expectPadding({ n, spec, skip }: NodeSpecCtx, L: LegacyLayout): void {
-  let pad: Array<number | undefined> | null = null;
-  if (Array.isArray(L.padding)) pad = L.padding.slice(0, 4);
-  else if (PAD_KEYS.some((k) => typeof L[k] === "number")) pad = PAD_KEYS.map((k) => L[k]);
+function expectPadding({ n, spec, skip }: NodeSpecCtx, L: LayoutSpec): void {
+  const pad = Array.isArray(L.padding) ? L.padding.slice(0, 4) : null;
   if (pad && pad.some((v) => typeof v === "number" && v !== 0)) {
     const p4 = pad.map((v) => (typeof v === "number" ? v : 0));
     // padding that cannot show on a FIXED axis is not compared there (paddingSkip + a notComparable row per axis)

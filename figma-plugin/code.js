@@ -11538,12 +11538,7 @@
     n.setPluginData(SPEC_DATA, JSON.stringify(ownSpec(spec)));
     n.setPluginData(PARENT_DATA, n.parent ? n.parent.id : "");
   }
-  function ownership(n, key) {
-    if (!key || n.getPluginData(KEY_DATA) !== key) return "foreign";
-    const id = n.getPluginData(ID_DATA);
-    return id === n.id ? "ours" : id === "" ? "legacy" : "foreign";
-  }
-  var keyBuilt = (n, key) => ownership(n, key) !== "foreign";
+  var keyBuilt = (n, key) => key !== "" && n.getPluginData(KEY_DATA) === key && n.getPluginData(ID_DATA) === n.id;
   function readIndex(key) {
     return figma.root.getPluginData(indexEntry(key));
   }
@@ -18428,32 +18423,6 @@
     }
     return null;
   }
-  function legacyIn(n, key) {
-    const own4 = ownership(n, key);
-    if (own4 === "legacy") return n;
-    if (own4 === "foreign" || n.type === "INSTANCE" || !("children" in n)) return null;
-    for (const c of n.children) {
-      const l = legacyIn(c, key);
-      if (l) return l;
-    }
-    return null;
-  }
-  function upgradeStamps(plan, key, changes) {
-    const todo = [];
-    const walk2 = (n, top) => {
-      const own4 = ownership(n, key);
-      if (own4 === "foreign") return;
-      if (!top && n.getPluginData(SPEC_DATA) !== "") return;
-      if (own4 === "legacy") todo.push(n);
-      if (n.type !== "INSTANCE" && "children" in n) for (const c of n.children) walk2(c, false);
-    };
-    for (const k of plan.kept) walk2(k.ref, true);
-    if (!todo.length) return;
-    changes.push({ applied: {}, kind: "stored spec", what: "the node ids stamped on an earlier result", restore() {
-      for (const n of todo) if (!n.removed) n.setPluginData(ID_DATA, "");
-    } });
-    for (const n of todo) n.setPluginData(ID_DATA, n.id);
-  }
   function recordFrames(plan, frames, changes) {
     const todo = [];
     for (const { ref: n } of plan.kept) {
@@ -18614,16 +18583,6 @@
         const inside = o ? editedBelow(o, styleOf2, held2) : 0;
         if (lost.length || inside || links) loses.set(i, { lost, inside, ...links });
       }
-      const legacy = [];
-      for (const b of plan.builds) {
-        const l = b.replaces ? legacyIn(b.replaces, key) : null;
-        if (b.replaces && l) bad(b.path + ": " + label8(b.replaces) + " is built anew (its type, component, font or a dropped property changed), but " + label8(l) + " was stamped by an earlier version of the plugin that did not record node ids, so it cannot be told from a copy the designer made of it; delete it in Figma, then send the spec again");
-      }
-      plan.removals = plan.removals.filter((r) => {
-        if (!legacyIn(r, key)) return true;
-        legacy.push(r);
-        return false;
-      });
       const goes = /* @__PURE__ */ new Set();
       for (const r of goingOf(plan)) for (const n of layersTaken(r)) goes.add(n.id);
       const moved = strays(old, t.spec, plan);
@@ -18643,7 +18602,7 @@
       }
       for (const m of lockProblems(plan)) bad(what + ": " + m);
       const unreadable = variantNamesProblem(root, plan, ops.slice(0, index));
-      if (unreadable !== null) bad(what + ": " + unreadable + (legacy.length ? " (" + legacy.slice(0, 3).map(label8).join(", ") + (legacy.length > 1 ? " are" : " is") + " no longer in the spec, but left in place: made by an earlier version of the plugin that recorded no ids; delete what may go in Figma)" : ""));
+      if (unreadable !== null) bad(what + ": " + unreadable);
       const owner = root;
       const defs = comp && owner.type !== "FRAME" ? planDefs(owner, old.spec, t.spec, plan.kept, t.refs, bad) : null;
       if (defs) {
@@ -18683,7 +18642,7 @@
         p.refs = t.refs;
         patches.set(i, p);
       }
-      if (problems.length === before) t.update = { key, root, plan, patches, carried, loses, goes, strayed: moved.said, frames: framesOf(old), ...comp && defs ? { component: { name: comp.name, defs } } : {}, ...legacy.length ? { notRemoved: legacy } : {} };
+      if (problems.length === before) t.update = { key, root, plan, patches, carried, loses, goes, strayed: moved.said, frames: framesOf(old), ...comp && defs ? { component: { name: comp.name, defs } } : {} };
     }
     return { problems };
   }
@@ -18877,7 +18836,6 @@
         if (!old) continue;
         const ids = /* @__PURE__ */ new Set();
         const plan = planUpdate(old, checked.expanded);
-        plan.removals = plan.removals.filter((r) => !legacyIn(r, key));
         const defs = comp && root.type !== "FRAME" ? planDefs(root, old.spec, checked.expanded, plan.kept, null, () => {
         }) : null;
         if (defs) {
@@ -19101,16 +19059,15 @@
     }
   }
   function restamp2(stamps, key, changes) {
-    const was = stamps.map((s) => [s.ref, s.ref.getPluginData(SPEC_DATA), s.ref.getPluginData(ID_DATA), s.ref.getPluginData(PARENT_DATA)]);
+    const was = stamps.map((s) => [s.ref, s.ref.getPluginData(SPEC_DATA), s.ref.getPluginData(PARENT_DATA)]);
     changes.push({
       applied: {},
       kind: "stored spec",
       what: "the spec stored on " + stamps.length + " node(s)",
       // A node deleted since took its stored spec with it: nothing to put back on it (its fields throw when read).
       restore() {
-        for (const [n, v, id, at3] of was) if (!n.removed) {
+        for (const [n, v, at3] of was) if (!n.removed) {
           n.setPluginData(SPEC_DATA, v);
-          n.setPluginData(ID_DATA, id);
           n.setPluginData(PARENT_DATA, at3);
         }
       }
@@ -19201,9 +19158,9 @@
         stillInDocument(n);
         placeAgain(n, b.spec);
         still();
-        const kept2 = [...c.words !== void 0 ? ["the words " + quoted2(c.words)] : [], ...c.colour ? ["the colour"] : [], ...c.name !== void 0 ? ["the name"] : []];
+        const kept = [...c.words !== void 0 ? ["the words " + quoted2(c.words)] : [], ...c.colour ? ["the colour"] : [], ...c.name !== void 0 ? ["the name"] : []];
         const links = linksReply(u.loses.get(i));
-        t.landed.push(b.path + ": " + label8(n) + " was built anew (" + (b.why || "it changed") + ")" + (kept2.length ? " with " + listed3(kept2) + " the designer had given it by hand" : "") + (c.lost ? (kept2.length ? "; " : ", and ") + "what they had set by hand is not on it: " + listed3(c.lost) : "") + (links ? (kept2.length || c.lost ? "; " : ", and ") + links : ""));
+        t.landed.push(b.path + ": " + label8(n) + " was built anew (" + (b.why || "it changed") + ")" + (kept.length ? " with " + listed3(kept) + " the designer had given it by hand" : "") + (c.lost ? (kept.length ? "; " : ", and ") + "what they had set by hand is not on it: " + listed3(c.lost) : "") + (links ? (kept.length || c.lost ? "; " : ", and ") + links : ""));
       } else {
         const l = u.loses.get(i);
         const hand = l && byHand2(l) ? "what the designer had set by hand " + lossWhere(l).replace(/\bit\b/g, "the old one") + " is not on it" : "";
@@ -19228,7 +19185,6 @@
       restamp2(plan.stamps, key, changes);
     }
     consent2();
-    upgradeStamps(plan, key, changes);
     recordFrames(plan, u.frames, changes);
     let props = /* @__PURE__ */ new Map();
     let rewired = 0;
@@ -19275,8 +19231,6 @@
     if (plan.builds.length) applied.created = createdCount(made2);
     const removed = removalCount(u);
     if (removed) applied.removed = removed;
-    const kept = (u.notRemoved || []).filter((n) => inDocument(n));
-    if (kept.length) applied.notRemoved = kept.map((n) => n.id);
     const reordered = plan.orders.filter((o) => o.order.every((e) => "ref" in e)).length;
     if (reordered) applied.reordered = reordered;
     const handles = {};
@@ -19286,7 +19240,7 @@
     const dropped = u.component ? u.component.defs.remove.length : 0;
     if (u.component) componentReply(applied, u.component.name, props, rewired);
     if (dropped && u.component) applied.propsRemoved = u.component.defs.remove.map((r) => r.name);
-    if (!changed.length && !plan.builds.length && !removed && !plan.orders.length && !applied.handles && !props.size && !rewired && !dropped && !kept.length) applied.unchanged = true;
+    if (!changed.length && !plan.builds.length && !removed && !plan.orders.length && !applied.handles && !props.size && !rewired && !dropped) applied.unchanged = true;
     return applied;
   }
 
