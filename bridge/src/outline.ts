@@ -79,6 +79,10 @@ const SPECIAL = new Set(["type", "name", "id", "children", "x", "y", "box", "wid
 // Fields a section row shows itself, so its "Not shown" line does not list them.
 const SECTION_ROW = new Set(["type", "name", "id", "children", "box", "text"]);
 const LAYOUT_TEXT_CHARS = 40;
+// A `key=value` shorter than this stays on its line however often it repeats: a reference to it would save a character or two.
+const HOIST_FIELD_CHARS = 12;
+// What could not be read is said on the node's own line, never behind a reference.
+const ON_LINE = new Set(["unreadable", "propsUnreadable"]);
 const AUTO_NAME = /^(Frame|Group|Rectangle|Ellipse|Vector|Line|Text|Instance|Component|Polygon|Star|Slice|Section) \d+$/;
 
 // A root that lies on its page: the header's `page=` already names the holder, so the line does not say it again (a read
@@ -216,7 +220,8 @@ function nodeParts(n: IrNode, level: OutlineLevel): Part[] {
 
   for (const [key, value] of Object.entries(n)) {
     if (SPECIAL.has(key) || value === undefined || !isShownAt(key, level) || saidInHeader(key, value)) continue;
-    parts.push(value === true ? key : key + "=" + flow(value));
+    const field = value === true ? key : key + "=" + flow(value);
+    parts.push(field.length < HOIST_FIELD_CHARS || ON_LINE.has(key) ? field : { kind: "P", value: field });
   }
   return parts;
 }
@@ -312,8 +317,8 @@ function header(src: OutlineSource, level: OutlineLevel, opts: OutlineOptions, c
     if (listed < warnings.length) out.push(`Warnings not listed: ${warnings.length - listed} more, in the JSON's manifest.warnings.`);
   }
   const extras: string[] = [];
-  if (src.variableCount) extras.push(`${src.variableCount} variables (token names are on the nodes; values are in the JSON)`);
-  if (src.assetCount) extras.push(`${src.assetCount} assets (no bytes here; writeToDisk:true or a CLI pull writes them)`);
+  if (src.variableCount) extras.push(`${src.variableCount} variables (names on the nodes, values in the JSON)`);
+  if (src.assetCount) extras.push(`${src.assetCount} assets (bytes only in a write to disk)`);
   if (s.measurements && s.measurements.length) extras.push(`${s.measurements.length} measurements`);
   if (s.pageSettings) extras.push("its page's backgrounds (pageSettings: " + (["background", "prototypeBackground"] as const).filter((k) => s.pageSettings?.[k]).join(", ") + ")");
   if (extras.length) out.push("Also in the export: " + extras.join("; ") + ".");
@@ -333,9 +338,9 @@ function treeLevel(src: OutlineSource, level: "full" | "layout", opts: OutlineOp
   };
   for (const r of src.screen.nodes) walk(r, 0);
   const { table, lines } = hoist(rows);
-  const legend = level === "full"
-    ? "Legend: [TYPE] \"name\" #id WxH @x,y w=/h= sizing, layout, → component, text, font, fill=#hex{token}, stroke=, fx=, r=, tokens=, styles=. No name = Figma's default layer name. $X = a value in the table."
-    : "Legend: [TYPE] \"name\" #id WxH @x,y w=/h= sizing, layout, → component, the first characters of the text (…+N more). No name = Figma's default layer name. $X = a value in the table.";
+  const legend = `Legend: [TYPE] "name" (none: Figma's default) #id WxH @x,y w=/h= sizing, layout, → component, ` +
+    (level === "full" ? "text, font, fill=#hex{token}, fx= effects, r= radius, o= opacity." : "the first characters of the text (…+N more).") +
+    (table.length ? " $X = a value in the table." : "");
   return [...header(src, level, opts, false), legend, ...notShownLine(missing), ...table, "---", ...lines].join("\n");
 }
 

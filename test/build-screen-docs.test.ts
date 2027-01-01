@@ -27,7 +27,12 @@ const withRefs = (main: string, refs: readonly string[]): string => flat([read(m
 const extractRefs = ["claude-plugin/skills/extract/references/cross-check.md", "claude-plugin/skills/extract/references/theme-tokens.md"] as const;
 const skill = withRefs("claude-plugin/skills/build-screen/SKILL.md", [
   ...["gates", "names", "assets", "measurable", "hook-and-status", "plan", "export-layout", "verify", "motion"].map((n) => `claude-plugin/skills/build-screen/references/${n}.md`), ...extractRefs]);
-const extractDocs = withRefs("claude-plugin/skills/extract/SKILL.md", extractRefs);
+// The extract skill also links references of its own, which build-screen does not load.
+const extractDocs = withRefs("claude-plugin/skills/extract/SKILL.md", [...extractRefs, "claude-plugin/skills/extract/references/design-system.md",
+  ...["cli", "mcp", "pulls", "what-landed", "resolve-screen"].map((n) => `claude-plugin/skills/extract/references/${n}.md`)]);
+// The help skill states a rule in its SKILL.md or in a reference it links (troubleshooting.md has checks of its own).
+const helpRefs = ["setup", "cli", "bridge-port", "pull-output"].map((n) => `claude-plugin/skills/help/references/${n}.md`);
+const helpDocs = withRefs("claude-plugin/skills/help/SKILL.md", helpRefs);
 // Each web profile sends its reader to web-common.md for the rules both share, so a web profile states a rule when it
 // or web-common.md does.
 const twRaw = read("claude-plugin/skills/build-screen/profiles/web-tailwind.md");
@@ -713,7 +718,7 @@ console.log("build-screen docs (assets):");
 console.log("build-screen docs:");
 {
   const rd = (rel: string): string => flat(read(rel));
-  const docs = [rd("bridge/README.md"), skill, extractDocs, rd("claude-plugin/skills/help/SKILL.md")].join(" ");
+  const docs = [rd("bridge/README.md"), skill, extractDocs, helpDocs].join(" ");
   const src = (rel: string): string => read(rel);
   // Each new flag a doc mentions is registered in the script's own OPTIONS.
   const flags: ReadonlyArray<readonly [string, string, string]> = [
@@ -765,7 +770,7 @@ console.log("build-screen docs (quick keys + export docs):");
   const exists = (rel: string): boolean => fs.existsSync(path.join(root, rel));
   const irRaw = read("claude-plugin/skills/build-screen/references/ir-fields.md");
   const ext = extractDocs;
-  const help = rd("claude-plugin/skills/help/SKILL.md");
+  const help = helpDocs;
   const readme = rd("bridge/README.md");
   const norm = (t: string): string => t.replace(/\r\n/g, "\n").trim();
   // The mdFiles under claude-plugin/skills and agents, for the "no wrong key anywhere" guards.
@@ -1050,7 +1055,7 @@ console.log("build-screen docs:");
   check("verify skill: paintedBy's known miss — a sibling/overlay painting over the element may pass; children painting all of it → no painter",
     /A sibling or overlay painting over the element is not seen \(it may pass\)/.test(verifySkill) && /its own children paint all over gets no painter/.test(verifySkill));
   const readme20 = flat(read("bridge/README.md"));
-  const help20 = flat(read("claude-plugin/skills/help/SKILL.md"));
+  const help20 = helpDocs;
   const extract20 = extractDocs;
   const audit20 = flat(read("claude-plugin/skills/audit-design/SKILL.md"));
   check("README + help: an owning MCP server exits when its client goes away, unless its socket was used, then idles out on FIGMA_DAEMON_IDLE_MIN",
@@ -1063,7 +1068,8 @@ console.log("build-screen docs:");
   // No doc tells you to pull into bare `design` — that is the outDir trap (a second export tree beside
   // design/export/ that doctor, cross-check, audit and build-screen never read). `dtwin pull` defaults to design/export.
   {
-    const trapDocs = ["bridge/README.md", "claude-plugin/skills/help/SKILL.md", "claude-plugin/skills/extract/SKILL.md", "ARCHITECTURE.md", "README.md"];
+    const trapDocs = ["bridge/README.md", "claude-plugin/skills/help/SKILL.md", "claude-plugin/skills/extract/SKILL.md", "ARCHITECTURE.md", "README.md", ...helpRefs,
+      ...["cli", "mcp", "pulls", "what-landed"].map((n) => `claude-plugin/skills/extract/references/${n}.md`)];
     // A command line or inline-code span: `dtwin design …`, `dtwin pull design …`, `figma-pull.ts design …` — the trap
     // is named only in a sentence that says never to (e.g. "never `dtwin pull design …`").
     const trap = /(?:dtwin|figma-pull\.ts)(?: pull)? \.?\/?design(?:\/)?(?=[\s`"']|$)/;
@@ -1603,6 +1609,55 @@ console.log("skill evals (every claude-plugin/skills/*/evals/evals.json):");
       && read(`${skillsDir}/sync-design/evals/files/billing-narrow/design/export/pages/Account/Billing__620_1.json`) === read(`${skillsDir}/sync-design/evals/files/billing-after-truncated.json`));
   }
   check("every skill with evals was loaded", loaded.size === skills.length - NO_EVALS_YET.size);
+}
+console.log("skill sizes (what one job loads) and references (each reachable from its SKILL.md):");
+{
+  // Everything a skill loads is paid for on every turn of the session, so each job's files have a budget, in UTF-8
+  // bytes: half or less of what the same job read before the skills were split into references (write 105,289,
+  // extract 29,425, help 25,392), rounded up by at most 400. Over budget: cut words, or move what one job needs into its
+  // own reference; never drop a rule.
+  const skillsDir = "claude-plugin/skills";
+  const size = (rel: string): number => Buffer.byteLength(read(rel));
+  const budget = (what: string, files: readonly string[], limit: number): void => {
+    const total = files.reduce((n, f) => n + size(`${skillsDir}/${f}`), 0);
+    const over = total - limit;
+    check(`${what}: at most ${limit} bytes` + (over > 0 ? ` — ${over} over: ${files.map((f) => `${f} ${size(`${skillsDir}/${f}`)}`).join(" + ")}` : ""), total > 0 && over <= 0);
+  };
+  const write = "design-in-figma", refs = `${write}/references`;
+  // A row of the route table: | job | route | the files it reads |. A `\|` inside a cell is not a border.
+  const table = read(`${skillsDir}/${write}/SKILL.md`).split("## The route for each job")[1]?.split(/^## /m)[0] ?? "";
+  const routes = table.split("\n").filter((l) => l.startsWith("| ")).slice(1).map((l) => {
+    const cells = l.split(/(?<!\\)\|/).slice(1, -1);
+    return { job: (cells[0] ?? "").trim(), cells: cells.length, files: [...new Set([...(cells[2] ?? "").matchAll(/`([\w-]+\.md)`/g)].map((m) => `${refs}/${m[1]}`))] };
+  });
+  const broken = routes.filter((r) => r.cells !== 3 || r.files.length === 0 || r.files.some((f) => !fs.existsSync(path.join(root, skillsDir, f))));
+  check("design-in-figma: every row of the route table names the reference files its job reads, and each exists" + (broken.length ? " — " + broken.map((r) => r.job).join("; ") : ""),
+    routes.length >= 18 && broken.length === 0);
+  const core = [`${write}/SKILL.md`, `${refs}/grammar.md`];
+  const sum = (files: readonly string[]): number => files.reduce((n, f) => n + size(`${skillsDir}/${f}`), 0);
+  const largest = routes.reduce((a, b) => (sum(b.files) > sum(a.files) ? b : a), { job: "", cells: 3, files: [] as string[] });
+  budget(`the largest write job ("${largest.job}")`, [...core, ...largest.files], 52_600);
+  budget("a pull through MCP", ["extract/SKILL.md", "extract/references/mcp.md"], 15_000);
+  // These two read more than half of the old text, so their limits only hold them where they are: a design-system pull,
+  // and a kit whose parts also have shadows.
+  budget("a design-system pull through MCP", ["extract/SKILL.md", "extract/references/mcp.md", "extract/references/design-system.md"], 18_000);
+  budget("the largest write job, with effects", [...core, ...largest.files, `${refs}/effects.md`], 53_900);
+  budget("help", ["help/SKILL.md"], 13_000);
+
+  // A reference nobody names is never loaded: its SKILL.md names it, or a file its SKILL.md names does, or one of the
+  // plugin's agents does, by its full path (the visual-verifier reads verify/references/native-measuring.md).
+  const agentText = fs.readdirSync(path.join(root, "claude-plugin/agents")).map((f) => read(`claude-plugin/agents/${f}`)).join("\n");
+  const lost: string[] = [];
+  for (const skill of fs.readdirSync(path.join(root, skillsDir))) {
+    const dir = path.join(root, skillsDir, skill, "references");
+    if (!fs.existsSync(dir)) continue;
+    const names = fs.readdirSync(dir).filter((f) => f.endsWith(".md"));
+    const namedIn = (text: string): string[] => names.filter((n) => new RegExp("(?<![\\w-])" + n.replace(".", "\\.")).test(text));
+    const first = namedIn(read(`${skillsDir}/${skill}/SKILL.md`));
+    const reached = new Set([...first, ...first.flatMap((n) => namedIn(read(`${skillsDir}/${skill}/references/${n}`)))]);
+    lost.push(...names.filter((n) => !reached.has(n) && !agentText.includes(`skills/${skill}/references/${n}`)).map((n) => `${skill}/references/${n}`));
+  }
+  check("every reference file is named by its SKILL.md, by a file that one names, or by an agent" + (lost.length ? " — not named: " + lost.join(", ") : ""), lost.length === 0);
 }
 console.log("ir-fields ↔ doc-types (every IR field is documented, every documented field exists):");
 {

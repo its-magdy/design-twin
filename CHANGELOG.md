@@ -11,6 +11,12 @@ list of merged PRs.
 
 ### Changed
 
+- **A session with Design Twin uses about half the tokens it did.** The MCP server's tool listing, which every session
+  pays for, is half the size with the same tools and options. The `design-in-figma`, `extract` and `help` skills load a
+  short core and only the references the job needs, so fixing one layer reads about a quarter of what it did. Dry runs,
+  failed writes and outlines no longer repeat themselves. In trials of the same job before and after, a one-text fix
+  took 63% fewer tokens, a new screen 56%, pulling one screen 47%, and tokens, a starter kit and a screen in an empty
+  file 42%. An outline may put repeated `key=value` fields in its `$` table.
 - **Tokens whose names are not in English get new names** (#299). The generated files folded every letter outside
   English away: `Größe/klein` was `--Gr--e-klein` in `tokens.css` and `grEKlein` natively, and a Chinese colour name was
   `token`. Now the name keeps its meaning:
