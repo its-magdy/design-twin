@@ -130,6 +130,10 @@ list of merged PRs.
 - **The docs and the skills say what 0.4.0 does.** Every guide, reference and skill was checked against the code.
   About a hundred statements were corrected or completed: which writes wait for review, what a dry run returns, the
   files a pull writes, the `display_p3` colour profile value, audit finding codes, quoted error messages and limits.
+- `dtwin token status` and the token line of `dtwin doctor` name the token the bridge uses when `FIGMA_BRIDGE_TOKEN_FILE`
+  is set (#560). They named the saved token, or `FIGMA_BRIDGE_TOKEN`, while the bridge read the file. The status JSON has
+  a new `tokenFile`. A token file that is missing, unreadable or empty stops every bridge: status now says so (`problem`,
+  no fingerprint) and doctor fails its token line, where both reported the next source as in use.
 
 ## [0.4.0] - 2026-12-30
 

@@ -12,7 +12,9 @@ import * as doctor from "../bridge/src/doctor.ts";
 import type { Check, Report } from "../bridge/src/doctor.ts";
 import { awaitDaemonPlugin } from "../bridge/src/bridge-observer.ts";
 import type { BridgeObserver, DaemonWait, Holding, OwnView, PortProbe } from "../bridge/src/bridge-observer.ts";
+import { readSettings } from "../bridge/src/settings.ts";
 import type { BridgeSettings, SettingsResult } from "../bridge/src/settings.ts";
+import { fingerprint } from "../bridge/src/token-store.ts";
 import type { TokenStatus } from "../bridge/src/token-store.ts";
 import type { DaemonStatusView } from "../bridge/src/daemon.ts";
 import type { ClientRow } from "../bridge/src/server-core.ts";
@@ -31,7 +33,7 @@ const settings = (source: "file" | "ephemeral" = "file"): BridgeSettings => ({
   idleRaw: undefined,
   ephemeralPort: false,
 });
-const tokS: TokenStatus = { path: TOKEN_FILE, stored: true, envSet: false, activeSource: "file", fingerprint: "abcd1234", loosePerms: false, shadowed: false };
+const tokS: TokenStatus = { path: TOKEN_FILE, stored: true, envSet: false, tokenFile: null, activeSource: "file", fingerprint: "abcd1234", loosePerms: false, shadowed: false };
 
 /** A fake observer that says `holding`, `own` when watched and `daemon` when a daemon is waited on — recording what it was asked. */
 function fake(holding: Holding, own: OwnView = { via: "own", clients: [], badToken: null, expected: "ffff0000" }, daemon: DaemonWait = { status: { daemon: true, pluginConnected: false, clients: [], ...(BRIDGE_VERSION ? { version: BRIDGE_VERSION } : {}) } }) {
@@ -266,6 +268,47 @@ console.log("\ndoctor.run — the port is free:");
 {
   const { plugin } = await runWith({ own: { error: "EADDRINUSE" } });
   check("a probe bridge that could not open: a failure saying why", plugin?.status === "fail" && /could not open a bridge to check: EADDRINUSE/.test(plugin.detail));
+}
+
+// The token line with nothing injected: doctor reports on the token its settings resolved (#560: it did not read
+// FIGMA_BRIDGE_TOKEN_FILE, and named the saved token or FIGMA_BRIDGE_TOKEN while the bridge used the file).
+console.log("\ndoctor.run — the token line names the token the settings resolved:");
+{
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "dtwin-doctor-token-"));
+  const before = { dir: process.env.DESIGNTWIN_CONFIG_DIR, tok: process.env.FIGMA_BRIDGE_TOKEN };
+  process.env.DESIGNTWIN_CONFIG_DIR = home;
+  delete process.env.FIGMA_BRIDGE_TOKEN;
+  try {
+    fs.writeFileSync(path.join(home, "bridge-token"), "the-saved-token\n", { mode: 0o600 });
+    const other = path.join(home, "other-token");
+    fs.writeFileSync(other, "from-the-token-file\n", { mode: 0o600 });
+    const tokenLine = async (env: NodeJS.ProcessEnv, own: OwnView, settings: SettingsResult = readSettings({ env })): Promise<{ token: Check | undefined; r: Report }> => {
+      const r = await doctor.run({ cwd, waitSec: 1, settings, observer: fake({ via: "free", port: { free: true }, refused: null }, own).observer, env });
+      return { token: r.checks.find((c) => c.id === "token"), r };
+    };
+    const connected: OwnView = { via: "own", clients: [current("App")], badToken: null, expected: "ffff0000" };
+    const fp = String(fingerprint("from-the-token-file"));
+
+    const viaFile = await tokenLine({ FIGMA_BRIDGE_TOKEN_FILE: other }, connected);
+    check(`a token file beside a saved token: the line names the file and its fingerprint, not the saved token (${JSON.stringify(viaFile.token)})`,
+      viaFile.token?.status === "ok" && viaFile.token.detail.startsWith(`the token file ${other} (${fp}) OVERRIDES the saved token`) && !viaFile.token.detail.includes(String(fingerprint("the-saved-token"))));
+    const unchecked = await tokenLine({ FIGMA_BRIDGE_TOKEN_FILE: other }, { via: "own", clients: [], badToken: null, expected: "ffff0000" });
+    check("…with no plugin to prove it: a note whose step unsets FIGMA_BRIDGE_TOKEN_FILE, not FIGMA_BRIDGE_TOKEN",
+      unchecked.token?.status === "warn" && /could not be checked/.test(unchecked.token.detail) && /unset FIGMA_BRIDGE_TOKEN_FILE to go back/.test(unchecked.token.next ?? "") && !/FIGMA_BRIDGE_TOKEN(?!_FILE)/.test(unchecked.token.detail + (unchecked.token.next ?? "")));
+    fs.rmSync(path.join(home, "bridge-token"));
+    const alone = await tokenLine({ FIGMA_BRIDGE_TOKEN_FILE: other }, connected);
+    check("a token file with nothing saved: ok, from the file — not \"none saved yet\"",
+      alone.token?.status === "ok" && alone.token.detail === `from the token file ${other} (FIGMA_BRIDGE_TOKEN_FILE, fingerprint ${fp})`);
+    const missing = await tokenLine({ FIGMA_BRIDGE_TOKEN_FILE: path.join(home, "nope") }, connected);
+    check(`a token file that is missing: a ✗ naming the file, and the report is not ok (${JSON.stringify(missing.token)})`,
+      missing.r.ok === false && missing.token?.status === "fail" && missing.token.detail.includes(`the token file ${path.join(home, "nope")} (FIGMA_BRIDGE_TOKEN_FILE)`) && /no bridge can start/.test(missing.token.detail) && /unset FIGMA_BRIDGE_TOKEN_FILE/.test(missing.token.next ?? ""));
+    const badPort = await tokenLine({ FIGMA_BRIDGE_TOKEN_FILE: other, FIGMA_BRIDGE_PORT: "9999" }, connected);
+    check("a bad port leaves no settings: the token line still names the token file", badPort.token?.status === "ok" && (badPort.token.detail.includes(other)));
+  } finally {
+    if (before.dir === undefined) delete process.env.DESIGNTWIN_CONFIG_DIR; else process.env.DESIGNTWIN_CONFIG_DIR = before.dir;
+    if (before.tok !== undefined) process.env.FIGMA_BRIDGE_TOKEN = before.tok;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 }
 
 report();

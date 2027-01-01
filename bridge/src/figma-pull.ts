@@ -72,7 +72,7 @@ import type { PlanOf, ReadCmd, ReadPlan, ReadRefusal, ReadScope } from "./read-p
 import * as daemon from "./daemon.ts";
 import { bridgeHolder, daemonSide, bridgesElsewhere, elsewhereNote } from "./bridge-holder.ts";
 import { daemonAddressOf, humanMs, readSettings, tokenOverridden } from "./settings.ts";
-import type { BridgeSettings } from "./settings.ts";
+import type { BridgeSettings, TokenSetting } from "./settings.ts";
 import { createRoute } from "./route.ts";
 import { ALLOWED_PORTS } from "./ports.ts";
 import type { Route, Sent } from "./route.ts";
@@ -774,22 +774,39 @@ function formatDone(t: { totalMs: number; connectMs: number; exportMs: number; w
 
 // ---- token lifecycle commands: they touch only the local token file (no bridge, no daemon, no plugin).
 
-function tokenStatus(): void {
-  const st = tokenStore.status();
+// `token` is the one the settings resolved, so the answer is the token a bridge here would use.
+function tokenStatus(token: TokenSetting): void {
+  const st = tokenStore.status(token);
   console.log(JSON.stringify(st, null, 2));
-  console.error("[dtwin] token file: " + st.path + (st.stored ? "" : " (none saved yet)"));
-  console.error("[dtwin] in use: " + (
-    st.activeSource === "env" ? "FIGMA_BRIDGE_TOKEN from the environment"
-      : st.activeSource === "token-file" ? "the file given by --token-file"
-      : st.activeSource === "file" ? "the saved token"
-      : "a per-run token (nothing saved yet — the next bridge start will save one)"
-  ) + (st.fingerprint ? ` (${st.fingerprint})` : ""));
-  // The genuinely confusing state: a saved token exists, but the env var overrides it, so editing
-  // the file changes nothing and the user has no way to see why.
-  if (st.shadowed) {
-    console.error("[dtwin] note: FIGMA_BRIDGE_TOKEN is set, so it WINS over the saved token. Unset it to use the file.");
+  for (const l of tokenStatusLines(st)) console.error("[dtwin] " + l);
+}
+
+/** What `dtwin token status` says beside its JSON. */
+function tokenStatusLines(st: tokenStore.TokenStatus): string[] {
+  const lines = ["token file: " + st.path + (st.stored ? "" : " (none saved yet)")];
+  const viaFile = `the token file ${st.tokenFile} (FIGMA_BRIDGE_TOKEN_FILE)`;
+  if (st.problem !== undefined) {
+    // A bridge does not fall back to the next source here, so neither does this line.
+    lines.push(st.tokenFile !== null
+      ? `in use: none — ${viaFile} is missing, not readable, or empty, so no bridge can start. Fix the file, or unset FIGMA_BRIDGE_TOKEN_FILE.`
+      : `in use: none — ${st.problem}`);
+  } else {
+    lines.push("in use: " + (
+      st.activeSource === "env" ? "FIGMA_BRIDGE_TOKEN from the environment"
+        : st.activeSource === "token-file" ? viaFile
+        : st.activeSource === "file" ? "the saved token"
+        : "a per-run token (nothing saved yet — the next bridge start will save one)"
+    ) + (st.fingerprint ? ` (${st.fingerprint})` : ""));
   }
-  if (st.loosePerms) console.error("[dtwin] warning: " + st.path + " is readable by other users — chmod 600 it.");
+  // The genuinely confusing state: a saved token exists, but another source overrides it, so editing
+  // the saved file changes nothing and the user has no way to see why.
+  if (st.shadowed) {
+    lines.push(st.activeSource === "token-file"
+      ? "note: FIGMA_BRIDGE_TOKEN_FILE is set, so its token WINS over the saved token. Unset it to use the saved one."
+      : "note: FIGMA_BRIDGE_TOKEN is set, so it WINS over the saved token. Unset it to use the file.");
+  }
+  if (st.loosePerms) lines.push("warning: " + st.path + " is readable by other users — chmod 600 it.");
+  return lines;
 }
 
 async function showToken(settings: BridgeSettings): Promise<void> {
@@ -1265,7 +1282,7 @@ async function exportCmd({ read, doneLine, finish }: Session, plan: Exclude<Read
 // holds the port.
 type Sessionless = CommandIdIn<Exclude<Family, SessionFamily>>;
 const RUN_SESSIONLESS = {
-  tokenStatus: () => tokenStatus(),
+  tokenStatus: (_p, s) => tokenStatus(s.token),
   showToken: (_p, s) => showToken(s),
   rotateToken: (_p, s) => rotateToken(s),
   forgetToken: (_p, s) => forgetToken(s),
@@ -1452,4 +1469,4 @@ if (import.meta.main) runCli(async (argv) => { await cli(argv); return Number(pr
 // formatLibraries is exported for the same reason parseArgs is: the case that MUST NOT look like a
 // failure (zero libraries — free plan, or none enabled in the UI) is unreachable from a test that
 // needs a live plugin, so the renderer is driven directly.
-export { firstLines, parseArgs, readArgs, validateArgs, cliReadPlan, writeJson, formatLibraries, formatClients, formatDone, UsageError };
+export { tokenStatusLines, firstLines, parseArgs, readArgs, validateArgs, cliReadPlan, writeJson, formatLibraries, formatClients, formatDone, UsageError };

@@ -6,7 +6,7 @@
 // names ONE of those, marks it ✓ / ! / ✗, and gives the single next step.
 //
 // Rules it keeps:
-//   - NO side effects. It never mints or persists a token (tokenStore.status() resolves with
+//   - NO side effects. It never mints or persists a token (the settings resolve it with
 //     persist:false), never writes a file, and leaves nothing listening. So it is safe to run at any
 //     moment, including while a daemon or the MCP server holds the port.
 //   - It never opens a WebSocket to a port someone else holds: the bridge registers every WS client as
@@ -48,7 +48,7 @@ import { dtwinPortWarning } from "./verbs.ts";
 import pkg from "../package.json" with { type: "json" };
 import type { ClientRow } from "./server-core.ts";
 import { exitCli } from "./stdio.ts";
-import { readSettings } from "./settings.ts";
+import { readSettings, tokenSetting } from "./settings.ts";
 import type { BridgeSettings, SettingsResult } from "./settings.ts";
 import { bridgeObserver, daemonGone, probePlugin, probePort } from "./bridge-observer.ts";
 import type { BadToken, BridgeObserver, DaemonWait, PortProbe } from "./bridge-observer.ts";
@@ -112,7 +112,7 @@ function checkBun(version: string, range: string | null | undefined): Check {
   return fail("bun", "Bun", `${v} is too old — this package needs ${range}`, "upgrade the way it was installed: `bun upgrade` (the official installer), `brew upgrade bun` (Homebrew), `npm install -g bun@latest` (npm), `scoop update bun` (Scoop) — or reinstall from https://bun.sh/install");
 }
 
-// `s` is tokenStore.status(). `pluginCheck` is the ALREADY-COMPUTED plugin check
+// `s` is tokenStore.status() of the token the settings resolved: the one a bridge here would use. `pluginCheck` is the ALREADY-COMPUTED plugin check
 // from later in run() — passed in only when `s.shadowed` is true, so the shadowed-token note can say
 // what actually happened instead of a blanket "make sure the plugin has it": a connection succeeding
 // under the overriding token IS the evidence it was accepted; a connection that never happened means
@@ -123,22 +123,33 @@ function checkBun(version: string, range: string | null | undefined): Check {
 // (`list clients` works and `doctor` says ok:true with a bogus token).
 // Only a connection THIS process itself negotiated (no daemon in front) is real evidence either way.
 function checkToken(s: TokenStatus, pluginCheck?: Check, viaDaemon?: boolean): Check {
+  // What overrides the saved token, and the variable to unset to go back to it.
+  const viaFile = s.activeSource === "token-file";
+  const over = viaFile ? `the token file ${s.tokenFile}` : "FIGMA_BRIDGE_TOKEN";
+  const unset = viaFile ? "FIGMA_BRIDGE_TOKEN_FILE" : "FIGMA_BRIDGE_TOKEN";
+  if (s.problem !== undefined) {
+    // A bridge fails on a token file it cannot read: it never falls back to FIGMA_BRIDGE_TOKEN or the saved token.
+    return s.tokenFile !== null
+      ? fail("token", "Bridge token", `the token file ${s.tokenFile} (FIGMA_BRIDGE_TOKEN_FILE) is missing, not readable, or empty — no bridge can start`, "fix the path or the file, or unset FIGMA_BRIDGE_TOKEN_FILE to use the next source (FIGMA_BRIDGE_TOKEN, then the saved token)")
+      : fail("token", "Bridge token", `no token could be read — ${s.problem}`);
+  }
   if (s.activeSource === "ephemeral") {
     return warn("token", "Bridge token", `none saved yet (${s.path} does not exist)`, "run `dtwin init` — or any pull: the first bridge start creates it and prints it once to paste into the plugin");
   }
   if (s.shadowed) {
     if (pluginCheck && pluginCheck.status === "ok" && !viaDaemon) {
-      return ok("token", "Bridge token", `FIGMA_BRIDGE_TOKEN (${s.fingerprint}) OVERRIDES the saved token in ${s.path} — the plugin connected using it, so the override is working as intended`);
+      return ok("token", "Bridge token", `${over} (${s.fingerprint}) OVERRIDES the saved token in ${s.path} — the plugin connected using it, so the override is working as intended`);
     }
     if (pluginCheck && pluginCheck.status === "fail" && /different token/.test(pluginCheck.detail || "")) {
-      return fail("token", "Bridge token", `FIGMA_BRIDGE_TOKEN (${s.fingerprint}) OVERRIDES the saved token in ${s.path}, and the connected plugin rejected it`, "paste `dtwin --show-token`'s value into the plugin, or unset FIGMA_BRIDGE_TOKEN to go back to the saved token");
+      return fail("token", "Bridge token", `${over} (${s.fingerprint}) OVERRIDES the saved token in ${s.path}, and the connected plugin rejected it`, `paste \`dtwin --show-token\`'s value into the plugin, or unset ${unset} to go back to the saved token`);
     }
     const why = viaDaemon
       ? "a running daemon already holds an authenticated connection, so this override was not exercised by this check"
       : pluginCheck && pluginCheck.detail ? `plugin: ${pluginCheck.detail}` : "no daemon/plugin reachable";
-    return warn("token", "Bridge token", `FIGMA_BRIDGE_TOKEN (${s.fingerprint}) OVERRIDES the saved token in ${s.path} — whether the plugin accepts it could not be checked (${why})`, "make sure the plugin has the env var's token — or unset FIGMA_BRIDGE_TOKEN to go back to the saved one");
+    return warn("token", "Bridge token", `${over} (${s.fingerprint}) OVERRIDES the saved token in ${s.path} — whether the plugin accepts it could not be checked (${why})`, `make sure the plugin has ${viaFile ? "that file's" : "the env var's"} token — or unset ${unset} to go back to the saved one`);
   }
   if (s.activeSource === "env") return ok("token", "Bridge token", `from FIGMA_BRIDGE_TOKEN (fingerprint ${s.fingerprint})`);
+  if (viaFile) return ok("token", "Bridge token", `from the token file ${s.tokenFile} (FIGMA_BRIDGE_TOKEN_FILE, fingerprint ${s.fingerprint})`);
   if (s.loosePerms) return warn("token", "Bridge token", `saved in ${s.path} (fingerprint ${s.fingerprint}), but the file is readable by other users`, `chmod 600 ${s.path}`);
   return ok("token", "Bridge token", `saved in ${s.path} (fingerprint ${s.fingerprint})`);
 }
@@ -500,7 +511,9 @@ async function run({ cwd = process.cwd(), waitSec, onCheck, onWait, settings, ob
   // A package.json without `engines.bun` reads as null — checkBun then reports the range as unreadable.
   add(checkBun(Bun.version, (pkg as { engines?: { bun?: string } }).engines?.bun ?? null));
 
-  const tok = token ?? tokenStore.status();
+  // The token these settings resolved, so this line names the source a bridge here uses (a bad port leaves no
+  // settings: the token is then resolved the same way, from the same environment).
+  const tok = token ?? tokenStore.status(settings.ok ? settings.settings.token : tokenSetting({ env }));
   // A shadowed token's real answer depends on the plugin check below — emit it
   // once that is known, rather than a static "make sure" note before anything has actually been
   // checked. Every other case is unaffected and keeps its original position, right after Bun.

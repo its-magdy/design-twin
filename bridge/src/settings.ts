@@ -23,7 +23,7 @@
 // --token-file used to reach server-core by being written into process.env before a dynamic import, because the
 // token was resolved at that module's load. It is now an argument here.
 import * as tokenStore from "./token-store.ts";
-import type { ResolvedToken } from "./token-store.ts";
+import type { TokenSetting } from "./token-store.ts";
 import { ALLOWED_PORTS, parsePortEnv, portProblem } from "./ports.ts";
 import os from "node:os";
 import path from "node:path";
@@ -33,7 +33,7 @@ import { errMsg } from "./errmsg.ts";
 import type { DaemonAddress } from "./daemon.ts";
 
 /** The effective token, or why none could be resolved. */
-export type TokenSetting = { ok: true; resolved: ResolvedToken } | { ok: false; error: unknown };
+export type { TokenSetting };
 
 export interface MaxPayload { mb: number; bytes: number; warning?: string }
 
@@ -81,7 +81,8 @@ export function readSettings({ env = process.env, tokenFile }: SettingsInput = {
 }
 
 /** THE token resolution every caller goes through: `tokenFile` (the flag) or FIGMA_BRIDGE_TOKEN_FILE, then
- *  token-store's precedence. Never persists, never throws. */
+ *  token-store's precedence. Never persists, never throws. `dtwin token status` and doctor report on its result
+ *  (token-store.ts status), so they name the source a bridge uses. */
 export function tokenSetting({ env = process.env, tokenFile }: SettingsInput = {}): TokenSetting {
   const file = tokenFile ?? (env.FIGMA_BRIDGE_TOKEN_FILE || null);
   try {

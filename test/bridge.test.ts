@@ -19,7 +19,7 @@ import type { ClientOptions, HandshakeRefusal, RawData } from "./ws-client.ts";
 import { fakePlugin, HANG, type FakePlugin, type Handler, type Handlers } from "./fake-plugin.ts";
 import { ok, report } from "./assert.ts";
 import { addressAt, settingsAt, tokenOf } from "./bridge-settings.ts";
-import { maxPayloadFromEnv } from "../bridge/src/settings.ts";
+import { maxPayloadFromEnv, tokenSetting } from "../bridge/src/settings.ts";
 import { bun, bunSync, dtwinSync, startChild } from "./children.ts";
 import { clientRow, collection, component, malformed, manifest, must, node, screenReply, variable } from "./fixtures.ts";
 import { screenPaths } from "../bridge/src/pages-layout.ts";
@@ -3445,28 +3445,28 @@ void (async () => {
   // differs every call. Reporting ITS fingerprint invited the user to compare a meaningless value
   // against the plugin's — caught by running --token-status twice and seeing the answer change.
   ok("[token] status reports NO fingerprint when nothing is saved",
-    withStore(() => store.status().fingerprint === null));
+    withStore(() => store.status(tokenSetting()).fingerprint === null));
   ok("[token] and a STABLE one when a token is saved",
     withStore((d: string) => {
       store.write("stored-tok", path.join(d, "bridge-token"));
-      return store.status().fingerprint === store.status().fingerprint && store.status().fingerprint !== null;
+      return store.status(tokenSetting()).fingerprint === store.status(tokenSetting()).fingerprint && store.status(tokenSetting()).fingerprint !== null;
     }));
   ok("[token] status reports a stored token WITHOUT creating one",
     withStore((d: string) => {
-      const st = store.status();
+      const st = store.status(tokenSetting());
       return st.stored === false && !fs.existsSync(path.join(d, "bridge-token"));
     }));
   ok("[token] status names the shadowing case: a saved token the env var overrides",
     withStore((d: string) => {
       store.write("stored-tok", path.join(d, "bridge-token"));
       process.env.FIGMA_BRIDGE_TOKEN = "env-tok";
-      const st = store.status();
+      const st = store.status(tokenSetting());
       return st.shadowed === true && st.activeSource === "env" && st.stored === true;
     }));
   ok("[token] and does not claim shadowing when only a file exists",
     withStore((d: string) => {
       store.write("stored-tok", path.join(d, "bridge-token"));
-      return store.status().shadowed === false;
+      return store.status(tokenSetting()).shadowed === false;
     }));
   // A project that always exports FIGMA_BRIDGE_TOKEN set to the SAME value as the
   // saved file (a common CI/team setup) is not reported as "shadowed" on every single run, with
@@ -3476,7 +3476,7 @@ void (async () => {
     withStore((d: string) => {
       store.write("same-tok", path.join(d, "bridge-token"));
       process.env.FIGMA_BRIDGE_TOKEN = "same-tok";
-      return store.status().shadowed === false && store.status().activeSource === "env";
+      return store.status(tokenSetting()).shadowed === false && store.status(tokenSetting()).activeSource === "env";
     }));
 
   console.log("\nserver-core — hashed compare:");
@@ -3760,7 +3760,7 @@ void (async () => {
     doctor.checkBun("1.4.1", ">=1.4.2").status === "fail" && doctor.checkBun("v1.5.0", "^1.4.2").status === "ok" && doctor.checkBun("2.0.0", "^1.4.2").status === "fail");
   ok("[doctor] bun: the running Bun satisfies this package's own engines.bun (the check run() makes)",
     doctor.checkBun(Bun.version, (JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, "../bridge/package.json"), "utf8")) as { engines: { bun: string } }).engines.bun).status === "ok");
-  const tokS: TokenStatus = { path: "/x/bridge-token", stored: true, envSet: false, activeSource: "file", fingerprint: "abcd1234", loosePerms: false, shadowed: false };
+  const tokS: TokenStatus = { path: "/x/bridge-token", stored: true, envSet: false, tokenFile: null, activeSource: "file", fingerprint: "abcd1234", loosePerms: false, shadowed: false };
   ok("[doctor] token: saved is ok and shows the fingerprint, never a token", doctor.checkToken(tokS).status === "ok" && doctor.checkToken(tokS).detail.includes("abcd1234"));
   ok("[doctor] token: none saved is a note pointing at init", doctor.checkToken({ ...tokS, stored: false, activeSource: "ephemeral", fingerprint: null }).status === "warn");
   ok("[doctor] token: env shadowing a saved token is named", /OVERRIDES/.test(doctor.checkToken({ ...tokS, envSet: true, activeSource: "env", shadowed: true }).detail));

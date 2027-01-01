@@ -138,6 +138,11 @@ propagate to every child process and leak into logs, and it has to be re-exporte
 When both are present and differ, `--token-status` says so explicitly — a saved token silently shadowed by an
 env var is otherwise a genuinely confusing state to debug.
 
+`--token-status` and the token line of `dtwin doctor` report the token a bridge would use, by the precedence above:
+with `FIGMA_BRIDGE_TOKEN_FILE` set they name that file (`tokenFile` in the JSON, `activeSource: "token-file"`). A
+token file that is set but missing, unreadable or empty stops every bridge (nothing falls back to the next source):
+`--token-status` then prints `problem` and no fingerprint, and doctor fails its token line.
+
 **How the plugin uses it.** It never sends it. The plugin dials ports 8787–8789 in turn, and any program on
 the computer could be listening on one, so each connection starts with a handshake in which both sides prove
 they hold the token without showing it (HMAC-SHA256 over a fresh random value from each side, the port and the

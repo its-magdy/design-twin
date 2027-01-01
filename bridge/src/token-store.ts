@@ -46,15 +46,35 @@ export interface ResolveOptions {
   persist?: boolean;
 }
 
+/** The token a bridge would use, or why none could be resolved (settings.ts tokenSetting makes it). */
+export type TokenSetting = { ok: true; resolved: ResolvedToken } | { ok: false; error: unknown };
+
+/** A token file (--token-file / FIGMA_BRIDGE_TOKEN_FILE) that is missing, unreadable or empty. */
+export class TokenFileError extends Error {
+  readonly code = "TOKEN_FILE_UNREADABLE";
+  readonly file: string;
+  constructor(file: string) {
+    super(`--token-file ${file}: not readable, or empty.`);
+    this.name = "TokenFileError";
+    this.file = file;
+  }
+}
+
 /** What --token-status prints: everything about the token except the token. */
 export interface TokenStatus {
+  /** the saved token file */
   path: string;
   stored: boolean;
   envSet: boolean;
+  /** the token file a bridge reads first (FIGMA_BRIDGE_TOKEN_FILE), null when none is set */
+  tokenFile: string | null;
   activeSource: TokenSource;
   fingerprint: string | null;
   loosePerms: boolean;
+  /** a saved token that another source with a DIFFERENT token wins over */
   shadowed: boolean;
+  /** why no bridge can start: the token file is set but missing, unreadable or empty */
+  problem?: string;
 }
 
 const APP = "design-twin";
@@ -200,11 +220,7 @@ export function remove(file: string = tokenPath()): boolean {
 export function resolve({ tokenFile = null, persist = true }: ResolveOptions = {}): ResolvedToken {
   if (tokenFile) {
     const tok = readFrom(tokenFile);
-    if (!tok) {
-      const err: Error & { code?: string } = new Error(`--token-file ${tokenFile}: not readable, or empty.`);
-      err.code = "TOKEN_FILE_UNREADABLE";
-      throw err;
-    }
+    if (!tok) throw new TokenFileError(tokenFile);
     return { token: tok, source: "token-file", path: tokenFile, created: false };
   }
 
@@ -281,27 +297,34 @@ export function commit(t: ResolvedToken, file: string = tokenPath()): CommittedT
 }
 
 // What --token-status prints: everything about the token except the token.
-export function status(): TokenStatus {
+//
+// `active` is the token a bridge here would use (settings.ts tokenSetting), so this and a bridge can never name
+// different sources: a token file first, then FIGMA_BRIDGE_TOKEN, then the saved token. A token file that is set but
+// cannot be read is what a bridge fails on (it never falls through to the next source), and is reported as that.
+export function status(active: TokenSetting): TokenStatus {
   const file = tokenPath();
   const stored = readFrom(file);
   const envTok = (process.env.FIGMA_BRIDGE_TOKEN || "").trim();
-  const active = resolve({ persist: false });
+  const used = active.ok ? active.resolved : null;
+  const failedFile = !active.ok && active.error instanceof TokenFileError ? active.error.file : null;
   return {
     path: file,
     stored: !!stored,
     envSet: !!envTok,
+    tokenFile: used?.source === "token-file" ? used.path : failedFile,
     // Which source actually wins right now — the point of the whole command is that "there is a file"
-    // and "the file is what the bridge uses" are different questions when the env var is also set.
-    activeSource: active.source,
-    // No fingerprint for an ephemeral token. `status()` resolves with persist:false, so the
+    // and "the file is what the bridge uses" are different questions when another source is also set.
+    activeSource: used ? used.source : failedFile !== null ? "token-file" : "ephemeral",
+    // No fingerprint for an ephemeral token. It is resolved without persisting, so the
     // "ephemeral" branch mints a THROWAWAY that nothing will ever use and that differs on every
     // call — printing its fingerprint invites the user to compare it against the plugin's, which is
     // exactly the wrong thing to do. A fingerprint is only meaningful for a token that persists.
-    fingerprint: active.source === "ephemeral" ? null : fingerprint(active.token),
+    fingerprint: used && used.source !== "ephemeral" ? fingerprint(used.token) : null,
     loosePerms: stored ? loosePerms(file) : false,
-    // A stored token that is being SHADOWED by a DIFFERENT env var value is the confusing case worth
-    // naming — a project that always exports FIGMA_BRIDGE_TOKEN set to the SAME value as the saved
-    // file has nothing to fix, and warning on every run just trains the user to ignore the note.
-    shadowed: !!stored && !!envTok && stored !== envTok,
+    // A stored token that is being SHADOWED by a DIFFERENT token from the env var or a token file is the
+    // confusing case worth naming — a project that always exports FIGMA_BRIDGE_TOKEN set to the SAME value as
+    // the saved file has nothing to fix, and warning on every run just trains the user to ignore the note.
+    shadowed: !!stored && !!used && (used.source === "env" || used.source === "token-file") && stored !== used.token,
+    ...(active.ok ? {} : { problem: errMsg(active.error) }),
   };
 }
