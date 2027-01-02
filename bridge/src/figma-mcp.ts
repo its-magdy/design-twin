@@ -13,8 +13,8 @@
 // ESM TypeScript like the rest of bridge/src/. The bridge core and the other bridge modules are imported
 // directly, typed by their own source.
 import { ProtocolError, ProtocolErrorCode, Server } from "@modelcontextprotocol/server";
-import type { CallToolResult, ListToolsResult, ProgressToken, ServerContext, ToolAnnotations } from "@modelcontextprotocol/server";
-import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
+import type { CallToolResult, ListToolsResult, McpRequestContext, ProgressToken, ServerContext, ToolAnnotations, Transport } from "@modelcontextprotocol/server";
+import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/stdio";
 import { PassThrough } from "node:stream";
 import { slimSchema } from "./slim-schema.ts";
 import { MCP_TOOLS, planeOf, type McpToolName } from "./mcp-tools.ts";
@@ -359,7 +359,7 @@ const NODE_ID_ARG = "Node id ('123:456' or '123-456') or figma.com URL with ?nod
 // connectivity, so nothing exported is not an error, just `snapshot: null`.
 import { readExportVerdict, statusSnapshot } from "./export-verdict.ts";
 
-// The version the server reports in its MCP `initialize` answer: the package's own, never a literal that
+// The version the server reports to its client: the package's own, never a literal that
 // drifts from it.
 import pkg from "../package.json" with { type: "json" };
 // Said once here, not in every tool: how one of several connected files is named, and what a shortened answer is.
@@ -379,23 +379,32 @@ interface RegisteredTool {
 const tools = new Map<string, RegisteredTool>();
 
 /** An MCP server for ONE connection: the tools are the module's, what it keeps between calls is its own.
- *  Connected to a transport it takes the `initialize` handshake alone: a client that asks `server/discover` first (MCP
- *  2026-07-28) is told there is no such method, and falls back to it.
  *  The SDK's low-level Server, not its McpServer: every word a client reads (the listed schemas, the refusal of an
  *  unknown tool or of bad arguments) is then written here, not in the SDK. */
-export function createServer(): Server {
+export function createServer({ era }: Partial<McpRequestContext> = {}): Server {
   const server = new Server({ name: "designtwin", version: pkg.version }, { capabilities: { tools: { listChanged: true } }, instructions: INSTRUCTIONS });
   const kept: Kept = { lastWrite: null, ticketSeeds: new Map() };
   server.setRequestHandler("tools/list", () => ({ tools: [...tools.values()].map((t) => t.listed()) }));
   server.setRequestHandler("tools/call", async (req, ctx) => {
     const { name, arguments: args } = req.params;
-    // No tool takes a task (`execution`, below): a call that asks for one is refused, never run as a plain call.
-    if (req.params.task !== undefined) throw new ProtocolError(ProtocolErrorCode.InternalError, "Server does not support task creation (required for tools/call)");
+    refuseTask(req.params.task);
     const { signal, _meta, notify } = ctx.mcpReq;
     const r = await (tools.get(name)?.call(args, { signal, progressToken: _meta?.progressToken, notify, kept }) ?? badCall(`Tool ${name} not found`));
     return fitted(name, r);
   });
+  // 2026-07-28 has no tasks: the SDK takes `task` off a call before the handler above, which would run it.
+  if (era === "modern") server.use("tools/call", (req, ctx, next) => { refuseTask(req.params?.task); return next(req, ctx); });
   return server;
+}
+/** Serve the one client on `transport`, whichever protocol its first message speaks: 2026-07-28, where every request names
+ *  its version, or an older one, which opens with `initialize`. A client that asks `server/discover` and then opens with
+ *  `initialize` gets a server of its own for that. */
+export function serve(transport: Transport): void {
+  serveStdio(createServer, { transport });
+}
+/** No tool takes a task (`execution`, below): a call that asks for one is refused, never run as a plain call. */
+function refuseTask(task: unknown): void {
+  if (task !== undefined) throw new ProtocolError(ProtocolErrorCode.InternalError, "Server does not support task creation (required for tools/call)");
 }
 /** A call refused before any tool ran (JSON-RPC's invalid-params code, in a tool result the agent reads). */
 const badCall = (why: string) => errorResult(`MCP error -32602: ${why}`);
@@ -1378,7 +1387,7 @@ if (unregistered.length) throw new Error(`MCP_TOOLS lists ${unregistered.join(",
 
 // The server, started: stdio guards, signal handlers, the stdio transport, then the bridge. NOT run at import — only
 // when this file is the process entry (`bun figma-mcp.ts`, the .mcp.json entry) or `dtwin mcp` calls runServer() once
-// it has loaded this module — so a suite can load it and drive `createServer()` in process.
+// it has loaded this module — so a suite can load it and drive `createServer()` or `serve()` in process.
 async function startServer() {
   // This process IS the user's MCP session: a stray rejection is logged and the session stays up; an
   // uncaught exception is logged and exits 1 (daemon.ts installCrashHandlers says why). Before that exit waits on
@@ -1404,7 +1413,7 @@ async function startServer() {
   const input = new PassThrough();
   process.stdin.on("data", (chunk: Buffer) => { input.write(chunk); });
   process.stdin.on("error", () => { /* its close follows, and is the client going away */ });
-  await createServer().connect(new StdioServerTransport(input));
+  serve(new StdioServerTransport(input));
   presence.watchStdin();
   // Resolve the bridge up front, so a port problem is reported at startup — but only REPORTED: the
   // stdio session stays up, every tool call retries the resolution, and a held port comes back as that
