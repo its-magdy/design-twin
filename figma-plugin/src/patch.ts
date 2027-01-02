@@ -24,6 +24,7 @@
 //   * An instance's getMainComponentAsync is the async form dynamic-page requires; componentProperties holds each
 //     property's current value under the key setProperties takes.
 import type { AppliedWrite, WriteOp } from "../../bridge/src/commands.ts";
+import { componentRootOf } from "../../bridge/src/component-spec.ts";
 import { checkPatch, isPatchSet, styledFontFields, type PatchFont, type PatchSet } from "../../bridge/src/patch-spec.ts";
 import { imagePaint } from "./images";
 import { gradientPaint } from "./gradient-of";
@@ -60,9 +61,9 @@ export interface PatchTarget {
   refs: ResolvedRefs;
   /** the variables the node's number fields are bound to before the batch, by id: bound back on restore */
   bound: Map<string, Variable>;
-  /** a text whose fonts were not loaded up front (a variable edit earlier in the batch may change them): applyPatch loads
-   *  them, live, before anything is set */
-  fontsLater?: true;
+  /** a text whose fonts an earlier op of the batch may change: applyPatch loads what was left to it, live, before anything
+   *  is set */
+  fontsLater?: FontsLater;
   /** a keyed update's clip as it was before the update set it (keyed.ts, just before this patch): put back first, before
    *  the paints and the effects, as a shadow's spread depends on it (Figma draws one only on a frame that clips and has a
    *  visible fill) */
@@ -199,6 +200,23 @@ export function leavesLayout(o: WriteOp): boolean {
   return o.op === "setVariableMode" || o.op === "clearVariableMode" || o.op === "setReactions" || o.op === "setFlowStart" || o.op === "clearFlowStart" || o.op === "annotate" || o.op === "delete";
 }
 
+/** What an earlier op of the batch leaves unknown of a text's fonts, so it is looked up right before the patch applies:
+ *  "all" — a variable edit, which can change what every bound font is; "rest" — an op that can set the font of a text, so
+ *  of a font given only in part (a family, a weight) the rest is not known. A font given in full never waits. */
+export type FontsLater = "all" | "rest";
+export function fontsLaterAt(ops: readonly WriteOp[], index: number): FontsLater | undefined {
+  const before = ops.slice(0, index);
+  return before.some((o) => o.op === "setVariable" || o.op === "createVariables") ? "all" : before.some(setsFonts) ? "rest" : undefined;
+}
+/** Whether `o` can change the font a text of the file is in: the text's own, or, through a style, a mode, a main component
+ *  or a property, one it does not name. */
+function setsFonts(o: WriteOp): boolean {
+  if (o.op === "patch" || o.op === "patchWhere") { const s = isPatchSet(o.set) ? o.set : {}; return [s.text, s.font, s.runs, s.props, s.styles && s.styles.text].some((v) => v !== undefined); }
+  // (A new tree changes no text there is; one sent again can.)
+  if (o.op === "createTree") return componentRootOf(o.tree) !== null || (!!o.tree && typeof o.tree.key === "string");
+  return ["setText", "setStyle", "createStyles", "setVariableMode", "clearVariableMode", "move", "replaceWithInstance"].indexOf(o.op) >= 0;
+}
+
 /** The text style a whole text has now (null when it has none, or several). */
 async function textStyleNow(t: TextNode): Promise<TextStyle | null> {
   const id = t.textStyleId;
@@ -237,9 +255,13 @@ function fontParts(t: TextNode, font: PatchFont | undefined): Array<{ start: num
   const first = parts[0];
   return first && parts.every((p) => same(p.name, first.name)) ? [{ start: 0, end: len, name: first.name }] : parts;
 }
-/** Why a patch's `font` cannot be set on `t` (a font the file lacks, an axis its family lacks); empty when it can. */
-export async function fontProblems(t: TextNode, font: PatchFont | undefined, loadFont: (f: FontName) => Promise<string | null>): Promise<string[]> {
+/** Whether a font names all that loads: its family and its weight. */
+const inFull = (f: { family?: string; weight?: string } | undefined): boolean => !!f && f.family !== undefined && f.weight !== undefined;
+/** Why a patch's `font` cannot be set on `t` (a font the file lacks, an axis its family lacks); empty when it can, or when
+ *  that is known only as the patch applies (`later`). */
+export async function fontProblems(t: TextNode, font: PatchFont | undefined, loadFont: (f: FontName) => Promise<string | null>, later: FontsLater | undefined): Promise<string[]> {
   const out: string[] = [];
+  if (later && !inFull(font)) return out;
   const say = (m: string): void => { if (out.indexOf(m) < 0) out.push(m); };
   for (const { name } of fontParts(t, font)) {
     const f = { family: name.family, style: name.style };
@@ -249,15 +271,18 @@ export async function fontProblems(t: TextNode, font: PatchFont | undefined, loa
   }
   return out;
 }
-/** Load the fonts a patch's `font` needs on `t` as it is now, right before it applies: an op before it can have changed
- *  the text's own. `still` is called after each await. */
+/** Load the fonts a patch's `font` needs on `t` as it is now, right before it applies, and check its axes against them: an
+ *  op before it can have changed the text's own. `still` is called after each await. */
 async function loadParts(t: TextNode, font: PatchFont | undefined, still: () => void): Promise<void> {
   for (const { name } of fontParts(t, font)) {
     const f = { family: name.family, style: name.style };
-    if (fontReady(f)) continue;
-    const failed = !(await loadFontAgain(f));
-    still();
-    if (failed) throw new Error("set.font: " + (await fontMissing(f, t)));
+    if (!fontReady(f)) {
+      const failed = !(await loadFontAgain(f));
+      still();
+      if (failed) throw new Error("set.font: " + (await fontMissing(f, t)));
+    }
+    const axis = axisProblem(font && font.variationSettings, f.family, "set");
+    if (axis !== null) throw new Error(axis);
   }
 }
 /** Set a patch's `font` on the whole text; what it leaves out stays as it is, run by run. */
@@ -305,10 +330,8 @@ export async function resolvePatchOps(ops: readonly WriteOp[]): Promise<{ target
     uses.push(...patchUses(index, set));
     const nd = op.nodeId ? await nodeById(op.nodeId) : null;
     if (!nd) { bad("no node with id '" + String(op.nodeId) + "' (invalid or removed)"); continue; }
-    // A text's fonts can be bound to variables, so after a variable edit of the batch (sources.ts) the fonts it has when
-    // the patch runs are not known yet: keepText loads them then, and a missing one fails the op (the batch is put back).
-    const fontsLater = ops.slice(0, index).some((o) => o.op === "setVariable" || o.op === "createVariables");
-    const target = await resolvePatchNode(nd, set, later, loadFont, bad, fontsLater);
+    // A font left to the op (fontsLaterAt) that is missing then fails it, and the batch is put back.
+    const target = await resolvePatchNode(nd, set, later, loadFont, bad, fontsLaterAt(ops, index));
     if (target) targets.set(index, target);
   }
   const r = await resolveRefs(uses, loadFont);
@@ -323,7 +346,7 @@ export async function resolvePatchOps(ops: readonly WriteOp[]): Promise<{ target
  * problem goes to `bad`; null when there was one. The target's `refs` are empty: the caller fills them from its own
  * resolution of the patch's names (patchUses → resolveRefs).
  */
-export async function resolvePatchNode(nd: BaseNode, set: PatchSet, later: boolean, loadFont: (f: FontName) => Promise<string | null>, bad: (message: string) => void, fontsLater = false, librarySwaps = false): Promise<PatchTarget | null> {
+export async function resolvePatchNode(nd: BaseNode, set: PatchSet, later: boolean, loadFont: (f: FontName) => Promise<string | null>, bad: (message: string) => void, fontsLater?: FontsLater, librarySwaps = false): Promise<PatchTarget | null> {
   // Deleted or detached since its caller found it, or at one of the awaits below (node-lookup.ts): missing, as its lookup
   // would have said, and nothing more of it is read (a removed node's fields throw).
   const gone = (): boolean => goneFrom(nd, bad);
@@ -334,9 +357,9 @@ export async function resolvePatchNode(nd: BaseNode, set: PatchSet, later: boole
   const fit = unfit(node, set);
   const misfits = later ? fit.kind : [...fit.kind, ...fit.state];
   for (const m of misfits) bad(m);
-  // A text change keeps the text as it was, run by run, to put back: its fonts must load either way (`fontsLater`: checked
-  // when it applies, by keepText).
-  if (node.type === "TEXT" && !fontsLater) {
+  // A text change keeps the text as it was, run by run, to put back: its fonts must load either way (after a variable
+  // edit: checked when it applies, by keepText).
+  if (node.type === "TEXT" && fontsLater !== "all") {
     const fonts = await fontsToKeep(node);
     if (gone()) return null;
     for (const f of fonts) {
@@ -347,28 +370,29 @@ export async function resolvePatchNode(nd: BaseNode, set: PatchSet, later: boole
   }
   // A patch's runs without a text style use fonts of their own (a family or weight left out is the text's, as its first
   // character has it now: setting the characters gives every one that formatting): each must load. Runs over a text
-  // style (the patch's, or the one the text has) load their weight when they apply (text-runs.ts).
-  if (node.type === "TEXT" && set.runs && !(set.styles && set.styles.text !== undefined) && !fontsLater) {
+  // style (the patch's, or the one the text has) load their weight when they apply (text-runs.ts), and so does one that
+  // leaves out what an earlier op can change (`fontsLater`).
+  if (node.type === "TEXT" && set.runs && !(set.styles && set.styles.text !== undefined)) {
     const len = node.characters.length;
     const sid = len ? node.getRangeTextStyleId(0, 1) : node.textStyleId;
     const f0 = len ? node.getRangeFontName(0, 1) : node.fontName;
     if (!(typeof sid === "string" && sid) && f0 !== figma.mixed) {
       const base = { family: f0.family, weight: f0.style };
-      for (const f of runSummary(set.runs, base, false).fonts) {
+      for (const f of runSummary(set.runs.filter((r) => !fontsLater || inFull(r.font)), base, false).fonts) {
         const err = await loadFont({ family: f.family, style: f.weight });
         if (err) bad("set.runs: the " + err);
       }
       // A run's variable-font axes, against the family it ends up in (as a tree spec's are, tree.ts variationProblems).
       set.runs.forEach((r, i) => {
-        if (r.textStyle !== undefined || !r.font) return;
+        if (r.textStyle !== undefined || !r.font || (fontsLater && !inFull(r.font))) return;
         const axis = axisProblem(r.font.variationSettings, runFontName(r.font, base).family, "set.runs[" + i + "]");
         if (axis !== null) bad(axis);
       });
       if (gone()) return null;
     }
   }
-  if (node.type === "TEXT" && set.font && !fontsLater) {
-    for (const m of await fontProblems(node, set.font, loadFont)) bad(m);
+  if (node.type === "TEXT" && set.font) {
+    for (const m of await fontProblems(node, set.font, loadFont, fontsLater)) bad(m);
     if (gone()) return null;
   }
   let props: Record<string, string | boolean> | null = null;
@@ -418,7 +442,7 @@ export async function resolvePatchNode(nd: BaseNode, set: PatchSet, later: boole
   }
   if (gone()) return null;
   if (misfits.length) return null;
-  return { node, name, set, unbound: checkPatch(set).summary.unbound, props, refs: { instances: new Map(), variables: new Map(), textStyles: new Map(), paintStyles: new Map(), effectStyles: new Map(), components: new Map() }, bound, ...(swapsLater ? { swapsLater } : {}), ...(fontsLater && node.type === "TEXT" ? { fontsLater: true as const } : {}) };
+  return { node, name, set, unbound: checkPatch(set).summary.unbound, props, refs: { instances: new Map(), variables: new Map(), textStyles: new Map(), paintStyles: new Map(), effectStyles: new Map(), components: new Map() }, bound, ...(swapsLater ? { swapsLater } : {}), ...(fontsLater && node.type === "TEXT" ? { fontsLater } : {}) };
 }
 
 // ---------------------------------------------------------------- keeping and putting back
@@ -1254,7 +1278,7 @@ export async function patchCopy(t: PatchTarget, node: SceneNode, consent: () => 
   const problems = fit.kind.concat(fit.state);
   if (on.props && node.type === "INSTANCE") { const v = await variantProblem(node, on.props); if (v) problems.push(v); }
   if (problems.length) throw new Error("'" + name + "' (" + node.id + ", a layer of a copy): " + problems.join("; "));
-  if (on.fontsLater && node.type === "TEXT") {
+  if (on.fontsLater === "all" && node.type === "TEXT") {
     for (const f of await fontsToKeep(node)) {
       if (fontReady(f)) continue;
       if (!(await loadFontAgain(f))) throw new Error("'" + name + "' uses the font '" + f.family + " " + f.style + "', which is not available in this file, so it cannot be changed");
@@ -1281,7 +1305,7 @@ export async function applyPatch(t: PatchTarget, consent: () => void, allowed: (
   still();
   // Every field of a text (its size and resizing included) needs its fonts loaded: the ones it has now, when they were
   // left to this point.
-  if (t.fontsLater && t.node.type === "TEXT") {
+  if (t.fontsLater === "all" && t.node.type === "TEXT") {
     const fonts = await fontsToKeep(t.node);
     still();
     for (const f of fonts) {

@@ -38,7 +38,7 @@ import { asLeft, backFrom, stillAsShown } from "./card-guard";
 import { fontUnder, keptSentence, meaning, watch } from "./kept";
 import { nodeById } from "./node-lookup";
 import { lockedAround } from "./locks";
-import { changesBefore, fontProblems } from "./patch";
+import { changesBefore, fontProblems, fontsLaterAt } from "./patch";
 import { isPatchSet } from "../../bridge/src/patch-spec.ts";
 import { replaceProblem } from "./reactions";
 import { ALREADY_NOTED } from "../../bridge/src/annotation-spec.ts";
@@ -927,7 +927,7 @@ export async function writeImpact(ops: readonly WriteOp[]): Promise<WriteImpactR
         const fixed = nd && op.op === "setReactions" ? replaceProblem(nd) : nd && op.op === "annotate" ? noteProblem(nd) : null; // as the write refuses it
         if (fixed !== null) { steps.push({ index, op: op.op, problem: fixed }); continue; }
         if (nd && op.op === "annotate" && isNoted(nd, op.text)) { steps.push({ index, op: op.op, change: ALREADY_NOTED }); continue; }
-        const font = nd && nd.type === "TEXT" && op.op === "patch" && isPatchSet(op.set) ? await fontProblems(nd, op.set.font, loadFont) : [];
+        const font = nd && nd.type === "TEXT" && op.op === "patch" && isPatchSet(op.set) ? await fontProblems(nd, op.set.font, loadFont, fontsLaterAt(ops, index)) : [];
         if (font.length) { steps.push({ index, op: op.op, problem: font.join("; ") }); continue; }
         const c = nd ? componentOf(nd) : null;
         if (!nd || !c) continue; // not a source: an ordinary layer (or no node, which the write itself reports)

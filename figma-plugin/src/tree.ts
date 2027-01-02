@@ -38,7 +38,7 @@ import { fontOf, givenSize, nodeKind, NUMBER_TOKEN_FIELDS, runsOf, textOf, type 
 import { applyRuns, axisProblem, runFontName, DECORATION, LETTER_SPACING, LINE_HEIGHT, TEXT_CASE, type RunDeps } from "./text-runs";
 import { checkTree } from "../../bridge/src/tree-check.ts";
 import { cloneUses, copiedLayers, copiesOf, makeCopy, resolveClones, restamp, type CloneTarget, type CopyPatch } from "./clones";
-import { patchCopy } from "./patch";
+import { fontsLaterAt, patchCopy } from "./patch";
 import { noRefs, resolveRefs, treeUses, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { componentKey, componentRootOf, type ComponentRootType } from "../../bridge/src/component-spec.ts";
 import { inFlow } from "./kept";
@@ -127,11 +127,10 @@ export async function resolveTreeOps(ops: readonly WriteOp[], bound: ReadonlyMap
     const axisErrors = fontErrors.length ? [] : variationProblems(spec, labels);
     for (const e of axisErrors) bad(e);
     specs.set(index, { spec, labels });
-    // The copies: each source and the layers its edits name (a text's fonts are loaded when its patch applies after a
-    // variable edit of the batch, as a patch op's are).
+    // The copies: each source and the layers its edits name (a text's fonts that an earlier op of the
+    // batch can change are loaded when its patch applies, as a patch op's are).
     const copies = copiesOf(spec, "tree", labels, []);
-    const fontsLater = ops.slice(0, index).some((o) => o.op === "setVariable" || o.op === "createVariables");
-    const clones = copies.length ? await resolveClones(copies, (f) => load(f.family, f.style), bad, fontsLater) : new Map<TreeNodeSpec, CloneTarget>();
+    const clones = copies.length ? await resolveClones(copies, (f) => load(f.family, f.style), bad, fontsLaterAt(ops, index)) : new Map<TreeNodeSpec, CloneTarget>();
     for (const c of copies) cloneRefs.push(...cloneUses(index, c.s, c.path));
     for (const c of clones.values()) cloneTargets.push(c);
     // (Its page, when the file has it, was loaded by resolveDests: dynamic-page, before its children are read.)

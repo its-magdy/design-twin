@@ -305,6 +305,9 @@ screens.
    italic or oblique, `wdth` when either says a width). A text with a text style on it, or on a part of it, refuses the fields the style decides: a raw font would take it out of the design system, which
    a patch does not do by the way. Another style (`styles.text`) or an edit of the style (`setStyle`) says what is meant.
    `align` and `valign` are no style's and are set. `font.color` is refused: `fills` is the colour's one field.
+   A font is looked up before the batch runs, in the dry run too. One given without its family or its weight takes the rest
+   from the text, so after an op of the batch that can change a text's font it waits for its own op (`patch.ts`
+   `fontsLaterAt`; a run's and a copy's too), and a missing one then puts the batch back.
 3. **No eval.** The plugin never runs code an agent sent. Every write is a row in a fixed, typed table.
 4. **Write is the inverse of read.** The spec uses the field names and the compact one-node-per-line form
    of the read export, with defaults omitted. A field the read form has that a write cannot set is
@@ -962,7 +965,7 @@ screens.
       text had is cleared first: the runs say all of them. A run with a `font` says its letter spacing, case and
       decoration whole (one left out is the default, or the style's decoration), so the first character's do not carry
       onto it; a run with no `font` keeps them, and `decoration: "none"` clears one. A run's font is loaded and its axes checked before the batch
-      runs, as a tree spec's are. Over the patch's own `styles.text` or a run's `textStyle`, style-owned font fields
+      runs, as a tree spec's are (one given in part can wait for its op: decision 2). Over the patch's own `styles.text` or a run's `textStyle`, style-owned font fields
       are warned about. The text is kept run by run before (keepText), so a later failure puts its old formatting back.
     - **Keyed re-send.** A text whose `runs`, `href`, `list` or `indent` changed is built anew, as one with `runs` whose `font`
       did (a plain text's `font` is set in place, decision 11).

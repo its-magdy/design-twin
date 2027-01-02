@@ -266,6 +266,52 @@ export const cases: Case[] = [{
     ok(`[PATCH-FONT-LATE] a copy's, after a variable edit (${json(copy?.fontName)}; ${String(made.error)})`, made.ok && json(copy?.fontName) === json({ family: "Inter", style: "Semi Bold" }));
   },
 }, {
+  name: "patch font: a font given in part is looked up after the ops that can change the rest of it; one given in full before the first op, in the dry run too (#558)",
+  async run() {
+    /** A Bold text, in a file whose second family has only Regular. */
+    const bold = (): Promise<{ w: World; t: FakeNode }> => file({ font: { weight: "Bold", size: 14 } });
+    const ROBOTO = { family: "Roboto", style: "Regular" };
+    const where = (set: Record<string, unknown>): WriteOp => ({ op: "patchWhere", where: { name: "Total" }, scope: "file", set });
+    const FIRST: ReadonlyArray<readonly [string, (t: FakeNode) => WriteOp]> = [
+      ["a patch", (t) => patch(t, { weight: "Regular" })],
+      ["a rule", () => where({ font: { weight: "Regular" } })],
+      ["new runs", (t) => ({ op: "patch", nodeId: String(t.id), set: { runs: [{ text: "Pay ", font: { weight: "Regular" } }, { text: "now", font: { weight: "Regular" } }] } })],
+    ];
+    const SECOND: ReadonlyArray<readonly [string, (t: FakeNode) => WriteOp]> = [
+      ["a patch", (t) => patch(t, { family: "Roboto" })], ["a rule", () => where({ font: { family: "Roboto" } })],
+      ["new runs", (t) => ({ op: "patch", nodeId: String(t.id), set: { runs: [{ text: "Pay now", font: { family: "Roboto" } }] } })],
+    ];
+    for (const [a, first] of FIRST) for (const [b, second] of SECOND) {
+      const { w, t } = await bold(), ops = [first(t), second(t)], waits = a === "a rule" || b === "a rule";
+      const dry = await impact(w, ops);
+      ok(`[PATCH-FONT-ORDER] ${a}, then ${b}: the dry run refuses nothing (${json(dry.steps)})`, dry.steps.every((s) => s.problem === undefined));
+      let r: WriteResult;
+      if (waits) { const { reply, card } = await carded(w, ops); await press(w, card, "apply"); r = await reply; } else r = await send(w, ops);
+      ok(`[PATCH-FONT-ORDER] …and it lands (${parts(t, "fontName")}; ${String(r.error)})`, r.ok && parts(t, "fontName") === "Pay now=" + json(ROBOTO));
+    }
+    const { w, t } = await bold(), before = look(t);
+    const copied = await send(w, [patch(t, { weight: "Regular" }), { op: "createTree", tree: { name: "C", children: [{ clone: String(t.id), font: { family: "Roboto" } }] } }]);
+    const copy = w.alive().find((n) => n.type === "TEXT" && n !== t);
+    ok(`[PATCH-FONT-ORDER] …a copy's own font too (${json(copy?.fontName)}; ${String(copied.error)})`, copied.ok && json(copy?.fontName) === json(ROBOTO));
+    // Only Bold is there when the op runs: it fails then, and the batch is put back.
+    const v = await bold(), was = look(v.t);
+    const late = await send(v.w, [patch(v.t, { size: 20, weight: "Bold" }), patch(v.t, { family: "Roboto" })]);
+    ok(`[PATCH-FONT-ORDER] the rest is still wrong by then: refused as the op runs, all of it back (${String(late.error)})`, !late.ok && late.failedAt === 1 && /set\.font: font 'Roboto Bold' is not available/.test(late.error ?? "") && look(v.t) === was);
+    const axis = await send(v.w, [patch(v.t, { weight: "Regular" }), patch(v.t, { family: "Roboto", variationSettings: { wght: 500 } })]);
+    ok(`[PATCH-FONT-ORDER] …an axis it lacks too (${String(axis.error)})`, !axis.ok && /set\.font\.variationSettings: 'Roboto' is not a variable font/.test(axis.error ?? "") && look(v.t) === was);
+    // Given in full, or after an op that changes no font: before the first op.
+    for (const [what, make] of [
+      ["given in full, after a font change", (x: FakeNode) => [patch(x, { weight: "Regular" }), patch(x, { family: "Roboto", weight: "Bold" })]],
+      ["runs given in full, after a font change", (x: FakeNode) => [patch(x, { weight: "Regular" }), { op: "patch", nodeId: String(x.id), set: { runs: [{ text: "Pay", font: { family: "Roboto", weight: "Bold" } }] } }]],
+      ["in part, after an op that changes no font", (x: FakeNode) => [{ op: "patch", nodeId: String(x.id), set: { opacity: 0.5, name: "Other" } }, patch(x, { family: "Roboto" })]],
+    ] as ReadonlyArray<readonly [string, (x: FakeNode) => WriteOp[]]>) {
+      const x = await bold(), at = look(x.t), ops = make(x.t), r = await send(x.w, ops), dry = await impact(x.w, ops);
+      ok(`[PATCH-FONT-ORDER] ${what}: refused before the first op (${String(r.error)}; ${json(dry.steps)})`, !r.ok && r.restored === undefined && /ops\[1\].*font 'Roboto Bold' is not available/.test(r.error ?? "") && look(x.t) === at);
+      if (!what.startsWith("runs")) ok("[PATCH-FONT-ORDER] …and in the dry run", dry.steps.some((s) => s.index === 1 && /font 'Roboto Bold' is not available/.test(s.problem ?? "")));
+    }
+    ok("[PATCH-FONT-ORDER] …the first text is as it was before its copy, but for the weight", look(t) !== before && json(t.fontName) === json(REGULAR));
+  },
+}, {
   name: "patch font: patchWhere and a copy's edits take it too (#558)",
   async run() {
     const { w, t } = await file();

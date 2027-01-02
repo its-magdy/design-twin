@@ -24,7 +24,7 @@ import { nearestNames, quoteList } from "../../bridge/src/name-match.ts";
 import { nodeKind, type TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
 import type { PatchSet } from "../../bridge/src/patch-spec.ts";
 import { markNode, SPEC_DATA } from "./keyed-store";
-import { resolvePatchNode, type PatchTarget } from "./patch";
+import { resolvePatchNode, type FontsLater, type PatchTarget } from "./patch";
 import { patchUses, type Use } from "./tree-refs";
 import { goneFrom, nodeById } from "./node-lookup";
 
@@ -98,10 +98,10 @@ export function cloneUses(index: number, s: TreeNodeSpec, path: string): Use[] {
 
 /**
  * Resolve the copies of one createTree op: each source, each edit's layer, each patch against what it changes. Every
- * problem goes to `bad`. `fontsLater`: an earlier op of the batch edits a variable, so a text's fonts are loaded when
- * its patch applies. The targets' `refs` are empty: the caller fills them from its resolution of the spec's names.
+ * problem goes to `bad`. `fontsLater`: what of a text's fonts waits until its patch applies (patch.ts). The targets'
+ * `refs` are empty: the caller fills them from its resolution of the spec's names.
  */
-export async function resolveClones(copies: ReadonlyArray<{ s: TreeNodeSpec; path: string; root: boolean }>, loadFont: (f: FontName) => Promise<string | null>, bad: (message: string) => void, fontsLater: boolean): Promise<Map<TreeNodeSpec, CloneTarget>> {
+export async function resolveClones(copies: ReadonlyArray<{ s: TreeNodeSpec; path: string; root: boolean }>, loadFont: (f: FontName) => Promise<string | null>, bad: (message: string) => void, fontsLater: FontsLater | undefined): Promise<Map<TreeNodeSpec, CloneTarget>> {
   const out = new Map<TreeNodeSpec, CloneTarget>();
   for (const { s, path, root } of copies) {
     const id = s.clone;
