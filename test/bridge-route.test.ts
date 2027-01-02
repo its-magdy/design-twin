@@ -269,12 +269,12 @@ async function rules(): Promise<void> {
       rig.stop();
     }
   }
-  // A plugin from before 0.2.0 is refused, and its own window sends the user to the token: the error says what to do.
+  // A plugin from before 0.4.0 is refused, and its own window sends the user to the token: the error says what to do.
   for (const make of [ownRig, daemonRig]) {
     const rig = await make(), t = `[old-plugin, ${rig.name}]`;
     try {
       const route = rig.route({ connectWaitMs: 0, oneShot: false });
-      const old = async (): Promise<unknown> => fakePlugin(rig.port, { token: TOKEN, legacyUrlToken: true }).opened.catch(() => {});
+      const old = async (): Promise<unknown> => fakePlugin(rig.port, { token: TOKEN, sendsToken: true }).opened.catch(() => {});
       const none = `Figma plugin not connected — ${runPlugin}.`;
       check(`${t} nothing connected, no old plugin: no word of one`, await failure(route.request("ping", {})) === none);
       await old();

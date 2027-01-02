@@ -21,7 +21,7 @@
 // included), `raw: true` is the dead peer that never pongs (ws-client.ts), `redial` keeps dialling until the bridge
 // listens and after it drops the socket. It adds no waits of its own: a suite's timing is its own.
 import type { Cmd, Commands, WhoamiReply } from "../bridge/src/commands.ts";
-import type { AuthFrame, BridgeFrame, CancelFrame, CommandFrame, HelloFrame, PluginWireFrame, ProgressFrame } from "../bridge/src/server-core.ts";
+import type { BridgeFrame, CancelFrame, CommandFrame, HelloFrame, PluginWireFrame, ProgressFrame } from "../bridge/src/server-core.ts";
 import { createBridgeAuth, createRelay, nonceHex, type Relay } from "../figma-plugin/src/relay.ts";
 import type { UIToMain } from "../figma-plugin/src/messages.ts";
 import { WsClient, type HandshakeRefusal, type RawData } from "./ws-client.ts";
@@ -47,7 +47,8 @@ export type Handlers = { [C in Cmd]?: Handler<C> };
 export interface FakePluginOptions {
   /** what it proves in the handshake (bridge-auth.ts, as ui.html runs it); never sent */
   token: string;
-  /** the handshake of plugins up to 0.3.1: `{type:"auth", token}` as the first frame (the bridge still takes it) */
+  /** the login of plugins from 0.2.0 to 0.3.1: `{type:"auth", token}` as the first frame. The bridge refuses it, right or
+   *  wrong (4401, so `opened` rejects) */
   sendsToken?: boolean;
   /** the handshake of plugins before #189: the token in the URL's `?token=`. The bridge refuses it, right or
    *  wrong (4401, so `opened` rejects) */
@@ -197,7 +198,7 @@ export function fakePlugin(port: number, opts: FakePluginOptions): FakePlugin {
     };
     c.on("open", () => {
       wasOpen = true;
-      if (opts.sendsToken) sendOn(c, { type: "auth", token: opts.token } satisfies AuthFrame);
+      if (opts.sendsToken) sendOn(c, { type: "auth", token: opts.token });
       if (opts.legacyUrlToken || opts.sendsToken) ready();
       else sendOn(c, auth.hello);
     });

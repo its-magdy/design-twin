@@ -245,21 +245,21 @@ console.log("\ndoctor.run — the port is free:");
   check("two files on the probe bridge: ok, naming --client", plugin?.status === "ok" && /--client/.test(plugin.next ?? ""));
 }
 {
-  const { plugin } = await runWith({ own: { via: "own", clients: [], badToken: { at: 1, fingerprint: "11111111" }, expected: "22222222" } });
-  check("a refused token: a failure with both fingerprints and the paste step",
-    plugin?.status === "fail" && /11111111/.test(plugin.detail) && /22222222/.test(plugin.detail) && /--show-token/.test(plugin.next ?? ""));
+  const { plugin } = await runWith({ own: { via: "own", clients: [], badToken: { at: 1 }, expected: "22222222" } });
+  check("a refused token: a failure with the expected fingerprint and the paste step",
+    plugin?.status === "fail" && /different token/.test(plugin.detail) && /22222222/.test(plugin.detail) && /--show-token/.test(plugin.next ?? ""));
 }
 {
-  // A plugin from before 0.2.0 is refused whatever its token: the step is to reopen it, never to paste the token.
-  const isOld = (p: Check | undefined): boolean => p?.status === "fail" && /older than 0\.2\.0/.test(p.detail) && /reopen the plugin/.test(p.next ?? "")
+  // A plugin from before 0.4.0 is refused whatever its token: the step is to reopen it, never to paste the token.
+  const isOld = (p: Check | undefined): boolean => p?.status === "fail" && /older than 0\.4\.0/.test(p.detail) && /reopen the plugin/.test(p.next ?? "")
     && /`dtwin plugin status`/.test(p.next ?? "") && /`dtwin plugin update`/.test(p.next ?? "") && !/--show-token|different token/.test(p.detail + (p.next ?? ""));
   const own = await runWith({ own: { via: "own", clients: [], badToken: null, expected: "22222222", oldPlugin: true } });
-  check("a plugin from before 0.2.0 on the probe bridge: says so, and to reopen it", isOld(own.plugin));
+  check("a plugin from before 0.4.0 on the probe bridge: says so, and to reopen it", isOld(own.plugin));
   const none = daemonAt({ pluginConnected: false, clients: [], oldPlugin: true });
   check("…on a daemon's bridge, and after a wait on it", isOld((await runWith({ holding: none, waitSec: null })).plugin)
     && isOld((await runWith({ holding: none, daemon: { status: { daemon: true, pluginConnected: false, clients: [], oldPlugin: true } } })).plugin));
   const there = await runWith({ holding: daemonAt({ pluginConnected: true, clients: [current("App")], oldPlugin: true }) });
-  check("…and nothing of it once a current plugin is connected", there.plugin?.status === "ok" && !/0\.2\.0/.test(there.plugin.detail + (there.plugin.next ?? "")));
+  check("…and nothing of it once a current plugin is connected", there.plugin?.status === "ok" && !/0\.4\.0/.test(there.plugin.detail + (there.plugin.next ?? "")));
 }
 {
   const { plugin } = await runWith({});
@@ -299,7 +299,7 @@ console.log("\ndoctor.run — the token line names the token the settings resolv
     // The step on the token line is followed: the setting it names is taken away, and the settings a bridge reads must
     // then resolve the source the step named (it named the saved token whatever else was set).
     const noPlugin: OwnView = { via: "own", clients: [], badToken: null, expected: "ffff0000" };
-    const refused: OwnView = { via: "own", clients: [], badToken: { at: 1, fingerprint: "11111111" }, expected: "22222222" };
+    const refused: OwnView = { via: "own", clients: [], badToken: { at: 1 }, expected: "22222222" };
     const nope = path.join(home, "nope");
     const mixes: Array<{ name: string; env: NodeJS.ProcessEnv; variable?: true; flag?: string; own: OwnView; status: string }> = [
       { name: "a token file beside FIGMA_BRIDGE_TOKEN, unchecked", env: { FIGMA_BRIDGE_TOKEN_FILE: other }, variable: true, own: noPlugin, status: "warn" },

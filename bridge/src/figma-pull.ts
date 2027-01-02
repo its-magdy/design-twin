@@ -812,7 +812,7 @@ async function showToken(settings: BridgeSettings): Promise<void> {
   if (source === "ephemeral") {
     console.error("[dtwin] note: nothing is saved yet, so this token is NOT what a future run will use. Start a bridge once to save one.");
   }
-  // The window of a plugin from before 0.2.0 sends the user here, for a token that will not help: said when a bridge that
+  // The window of a plugin from before 0.4.0 sends the user here, for a token that will not help: said when a bridge that
   // is up has refused one. The token is out already, so a bridge that is slow to answer holds up nothing but this line.
   const up = await Promise.all(ALLOWED_PORTS.map((port) => {
     const at = daemonSide({ ...settings, port }, true);

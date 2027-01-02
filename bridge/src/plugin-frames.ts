@@ -40,9 +40,6 @@ export interface AuthHelloFrame { type: "auth-hello"; proto: string; nc: string 
 export interface AuthChallengeFrame { type: "auth-challenge"; proto: string; ns: string }
 export interface AuthProofFrame { type: "auth-proof"; at: number; mac: string }
 export interface AuthOkFrame { type: "auth-ok"; mac: string }
-/** plugin -> bridge: the bridge token as the first frame, from plugins up to 0.3.1 (#189). Accepted until 0.5.0; this
- *  plugin never sends it, whatever answers. */
-export interface AuthFrame { type: "auth"; token: string }
 /** plugin -> bridge: who this plugin is, sent on every socket open and when the file's name or the open page's changes. The
  *  relay sends null for what it does not know; a plugin older than version reporting omits pluginVersion. */
 export interface HelloFrame {
@@ -60,4 +57,4 @@ export type ReplyFrame = { [C in Cmd]: { id: string; ok: true; result: Commands[
 /** A ReplyFrame as the relay sends it: the main thread's result, whose shape server-core checks on arrival
  *  (commands.ts replyShapeError) — the relay forwards it, it cannot know it. */
 export type RelayedReplyFrame = { id: string; ok: true; result: unknown } | { id: string; ok: false; error: string };
-export type PluginWireFrame = AuthFrame | AuthHelloFrame | AuthProofFrame | HelloFrame | ProgressFrame | ReplyFrame;
+export type PluginWireFrame = AuthHelloFrame | AuthProofFrame | HelloFrame | ProgressFrame | ReplyFrame;

@@ -237,6 +237,8 @@ claude plugin update designtwin@designtwin-marketplace
   manifest permissions included, with no re-import. (With hot reload off, Figma keeps running the code it already
   loaded.) Re-import only if a new permission still does not work after that. Your bridge token stays as it is: there
   is nothing to paste again. A plugin window that says `update dtwin` found a dtwin older than itself: do steps 1 to 3.
+  A plugin from before 0.4.0 does not connect at all: its window says `token rejected`, and these two steps are the fix,
+  not pasting the token again.
 - **Step 6** changes nothing in a session that is open: the new skills, hooks and MCP server load when Claude Code
   starts (step 7).
 

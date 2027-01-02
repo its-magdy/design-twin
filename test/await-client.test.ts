@@ -556,12 +556,12 @@ console.log("\ndaemonGuardMs — the client-side guard outlasts every wait the d
     try {
       const reg = core.createRegistry<{ readyState: number }>({ settleMs: 0 });
       const why = (): string => { try { reg.resolveClient(); return ""; } catch (e) { return String(e); } };
-      ok("[old-plugin] none refused: not said", !reg.oldPlugin() && !why().includes("0.2.0"));
+      ok("[old-plugin] none refused: not said", !reg.oldPlugin() && !why().includes("0.4.0"));
       reg.refusedOld();
       ahead += OLD_PLUGIN_MS - 1000;
-      ok("[old-plugin] said until its next dial is overdue", reg.oldPlugin() && why().includes("0.2.0"));
+      ok("[old-plugin] said until its next dial is overdue", reg.oldPlugin() && why().includes("0.4.0"));
       ahead += 2000;
-      ok("[old-plugin] …and not after: its window has been closed", !reg.oldPlugin() && !why().includes("0.2.0"));
+      ok("[old-plugin] …and not after: its window has been closed", !reg.oldPlugin() && !why().includes("0.4.0"));
       reg.refusedOld();
       const ws = { readyState: 1 };
       const entry = reg.add(ws);
@@ -570,7 +570,7 @@ console.log("\ndaemonGuardMs — the client-side guard outlasts every wait the d
       reg.remove(entry);
       reg.add(ws);
       ws.readyState = 3;
-      ok("[old-plugin] …nor after one has connected and left", !reg.oldPlugin() && !why().includes("0.2.0"));
+      ok("[old-plugin] …nor after one has connected and left", !reg.oldPlugin() && !why().includes("0.4.0"));
     } finally { performance.now = real; }
   }
   // The most the daemon's bridge can spend before sending: the connect window, then the name cap after

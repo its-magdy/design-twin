@@ -217,10 +217,8 @@ Design decisions worth not re-litigating:
   therefore requires a **shared token**, keeping the Origin/Host checks (at the HTTP upgrade) only as
   defense-in-depth. The token is not in the URL (Figma's console logs every failed dial's URL) and not in any
   frame: both sides prove they hold it (`bridge/src/plugin-frames.ts`, and Security posture below). Until then
-  the socket is unregistered (nothing routed to it, nothing else it sends read). One older handshake is still
-  accepted, until 0.5.0: the token as the first frame (plugins from 0.2.0 to 0.3.1). A token presented that way is compared as SHA-256 digests through `timingSafeEqual`: hashing first
-  makes both sides a fixed 32 bytes, so unlike a raw compare guarded by a length check, neither the
-  token's content nor its **length** leaks through timing.
+  the socket is unregistered (nothing routed to it, nothing else it sends read). A plugin
+  older than 0.4.0 sends the token itself and is refused, whatever that token is.
 - **No documented payload-size cap** on `postMessage`. Nothing is chunked: each response reaches the bridge
   as one WebSocket frame, and the bridge caps a frame at `FIGMA_BRIDGE_MAX_PAYLOAD_MB` (default 128 MB).
   Chunking would be the remedy for a file that outgrows it. The window (`ui.html`) reconnects on its own
@@ -540,13 +538,11 @@ our own `code.js` / `profiles/*.md` / skills. Our `build-screen` skill stays the
   nonce is `crypto.getRandomValues` or it does not connect. A wrong proof closes the socket with 4401, and one
   that has not finished within 5 seconds is closed with 4408. At most 8 sockets wait at once and a new one
   pushes out the oldest (1013), so silent connections cannot keep the plugin out. A newer plugin never falls
-  back: an older dtwin is reported as "update dtwin". The bridge still accepts plugins from 0.2.0 to 0.3.1, which send
-  the token as their first frame, until 0.5.0 (that token is compared as SHA-256 digests through
-  `timingSafeEqual`, so neither content nor length leaks). Foreign origins and
-  non-loopback hosts are refused 403 at the upgrade. The `?token=` URL of plugins older than 0.2.0 logs
-  nobody in: its token is not compared, so a right and a wrong one get the same answer, and it does not count as
-  a failed login. The answer is 401 at the upgrade, or 4401 for the plugin's iframe (Origin `null`), which cannot
-  read an HTTP status. The registry remembers such a refusal until a plugin connects, or for 90 seconds after the
+  back: an older dtwin is reported as "update dtwin". Foreign origins and
+  non-loopback hosts are refused 403 at the upgrade. Plugins older than 0.4.0 send the token itself, as their first
+  frame or, before 0.2.0, in the URL (`?token=`), and neither logs anybody in: the token is not compared, so a right and
+  a wrong one get the same answer, and it does not count as a failed login. The answer is 4401, or 401 at the upgrade
+  for a token in the URL from anything but the plugin's iframe (Origin `null`), which cannot read an HTTP status. The registry remembers such a refusal until a plugin connects, or for 90 seconds after the
   last one, and that is what the hint in `dtwin doctor`, listings, errors and `--show-token` goes by.
   In-flight requests reject on plugin disconnect; a busy port exits with a clear `EADDRINUSE` message.
 - Daemon socket (`dtwin serve`, and the bridge an MCP server shares): on POSIX a Unix socket in a directory

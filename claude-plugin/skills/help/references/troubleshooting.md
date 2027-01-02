@@ -74,7 +74,7 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
   - `waiting` — it WAS connected and the bridge went away. Normal after a one-shot `dtwin` pull ends.
   - `token rejected` (red, and the section opens itself) — a bridge is running with a different token: run
     `dtwin --show-token`, paste the result into **Bridge token** + Save. If `dtwin doctor` or that command says the plugin
-    is older than 0.2.0, the token is not the problem: turn on **Plugins → Development → Hot reload plugin** and reopen the
+    is older than 0.4.0, the token is not the problem: turn on **Plugins → Development → Hot reload plugin** and reopen the
     plugin. If it still says so, `dtwin plugin status` says which folder to import it from and whether to run
     `dtwin plugin update`.
   - `update dtwin` (red, and the section opens itself; scroll down to it in a small window) — most likely the dtwin
