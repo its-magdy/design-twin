@@ -32,4 +32,4 @@ component lacks, and an instance-swap property in `props` (set it on the instanc
 
 ## Reply
 
-`replaceWithInstance` `{id, swapped, carried, lost, flowAdded?}` (the instance, the layer it replaced, and how many values it carried over and lost).
+`replaceWithInstance` `{id, swapped, carried, lost}` (the instance, the layer it replaced, and how many values it carried over and lost).
