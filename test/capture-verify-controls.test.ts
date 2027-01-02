@@ -249,8 +249,8 @@ async function e2e(): Promise<void> {
   const wordRows = (r: Report | null): string[] => (r?.deltas ?? []).filter((d) => d.field === "text").map((d) => d.nodeId);
   check(`a masked text is written as its dots, and compared by them: the same is no difference, another number of them is (${JSON.stringify([maskedTexts, wordRows(maskedOk.report), wordRows(maskedBad.report)])})`,
     same(maskedTexts, [dots, `Card ${dots} ends`, dots, "Plain", `Code ${"\u2022".repeat(3)}`, `Pin ${"\u2022".repeat(4)}`, "One", "Two", "two  gaps"]) && maskedOk.report !== null && wordRows(maskedOk.report).length === 0 && wordRows(maskedBad.report).length === 1);
-  // The codes hold letters no hash, port or time has: 9858 was once found in a file's SHA-256 (#572).
-  const codes = fs.readdirSync(path.join(project, "design"), { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && /masked/.test(path.join(f.parentPath, f.name)) && /\b7q9\b|9x5x/.test(fs.readFileSync(path.join(f.parentPath, f.name), "utf8"))).map((f) => f.name);
+  // The codes hold letters no hash, port or time has. Screenshots are left out: their compressed bytes can spell anything.
+  const codes = fs.readdirSync(path.join(project, "design"), { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && !f.name.endsWith(".png") && /masked/.test(path.join(f.parentPath, f.name)) && /\b7q9\b|9x5x/.test(fs.readFileSync(path.join(f.parentPath, f.name), "utf8"))).map((f) => f.name);
   check(`…a short code, and one in several elements, are in no file either (${codes.join(", ")})`, codes.length === 0);
   const leaks = fs.readdirSync(path.join(project, "design"), { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && fs.readFileSync(path.join(f.parentPath, f.name)).includes(SECRET)).map((f) => f.name);
   check(`the password's own characters are in no file and no output (${leaks.join(", ")})`, leaks.length === 0 && ![capMasked, maskedOk.run, maskedBad.run, capOdd, capMapped, odds.run, oddChanged.run, bare.run].some((r) => (r.stdout + r.stderr).includes(SECRET)));

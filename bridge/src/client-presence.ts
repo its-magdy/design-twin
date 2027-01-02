@@ -93,9 +93,9 @@ export function clientPresence(io: PresenceIO, holder: () => PresenceHolder): Cl
   // Once the client has gone, its end of our stdout (and maybe stderr) is closed, and the next write — the result of
   // a call the abort just settled, a progress notification — raises EPIPE as an 'error' event. With no
   // listener that event is an uncaught exception and would kill the process that may now be serving other sessions; the
-  // SDK's transport has one only once it reads stdin, and only closes itself. Installed at STARTUP, not when the client is seen to go: a killed
-  // client breaks both pipes at once, and a progress tick written before stdin's 'end' is handled must not be the
-  // thing that kills the orphan. A stdout error IS the client going away (EPIPE: its read end is closed;
+  // SDK's transport has one only once it reads stdin, and only closes itself. Installed at STARTUP, not when the client
+  // is seen to go: a killed client breaks both pipes at once, and a progress tick written before stdin's 'end' is
+  // handled must not be the thing that kills the orphan. A stdout error IS the client going away (EPIPE: its read end is closed;
   // ERR_STREAM_DESTROYED: a write after that); a stderr one is swallowed — there is nobody left to tell.
   let guarded = false;
   function guard(): void {

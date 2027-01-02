@@ -10,8 +10,8 @@
 // ships src/; there is no build). `dtwin init --mcp` writes exactly that entry, naming the bun that ran
 // it and the figma-mcp.ts beside it; the two flags are the shebang's (figma-pull.ts says why).
 //
-// ESM TypeScript like the rest of bridge/src/ (the MCP SDK is ESM-only). The bridge core and the other
-// bridge modules are imported directly, typed by their own source.
+// ESM TypeScript like the rest of bridge/src/. The bridge core and the other bridge modules are imported
+// directly, typed by their own source.
 import { ProtocolError, ProtocolErrorCode, Server } from "@modelcontextprotocol/server";
 import type { CallToolResult, ListToolsResult, ProgressToken, ServerContext, ToolAnnotations } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
@@ -174,8 +174,8 @@ const wlog = (m: string) => console.error("[figma-mcp] " + m);
 // (the WebSocket's when this process holds the bridge; the daemon socket's reader, frame by frame and
 // always ahead of the reply frame, when a daemon does), so a tick and the reply that lands in the same event-loop turn would otherwise race — the tool
 // result could reach stdout before the last notification, which the client then drops (it does not
-// know the token any more). The SDK's own progressExample.js `await`s each sendNotification; a callback cannot,
-// so `withProgress` collects every send and awaits them all before the tool result is returned (the
+// know the token any more). A callback cannot await a send, so
+// `withProgress` collects every send and awaits them all before the tool result is returned (the
 // stdio transport's send() resolves once the frame is written, so the order on the wire is
 // notifications first, result last). A send that fails (the client went away) is swallowed: the
 // export itself carries on and its result is still the answer.
