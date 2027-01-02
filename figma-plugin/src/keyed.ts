@@ -40,7 +40,7 @@ import { ownSpec, planUpdate, type ChildOrder, type ExtraField, type OldNode, ty
 import { movedBySpec, straysOf, type Stray } from "../../bridge/src/tree-stray.ts";
 import { fontOf, nodeKind, type TreeFont, type TreeNodeSpec } from "../../bridge/src/tree-spec.ts";
 import { keyBuilt, PARENT_DATA, readIndex, readOld, SPEC_DATA, stampNode } from "./keyed-store";
-import { applyPatch, fontsToKeep, keepText, resolvePatchNode, restoring, type PatchTarget } from "./patch";
+import { applyPatch, fontsToKeep, keepText, readText, resolvePatchNode, restoring, type PatchTarget } from "./patch";
 import { asLeft, backFrom, guarded, ShownChanged, stillAsShown } from "./card-guard";
 import { carriedFrom, carryOver, cut, editsSaid, firstEdits, insideEdits, linksLost, listOn, lostBy, namesOf, notesLost, propEdits, short, stylesToLookUp, swapsToLookUp, valuesOf, type Carried, type HeldProps, type HeldStyles, type StyleOf } from "./hand-edits";
 import { DECORATION, LETTER_SPACING, LINE_HEIGHT, TEXT_CASE } from "./text-runs";
@@ -288,7 +288,7 @@ function standsOf(old: OldNode<SceneNode>, plan: Plan<SceneNode>, reads: Readonl
   const read = (o: OldNode<SceneNode>, lost: (o: OldNode<SceneNode>) => readonly string[]): void => {
     if (o.ref.removed) return;
     const n = o.ref;
-    out.set(n.id, { n, values: valuesOf(n, o.spec, lost(o)), links: listOn(n, "reactions"), notes: listOn(n, "annotations") });
+    out.set(n.id, { n, values: valuesOf(n, o.spec, lost(o), readText), links: listOn(n, "reactions"), notes: listOn(n, "annotations") });
     for (const c of o.children) read(c, lost);
   };
   for (const [i, r] of reads) {

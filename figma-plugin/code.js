@@ -11018,6 +11018,1069 @@
   }
   var styledTo = (w, k) => w.to(k);
 
+  // src/text-merge.ts
+  var FONT = [
+    // (A style's id and overrides are read as none here; they go with the font, so a text put back has them.)
+    { keys: ["font"], label: "font", fields: ["fontName", "textStyleId", "textStyleOverrides"], binds: ["fontFamily", "fontStyle", "fontWeight"] },
+    { keys: ["size"], label: "font size", fields: ["fontSize"], binds: ["fontSize"] },
+    { keys: ["line"], label: "line height", fields: ["lineHeight"], binds: ["lineHeight"] },
+    { keys: ["spacing"], label: "letter spacing", fields: ["letterSpacing"], binds: ["letterSpacing"] },
+    { keys: ["case"], label: "letter case", fields: ["textCase"], binds: [] },
+    { keys: ["paragraph"], label: "paragraph spacing", fields: ["paragraphSpacing"], binds: ["paragraphSpacing"] },
+    { keys: ["indent"], label: "paragraph indent", fields: ["paragraphIndent"], binds: ["paragraphIndent"] },
+    { keys: ["between"], label: "list spacing", fields: ["listSpacing"], binds: [] }
+  ];
+  var DECORATION2 = ["textDecoration", "textDecorationStyle", "textDecorationOffset", "textDecorationThickness", "textDecorationColor", "textDecorationSkipInk"];
+  var FILL2 = { keys: ["fills"], label: "colour", fields: ["fills", "fillStyleId"] };
+  var LIST = { keys: ["list"], label: "list settings", fields: ["listOptions", "indentation"] };
+  var WRAP = { keys: ["wrap"], label: "text wrapping", fields: ["textWrapStyle"] };
+  var LISTS = { keys: ["lists"], label: "", fields: [...LIST.fields, ...WRAP.fields] };
+  var STYLE = { keys: FONT.flatMap((g) => g.keys), label: "font", fields: [...FONT.flatMap((g) => g.fields), "boundVariables", ...DECORATION2, "hyperlink"] };
+  var STYLED = [STYLE, FILL2, LIST, WRAP];
+  var PLAIN = [...FONT, { keys: ["decoration"], label: "decoration", fields: DECORATION2 }, { keys: ["link"], label: "link", fields: ["hyperlink"] }, FILL2, LIST, WRAP];
+  var TEXT_KEYS = ["characters", ...PLAIN.flatMap((g) => g.keys)];
+  var groupsOf = (ts) => ts.some((t) => t.runs.some((r) => typeof r.textStyleId === "string" && r.textStyleId !== "")) ? STYLED : PLAIN;
+  var held = (g, keys2) => g.keys.some((k) => keys2.has(k));
+  function give(to, from, g) {
+    for (const f of g.fields) if (f in from) to[f] = from[f];
+    if (!g.binds || !isObj13(from.boundVariables)) return;
+    const bound = isObj13(to.boundVariables) ? { ...to.boundVariables } : {};
+    for (const b of g.binds) if (from.boundVariables[b]) bound[b] = from.boundVariables[b];
+    else delete bound[b];
+    to.boundVariables = bound;
+  }
+  var DECIDES = { fontSize: "fontSize", letterSpacing: "letterSpacing", lineHeight: "lineHeight", paragraphSpacing: "paragraphSpacing", paragraphIndent: "paragraphIndent" };
+  var isObj13 = (v) => typeof v === "object" && v !== null;
+  function view(g, r) {
+    const out = {};
+    const styled2 = g === STYLE && typeof r.textStyleId === "string" && r.textStyleId !== "" && !(Array.isArray(r.textStyleOverrides) && r.textStyleOverrides.length);
+    const bound = (k) => isObj13(r.boundVariables) && !!r.boundVariables[k];
+    const hidden2 = /* @__PURE__ */ new Set();
+    if (isObj13(r.boundVariables)) for (const k of Object.keys(r.boundVariables)) {
+      const f = DECIDES[k];
+      if (f !== void 0 && r.boundVariables[k]) hidden2.add(f);
+    }
+    for (const f of g.fields) {
+      const v = r[f];
+      if (v === void 0 || v === null || hidden2.has(f)) continue;
+      if (styled2 && f !== "textStyleId") continue;
+      if (f === "fills" && typeof r.fillStyleId === "string" && r.fillStyleId !== "") continue;
+      if (f === "textStyleOverrides" && Array.isArray(v) && !v.length) continue;
+      if (f === "boundVariables" && isObj13(v) && !Object.keys(v).length) continue;
+      if ((f === "textStyleId" || f === "fillStyleId") && v === "") continue;
+      out[f] = f === "boundVariables" ? v : f === "fontName" ? fontUnder(v, bound("fontFamily"), bound("fontStyle") || bound("fontWeight")) : meaning(v);
+    }
+    if (g.binds && isObj13(r.boundVariables)) {
+      for (const b of g.binds) if (r.boundVariables[b]) out["bound " + b] = r.boundVariables[b];
+    }
+    return canonical3(out);
+  }
+  var runsMean = (t, what) => groupMeans(t, what === "fills" ? FILL2 : what === "lists" ? LISTS : STYLE);
+  var partMeans = (t, key) => PLAIN.filter((g) => g.keys.indexOf(key) >= 0).map((g) => groupMeans(t, g)).join();
+  function groupMeans(t, g) {
+    const out = [];
+    for (const r of t.runs) {
+      const v = view(g, r), last4 = out[out.length - 1];
+      if (last4 && last4[1] === v) last4[0] = r.end;
+      else out.push([r.end, v]);
+    }
+    return out.length > 1 ? canonical3([t.chars, out]) : canonical3(out.map((x) => x[1]));
+  }
+  function carry(runs, from, to) {
+    if (from === to) return runs.slice();
+    if (!to.length) return [];
+    if (!from.length) return whole(runs[0], to.length);
+    const most = Math.min(from.length, to.length);
+    let head = 0;
+    while (head < most && from.charCodeAt(head) === to.charCodeAt(head)) head++;
+    let tail = 0;
+    while (tail < most - head && from.charCodeAt(from.length - 1 - tail) === to.charCodeAt(to.length - 1 - tail)) tail++;
+    const cut3 = from.length - tail;
+    const end2 = to.length - tail;
+    const at3 = (b) => {
+      if (b === 0) return 0;
+      if (b < head || b === head && cut3 > head) return b;
+      return b <= cut3 ? end2 : b + (to.length - from.length);
+    };
+    return runs.map((r) => ({ ...r, start: at3(r.start), end: at3(r.end) })).filter((r) => r.end > r.start);
+  }
+  var whole = (r, len) => r && len ? [{ ...r, start: 0, end: len }] : [];
+  var uniform = (g, runs) => runs.every((r) => {
+    const first2 = runs[0];
+    return !!first2 && view(g, r) === view(g, first2);
+  });
+  var covering = (runs, i) => runs.filter((r) => r.start <= i && i < r.end)[0];
+  var cuts = (lists, len) => {
+    const at3 = /* @__PURE__ */ new Set([0, len]);
+    for (const l of lists) for (const r of l) {
+      at3.add(r.start);
+      at3.add(r.end);
+    }
+    return [...at3].filter((x) => x >= 0 && x <= len).sort((a, b) => a - b);
+  };
+  function equal(g, a, b, len) {
+    const at3 = cuts([a, b], len);
+    return at3.every((s, i) => {
+      if (i === at3.length - 1) return true;
+      const x = covering(a, s), y = covering(b, s);
+      return x === void 0 || y === void 0 || view(g, x) === view(g, y);
+    });
+  }
+  var withPart = (base2, from, what) => withGroup(base2, from, what === "fills" ? FILL2 : STYLE);
+  function withoutTheirs(after, now, theirs) {
+    const words4 = theirs.has("characters");
+    let out = words4 ? after : now;
+    for (const g of groupsOf([after, now])) if (held(g, theirs) !== words4) out = withGroup(out, words4 ? now : after, g);
+    return out;
+  }
+  function withGroup(base2, from, g) {
+    const theirs = carry(from.runs, from.chars, base2.chars);
+    const at3 = cuts([base2.runs, theirs], base2.chars.length);
+    if (at3.length < 2) return base2;
+    const runs = [];
+    for (let i = 0; i + 1 < at3.length; i++) {
+      const start = at3[i], end2 = at3[i + 1];
+      const r = { ...covering(base2.runs, start) || {}, start, end: end2 };
+      const src = covering(theirs, start);
+      if (src) give(r, src, g);
+      runs.push(r);
+    }
+    return { chars: base2.chars, runs };
+  }
+  function mergeText(was, after, now, silent, left) {
+    const groups = groupsOf([was, after, now]);
+    const kept = /* @__PURE__ */ new Set();
+    const keep2 = (g) => {
+      for (const k of g.keys) kept.add(k);
+    };
+    const keeps = (f) => groups.some((g) => held(g, kept) && (g.fields.indexOf(f) >= 0 || (g.binds ? g.binds.indexOf(f) >= 0 : g === STYLE)));
+    const said2 = [];
+    const base2 = left && left.chars === now.chars ? left : after;
+    const back = /* @__PURE__ */ new Set();
+    const news = (keys2) => keys2.every((k) => !silent.has(k) || silent.has("?" + k));
+    let chars = silent.has("characters") || now.chars !== base2.chars;
+    if (now.chars === was.chars && !silent.has("characters")) {
+      if (chars) back.add("characters");
+      chars = false;
+    }
+    const len = now.chars.length;
+    const mine = carry(base2.runs, base2.chars, now.chars);
+    for (const g of groups) {
+      if (held(g, silent)) {
+        keep2(g);
+        if (news(g.keys) && !(now.chars === was.chars && equal(g, was.runs, now.runs, len))) said2.push(g.label);
+        continue;
+      }
+      if (equal(g, mine, now.runs, len)) continue;
+      if (now.chars === was.chars && equal(g, was.runs, now.runs, len)) {
+        for (const k of g.keys) back.add(k);
+        continue;
+      }
+      keep2(g);
+    }
+    const wrote = was.chars !== after.chars;
+    if (!chars && now.chars !== was.chars) {
+      for (const g of groups) if (held(g, kept) && !uniform(g, now.runs)) chars = true;
+    }
+    if (chars) {
+      kept.add("characters");
+      if (!silent.has("characters") || news(["characters"]) && now.chars !== was.chars) said2.unshift("text " + quoted2(now.chars));
+    }
+    for (const g of groups) if (held(g, kept) && !held(g, silent)) said2.push(g.label);
+    if (!kept.size) return { chars: was.chars, runs: was.runs, whole: true, kept, keeps, back, said: said2 };
+    const to = chars ? now.chars : was.chars;
+    const from = groups.map((g) => {
+      if (held(g, kept)) return to === now.chars ? now.runs : whole(now.runs[0], to.length);
+      if (to === was.chars) return was.runs;
+      if (!wrote) return carry(was.runs, was.chars, to);
+      if (uniform(g, was.runs) && was.runs.length) return whole(was.runs[0], to.length);
+      if (!equal(g, now.runs, whole(was.runs[0], len), len) || !uniform(g, was.runs)) said2.push(g.label + " as this write set it (the old one has no place in these words)");
+      return now.runs;
+    });
+    const at3 = cuts(from, to.length);
+    const runs = [];
+    for (let i = 0; i + 1 < at3.length; i++) {
+      const start = at3[i], end2 = at3[i + 1];
+      const r = { start, end: end2 };
+      groups.forEach((g, k) => {
+        const src = covering(from[k] || [], start) || covering(now.runs, start);
+        if (src) give(r, src, g);
+      });
+      const last4 = runs[runs.length - 1];
+      if (last4 && groups.every((g) => view(g, last4) === view(g, r))) last4.end = end2;
+      else runs.push(r);
+    }
+    return { chars: to, runs, whole: false, kept, keeps, back, said: said2 };
+  }
+
+  // src/hand-edits.ts
+  var near2 = (a, b) => Math.abs(a - b) <= 0.6 / 255;
+  var reading = null;
+  var boundId2 = (n, k) => boundId(reading && reading.of === n ? reading : n, k);
+  function wordsEdited(n, s) {
+    return !(s.propRefs && s.propRefs.characters !== void 0) && n.characters !== textOf(s);
+  }
+  function isSolid(p, hex2, opacity) {
+    const c = parseHexColor(hex2);
+    if (!p || !c || p.type !== "SOLID" || p.visible === false) return false;
+    const alpha = (c.a === void 0 ? 1 : c.a) * (opacity === void 0 ? 1 : opacity);
+    return near2(p.color.r, c.r) && near2(p.color.g, c.g) && near2(p.color.b, c.b) && near2(p.opacity === void 0 ? 1 : p.opacity, alpha);
+  }
+  function madeBy(now, style, c) {
+    const p = now[0];
+    if (style !== "" || now.length !== 1 || !p || p.type !== "SOLID") return false;
+    const isBound2 = !!p.boundVariables && !!p.boundVariables.color;
+    return c.token ? isBound2 : !isBound2 && isSolid(p, c.color === void 0 ? "#000000" : c.color, void 0);
+  }
+  function paintsEdited(now, style, s, text) {
+    if (s.styles && s.styles.fill !== void 0) return style === "";
+    if (style !== "") return true;
+    const bound = s.tokens && s.tokens.fills;
+    const names2 = bound === void 0 ? [] : typeof bound === "string" ? [bound] : bound;
+    const want = s.fills ? s.fills : names2.length ? names2.map((v) => ({ type: "solid", tokens: { color: v } })) : text ? [{ type: "solid", color: s.font && s.font.color !== void 0 ? s.font.color : "#000000" }] : [];
+    if (now.length !== want.length) return true;
+    return want.some((f, i) => {
+      const p = now[i];
+      if (f.type === "image") return !p || p.type !== "IMAGE";
+      if (f.type === "gradient") return !gradientIs(p, f, near2);
+      const isBound2 = !!p && p.type === "SOLID" && !!p.boundVariables && !!p.boundVariables.color;
+      if (f.tokens && f.tokens.color !== void 0) return !isBound2;
+      return isBound2 || !isSolid(p, f.color === void 0 ? "#000000" : f.color, f.opacity);
+    });
+  }
+  function runColourEdited(n, s) {
+    if (n.characters !== textOf(s) || !n.characters.length) return false;
+    const now = n.getStyledTextSegments(["fills", "fillStyleId"]);
+    return placeRuns(s.runs || []).some(({ run: run2, start, end: end2 }) => {
+      const token = !!(run2.tokens && run2.tokens.fills !== void 0), color = run2.font && run2.font.color;
+      const want = token ? { token } : color !== void 0 ? { color } : null;
+      return now.some((r) => {
+        const style = typeof r.fillStyleId === "string" ? r.fillStyleId : "";
+        return r.start < end2 && r.end > start && (want ? !madeBy(r.fills, style, want) : paintsEdited(r.fills, style, s, true));
+      });
+    });
+  }
+  function paintOf2(n) {
+    const fills = n.fills, style = "fillStyleId" in n ? n.fillStyleId : "";
+    const left = fills === figma.mixed ? null : leftoverPaint(n, { fills, styleId: style });
+    return left ? { fills: left.fills, style: left.styleId } : { fills, style: typeof style === "string" || style === figma.mixed ? style : "" };
+  }
+  function colourEdited(n, s) {
+    if (n.type === "TEXT" && Array.isArray(s.runs)) return runColourEdited(n, s);
+    if (!("fills" in n) || n.type !== "TEXT" && n.type !== "FRAME" || s.svg !== void 0 || s.svgFile !== void 0 || s.clone !== void 0) return false;
+    const { fills, style } = paintOf2(n);
+    return fills === figma.mixed || style === figma.mixed || paintsEdited(fills, style, s, n.type === "TEXT");
+  }
+  function fontEdited(n, s) {
+    if (Array.isArray(s.runs) || s.styles && s.styles.text !== void 0) return false;
+    const f = fontOf(s.font);
+    return n.fontName === figma.mixed || n.fontSize === figma.mixed || n.fontName.family !== f.family || n.fontName.style !== f.weight || s.font !== void 0 && s.font.size !== void 0 && Math.abs(n.fontSize - s.font.size) > 1e-3;
+  }
+  function handEdits(n, s) {
+    const out = [];
+    if (n.type === "TEXT" && wordsEdited(n, s)) out.push("words");
+    if (colourEdited(n, s)) out.push("colour");
+    if (n.type === "TEXT" && fontEdited(n, s)) out.push("font");
+    if (s.name !== void 0 && n.name !== s.name) out.push("name");
+    if (!(s.propRefs && s.propRefs.visible !== void 0) && n.visible === (s.hidden === true)) out.push("hidden");
+    if ("opacity" in n && boundId2(n, "opacity") === null && !(s.tokens && s.tokens.opacity !== void 0) && Math.abs(n.opacity - (s.opacity !== void 0 ? s.opacity : 1)) > 1e-3) out.push("opacity");
+    return out;
+  }
+  var LEFT = "\0left";
+  function styleIdsOn(n) {
+    const out = [];
+    try {
+      for (const seg of n.characters.length ? n.getStyledTextSegments(["textStyleId"]) : []) if (seg.textStyleId && out.indexOf(seg.textStyleId) < 0) out.push(seg.textStyleId);
+    } catch {
+      return [];
+    }
+    return out;
+  }
+  function stylesToLookUp(n, s, styleOf2) {
+    if (n.type !== "TEXT") return [];
+    const refs2 = [];
+    if (s.styles && s.styles.text !== void 0) refs2.push(s.styles.text);
+    for (const r of Array.isArray(s.runs) ? s.runs : []) if (r.textStyle !== void 0) refs2.push(r.textStyle);
+    return refs2.some((r) => !styleOf2(r)) ? styleIdsOn(n) : [];
+  }
+  function styleFinder(n, styleOf2, held3) {
+    let on;
+    return (ref2) => {
+      const st = styleOf2(ref2);
+      if (st || !held3) return st;
+      if (on === void 0) {
+        on = [];
+        for (const id of styleIdsOn(n)) {
+          const h = held3.get(id);
+          if (!h) {
+            on = null;
+            break;
+          }
+          on.push(h);
+        }
+      }
+      if (on === null) return void 0;
+      for (const h of on) if (h.name === ref2 || h.key === ref2 || h.id === ref2) return h;
+      return null;
+    };
+  }
+  var PARTS = [["styleId", "text style"], ["font", "font"], ["size", "font size"], ["lineHeight", "line height"], ["letterSpacing", "letter spacing"], ["textCase", "letter case"], ["decoration", "underline or strikethrough"], ["link", "link"], ["list", "list"]];
+  var STYLE_PARTS = ["font", "font size", "line height", "letter spacing", "letter case", "underline or strikethrough"];
+  var SEGMENT_FIELDS = ["fontName", "fontSize", "lineHeight", "letterSpacing", "textCase", "textDecoration", "textStyleId", "hyperlink", "listOptions"];
+  var linkOf = (h) => h ? h.type === "URL" ? h.value : "node " + h.value : "";
+  var close = (a, b) => Math.abs(a - b) <= 1e-3;
+  var spaced = (a, b) => {
+    const av = a.value === void 0 ? 0 : a.value, bv = b.value === void 0 ? 0 : b.value;
+    return a.unit === b.unit ? a.unit === "AUTO" || close(av, bv) : a.unit !== "AUTO" && b.unit !== "AUTO" && close(av, 0) && close(bv, 0);
+  };
+  function sameLook(k, a, b) {
+    if (k === "font") return !a.font || !b.font || a.font.family === b.font.family && a.font.style === b.font.style;
+    if (k === "size") return a.size === void 0 || b.size === void 0 || close(a.size, b.size);
+    if (k === "lineHeight") return !a.lineHeight || !b.lineHeight || spaced(a.lineHeight, b.lineHeight);
+    if (k === "letterSpacing") return !a.letterSpacing || !b.letterSpacing || spaced(a.letterSpacing, b.letterSpacing);
+    return a[k] === void 0 || b[k] === void 0 || a[k] === b[k];
+  }
+  function typeOf(s, styleOf2) {
+    const font = s.font || {};
+    const ref2 = s.styles && s.styles.text;
+    const nodeStyle = ref2 !== void 0 ? styleOf2(ref2) : void 0;
+    const unknown = ref2 !== void 0 && !nodeStyle;
+    const of = (st) => ({ font: { family: st.fontName.family, style: st.fontName.style }, size: st.fontSize, lineHeight: st.lineHeight, letterSpacing: st.letterSpacing, textCase: st.textCase || "ORIGINAL", decoration: st.textDecoration || "NONE", styleId: st.id });
+    const name = fontOf(font);
+    const base2 = nodeStyle ? of(nodeStyle) : unknown ? nodeStyle === null ? { styleId: LEFT } : {} : {
+      font: { family: name.family, style: name.weight },
+      size: font.size !== void 0 ? font.size : 12,
+      lineHeight: font.lineHeight ? LINE_HEIGHT(font.lineHeight) : { unit: "AUTO" },
+      letterSpacing: font.letterSpacing ? LETTER_SPACING(font.letterSpacing) : { unit: "PERCENT", value: 0 },
+      textCase: font.case ? TEXT_CASE(font.case) : "ORIGINAL",
+      decoration: font.decoration ? DECORATION(font.decoration) : "NONE",
+      styleId: ""
+    };
+    const text = textOf(s);
+    const runs = runsOf(s);
+    const out = [];
+    if (!runs) out.push({ start: 0, end: text.length, look: base2 });
+    else for (const { run: run2, start, end: end2 } of placeRuns(runs)) {
+      const f = run2.font || {};
+      const own5 = run2.textStyle !== void 0 ? styleOf2(run2.textStyle) : nodeStyle;
+      if (run2.textStyle !== void 0 && !own5) {
+        out.push({ start, end: end2, look: own5 === null ? { styleId: LEFT } : {} });
+        continue;
+      }
+      if (own5) {
+        const look = of(own5);
+        if (f.weight !== void 0 && f.weight !== own5.fontName.style) {
+          look.font = { family: own5.fontName.family, style: f.weight };
+          delete look.styleId;
+        }
+        const cleared = (run2.textStyleOverrides || []).some((o) => o.toUpperCase() === "TEXT_DECORATION");
+        if (f.decoration !== void 0) look.decoration = DECORATION(f.decoration);
+        else if (run2.font && cleared) look.decoration = "NONE";
+        out.push({ start, end: end2, look });
+        continue;
+      }
+      if (unknown) {
+        out.push({ start, end: end2, look: nodeStyle === null ? { styleId: LEFT } : {} });
+        continue;
+      }
+      const fn = runFontName(f, font);
+      out.push({ start, end: end2, look: {
+        font: { family: fn.family, style: fn.style },
+        size: f.size !== void 0 ? f.size : base2.size,
+        lineHeight: f.lineHeight ? LINE_HEIGHT(f.lineHeight) : base2.lineHeight,
+        // A run with a `font` says its spacing, case and decoration whole; one without keeps the node's.
+        letterSpacing: run2.font ? f.letterSpacing ? LETTER_SPACING(f.letterSpacing) : { unit: "PERCENT", value: 0 } : base2.letterSpacing,
+        textCase: run2.font ? f.case ? TEXT_CASE(f.case) : "ORIGINAL" : base2.textCase,
+        decoration: run2.font ? f.decoration ? DECORATION(f.decoration) : "NONE" : base2.decoration,
+        styleId: ""
+      } });
+    }
+    const placed3 = runs ? placeRuns(runs) : [];
+    out.forEach((o, i) => {
+      const p = placed3[i];
+      o.look = { ...o.look, link: p && p.run.href !== void 0 ? p.run.href : "", list: p && p.run.list !== void 0 ? p.run.list === "ordered" ? "ORDERED" : "UNORDERED" : "NONE" };
+    });
+    const indented = !!runs && runs.some((r) => r.paragraphIndent !== void 0);
+    return {
+      text,
+      runs: out,
+      ...unknown ? {} : { paragraphSpacing: nodeStyle ? nodeStyle.paragraphSpacing || 0 : 0 },
+      ...unknown || indented ? {} : { paragraphIndent: nodeStyle ? nodeStyle.paragraphIndent || 0 : 0 },
+      alignH: font.align === "justified" ? "JUSTIFIED" : font.align === "center" ? "CENTER" : font.align === "right" ? "RIGHT" : "LEFT",
+      alignV: font.valign === "center" ? "CENTER" : font.valign === "bottom" ? "BOTTOM" : "TOP"
+    };
+  }
+  function typeEdits(n, s, styleOf2, held3, first2 = false) {
+    const want = typeOf(s, styleFinder(n, styleOf2, held3));
+    const placed3 = n.characters === want.text;
+    const differs2 = /* @__PURE__ */ new Set();
+    for (const seg of n.characters.length ? n.getStyledTextSegments(SEGMENT_FIELDS.slice()).slice(0, first2 ? 1 : void 0) : []) {
+      const now = { font: { family: seg.fontName.family, style: seg.fontName.style }, size: seg.fontSize, lineHeight: seg.lineHeight, letterSpacing: seg.letterSpacing, textCase: seg.textCase, decoration: seg.textDecoration, styleId: seg.textStyleId, link: linkOf(seg.hyperlink), list: seg.listOptions ? seg.listOptions.type : "NONE" };
+      const runs = placed3 ? want.runs.filter((r) => r.start < seg.end && r.end > seg.start) : want.runs;
+      for (const [k] of PARTS) {
+        if (differs2.has(k) || !runs.length) continue;
+        if (placed3 ? runs.some((r) => !sameLook(k, now, r.look)) : runs.every((r) => !sameLook(k, now, r.look))) differs2.add(k);
+      }
+    }
+    const said2 = PARTS.filter(([k]) => differs2.has(k)).map(([, word]) => word);
+    const out = said2.some((w) => STYLE_PARTS.indexOf(w) >= 0) ? said2.filter((w) => w !== "text style") : said2;
+    if (want.paragraphSpacing !== void 0 && typeof n.paragraphSpacing === "number" && !close(n.paragraphSpacing, want.paragraphSpacing)) out.push("paragraph spacing");
+    if (want.paragraphIndent !== void 0 && typeof n.paragraphIndent === "number" && !close(n.paragraphIndent, want.paragraphIndent)) out.push("paragraph indent");
+    if ((n.textAlignHorizontal || "LEFT") !== want.alignH || (n.textAlignVertical || "TOP") !== want.alignV) out.push("alignment");
+    return out;
+  }
+  var read = (n, k) => k in n ? Reflect.get(n, k) : void 0;
+  function numberEdited(n, s, k, want) {
+    const bound = boundId2(n, k) !== null;
+    if (s.tokens && s.tokens[k] !== void 0) return !bound;
+    if (bound) return true;
+    if (!(k in n)) return false;
+    const v = read(n, k);
+    if (typeof v !== "number") return want !== null;
+    return want === null || Math.abs(v - want) > 0.01;
+  }
+  var names = (v) => v === void 0 ? [] : typeof v === "string" ? [v] : v;
+  function strokeEdited(n, s) {
+    if (!("strokes" in n)) return false;
+    const now = n.strokes;
+    const style = typeof n.strokeStyleId === "string" ? n.strokeStyleId : "";
+    const st = s.strokes || {};
+    if (s.styles && s.styles.stroke !== void 0) {
+      if (style === "") return true;
+    } else {
+      if (style !== "") return true;
+      const bound = names(s.tokens && s.tokens.strokes);
+      const want = st.colors ? st.colors.map((c, i) => ({ color: c, token: bound[i] !== void 0 })) : bound.map(() => ({ color: "#000000", token: true }));
+      if (now.length !== want.length) return true;
+      if (want.some((w, i) => {
+        const p = now[i];
+        const isBound2 = !!p && p.type === "SOLID" && !!p.boundVariables && !!p.boundVariables.color;
+        return w.token ? !isBound2 : isBound2 || !isSolid(p, w.color, void 0);
+      })) return true;
+    }
+    if (!now.length) return false;
+    const even = st.weight !== void 0 ? st.weight : 1;
+    const sides2 = st.weights;
+    if (sides2) {
+      for (const [k, side2] of [["strokeTopWeight", "top"], ["strokeRightWeight", "right"], ["strokeBottomWeight", "bottom"], ["strokeLeftWeight", "left"]]) {
+        const v = sides2[side2];
+        if (numberEdited(n, s, k, v !== void 0 ? v : even)) return true;
+      }
+    } else if (read(n, "strokeWeight") === figma.mixed || numberEdited(n, s, "strokeWeight", even)) return true;
+    const align2 = read(n, "strokeAlign");
+    if (typeof align2 === "string" && (st.align || n.type !== "TEXT") && align2 !== (st.align === "outside" ? "OUTSIDE" : st.align === "center" ? "CENTER" : "INSIDE")) return true;
+    const dashes = read(n, "dashPattern");
+    return Array.isArray(dashes) && dashes.length > 0;
+  }
+  function effectIs(now, e) {
+    const want = effectOf(e);
+    if (!now || now.type !== want.type || now.visible === false) return false;
+    const tokens = e.tokens || {};
+    const bound = read(now, "boundVariables");
+    const value = (of, k) => {
+      if (k === "offsetX" || k === "offsetY") {
+        const o = read(of, "offset");
+        return typeof o === "object" && o !== null ? read(o, k === "offsetX" ? "x" : "y") : void 0;
+      }
+      return read(of, k);
+    };
+    for (const k of ["color", "radius", "spread", "offsetX", "offsetY"]) {
+      const isBound2 = typeof bound === "object" && bound !== null && !!read(bound, k);
+      if (tokens[k] !== void 0 !== isBound2) return false;
+      if (isBound2) continue;
+      const a = value(now, k), b = value(want, k);
+      if (k === "color") {
+        if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) {
+          if (a !== b && !(a === void 0 && b === void 0)) return false;
+          continue;
+        }
+        for (const c of ["r", "g", "b", "a"]) {
+          const x = read(a, c), y = read(b, c);
+          if (!near2(typeof x === "number" ? x : 1, typeof y === "number" ? y : 1)) return false;
+        }
+      } else if (Math.abs((typeof a === "number" ? a : 0) - (typeof b === "number" ? b : 0)) > 0.01) return false;
+    }
+    return read(now, "showShadowBehindNode") === true === (read(want, "showShadowBehindNode") === true);
+  }
+  function effectsEdited(n, s) {
+    if (!("effects" in n)) return false;
+    const style = typeof n.effectStyleId === "string" ? n.effectStyleId : "";
+    if (s.styles && s.styles.effect !== void 0) return style === "";
+    if (style !== "") return true;
+    const want = s.effects || [], now = n.effects;
+    return now.length !== want.length || want.some((e, i) => !effectIs(now[i], e));
+  }
+  function cornersEdited(n, s) {
+    const r = s.radius;
+    for (const [k, c] of [["topLeftRadius", "tl"], ["topRightRadius", "tr"], ["bottomRightRadius", "br"], ["bottomLeftRadius", "bl"]]) {
+      const v = typeof r === "number" ? r : r ? r[c] : void 0;
+      if (numberEdited(n, s, k, v !== void 0 ? v : 0)) return true;
+    }
+    return false;
+  }
+  var MAIN = { "flex-start": "MIN", center: "CENTER", "flex-end": "MAX", "space-between": "SPACE_BETWEEN", "space-evenly": "SPACE_EVENLY", "space-around": "SPACE_AROUND" };
+  var CROSS = { "flex-start": "MIN", center: "CENTER", "flex-end": "MAX", baseline: "BASELINE" };
+  function layoutEdited(n, s) {
+    const mode2 = read(n, "layoutMode");
+    if (typeof mode2 !== "string") return false;
+    const l = s.layout;
+    if (!l || l.display !== "flex") return mode2 !== "NONE";
+    if (mode2 !== (l.flexDirection === "column" ? "VERTICAL" : "HORIZONTAL")) return true;
+    const main = l.justifyContent ? MAIN[l.justifyContent] : "MIN";
+    const is = (k, want) => {
+      const v = read(n, k);
+      return typeof v !== "string" || v === want;
+    };
+    if (!is("primaryAxisAlignItems", main) || !is("counterAxisAlignItems", l.alignItems ? CROSS[l.alignItems] : "MIN") || !is("layoutWrap", l.flexWrap ? "WRAP" : "NO_WRAP")) return true;
+    if (main === "MIN" || main === "CENTER" || main === "MAX") {
+      if (numberEdited(n, s, "itemSpacing", l.gap !== void 0 ? l.gap : 0)) return true;
+    }
+    const p = l.padding || [];
+    return [["paddingTop", 0], ["paddingRight", 1], ["paddingBottom", 2], ["paddingLeft", 3]].some(([k, i]) => numberEdited(n, s, k, p[i] || 0));
+  }
+  function sizeEdited(n, s, kind, loose2) {
+    if (!("width" in n)) return false;
+    const flows = s.grow !== void 0 || s.alignSelf !== void 0;
+    let w, h, fixedW = true, fixedH = true;
+    if (kind === "TEXT") {
+      const auto = s.autoResize !== void 0 ? s.autoResize : s.box ? "none" : "width_and_height";
+      fixedW = auto !== "width_and_height";
+      fixedH = auto !== "width_and_height" && auto !== "height";
+      w = s.box ? s.box.w : void 0;
+      h = s.box ? s.box.h : void 0;
+      const now = read(n, "textAutoResize");
+      if (!flows && s.widthMode === void 0 && s.heightMode === void 0 && typeof now === "string" && (now === "TRUNCATE" ? "NONE" : now) !== (auto === "height" ? "HEIGHT" : auto === "width_and_height" ? "WIDTH_AND_HEIGHT" : "NONE")) return true;
+    } else if (kind === "FRAME") {
+      const g = givenSize(s);
+      const flex = !!s.layout && s.layout.display === "flex";
+      const own5 = n.type === "FRAME" && !flex ? 100 : void 0;
+      w = g.w !== void 0 ? g.w : own5;
+      h = g.h !== void 0 ? g.h : own5;
+      for (const [k, m2] of [["layoutSizingHorizontal", s.widthMode], ["layoutSizingVertical", s.heightMode]]) {
+        const v = read(n, k);
+        if (flows || typeof v !== "string" || m2 === "fill" || m2 === "hug" && !flex) continue;
+        if (v !== (m2 === "hug" ? "HUG" : "FIXED")) return true;
+      }
+      const m = s.sizeLimits || {};
+      for (const k of ["minWidth", "maxWidth", "minHeight", "maxHeight"]) {
+        const v = m[k];
+        if (numberEdited(n, s, k, v !== void 0 ? v : null)) return true;
+      }
+    } else {
+      w = s.box ? s.box.w : void 0;
+      h = s.box ? s.box.h : void 0;
+    }
+    for (const [k, mode2, fixed, want] of [["width", s.widthMode, fixedW, w], ["height", s.heightMode, fixedH, h]]) {
+      if (flows || mode2 !== void 0 || !fixed || want === void 0) {
+        if (loose2) return true;
+        continue;
+      }
+      if (numberEdited(n, s, k, want)) return true;
+    }
+    return false;
+  }
+  function lookEdits(n, s, loose2 = false) {
+    const kind = nodeKind(s) || "FRAME";
+    const fits = kind === "TEXT" ? n.type === "TEXT" : kind === "INSTANCE" ? n.type === "INSTANCE" : kind === "FRAME" ? n.type === "FRAME" || n.type === "COMPONENT" || n.type === "COMPONENT_SET" : kind === "SVG" ? n.type === "FRAME" : false;
+    if (!fits) return [];
+    const out = [];
+    const whole3 = kind === "FRAME" || kind === "TEXT";
+    if (whole3 && strokeEdited(n, s)) out.push("stroke");
+    if (whole3 && effectsEdited(n, s)) out.push("effects");
+    if (kind === "FRAME" && cornersEdited(n, s)) out.push("corner radius");
+    if (sizeEdited(n, s, kind, loose2)) out.push("size");
+    if (kind === "FRAME" && layoutEdited(n, s)) out.push("auto-layout");
+    if (kind === "FRAME" && typeof read(n, "clipsContent") === "boolean" && read(n, "clipsContent") !== (s.clip === true)) out.push("clipping");
+    if (kind === "TEXT" && !(s.autoResize === "truncate" && !s.truncate)) {
+      const cut3 = read(n, "textTruncation");
+      if (typeof cut3 === "string" && cut3 !== (s.truncate ? "ENDING" : "DISABLED")) out.push("truncation");
+    }
+    const turn = read(n, "rotation");
+    if (typeof turn === "number" && Math.abs(turn) > 0.01) out.push("rotation");
+    if (whole3) {
+      const c = read(n, "constraints");
+      if (typeof c === "object" && c !== null && (read(c, "horizontal") !== "MIN" || read(c, "vertical") !== "MIN")) out.push("constraints");
+      const blend = read(n, "blendMode");
+      if (typeof blend === "string" && blend !== "PASS_THROUGH" && blend !== "NORMAL") out.push("blend mode");
+    }
+    return out;
+  }
+  function linksLost(n, s) {
+    if (s.clone !== void 0) return false;
+    const kind = nodeKind(s) || "FRAME";
+    const fits = kind === "TEXT" ? n.type === "TEXT" : kind === "FRAME" ? n.type === "FRAME" || n.type === "COMPONENT" || n.type === "COMPONENT_SET" : false;
+    if (!fits) return false;
+    try {
+      const links = read(n, "reactions");
+      return Array.isArray(links) && links.length > 0;
+    } catch {
+      return false;
+    }
+  }
+  function notesLost(n, s, main) {
+    if (s.clone !== void 0) return false;
+    try {
+      const list = (x) => {
+        const v = read(x, "annotations");
+        return Array.isArray(v) ? v.map((a) => JSON.stringify(a)) : [];
+      };
+      const again = main ? list(main) : [];
+      return list(n).some((a) => again.indexOf(a) < 0);
+    } catch {
+      return false;
+    }
+  }
+  function editsSaid(n, s, styleOf2, held3, loose2 = false, edits = handEdits(n, s)) {
+    const copy2 = s.clone !== void 0;
+    const has4 = (e) => edits.indexOf(e) >= 0;
+    let type = [], look = [];
+    if (n.type === "TEXT" && !copy2) {
+      try {
+        type = typeEdits(n, s, styleOf2, held3);
+      } catch {
+        type = [];
+      }
+    }
+    if (!copy2) {
+      try {
+        reading = { of: n, boundVariables: "boundVariables" in n ? n.boundVariables : void 0 };
+        look = lookEdits(n, s, loose2);
+      } catch {
+        look = [];
+      } finally {
+        reading = null;
+      }
+    }
+    return [
+      ...has4("words") && !copy2 ? ["words"] : [],
+      ...has4("colour") ? ["colour"] : [],
+      ...type,
+      ...look,
+      ...has4("name") ? ["name"] : [],
+      ...has4("hidden") && !(copy2 && s.hidden === void 0) ? ["visibility"] : [],
+      ...has4("opacity") && !(copy2 && s.opacity === void 0) ? ["opacity"] : []
+    ];
+  }
+  var own2 = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  function namesOf(c) {
+    const set = c.parent && c.parent.type === "COMPONENT_SET" ? c.parent : null;
+    return [c.id, c.key, c.name, ...set && set.defaultVariant.id === c.id ? [set.id, set.key, set.name] : []];
+  }
+  var ownerOf = (main) => main.parent && main.parent.type === "COMPONENT_SET" ? main.parent : main;
+  function givenTo(s, key, keys2) {
+    const given = s.props || {};
+    const value = (k) => {
+      const v = given[k];
+      return typeof v === "string" || typeof v === "boolean" ? v : null;
+    };
+    if (own2(given, key)) return value(key);
+    const bare2 = (k) => {
+      const i = k.lastIndexOf("#");
+      return i > 0 ? k.slice(0, i) : k;
+    };
+    const name = bare2(key);
+    if (!own2(given, name) || keys2.indexOf(name) >= 0) return void 0;
+    return keys2.filter((k) => bare2(k) === name).length > 1 ? null : value(name);
+  }
+  function defaultOf(n, s, key, type, held3) {
+    const main = held3.mains.get(n.id);
+    if (!main) return void 0;
+    try {
+      const owner = ownerOf(main), ref2 = s.component;
+      if (type !== "VARIANT") {
+        const d = owner.componentPropertyDefinitions;
+        return own2(d, key) ? d[key].defaultValue : void 0;
+      }
+      if (owner.type !== "COMPONENT_SET" || ref2 === void 0) return void 0;
+      const is = (c) => c.id === ref2 || c.key === ref2 || c.name === ref2;
+      const start = is(owner) ? owner.defaultVariant : owner.children.filter((c) => c.type === "COMPONENT" && is(c))[0];
+      const values2 = start && start.variantProperties;
+      return values2 && own2(values2, key) ? values2[key] : void 0;
+    } catch {
+      return void 0;
+    }
+  }
+  function swapsToLookUp(n, s, held3) {
+    const out = [];
+    try {
+      const now = n.componentProperties, keys2 = Object.keys(now);
+      for (const k of keys2) {
+        const p = now[k];
+        if (!p || p.type !== "INSTANCE_SWAP" || typeof p.value !== "string") continue;
+        const given = givenTo(s, k, keys2), want = given === void 0 ? defaultOf(n, s, k, p.type, held3) : given;
+        if (typeof want !== "string" || want === p.value) continue;
+        out.push(p.value);
+        if (given === void 0) out.push(want);
+      }
+    } catch {
+    }
+    return out;
+  }
+  function propEdits(n, s, held3, given = false) {
+    if (s.propRefs && s.propRefs.mainComponent !== void 0) return [];
+    const out = [];
+    try {
+      const now = n.componentProperties, keys2 = Object.keys(now), names2 = propNames(keys2);
+      for (const k of keys2) {
+        const p = now[k];
+        if (!p || typeof p.value !== "string" && typeof p.value !== "boolean") continue;
+        const set = givenTo(s, k, keys2);
+        if (set === null || given && set === void 0) continue;
+        const want = set === void 0 ? defaultOf(n, s, k, p.type, held3) : set;
+        if (want === void 0) continue;
+        const bound = set !== void 0 && !!p.boundVariables && !!p.boundVariables.value;
+        if (!bound && (p.value === want || p.type === "INSTANCE_SWAP" && sameSwap(p.value, want, set === void 0, held3))) continue;
+        out.push("property " + cut2(names2.get(k) || k));
+      }
+    } catch {
+      return [];
+    }
+    return out;
+  }
+  function sameSwap(now, want, byId, held3) {
+    const names2 = held3.swaps.get(String(now));
+    if (names2 === void 0) return false;
+    if (names2 === null || !byId) return names2 === null || names2.indexOf(String(want)) >= 0;
+    const other = held3.swaps.get(String(want));
+    return !other || other[1] === names2[1];
+  }
+  var short = (name) => name.length > 40 ? name.slice(0, 39) + "\u2026" : name;
+  var cut2 = (name) => "'" + short(name) + "'";
+  function insideEdits(n, s) {
+    const all = overridden(n, s);
+    return all && all.map((o) => o.word).filter((w, i, ws) => ws.indexOf(w) === i);
+  }
+  function overridden(n, s) {
+    let list;
+    try {
+      list = n.overrides || [];
+    } catch {
+      return null;
+    }
+    const byProps = !!s.props && Object.keys(s.props).length > 0;
+    const WORDS_OF = {
+      characters: "words",
+      styledTextSegments: "text formatting",
+      fontName: "font",
+      fontSize: "font size",
+      fontWeight: "font",
+      lineHeight: "line height",
+      letterSpacing: "letter spacing",
+      paragraphSpacing: "paragraph spacing",
+      paragraphIndent: "paragraph indent",
+      textCase: "letter case",
+      textDecoration: "underline or strikethrough",
+      textStyleId: "text style",
+      textAlignHorizontal: "alignment",
+      textAlignVertical: "alignment",
+      fills: "colour",
+      fillStyleId: "colour",
+      strokes: "stroke",
+      strokeWeight: "stroke",
+      strokeStyleId: "stroke",
+      effects: "effects",
+      effectStyleId: "effects",
+      opacity: "opacity",
+      visible: "visibility",
+      cornerRadius: "corner radius",
+      topLeftRadius: "corner radius",
+      topRightRadius: "corner radius",
+      bottomLeftRadius: "corner radius",
+      bottomRightRadius: "corner radius",
+      cornerSmoothing: "corner radius",
+      strokeAlign: "stroke",
+      strokeTopWeight: "stroke",
+      strokeRightWeight: "stroke",
+      strokeBottomWeight: "stroke",
+      strokeLeftWeight: "stroke",
+      dashPattern: "stroke",
+      strokeCap: "stroke",
+      strokeJoin: "stroke",
+      blendMode: "blend mode",
+      clipsContent: "clipping",
+      hyperlink: "link",
+      listSpacing: "list",
+      layoutMode: "auto-layout",
+      itemSpacing: "auto-layout",
+      counterAxisSpacing: "auto-layout",
+      paddingTop: "auto-layout",
+      paddingRight: "auto-layout",
+      paddingBottom: "auto-layout",
+      paddingLeft: "auto-layout",
+      primaryAxisAlignItems: "auto-layout",
+      counterAxisAlignItems: "auto-layout",
+      layoutWrap: "auto-layout"
+    };
+    const PROPS = ["characters", "styledTextSegments", "visible"];
+    const OWN2 = ["opacity", "visible"];
+    const out = [];
+    let below2 = null, keys2 = null;
+    const byProp = (id, f) => {
+      try {
+        if (!below2) {
+          below2 = /* @__PURE__ */ new Map();
+          const all = below2, add = (x2) => {
+            all.set(x2.id, x2);
+            if ("children" in x2) x2.children.forEach(add);
+          };
+          n.children.forEach(add);
+        }
+        if (!keys2) keys2 = Object.keys(n.componentProperties);
+        const x = below2.get(id);
+        if (!x) return null;
+        const refs2 = "componentPropertyReferences" in x ? x.componentPropertyReferences : null, key = refs2 && (f === "visible" ? refs2.visible : refs2.characters);
+        return !!key && keys2.indexOf(key) >= 0;
+      } catch {
+        return null;
+      }
+    };
+    for (const o of list) {
+      const itself = o.id === n.id;
+      for (const f of o.overriddenFields) {
+        const word = own2(WORDS_OF, f) ? WORDS_OF[f] : void 0;
+        if (word === void 0 || itself && OWN2.indexOf(f) >= 0) continue;
+        if (!itself && PROPS.indexOf(f) >= 0) {
+          const decided = f === "styledTextSegments" ? null : byProp(o.id, f);
+          if (decided === null ? byProps : decided) continue;
+        }
+        out.push({ word, id: o.id, field: f });
+      }
+    }
+    return out;
+  }
+  var READ_BY = {
+    words: ["characters"],
+    name: ["name"],
+    visibility: ["visible"],
+    opacity: ["opacity"],
+    alignment: ["textAlignHorizontal", "textAlignVertical"],
+    "paragraph spacing": ["paragraphSpacing"],
+    "paragraph indent": ["paragraphIndent"],
+    stroke: ["strokeWeight", "strokeTopWeight", "strokeRightWeight", "strokeBottomWeight", "strokeLeftWeight", "strokeAlign", "dashPattern"],
+    "corner radius": ["topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius"],
+    "auto-layout": ["layoutMode", "layoutWrap", "itemSpacing", "counterAxisSpacing", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "primaryAxisAlignItems", "counterAxisAlignItems"],
+    clipping: ["clipsContent"],
+    truncation: ["textTruncation", "maxLines"],
+    rotation: ["rotation"],
+    constraints: ["constraints"],
+    "blend mode": ["blendMode"],
+    size: ["minWidth", "maxWidth", "minHeight", "maxHeight"]
+  };
+  var PAINTS_BY = { colour: ["fills", "fillStyleId"], stroke: ["strokes", "strokeStyleId"], effects: ["effects", "effectStyleId"] };
+  var TYPE_BY = { font: "font", "font size": "size", "line height": "line", "letter spacing": "spacing", "letter case": "case", "underline or strikethrough": "decoration", link: "link", list: "list", colour: "fills" };
+  var fieldOf = (n, k) => {
+    const id = boundId(n, k);
+    return id !== null ? { bound: id } : meaning(read(n, k));
+  };
+  function ownSize(n, s) {
+    if (s.grow !== void 0 || s.alignSelf !== void 0) return null;
+    const pinned = read(n, "constraints"), auto = s.widthMode === void 0 && s.heightMode === void 0 ? read(n, "textAutoResize") : void 0;
+    return [auto, ...[["width", "horizontal", "layoutSizingHorizontal", s.widthMode], ["height", "vertical", "layoutSizingVertical", s.heightMode]].map(([k, side2, sizing2, mode2]) => {
+      const how = read(n, sizing2), edge = typeof pinned === "object" && pinned !== null ? read(pinned, side2) : void 0;
+      if (mode2 !== void 0 || how === "HUG" || how === "FILL" || auto === "WIDTH_AND_HEIGHT" || auto === "HEIGHT" && k === "height" || edge !== void 0 && edge !== "MIN") return null;
+      const v = fieldOf(n, k);
+      return typeof v === "number" ? Math.round(v * 100) / 100 : v;
+    })];
+  }
+  function valuesOf(n, s, words4, readText2) {
+    const out = {};
+    const over = n.type === "INSTANCE" && words4.length ? overridden(n, s) || [] : [], below2 = /* @__PURE__ */ new Map([[n.id, n]]);
+    const add = (x) => {
+      below2.set(x.id, x);
+      if ("children" in x) x.children.forEach(add);
+    };
+    if (over.length && "children" in n) {
+      try {
+        n.children.forEach(add);
+      } catch {
+      }
+    }
+    const inside = (id, k) => {
+      const x = below2.get(id);
+      return x ? x.type === "TEXT" && k === "styledTextSegments" ? ["font", "fills", "lists"].map((w) => runsMean(readText2(x), w)) : fieldOf(x, k) : null;
+    };
+    const valueOf = (w) => {
+      if (n.type === "INSTANCE" && w.indexOf("property ") === 0) {
+        const now = n.componentProperties, keys2 = Object.keys(now), names2 = propNames(keys2);
+        return keys2.filter((k) => "property " + cut2(names2.get(k) || k) === w).map((k) => {
+          const p = now[k];
+          return p ? [k, p.boundVariables && p.boundVariables.value ? p.boundVariables.value.id : p.value] : [k];
+        });
+      }
+      const part = n.type === "TEXT" && own2(TYPE_BY, w) ? TYPE_BY[w] : void 0, paints3 = own2(PAINTS_BY, w) ? PAINTS_BY[w] : void 0, style = paints3 ? read(n, paints3[1]) : void 0;
+      return [
+        n.type === "TEXT" && w === "text style" ? n.getStyledTextSegments(["textStyleId"]).map((r) => [r.start, r.end, r.textStyleId]) : null,
+        n.type === "TEXT" && part !== void 0 ? partMeans(readText2(n), part) : paints3 ? typeof style === "string" && style ? style : meaning(read(n, paints3[0])) : null,
+        (own2(READ_BY, w) ? READ_BY[w] || [] : []).map((k) => fieldOf(n, k)),
+        w === "size" ? ownSize(n, s) : null,
+        over.filter((o) => o.word === w).map((o) => [o.id, o.field, inside(o.id, o.field)])
+      ];
+    };
+    for (const w of words4) {
+      try {
+        out[w] = canonical3(valueOf(w));
+      } catch {
+        out[w] = "";
+      }
+    }
+    return out;
+  }
+  function listOn(n, k) {
+    try {
+      const v = read(n, k);
+      return Array.isArray(v) ? v.map(canonical3) : [];
+    } catch {
+      return [];
+    }
+  }
+  function firstEdits(n, s, styleOf2, held3) {
+    try {
+      const at3 = n.characters.length ? n.getStyledTextSegments(["fills", "fillStyleId"])[0] : void 0;
+      const coloured = at3 ? paintsEdited(at3.fills, typeof at3.fillStyleId === "string" ? at3.fillStyleId : "", s, true) : colourEdited(n, s);
+      return [...coloured ? ["colour"] : [], ...typeEdits(n, s, styleOf2, held3, true)];
+    } catch {
+      return [];
+    }
+  }
+  var WORDS2 = "put the words it has now in the spec";
+  var fillOf = (s) => JSON.stringify([Array.isArray(s.runs) ? s.runs.map((r) => [r.text, r.font && r.font.color || null, r.tokens && r.tokens.fills || null]) : null, s.fills || null, s.tokens && s.tokens.fills || null, s.styles && s.styles.fill || null, s.fills || !s.font ? null : s.font.color || null]);
+  function carriedFrom(n, was, next, styleOf2 = () => void 0, held3) {
+    const out = {};
+    if (wordsEdited(n, was) && textOf(was) === textOf(next) && n.characters !== textOf(next)) {
+      if (Array.isArray(next.runs)) return { problem: "its words were changed by hand to \u201C" + n.characters + "\u201D, and the spec's `runs` say the old ones", way: WORDS2 };
+      if (!n.characters.length) return { problem: "its words were deleted by hand, and the spec still has them", way: "leave the text out of the spec, or give it other words" };
+      out.words = n.characters;
+    }
+    if (fillOf(was) === fillOf(next) && colourEdited(n, was)) {
+      if (paintOf2(n).fills === figma.mixed && (out.words !== void 0 ? out.words : textOf(next)) !== n.characters) return { problem: "part of it was coloured by hand, and the spec's new words leave that colour no place", way: "give the text `fills` (or `runs` with colours) that say what it should be" };
+      out.colour = true;
+    }
+    if (was.name !== void 0 && was.name === next.name && n.name !== was.name) out.name = n.name;
+    const lost = lostBy(n, was, next, styleOf2, held3).filter((e) => !(e === "words" && out.words !== void 0) && !(e === "colour" && out.colour) && !(e === "name" && out.name !== void 0));
+    if (lost.length) out.lost = lost;
+    return Object.keys(out).length ? out : null;
+  }
+  function lostBy(n, was, next, styleOf2, held3) {
+    const edits = editsSaid(n, was, styleOf2, held3);
+    if (!next || !edits.length) return edits;
+    const after = editsSaid(n, next, styleOf2, void 0, true);
+    return edits.filter((e) => after.indexOf(e) >= 0 || e === "text style" && after.some((a) => STYLE_PARTS.indexOf(a) >= 0));
+  }
+  async function carryOver(from, to, c, still) {
+    if (c.name !== void 0) to.name = c.name;
+    if (c.words !== void 0) to.characters = c.words;
+    if (!c.colour) return;
+    const { fills, style } = paintOf2(from);
+    if (fills !== figma.mixed) {
+      setFills(to, fills.slice());
+      if (typeof style === "string") {
+        if (style) {
+          await to.setFillStyleIdAsync(style);
+          still();
+        }
+        return;
+      }
+    }
+    if (from.characters !== to.characters) return;
+    for (const r of from.getStyledTextSegments(["fills", "fillStyleId"])) {
+      if (fills === figma.mixed) to.setRangeFills(r.start, r.end, r.fills.slice());
+      if (r.fillStyleId) {
+        await to.setRangeFillStyleIdAsync(r.start, r.end, r.fillStyleId);
+        still();
+      }
+    }
+  }
+
+  // src/keyed-store.ts
+  var KEY_DATA = "dtwin.key";
+  var SPEC_DATA = "dtwin.spec";
+  var ID_DATA = "dtwin.id";
+  var PARENT_DATA = "dtwin.parent";
+  var PROPS_DATA = "dtwin.props";
+  var propId = (key) => key.slice(key.lastIndexOf("#") + 1);
+  var propIdData = (keys2, theirs = /* @__PURE__ */ new Set()) => keys2.size ? JSON.stringify([...keys2].map(([name, key]) => theirs.has(name) ? [name, propId(key), "theirs"] : [name, propId(key)])) : "";
+  function readPropIds(n) {
+    let v;
+    try {
+      v = JSON.parse(n.getPluginData(PROPS_DATA));
+    } catch {
+      return null;
+    }
+    if (!Array.isArray(v)) return null;
+    const out = /* @__PURE__ */ new Map();
+    for (const e of v) if (Array.isArray(e) && typeof e[0] === "string" && typeof e[1] === "string") out.set(e[0], { id: e[1], theirs: e[2] === "theirs" });
+    return out;
+  }
+  var indexEntry = (key) => "dtwin.key:" + key;
+  function markNode(n, key) {
+    n.setPluginData(KEY_DATA, key);
+    n.setPluginData(ID_DATA, key ? n.id : "");
+    if (!key) n.setPluginData(PARENT_DATA, "");
+  }
+  function stampNode(n, key, spec) {
+    markNode(n, key);
+    n.setPluginData(SPEC_DATA, JSON.stringify(ownSpec(spec)));
+    n.setPluginData(PARENT_DATA, n.parent ? n.parent.id : "");
+  }
+  var keyBuilt = (n, key) => key !== "" && n.getPluginData(KEY_DATA) === key && n.getPluginData(ID_DATA) === n.id;
+  function readIndex(key) {
+    return figma.root.getPluginData(indexEntry(key));
+  }
+  function writeIndex(key, id) {
+    figma.root.setPluginData(indexEntry(key), id);
+  }
+  var isObj14 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+  var holds = (n) => n.type === "FRAME" || n.type === "COMPONENT" || n.type === "COMPONENT_SET";
+  function readOld(n, key) {
+    const root = readNode(n, key);
+    if (!root) return null;
+    const byId = /* @__PURE__ */ new Map();
+    const walk2 = (o, see) => {
+      see(o);
+      for (const c of o.children.concat(o.strays || [])) walk2(c, see);
+    };
+    walk2(root, (o) => byId.set(o.ref.id, o));
+    walk2(root, (o) => {
+      if (o === root) return;
+      const id = o.ref.getPluginData(PARENT_DATA), home = byId.get(id);
+      if (id === "") o.home = "unknown";
+      else if (!home) o.home = "gone";
+      else if (!o.ref.parent || id !== o.ref.parent.id) o.home = { ref: home.ref, spec: home.spec };
+    });
+    return root;
+  }
+  function movedInto(n, key) {
+    const out = [];
+    if (n.type === "INSTANCE" || !("children" in n)) return out;
+    for (const c of n.children) {
+      const o = keyBuilt(c, key) ? readNode(c, key) : null;
+      if (o) out.push(o);
+      else out.push(...movedInto(c, key));
+    }
+    return out;
+  }
+  function readNode(n, key) {
+    let spec;
+    try {
+      spec = JSON.parse(n.getPluginData(SPEC_DATA));
+    } catch {
+      return null;
+    }
+    if (!isObj14(spec)) return null;
+    const children = [];
+    const whole3 = spec.clone !== void 0 || spec.svg !== void 0 || spec.svgFile !== void 0;
+    const strays2 = whole3 ? movedInto(n, key) : [];
+    if (!whole3 && holds(n)) {
+      for (const c of n.children) {
+        if (!keyBuilt(c, key)) continue;
+        const o = readNode(c, key);
+        if (o) children.push(o);
+      }
+    }
+    const edits = handEdits(n, spec);
+    return { ref: n, spec, children, ...strays2.length ? { strays: strays2 } : {}, ...edits.length ? { edited: true, edits } : {} };
+  }
+
   // src/tree-refs.ts
   var noRefs = () => ({ instances: /* @__PURE__ */ new Map(), variables: /* @__PURE__ */ new Map(), textStyles: /* @__PURE__ */ new Map(), paintStyles: /* @__PURE__ */ new Map(), effectStyles: /* @__PURE__ */ new Map(), components: /* @__PURE__ */ new Map() });
   var isKey = (ref2) => /^[0-9a-f]{40}$/i.test(ref2);
@@ -11727,24 +12790,24 @@
     }
     return e.key + "\n+ " + id;
   }
-  var held = null;
+  var held2 = null;
   var loose = /* @__PURE__ */ new Set();
   var current3 = -1;
-  var near2 = null;
+  var near3 = null;
   var on0 = /* @__PURE__ */ new Map();
   function guardWith(entries, unchecked = /* @__PURE__ */ new Set()) {
     loose = unchecked;
-    held = entries ? [...entries].map((e) => ({ ...e, card: new Set(Object.keys(e.value)) })) : null;
+    held2 = entries ? [...entries].map((e) => ({ ...e, card: new Set(Object.keys(e.value)) })) : null;
     current3 = -1;
-    near2 = null;
+    near3 = null;
     on0 = /* @__PURE__ */ new Map();
-    for (const e of held || []) if (e.on) {
+    for (const e of held2 || []) if (e.on) {
       const l = on0.get(idOf2(e.on));
       if (l) l.push(e);
       else on0.set(idOf2(e.on), [e]);
     }
   }
-  var guarded = () => held !== null;
+  var guarded = () => held2 !== null;
   var idOf2 = (o) => String(Reflect.get(o, "id"));
   function chain(o) {
     const out = [];
@@ -11768,29 +12831,29 @@
   }
   var open = (e) => e.op >= current3 || !!e.ids;
   function around(on) {
-    if (!held) return [];
-    return isSource(on) ? held.filter(open) : beside(on);
+    if (!held2) return [];
+    return isSource(on) ? held2.filter(open) : beside(on);
   }
   function beside(on) {
-    if (!held) return [];
-    if (!isNode(on)) return held.filter((e) => open(e) && e.on === on);
-    if (!near2) {
-      near2 = /* @__PURE__ */ new Map();
+    if (!held2) return [];
+    if (!isNode(on)) return held2.filter((e) => open(e) && e.on === on);
+    if (!near3) {
+      near3 = /* @__PURE__ */ new Map();
       const put3 = (id, e) => {
-        let s = near2.get(id);
+        let s = near3.get(id);
         if (!s) {
           s = /* @__PURE__ */ new Set();
-          near2.set(id, s);
+          near3.set(id, s);
         }
         s.add(e);
       };
-      for (const e of held) {
+      for (const e of held2) {
         if (!e.on || e.gone()) continue;
         for (const id of !isNode(e.on) ? [idOf2(e.on)] : chain(e.on)) put3(id, e);
         if (e.ids) for (const id of e.ids()) put3(id, e);
       }
     }
-    const out = new Set(near2.get(idOf2(on)) || []);
+    const out = new Set(near3.get(idOf2(on)) || []);
     for (const id of chain(on).slice(1)) for (const e of on0.get(id) || []) out.add(e);
     return [...out].filter(open);
   }
@@ -11807,7 +12870,7 @@
     const bad = list.filter((e) => differs(e, may(e), follows).length)[0];
     if (!bad) return;
     const fields2 = [];
-    for (const e of (held || []).filter(open)) {
+    for (const e of (held2 || []).filter(open)) {
       const now = e.gone() ? {} : e.now();
       for (const k of differs(e, may(e), follows)) fields2.push(nameOf(e, k, now));
     }
@@ -11820,7 +12883,7 @@
   };
   function startOp(op, checked = false) {
     current3 = op;
-    if (!checked) checkAll((held || []).filter((e) => e.op === op && !e.ids));
+    if (!checked) checkAll((held2 || []).filter((e) => e.op === op && !e.ids));
   }
   var sides = null;
   function watchSides(s) {
@@ -11845,13 +12908,13 @@
     for (const e of all) expectNow(e);
   }
   function stillGoing(op) {
-    checkAll((held || []).filter((e) => e.op === op && !!e.ids));
+    checkAll((held2 || []).filter((e) => e.op === op && !!e.ids));
   }
   function swapped(then, now) {
     return then && now ? Object.keys(then).filter((k) => now[k] !== void 0 && now[k] !== then[k]) : [];
   }
   async function stillMains() {
-    const going = (held || []).filter((e2) => !!e2.ids && !!e2.readMains && !e2.gone());
+    const going = (held2 || []).filter((e2) => !!e2.ids && !!e2.readMains && !e2.gone());
     const now = await Promise.all(going.map((e2) => e2.readMains ? e2.readMains() : Promise.resolve({})));
     const fields2 = [];
     let first2 = null;
@@ -11864,7 +12927,7 @@
     if (e) throw new ShownChanged(e.who + " changed while the write was being applied", fields2, e.op);
   }
   function joined(into, made2) {
-    if (!held) return;
+    if (!held2) return;
     const id = idOf2(made2);
     const others = (order) => JSON.stringify(JSON.parse(order || "[]").filter((x) => x !== id));
     for (const e of on0.get(idOf2(into)) || []) {
@@ -11874,13 +12937,13 @@
     }
   }
   function layersMoved() {
-    near2 = null;
+    near3 = null;
   }
   function changesOf(op) {
-    return (held || []).filter((e) => e.op === op && !!e.on && !e.ids).map((e) => e.on);
+    return (held2 || []).filter((e) => e.op === op && !!e.on && !e.ids).map((e) => e.on);
   }
   function flowAdded(id) {
-    for (const e of held || []) {
+    for (const e of held2 || []) {
       if (e.op <= current3 || !e.on || idOf2(e.on) !== id || e.value.flow === void 0 || e.gone()) continue;
       const flow = e.now().flow;
       if (flow !== void 0) e.value = { ...e.value, flow };
@@ -11925,201 +12988,6 @@
   function stillUnlocked(n) {
     if (!named2 || n.removed || named2.has(n.id) || !lockedAround(n)) return;
     throw new ShownChanged(label(n) + " was locked while the write was being applied, so it is not changed without the designer seeing it; send the batch again");
-  }
-
-  // src/text-merge.ts
-  var FONT = [
-    // (A style's id and overrides are read as none here; they go with the font, so a text put back has them.)
-    { keys: ["font"], label: "font", fields: ["fontName", "textStyleId", "textStyleOverrides"], binds: ["fontFamily", "fontStyle", "fontWeight"] },
-    { keys: ["size"], label: "font size", fields: ["fontSize"], binds: ["fontSize"] },
-    { keys: ["line"], label: "line height", fields: ["lineHeight"], binds: ["lineHeight"] },
-    { keys: ["spacing"], label: "letter spacing", fields: ["letterSpacing"], binds: ["letterSpacing"] },
-    { keys: ["case"], label: "letter case", fields: ["textCase"], binds: [] },
-    { keys: ["paragraph"], label: "paragraph spacing", fields: ["paragraphSpacing"], binds: ["paragraphSpacing"] },
-    { keys: ["indent"], label: "paragraph indent", fields: ["paragraphIndent"], binds: ["paragraphIndent"] },
-    { keys: ["between"], label: "list spacing", fields: ["listSpacing"], binds: [] }
-  ];
-  var DECORATION2 = ["textDecoration", "textDecorationStyle", "textDecorationOffset", "textDecorationThickness", "textDecorationColor", "textDecorationSkipInk"];
-  var FILL2 = { keys: ["fills"], label: "colour", fields: ["fills", "fillStyleId"] };
-  var LIST = { keys: ["list"], label: "list settings", fields: ["listOptions", "indentation"] };
-  var WRAP = { keys: ["wrap"], label: "text wrapping", fields: ["textWrapStyle"] };
-  var LISTS = { keys: ["lists"], label: "", fields: [...LIST.fields, ...WRAP.fields] };
-  var STYLE = { keys: FONT.flatMap((g) => g.keys), label: "font", fields: [...FONT.flatMap((g) => g.fields), "boundVariables", ...DECORATION2, "hyperlink"] };
-  var STYLED = [STYLE, FILL2, LIST, WRAP];
-  var PLAIN = [...FONT, { keys: ["decoration"], label: "decoration", fields: DECORATION2 }, { keys: ["link"], label: "link", fields: ["hyperlink"] }, FILL2, LIST, WRAP];
-  var TEXT_KEYS = ["characters", ...PLAIN.flatMap((g) => g.keys)];
-  var groupsOf = (ts) => ts.some((t) => t.runs.some((r) => typeof r.textStyleId === "string" && r.textStyleId !== "")) ? STYLED : PLAIN;
-  var held2 = (g, keys2) => g.keys.some((k) => keys2.has(k));
-  function give(to, from, g) {
-    for (const f of g.fields) if (f in from) to[f] = from[f];
-    if (!g.binds || !isObj13(from.boundVariables)) return;
-    const bound = isObj13(to.boundVariables) ? { ...to.boundVariables } : {};
-    for (const b of g.binds) if (from.boundVariables[b]) bound[b] = from.boundVariables[b];
-    else delete bound[b];
-    to.boundVariables = bound;
-  }
-  var DECIDES = { fontSize: "fontSize", letterSpacing: "letterSpacing", lineHeight: "lineHeight", paragraphSpacing: "paragraphSpacing", paragraphIndent: "paragraphIndent" };
-  var isObj13 = (v) => typeof v === "object" && v !== null;
-  function view(g, r) {
-    const out = {};
-    const styled2 = g === STYLE && typeof r.textStyleId === "string" && r.textStyleId !== "" && !(Array.isArray(r.textStyleOverrides) && r.textStyleOverrides.length);
-    const bound = (k) => isObj13(r.boundVariables) && !!r.boundVariables[k];
-    const hidden2 = /* @__PURE__ */ new Set();
-    if (isObj13(r.boundVariables)) for (const k of Object.keys(r.boundVariables)) {
-      const f = DECIDES[k];
-      if (f !== void 0 && r.boundVariables[k]) hidden2.add(f);
-    }
-    for (const f of g.fields) {
-      const v = r[f];
-      if (v === void 0 || v === null || hidden2.has(f)) continue;
-      if (styled2 && f !== "textStyleId") continue;
-      if (f === "fills" && typeof r.fillStyleId === "string" && r.fillStyleId !== "") continue;
-      if (f === "textStyleOverrides" && Array.isArray(v) && !v.length) continue;
-      if (f === "boundVariables" && isObj13(v) && !Object.keys(v).length) continue;
-      if ((f === "textStyleId" || f === "fillStyleId") && v === "") continue;
-      out[f] = f === "boundVariables" ? v : f === "fontName" ? fontUnder(v, bound("fontFamily"), bound("fontStyle") || bound("fontWeight")) : meaning(v);
-    }
-    if (g.binds && isObj13(r.boundVariables)) {
-      for (const b of g.binds) if (r.boundVariables[b]) out["bound " + b] = r.boundVariables[b];
-    }
-    return canonical3(out);
-  }
-  var runsMean = (t, what) => groupMeans(t, what === "fills" ? FILL2 : what === "lists" ? LISTS : STYLE);
-  var partMeans = (t, key) => PLAIN.filter((g) => g.keys.indexOf(key) >= 0).map((g) => groupMeans(t, g)).join();
-  function groupMeans(t, g) {
-    const out = [];
-    for (const r of t.runs) {
-      const v = view(g, r), last4 = out[out.length - 1];
-      if (last4 && last4[1] === v) last4[0] = r.end;
-      else out.push([r.end, v]);
-    }
-    return out.length > 1 ? canonical3([t.chars, out]) : canonical3(out.map((x) => x[1]));
-  }
-  function carry(runs, from, to) {
-    if (from === to) return runs.slice();
-    if (!to.length) return [];
-    if (!from.length) return whole(runs[0], to.length);
-    const most = Math.min(from.length, to.length);
-    let head = 0;
-    while (head < most && from.charCodeAt(head) === to.charCodeAt(head)) head++;
-    let tail = 0;
-    while (tail < most - head && from.charCodeAt(from.length - 1 - tail) === to.charCodeAt(to.length - 1 - tail)) tail++;
-    const cut3 = from.length - tail;
-    const end2 = to.length - tail;
-    const at3 = (b) => {
-      if (b === 0) return 0;
-      if (b < head || b === head && cut3 > head) return b;
-      return b <= cut3 ? end2 : b + (to.length - from.length);
-    };
-    return runs.map((r) => ({ ...r, start: at3(r.start), end: at3(r.end) })).filter((r) => r.end > r.start);
-  }
-  var whole = (r, len) => r && len ? [{ ...r, start: 0, end: len }] : [];
-  var uniform = (g, runs) => runs.every((r) => {
-    const first2 = runs[0];
-    return !!first2 && view(g, r) === view(g, first2);
-  });
-  var covering = (runs, i) => runs.filter((r) => r.start <= i && i < r.end)[0];
-  var cuts = (lists, len) => {
-    const at3 = /* @__PURE__ */ new Set([0, len]);
-    for (const l of lists) for (const r of l) {
-      at3.add(r.start);
-      at3.add(r.end);
-    }
-    return [...at3].filter((x) => x >= 0 && x <= len).sort((a, b) => a - b);
-  };
-  function equal(g, a, b, len) {
-    const at3 = cuts([a, b], len);
-    return at3.every((s, i) => {
-      if (i === at3.length - 1) return true;
-      const x = covering(a, s), y = covering(b, s);
-      return x === void 0 || y === void 0 || view(g, x) === view(g, y);
-    });
-  }
-  var withPart = (base2, from, what) => withGroup(base2, from, what === "fills" ? FILL2 : STYLE);
-  function withoutTheirs(after, now, theirs) {
-    const words4 = theirs.has("characters");
-    let out = words4 ? after : now;
-    for (const g of groupsOf([after, now])) if (held2(g, theirs) !== words4) out = withGroup(out, words4 ? now : after, g);
-    return out;
-  }
-  function withGroup(base2, from, g) {
-    const theirs = carry(from.runs, from.chars, base2.chars);
-    const at3 = cuts([base2.runs, theirs], base2.chars.length);
-    if (at3.length < 2) return base2;
-    const runs = [];
-    for (let i = 0; i + 1 < at3.length; i++) {
-      const start = at3[i], end2 = at3[i + 1];
-      const r = { ...covering(base2.runs, start) || {}, start, end: end2 };
-      const src = covering(theirs, start);
-      if (src) give(r, src, g);
-      runs.push(r);
-    }
-    return { chars: base2.chars, runs };
-  }
-  function mergeText(was, after, now, silent, left) {
-    const groups = groupsOf([was, after, now]);
-    const kept = /* @__PURE__ */ new Set();
-    const keep2 = (g) => {
-      for (const k of g.keys) kept.add(k);
-    };
-    const keeps = (f) => groups.some((g) => held2(g, kept) && (g.fields.indexOf(f) >= 0 || (g.binds ? g.binds.indexOf(f) >= 0 : g === STYLE)));
-    const said2 = [];
-    const base2 = left && left.chars === now.chars ? left : after;
-    const back = /* @__PURE__ */ new Set();
-    const news = (keys2) => keys2.every((k) => !silent.has(k) || silent.has("?" + k));
-    let chars = silent.has("characters") || now.chars !== base2.chars;
-    if (now.chars === was.chars && !silent.has("characters")) {
-      if (chars) back.add("characters");
-      chars = false;
-    }
-    const len = now.chars.length;
-    const mine = carry(base2.runs, base2.chars, now.chars);
-    for (const g of groups) {
-      if (held2(g, silent)) {
-        keep2(g);
-        if (news(g.keys) && !(now.chars === was.chars && equal(g, was.runs, now.runs, len))) said2.push(g.label);
-        continue;
-      }
-      if (equal(g, mine, now.runs, len)) continue;
-      if (now.chars === was.chars && equal(g, was.runs, now.runs, len)) {
-        for (const k of g.keys) back.add(k);
-        continue;
-      }
-      keep2(g);
-    }
-    const wrote = was.chars !== after.chars;
-    if (!chars && now.chars !== was.chars) {
-      for (const g of groups) if (held2(g, kept) && !uniform(g, now.runs)) chars = true;
-    }
-    if (chars) {
-      kept.add("characters");
-      if (!silent.has("characters") || news(["characters"]) && now.chars !== was.chars) said2.unshift("text " + quoted2(now.chars));
-    }
-    for (const g of groups) if (held2(g, kept) && !held2(g, silent)) said2.push(g.label);
-    if (!kept.size) return { chars: was.chars, runs: was.runs, whole: true, kept, keeps, back, said: said2 };
-    const to = chars ? now.chars : was.chars;
-    const from = groups.map((g) => {
-      if (held2(g, kept)) return to === now.chars ? now.runs : whole(now.runs[0], to.length);
-      if (to === was.chars) return was.runs;
-      if (!wrote) return carry(was.runs, was.chars, to);
-      if (uniform(g, was.runs) && was.runs.length) return whole(was.runs[0], to.length);
-      if (!equal(g, now.runs, whole(was.runs[0], len), len) || !uniform(g, was.runs)) said2.push(g.label + " as this write set it (the old one has no place in these words)");
-      return now.runs;
-    });
-    const at3 = cuts(from, to.length);
-    const runs = [];
-    for (let i = 0; i + 1 < at3.length; i++) {
-      const start = at3[i], end2 = at3[i + 1];
-      const r = { start, end: end2 };
-      groups.forEach((g, k) => {
-        const src = covering(from[k] || [], start) || covering(now.runs, start);
-        if (src) give(r, src, g);
-      });
-      const last4 = runs[runs.length - 1];
-      if (last4 && groups.every((g) => view(g, last4) === view(g, r))) last4.end = end2;
-      else runs.push(r);
-    }
-    return { chars: to, runs, whole: false, kept, keeps, back, said: said2 };
   }
 
   // src/patch.ts
@@ -12530,7 +13398,7 @@
   ];
   var NODE_TEXT_PROPS = ["leadingTrim", "hangingPunctuation", "hangingList"];
   var NULLABLE_ONLY_READ = ["textDecorationStyle", "textDecorationOffset", "textDecorationThickness", "textDecorationColor", "textDecorationSkipInk"];
-  var SEGMENT_FIELDS = [...RANGE_PROPS.map(([f]) => f), "textStyleId", "fillStyleId", "boundVariables", "textStyleOverrides"];
+  var SEGMENT_FIELDS2 = [...RANGE_PROPS.map(([f]) => f), "textStyleId", "fillStyleId", "boundVariables", "textStyleOverrides"];
   var STYLE_OWNED = {
     fontName: "SEMANTIC_WEIGHT|SEMANTIC_ITALIC",
     fontSize: null,
@@ -12600,7 +13468,7 @@
   var fontId = (f) => f.family + "|" + f.style;
   function readText(t) {
     const chars = t.characters;
-    if (chars.length) return { chars, runs: t.getStyledTextSegments([...SEGMENT_FIELDS]).map((r) => ({ ...r })) };
+    if (chars.length) return { chars, runs: t.getStyledTextSegments([...SEGMENT_FIELDS2]).map((r) => ({ ...r })) };
     const own5 = {};
     for (const [k, v] of keep(t, [...RANGE_PROPS.map(([f]) => f), "textStyleId", "fillStyleId"])) if (v !== figma.mixed) own5[k] = v;
     const bound = {};
@@ -13451,874 +14319,6 @@
       throw e;
     }
     return change;
-  }
-
-  // src/hand-edits.ts
-  var near3 = (a, b) => Math.abs(a - b) <= 0.6 / 255;
-  var reading = null;
-  var boundId2 = (n, k) => boundId(reading && reading.of === n ? reading : n, k);
-  function wordsEdited(n, s) {
-    return !(s.propRefs && s.propRefs.characters !== void 0) && n.characters !== textOf(s);
-  }
-  function isSolid(p, hex2, opacity) {
-    const c = parseHexColor(hex2);
-    if (!p || !c || p.type !== "SOLID" || p.visible === false) return false;
-    const alpha = (c.a === void 0 ? 1 : c.a) * (opacity === void 0 ? 1 : opacity);
-    return near3(p.color.r, c.r) && near3(p.color.g, c.g) && near3(p.color.b, c.b) && near3(p.opacity === void 0 ? 1 : p.opacity, alpha);
-  }
-  function madeBy(now, style, c) {
-    const p = now[0];
-    if (style !== "" || now.length !== 1 || !p || p.type !== "SOLID") return false;
-    const isBound2 = !!p.boundVariables && !!p.boundVariables.color;
-    return c.token ? isBound2 : !isBound2 && isSolid(p, c.color === void 0 ? "#000000" : c.color, void 0);
-  }
-  function paintsEdited(now, style, s, text) {
-    if (s.styles && s.styles.fill !== void 0) return style === "";
-    if (style !== "") return true;
-    const bound = s.tokens && s.tokens.fills;
-    const names2 = bound === void 0 ? [] : typeof bound === "string" ? [bound] : bound;
-    const want = s.fills ? s.fills : names2.length ? names2.map((v) => ({ type: "solid", tokens: { color: v } })) : text ? [{ type: "solid", color: s.font && s.font.color !== void 0 ? s.font.color : "#000000" }] : [];
-    if (now.length !== want.length) return true;
-    return want.some((f, i) => {
-      const p = now[i];
-      if (f.type === "image") return !p || p.type !== "IMAGE";
-      if (f.type === "gradient") return !gradientIs(p, f, near3);
-      const isBound2 = !!p && p.type === "SOLID" && !!p.boundVariables && !!p.boundVariables.color;
-      if (f.tokens && f.tokens.color !== void 0) return !isBound2;
-      return isBound2 || !isSolid(p, f.color === void 0 ? "#000000" : f.color, f.opacity);
-    });
-  }
-  function runColourEdited(n, s) {
-    if (n.characters !== textOf(s) || !n.characters.length) return false;
-    const now = n.getStyledTextSegments(["fills", "fillStyleId"]);
-    return placeRuns(s.runs || []).some(({ run: run2, start, end: end2 }) => {
-      const token = !!(run2.tokens && run2.tokens.fills !== void 0), color = run2.font && run2.font.color;
-      const want = token ? { token } : color !== void 0 ? { color } : null;
-      return now.some((r) => {
-        const style = typeof r.fillStyleId === "string" ? r.fillStyleId : "";
-        return r.start < end2 && r.end > start && (want ? !madeBy(r.fills, style, want) : paintsEdited(r.fills, style, s, true));
-      });
-    });
-  }
-  function paintOf2(n) {
-    const fills = n.fills, style = "fillStyleId" in n ? n.fillStyleId : "";
-    const left = fills === figma.mixed ? null : leftoverPaint(n, { fills, styleId: style });
-    return left ? { fills: left.fills, style: left.styleId } : { fills, style: typeof style === "string" || style === figma.mixed ? style : "" };
-  }
-  function colourEdited(n, s) {
-    if (n.type === "TEXT" && Array.isArray(s.runs)) return runColourEdited(n, s);
-    if (!("fills" in n) || n.type !== "TEXT" && n.type !== "FRAME" || s.svg !== void 0 || s.svgFile !== void 0 || s.clone !== void 0) return false;
-    const { fills, style } = paintOf2(n);
-    return fills === figma.mixed || style === figma.mixed || paintsEdited(fills, style, s, n.type === "TEXT");
-  }
-  function fontEdited(n, s) {
-    if (Array.isArray(s.runs) || s.styles && s.styles.text !== void 0) return false;
-    const f = fontOf(s.font);
-    return n.fontName === figma.mixed || n.fontSize === figma.mixed || n.fontName.family !== f.family || n.fontName.style !== f.weight || s.font !== void 0 && s.font.size !== void 0 && Math.abs(n.fontSize - s.font.size) > 1e-3;
-  }
-  function handEdits(n, s) {
-    const out = [];
-    if (n.type === "TEXT" && wordsEdited(n, s)) out.push("words");
-    if (colourEdited(n, s)) out.push("colour");
-    if (n.type === "TEXT" && fontEdited(n, s)) out.push("font");
-    if (s.name !== void 0 && n.name !== s.name) out.push("name");
-    if (!(s.propRefs && s.propRefs.visible !== void 0) && n.visible === (s.hidden === true)) out.push("hidden");
-    if ("opacity" in n && boundId2(n, "opacity") === null && !(s.tokens && s.tokens.opacity !== void 0) && Math.abs(n.opacity - (s.opacity !== void 0 ? s.opacity : 1)) > 1e-3) out.push("opacity");
-    return out;
-  }
-  var LEFT = "\0left";
-  function styleIdsOn(n) {
-    const out = [];
-    try {
-      for (const seg of n.characters.length ? n.getStyledTextSegments(["textStyleId"]) : []) if (seg.textStyleId && out.indexOf(seg.textStyleId) < 0) out.push(seg.textStyleId);
-    } catch {
-      return [];
-    }
-    return out;
-  }
-  function stylesToLookUp(n, s, styleOf2) {
-    if (n.type !== "TEXT") return [];
-    const refs2 = [];
-    if (s.styles && s.styles.text !== void 0) refs2.push(s.styles.text);
-    for (const r of Array.isArray(s.runs) ? s.runs : []) if (r.textStyle !== void 0) refs2.push(r.textStyle);
-    return refs2.some((r) => !styleOf2(r)) ? styleIdsOn(n) : [];
-  }
-  function styleFinder(n, styleOf2, held3) {
-    let on;
-    return (ref2) => {
-      const st = styleOf2(ref2);
-      if (st || !held3) return st;
-      if (on === void 0) {
-        on = [];
-        for (const id of styleIdsOn(n)) {
-          const h = held3.get(id);
-          if (!h) {
-            on = null;
-            break;
-          }
-          on.push(h);
-        }
-      }
-      if (on === null) return void 0;
-      for (const h of on) if (h.name === ref2 || h.key === ref2 || h.id === ref2) return h;
-      return null;
-    };
-  }
-  var PARTS = [["styleId", "text style"], ["font", "font"], ["size", "font size"], ["lineHeight", "line height"], ["letterSpacing", "letter spacing"], ["textCase", "letter case"], ["decoration", "underline or strikethrough"], ["link", "link"], ["list", "list"]];
-  var STYLE_PARTS = ["font", "font size", "line height", "letter spacing", "letter case", "underline or strikethrough"];
-  var SEGMENT_FIELDS2 = ["fontName", "fontSize", "lineHeight", "letterSpacing", "textCase", "textDecoration", "textStyleId", "hyperlink", "listOptions"];
-  var linkOf = (h) => h ? h.type === "URL" ? h.value : "node " + h.value : "";
-  var close = (a, b) => Math.abs(a - b) <= 1e-3;
-  var spaced = (a, b) => {
-    const av = a.value === void 0 ? 0 : a.value, bv = b.value === void 0 ? 0 : b.value;
-    return a.unit === b.unit ? a.unit === "AUTO" || close(av, bv) : a.unit !== "AUTO" && b.unit !== "AUTO" && close(av, 0) && close(bv, 0);
-  };
-  function sameLook(k, a, b) {
-    if (k === "font") return !a.font || !b.font || a.font.family === b.font.family && a.font.style === b.font.style;
-    if (k === "size") return a.size === void 0 || b.size === void 0 || close(a.size, b.size);
-    if (k === "lineHeight") return !a.lineHeight || !b.lineHeight || spaced(a.lineHeight, b.lineHeight);
-    if (k === "letterSpacing") return !a.letterSpacing || !b.letterSpacing || spaced(a.letterSpacing, b.letterSpacing);
-    return a[k] === void 0 || b[k] === void 0 || a[k] === b[k];
-  }
-  function typeOf(s, styleOf2) {
-    const font = s.font || {};
-    const ref2 = s.styles && s.styles.text;
-    const nodeStyle = ref2 !== void 0 ? styleOf2(ref2) : void 0;
-    const unknown = ref2 !== void 0 && !nodeStyle;
-    const of = (st) => ({ font: { family: st.fontName.family, style: st.fontName.style }, size: st.fontSize, lineHeight: st.lineHeight, letterSpacing: st.letterSpacing, textCase: st.textCase || "ORIGINAL", decoration: st.textDecoration || "NONE", styleId: st.id });
-    const name = fontOf(font);
-    const base2 = nodeStyle ? of(nodeStyle) : unknown ? nodeStyle === null ? { styleId: LEFT } : {} : {
-      font: { family: name.family, style: name.weight },
-      size: font.size !== void 0 ? font.size : 12,
-      lineHeight: font.lineHeight ? LINE_HEIGHT(font.lineHeight) : { unit: "AUTO" },
-      letterSpacing: font.letterSpacing ? LETTER_SPACING(font.letterSpacing) : { unit: "PERCENT", value: 0 },
-      textCase: font.case ? TEXT_CASE(font.case) : "ORIGINAL",
-      decoration: font.decoration ? DECORATION(font.decoration) : "NONE",
-      styleId: ""
-    };
-    const text = textOf(s);
-    const runs = runsOf(s);
-    const out = [];
-    if (!runs) out.push({ start: 0, end: text.length, look: base2 });
-    else for (const { run: run2, start, end: end2 } of placeRuns(runs)) {
-      const f = run2.font || {};
-      const own5 = run2.textStyle !== void 0 ? styleOf2(run2.textStyle) : nodeStyle;
-      if (run2.textStyle !== void 0 && !own5) {
-        out.push({ start, end: end2, look: own5 === null ? { styleId: LEFT } : {} });
-        continue;
-      }
-      if (own5) {
-        const look = of(own5);
-        if (f.weight !== void 0 && f.weight !== own5.fontName.style) {
-          look.font = { family: own5.fontName.family, style: f.weight };
-          delete look.styleId;
-        }
-        const cleared = (run2.textStyleOverrides || []).some((o) => o.toUpperCase() === "TEXT_DECORATION");
-        if (f.decoration !== void 0) look.decoration = DECORATION(f.decoration);
-        else if (run2.font && cleared) look.decoration = "NONE";
-        out.push({ start, end: end2, look });
-        continue;
-      }
-      if (unknown) {
-        out.push({ start, end: end2, look: nodeStyle === null ? { styleId: LEFT } : {} });
-        continue;
-      }
-      const fn = runFontName(f, font);
-      out.push({ start, end: end2, look: {
-        font: { family: fn.family, style: fn.style },
-        size: f.size !== void 0 ? f.size : base2.size,
-        lineHeight: f.lineHeight ? LINE_HEIGHT(f.lineHeight) : base2.lineHeight,
-        // A run with a `font` says its spacing, case and decoration whole; one without keeps the node's.
-        letterSpacing: run2.font ? f.letterSpacing ? LETTER_SPACING(f.letterSpacing) : { unit: "PERCENT", value: 0 } : base2.letterSpacing,
-        textCase: run2.font ? f.case ? TEXT_CASE(f.case) : "ORIGINAL" : base2.textCase,
-        decoration: run2.font ? f.decoration ? DECORATION(f.decoration) : "NONE" : base2.decoration,
-        styleId: ""
-      } });
-    }
-    const placed3 = runs ? placeRuns(runs) : [];
-    out.forEach((o, i) => {
-      const p = placed3[i];
-      o.look = { ...o.look, link: p && p.run.href !== void 0 ? p.run.href : "", list: p && p.run.list !== void 0 ? p.run.list === "ordered" ? "ORDERED" : "UNORDERED" : "NONE" };
-    });
-    const indented = !!runs && runs.some((r) => r.paragraphIndent !== void 0);
-    return {
-      text,
-      runs: out,
-      ...unknown ? {} : { paragraphSpacing: nodeStyle ? nodeStyle.paragraphSpacing || 0 : 0 },
-      ...unknown || indented ? {} : { paragraphIndent: nodeStyle ? nodeStyle.paragraphIndent || 0 : 0 },
-      alignH: font.align === "justified" ? "JUSTIFIED" : font.align === "center" ? "CENTER" : font.align === "right" ? "RIGHT" : "LEFT",
-      alignV: font.valign === "center" ? "CENTER" : font.valign === "bottom" ? "BOTTOM" : "TOP"
-    };
-  }
-  function typeEdits(n, s, styleOf2, held3, first2 = false) {
-    const want = typeOf(s, styleFinder(n, styleOf2, held3));
-    const placed3 = n.characters === want.text;
-    const differs2 = /* @__PURE__ */ new Set();
-    for (const seg of n.characters.length ? n.getStyledTextSegments(SEGMENT_FIELDS2.slice()).slice(0, first2 ? 1 : void 0) : []) {
-      const now = { font: { family: seg.fontName.family, style: seg.fontName.style }, size: seg.fontSize, lineHeight: seg.lineHeight, letterSpacing: seg.letterSpacing, textCase: seg.textCase, decoration: seg.textDecoration, styleId: seg.textStyleId, link: linkOf(seg.hyperlink), list: seg.listOptions ? seg.listOptions.type : "NONE" };
-      const runs = placed3 ? want.runs.filter((r) => r.start < seg.end && r.end > seg.start) : want.runs;
-      for (const [k] of PARTS) {
-        if (differs2.has(k) || !runs.length) continue;
-        if (placed3 ? runs.some((r) => !sameLook(k, now, r.look)) : runs.every((r) => !sameLook(k, now, r.look))) differs2.add(k);
-      }
-    }
-    const said2 = PARTS.filter(([k]) => differs2.has(k)).map(([, word]) => word);
-    const out = said2.some((w) => STYLE_PARTS.indexOf(w) >= 0) ? said2.filter((w) => w !== "text style") : said2;
-    if (want.paragraphSpacing !== void 0 && typeof n.paragraphSpacing === "number" && !close(n.paragraphSpacing, want.paragraphSpacing)) out.push("paragraph spacing");
-    if (want.paragraphIndent !== void 0 && typeof n.paragraphIndent === "number" && !close(n.paragraphIndent, want.paragraphIndent)) out.push("paragraph indent");
-    if ((n.textAlignHorizontal || "LEFT") !== want.alignH || (n.textAlignVertical || "TOP") !== want.alignV) out.push("alignment");
-    return out;
-  }
-  var read = (n, k) => k in n ? Reflect.get(n, k) : void 0;
-  function numberEdited(n, s, k, want) {
-    const bound = boundId2(n, k) !== null;
-    if (s.tokens && s.tokens[k] !== void 0) return !bound;
-    if (bound) return true;
-    if (!(k in n)) return false;
-    const v = read(n, k);
-    if (typeof v !== "number") return want !== null;
-    return want === null || Math.abs(v - want) > 0.01;
-  }
-  var names = (v) => v === void 0 ? [] : typeof v === "string" ? [v] : v;
-  function strokeEdited(n, s) {
-    if (!("strokes" in n)) return false;
-    const now = n.strokes;
-    const style = typeof n.strokeStyleId === "string" ? n.strokeStyleId : "";
-    const st = s.strokes || {};
-    if (s.styles && s.styles.stroke !== void 0) {
-      if (style === "") return true;
-    } else {
-      if (style !== "") return true;
-      const bound = names(s.tokens && s.tokens.strokes);
-      const want = st.colors ? st.colors.map((c, i) => ({ color: c, token: bound[i] !== void 0 })) : bound.map(() => ({ color: "#000000", token: true }));
-      if (now.length !== want.length) return true;
-      if (want.some((w, i) => {
-        const p = now[i];
-        const isBound2 = !!p && p.type === "SOLID" && !!p.boundVariables && !!p.boundVariables.color;
-        return w.token ? !isBound2 : isBound2 || !isSolid(p, w.color, void 0);
-      })) return true;
-    }
-    if (!now.length) return false;
-    const even = st.weight !== void 0 ? st.weight : 1;
-    const sides2 = st.weights;
-    if (sides2) {
-      for (const [k, side2] of [["strokeTopWeight", "top"], ["strokeRightWeight", "right"], ["strokeBottomWeight", "bottom"], ["strokeLeftWeight", "left"]]) {
-        const v = sides2[side2];
-        if (numberEdited(n, s, k, v !== void 0 ? v : even)) return true;
-      }
-    } else if (read(n, "strokeWeight") === figma.mixed || numberEdited(n, s, "strokeWeight", even)) return true;
-    const align2 = read(n, "strokeAlign");
-    if (typeof align2 === "string" && (st.align || n.type !== "TEXT") && align2 !== (st.align === "outside" ? "OUTSIDE" : st.align === "center" ? "CENTER" : "INSIDE")) return true;
-    const dashes = read(n, "dashPattern");
-    return Array.isArray(dashes) && dashes.length > 0;
-  }
-  function effectIs(now, e) {
-    const want = effectOf(e);
-    if (!now || now.type !== want.type || now.visible === false) return false;
-    const tokens = e.tokens || {};
-    const bound = read(now, "boundVariables");
-    const value = (of, k) => {
-      if (k === "offsetX" || k === "offsetY") {
-        const o = read(of, "offset");
-        return typeof o === "object" && o !== null ? read(o, k === "offsetX" ? "x" : "y") : void 0;
-      }
-      return read(of, k);
-    };
-    for (const k of ["color", "radius", "spread", "offsetX", "offsetY"]) {
-      const isBound2 = typeof bound === "object" && bound !== null && !!read(bound, k);
-      if (tokens[k] !== void 0 !== isBound2) return false;
-      if (isBound2) continue;
-      const a = value(now, k), b = value(want, k);
-      if (k === "color") {
-        if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) {
-          if (a !== b && !(a === void 0 && b === void 0)) return false;
-          continue;
-        }
-        for (const c of ["r", "g", "b", "a"]) {
-          const x = read(a, c), y = read(b, c);
-          if (!near3(typeof x === "number" ? x : 1, typeof y === "number" ? y : 1)) return false;
-        }
-      } else if (Math.abs((typeof a === "number" ? a : 0) - (typeof b === "number" ? b : 0)) > 0.01) return false;
-    }
-    return read(now, "showShadowBehindNode") === true === (read(want, "showShadowBehindNode") === true);
-  }
-  function effectsEdited(n, s) {
-    if (!("effects" in n)) return false;
-    const style = typeof n.effectStyleId === "string" ? n.effectStyleId : "";
-    if (s.styles && s.styles.effect !== void 0) return style === "";
-    if (style !== "") return true;
-    const want = s.effects || [], now = n.effects;
-    return now.length !== want.length || want.some((e, i) => !effectIs(now[i], e));
-  }
-  function cornersEdited(n, s) {
-    const r = s.radius;
-    for (const [k, c] of [["topLeftRadius", "tl"], ["topRightRadius", "tr"], ["bottomRightRadius", "br"], ["bottomLeftRadius", "bl"]]) {
-      const v = typeof r === "number" ? r : r ? r[c] : void 0;
-      if (numberEdited(n, s, k, v !== void 0 ? v : 0)) return true;
-    }
-    return false;
-  }
-  var MAIN = { "flex-start": "MIN", center: "CENTER", "flex-end": "MAX", "space-between": "SPACE_BETWEEN", "space-evenly": "SPACE_EVENLY", "space-around": "SPACE_AROUND" };
-  var CROSS = { "flex-start": "MIN", center: "CENTER", "flex-end": "MAX", baseline: "BASELINE" };
-  function layoutEdited(n, s) {
-    const mode2 = read(n, "layoutMode");
-    if (typeof mode2 !== "string") return false;
-    const l = s.layout;
-    if (!l || l.display !== "flex") return mode2 !== "NONE";
-    if (mode2 !== (l.flexDirection === "column" ? "VERTICAL" : "HORIZONTAL")) return true;
-    const main = l.justifyContent ? MAIN[l.justifyContent] : "MIN";
-    const is = (k, want) => {
-      const v = read(n, k);
-      return typeof v !== "string" || v === want;
-    };
-    if (!is("primaryAxisAlignItems", main) || !is("counterAxisAlignItems", l.alignItems ? CROSS[l.alignItems] : "MIN") || !is("layoutWrap", l.flexWrap ? "WRAP" : "NO_WRAP")) return true;
-    if (main === "MIN" || main === "CENTER" || main === "MAX") {
-      if (numberEdited(n, s, "itemSpacing", l.gap !== void 0 ? l.gap : 0)) return true;
-    }
-    const p = l.padding || [];
-    return [["paddingTop", 0], ["paddingRight", 1], ["paddingBottom", 2], ["paddingLeft", 3]].some(([k, i]) => numberEdited(n, s, k, p[i] || 0));
-  }
-  function sizeEdited(n, s, kind, loose2) {
-    if (!("width" in n)) return false;
-    const flows = s.grow !== void 0 || s.alignSelf !== void 0;
-    let w, h, fixedW = true, fixedH = true;
-    if (kind === "TEXT") {
-      const auto = s.autoResize !== void 0 ? s.autoResize : s.box ? "none" : "width_and_height";
-      fixedW = auto !== "width_and_height";
-      fixedH = auto !== "width_and_height" && auto !== "height";
-      w = s.box ? s.box.w : void 0;
-      h = s.box ? s.box.h : void 0;
-      const now = read(n, "textAutoResize");
-      if (!flows && s.widthMode === void 0 && s.heightMode === void 0 && typeof now === "string" && (now === "TRUNCATE" ? "NONE" : now) !== (auto === "height" ? "HEIGHT" : auto === "width_and_height" ? "WIDTH_AND_HEIGHT" : "NONE")) return true;
-    } else if (kind === "FRAME") {
-      const g = givenSize(s);
-      const flex = !!s.layout && s.layout.display === "flex";
-      const own5 = n.type === "FRAME" && !flex ? 100 : void 0;
-      w = g.w !== void 0 ? g.w : own5;
-      h = g.h !== void 0 ? g.h : own5;
-      for (const [k, m2] of [["layoutSizingHorizontal", s.widthMode], ["layoutSizingVertical", s.heightMode]]) {
-        const v = read(n, k);
-        if (flows || typeof v !== "string" || m2 === "fill" || m2 === "hug" && !flex) continue;
-        if (v !== (m2 === "hug" ? "HUG" : "FIXED")) return true;
-      }
-      const m = s.sizeLimits || {};
-      for (const k of ["minWidth", "maxWidth", "minHeight", "maxHeight"]) {
-        const v = m[k];
-        if (numberEdited(n, s, k, v !== void 0 ? v : null)) return true;
-      }
-    } else {
-      w = s.box ? s.box.w : void 0;
-      h = s.box ? s.box.h : void 0;
-    }
-    for (const [k, mode2, fixed, want] of [["width", s.widthMode, fixedW, w], ["height", s.heightMode, fixedH, h]]) {
-      if (flows || mode2 !== void 0 || !fixed || want === void 0) {
-        if (loose2) return true;
-        continue;
-      }
-      if (numberEdited(n, s, k, want)) return true;
-    }
-    return false;
-  }
-  function lookEdits(n, s, loose2 = false) {
-    const kind = nodeKind(s) || "FRAME";
-    const fits = kind === "TEXT" ? n.type === "TEXT" : kind === "INSTANCE" ? n.type === "INSTANCE" : kind === "FRAME" ? n.type === "FRAME" || n.type === "COMPONENT" || n.type === "COMPONENT_SET" : kind === "SVG" ? n.type === "FRAME" : false;
-    if (!fits) return [];
-    const out = [];
-    const whole3 = kind === "FRAME" || kind === "TEXT";
-    if (whole3 && strokeEdited(n, s)) out.push("stroke");
-    if (whole3 && effectsEdited(n, s)) out.push("effects");
-    if (kind === "FRAME" && cornersEdited(n, s)) out.push("corner radius");
-    if (sizeEdited(n, s, kind, loose2)) out.push("size");
-    if (kind === "FRAME" && layoutEdited(n, s)) out.push("auto-layout");
-    if (kind === "FRAME" && typeof read(n, "clipsContent") === "boolean" && read(n, "clipsContent") !== (s.clip === true)) out.push("clipping");
-    if (kind === "TEXT" && !(s.autoResize === "truncate" && !s.truncate)) {
-      const cut3 = read(n, "textTruncation");
-      if (typeof cut3 === "string" && cut3 !== (s.truncate ? "ENDING" : "DISABLED")) out.push("truncation");
-    }
-    const turn = read(n, "rotation");
-    if (typeof turn === "number" && Math.abs(turn) > 0.01) out.push("rotation");
-    if (whole3) {
-      const c = read(n, "constraints");
-      if (typeof c === "object" && c !== null && (read(c, "horizontal") !== "MIN" || read(c, "vertical") !== "MIN")) out.push("constraints");
-      const blend = read(n, "blendMode");
-      if (typeof blend === "string" && blend !== "PASS_THROUGH" && blend !== "NORMAL") out.push("blend mode");
-    }
-    return out;
-  }
-  function linksLost(n, s) {
-    if (s.clone !== void 0) return false;
-    const kind = nodeKind(s) || "FRAME";
-    const fits = kind === "TEXT" ? n.type === "TEXT" : kind === "FRAME" ? n.type === "FRAME" || n.type === "COMPONENT" || n.type === "COMPONENT_SET" : false;
-    if (!fits) return false;
-    try {
-      const links = read(n, "reactions");
-      return Array.isArray(links) && links.length > 0;
-    } catch {
-      return false;
-    }
-  }
-  function notesLost(n, s, main) {
-    if (s.clone !== void 0) return false;
-    try {
-      const list = (x) => {
-        const v = read(x, "annotations");
-        return Array.isArray(v) ? v.map((a) => JSON.stringify(a)) : [];
-      };
-      const again = main ? list(main) : [];
-      return list(n).some((a) => again.indexOf(a) < 0);
-    } catch {
-      return false;
-    }
-  }
-  function editsSaid(n, s, styleOf2, held3, loose2 = false, edits = handEdits(n, s)) {
-    const copy2 = s.clone !== void 0;
-    const has4 = (e) => edits.indexOf(e) >= 0;
-    let type = [], look = [];
-    if (n.type === "TEXT" && !copy2) {
-      try {
-        type = typeEdits(n, s, styleOf2, held3);
-      } catch {
-        type = [];
-      }
-    }
-    if (!copy2) {
-      try {
-        reading = { of: n, boundVariables: "boundVariables" in n ? n.boundVariables : void 0 };
-        look = lookEdits(n, s, loose2);
-      } catch {
-        look = [];
-      } finally {
-        reading = null;
-      }
-    }
-    return [
-      ...has4("words") && !copy2 ? ["words"] : [],
-      ...has4("colour") ? ["colour"] : [],
-      ...type,
-      ...look,
-      ...has4("name") ? ["name"] : [],
-      ...has4("hidden") && !(copy2 && s.hidden === void 0) ? ["visibility"] : [],
-      ...has4("opacity") && !(copy2 && s.opacity === void 0) ? ["opacity"] : []
-    ];
-  }
-  var own2 = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
-  function namesOf(c) {
-    const set = c.parent && c.parent.type === "COMPONENT_SET" ? c.parent : null;
-    return [c.id, c.key, c.name, ...set && set.defaultVariant.id === c.id ? [set.id, set.key, set.name] : []];
-  }
-  var ownerOf = (main) => main.parent && main.parent.type === "COMPONENT_SET" ? main.parent : main;
-  function givenTo(s, key, keys2) {
-    const given = s.props || {};
-    const value = (k) => {
-      const v = given[k];
-      return typeof v === "string" || typeof v === "boolean" ? v : null;
-    };
-    if (own2(given, key)) return value(key);
-    const bare2 = (k) => {
-      const i = k.lastIndexOf("#");
-      return i > 0 ? k.slice(0, i) : k;
-    };
-    const name = bare2(key);
-    if (!own2(given, name) || keys2.indexOf(name) >= 0) return void 0;
-    return keys2.filter((k) => bare2(k) === name).length > 1 ? null : value(name);
-  }
-  function defaultOf(n, s, key, type, held3) {
-    const main = held3.mains.get(n.id);
-    if (!main) return void 0;
-    try {
-      const owner = ownerOf(main), ref2 = s.component;
-      if (type !== "VARIANT") {
-        const d = owner.componentPropertyDefinitions;
-        return own2(d, key) ? d[key].defaultValue : void 0;
-      }
-      if (owner.type !== "COMPONENT_SET" || ref2 === void 0) return void 0;
-      const is = (c) => c.id === ref2 || c.key === ref2 || c.name === ref2;
-      const start = is(owner) ? owner.defaultVariant : owner.children.filter((c) => c.type === "COMPONENT" && is(c))[0];
-      const values2 = start && start.variantProperties;
-      return values2 && own2(values2, key) ? values2[key] : void 0;
-    } catch {
-      return void 0;
-    }
-  }
-  function swapsToLookUp(n, s, held3) {
-    const out = [];
-    try {
-      const now = n.componentProperties, keys2 = Object.keys(now);
-      for (const k of keys2) {
-        const p = now[k];
-        if (!p || p.type !== "INSTANCE_SWAP" || typeof p.value !== "string") continue;
-        const given = givenTo(s, k, keys2), want = given === void 0 ? defaultOf(n, s, k, p.type, held3) : given;
-        if (typeof want !== "string" || want === p.value) continue;
-        out.push(p.value);
-        if (given === void 0) out.push(want);
-      }
-    } catch {
-    }
-    return out;
-  }
-  function propEdits(n, s, held3, given = false) {
-    if (s.propRefs && s.propRefs.mainComponent !== void 0) return [];
-    const out = [];
-    try {
-      const now = n.componentProperties, keys2 = Object.keys(now), names2 = propNames(keys2);
-      for (const k of keys2) {
-        const p = now[k];
-        if (!p || typeof p.value !== "string" && typeof p.value !== "boolean") continue;
-        const set = givenTo(s, k, keys2);
-        if (set === null || given && set === void 0) continue;
-        const want = set === void 0 ? defaultOf(n, s, k, p.type, held3) : set;
-        if (want === void 0) continue;
-        const bound = set !== void 0 && !!p.boundVariables && !!p.boundVariables.value;
-        if (!bound && (p.value === want || p.type === "INSTANCE_SWAP" && sameSwap(p.value, want, set === void 0, held3))) continue;
-        out.push("property " + cut2(names2.get(k) || k));
-      }
-    } catch {
-      return [];
-    }
-    return out;
-  }
-  function sameSwap(now, want, byId, held3) {
-    const names2 = held3.swaps.get(String(now));
-    if (names2 === void 0) return false;
-    if (names2 === null || !byId) return names2 === null || names2.indexOf(String(want)) >= 0;
-    const other = held3.swaps.get(String(want));
-    return !other || other[1] === names2[1];
-  }
-  var short = (name) => name.length > 40 ? name.slice(0, 39) + "\u2026" : name;
-  var cut2 = (name) => "'" + short(name) + "'";
-  function insideEdits(n, s) {
-    const all = overridden(n, s);
-    return all && all.map((o) => o.word).filter((w, i, ws) => ws.indexOf(w) === i);
-  }
-  function overridden(n, s) {
-    let list;
-    try {
-      list = n.overrides || [];
-    } catch {
-      return null;
-    }
-    const byProps = !!s.props && Object.keys(s.props).length > 0;
-    const WORDS_OF = {
-      characters: "words",
-      styledTextSegments: "text formatting",
-      fontName: "font",
-      fontSize: "font size",
-      fontWeight: "font",
-      lineHeight: "line height",
-      letterSpacing: "letter spacing",
-      paragraphSpacing: "paragraph spacing",
-      paragraphIndent: "paragraph indent",
-      textCase: "letter case",
-      textDecoration: "underline or strikethrough",
-      textStyleId: "text style",
-      textAlignHorizontal: "alignment",
-      textAlignVertical: "alignment",
-      fills: "colour",
-      fillStyleId: "colour",
-      strokes: "stroke",
-      strokeWeight: "stroke",
-      strokeStyleId: "stroke",
-      effects: "effects",
-      effectStyleId: "effects",
-      opacity: "opacity",
-      visible: "visibility",
-      cornerRadius: "corner radius",
-      topLeftRadius: "corner radius",
-      topRightRadius: "corner radius",
-      bottomLeftRadius: "corner radius",
-      bottomRightRadius: "corner radius",
-      cornerSmoothing: "corner radius",
-      strokeAlign: "stroke",
-      strokeTopWeight: "stroke",
-      strokeRightWeight: "stroke",
-      strokeBottomWeight: "stroke",
-      strokeLeftWeight: "stroke",
-      dashPattern: "stroke",
-      strokeCap: "stroke",
-      strokeJoin: "stroke",
-      blendMode: "blend mode",
-      clipsContent: "clipping",
-      hyperlink: "link",
-      listSpacing: "list",
-      layoutMode: "auto-layout",
-      itemSpacing: "auto-layout",
-      counterAxisSpacing: "auto-layout",
-      paddingTop: "auto-layout",
-      paddingRight: "auto-layout",
-      paddingBottom: "auto-layout",
-      paddingLeft: "auto-layout",
-      primaryAxisAlignItems: "auto-layout",
-      counterAxisAlignItems: "auto-layout",
-      layoutWrap: "auto-layout"
-    };
-    const PROPS = ["characters", "styledTextSegments", "visible"];
-    const OWN2 = ["opacity", "visible"];
-    const out = [];
-    let below2 = null, keys2 = null;
-    const byProp = (id, f) => {
-      try {
-        if (!below2) {
-          below2 = /* @__PURE__ */ new Map();
-          const all = below2, add = (x2) => {
-            all.set(x2.id, x2);
-            if ("children" in x2) x2.children.forEach(add);
-          };
-          n.children.forEach(add);
-        }
-        if (!keys2) keys2 = Object.keys(n.componentProperties);
-        const x = below2.get(id);
-        if (!x) return null;
-        const refs2 = "componentPropertyReferences" in x ? x.componentPropertyReferences : null, key = refs2 && (f === "visible" ? refs2.visible : refs2.characters);
-        return !!key && keys2.indexOf(key) >= 0;
-      } catch {
-        return null;
-      }
-    };
-    for (const o of list) {
-      const itself = o.id === n.id;
-      for (const f of o.overriddenFields) {
-        const word = own2(WORDS_OF, f) ? WORDS_OF[f] : void 0;
-        if (word === void 0 || itself && OWN2.indexOf(f) >= 0) continue;
-        if (!itself && PROPS.indexOf(f) >= 0) {
-          const decided = f === "styledTextSegments" ? null : byProp(o.id, f);
-          if (decided === null ? byProps : decided) continue;
-        }
-        out.push({ word, id: o.id, field: f });
-      }
-    }
-    return out;
-  }
-  var READ_BY = {
-    words: ["characters"],
-    name: ["name"],
-    visibility: ["visible"],
-    opacity: ["opacity"],
-    alignment: ["textAlignHorizontal", "textAlignVertical"],
-    "paragraph spacing": ["paragraphSpacing"],
-    "paragraph indent": ["paragraphIndent"],
-    stroke: ["strokeWeight", "strokeTopWeight", "strokeRightWeight", "strokeBottomWeight", "strokeLeftWeight", "strokeAlign", "dashPattern"],
-    "corner radius": ["topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius"],
-    "auto-layout": ["layoutMode", "layoutWrap", "itemSpacing", "counterAxisSpacing", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "primaryAxisAlignItems", "counterAxisAlignItems"],
-    clipping: ["clipsContent"],
-    truncation: ["textTruncation", "maxLines"],
-    rotation: ["rotation"],
-    constraints: ["constraints"],
-    "blend mode": ["blendMode"],
-    size: ["minWidth", "maxWidth", "minHeight", "maxHeight"]
-  };
-  var PAINTS_BY = { colour: ["fills", "fillStyleId"], stroke: ["strokes", "strokeStyleId"], effects: ["effects", "effectStyleId"] };
-  var TYPE_BY = { font: "font", "font size": "size", "line height": "line", "letter spacing": "spacing", "letter case": "case", "underline or strikethrough": "decoration", link: "link", list: "list", colour: "fills" };
-  var fieldOf = (n, k) => {
-    const id = boundId(n, k);
-    return id !== null ? { bound: id } : meaning(read(n, k));
-  };
-  function ownSize(n, s) {
-    if (s.grow !== void 0 || s.alignSelf !== void 0) return null;
-    const pinned = read(n, "constraints"), auto = s.widthMode === void 0 && s.heightMode === void 0 ? read(n, "textAutoResize") : void 0;
-    return [auto, ...[["width", "horizontal", "layoutSizingHorizontal", s.widthMode], ["height", "vertical", "layoutSizingVertical", s.heightMode]].map(([k, side2, sizing2, mode2]) => {
-      const how = read(n, sizing2), edge = typeof pinned === "object" && pinned !== null ? read(pinned, side2) : void 0;
-      if (mode2 !== void 0 || how === "HUG" || how === "FILL" || auto === "WIDTH_AND_HEIGHT" || auto === "HEIGHT" && k === "height" || edge !== void 0 && edge !== "MIN") return null;
-      const v = fieldOf(n, k);
-      return typeof v === "number" ? Math.round(v * 100) / 100 : v;
-    })];
-  }
-  function valuesOf(n, s, words4) {
-    const out = {};
-    const over = n.type === "INSTANCE" && words4.length ? overridden(n, s) || [] : [], below2 = /* @__PURE__ */ new Map([[n.id, n]]);
-    const add = (x) => {
-      below2.set(x.id, x);
-      if ("children" in x) x.children.forEach(add);
-    };
-    if (over.length && "children" in n) {
-      try {
-        n.children.forEach(add);
-      } catch {
-      }
-    }
-    const inside = (id, k) => {
-      const x = below2.get(id);
-      return x ? x.type === "TEXT" && k === "styledTextSegments" ? ["font", "fills", "lists"].map((w) => runsMean(readText(x), w)) : fieldOf(x, k) : null;
-    };
-    const valueOf = (w) => {
-      if (n.type === "INSTANCE" && w.indexOf("property ") === 0) {
-        const now = n.componentProperties, keys2 = Object.keys(now), names2 = propNames(keys2);
-        return keys2.filter((k) => "property " + cut2(names2.get(k) || k) === w).map((k) => {
-          const p = now[k];
-          return p ? [k, p.boundVariables && p.boundVariables.value ? p.boundVariables.value.id : p.value] : [k];
-        });
-      }
-      const part = n.type === "TEXT" && own2(TYPE_BY, w) ? TYPE_BY[w] : void 0, paints3 = own2(PAINTS_BY, w) ? PAINTS_BY[w] : void 0, style = paints3 ? read(n, paints3[1]) : void 0;
-      return [
-        n.type === "TEXT" && w === "text style" ? n.getStyledTextSegments(["textStyleId"]).map((r) => [r.start, r.end, r.textStyleId]) : null,
-        n.type === "TEXT" && part !== void 0 ? partMeans(readText(n), part) : paints3 ? typeof style === "string" && style ? style : meaning(read(n, paints3[0])) : null,
-        (own2(READ_BY, w) ? READ_BY[w] || [] : []).map((k) => fieldOf(n, k)),
-        w === "size" ? ownSize(n, s) : null,
-        over.filter((o) => o.word === w).map((o) => [o.id, o.field, inside(o.id, o.field)])
-      ];
-    };
-    for (const w of words4) {
-      try {
-        out[w] = canonical3(valueOf(w));
-      } catch {
-        out[w] = "";
-      }
-    }
-    return out;
-  }
-  function listOn(n, k) {
-    try {
-      const v = read(n, k);
-      return Array.isArray(v) ? v.map(canonical3) : [];
-    } catch {
-      return [];
-    }
-  }
-  function firstEdits(n, s, styleOf2, held3) {
-    try {
-      const at3 = n.characters.length ? n.getStyledTextSegments(["fills", "fillStyleId"])[0] : void 0;
-      const coloured = at3 ? paintsEdited(at3.fills, typeof at3.fillStyleId === "string" ? at3.fillStyleId : "", s, true) : colourEdited(n, s);
-      return [...coloured ? ["colour"] : [], ...typeEdits(n, s, styleOf2, held3, true)];
-    } catch {
-      return [];
-    }
-  }
-  var WORDS2 = "put the words it has now in the spec";
-  var fillOf = (s) => JSON.stringify([Array.isArray(s.runs) ? s.runs.map((r) => [r.text, r.font && r.font.color || null, r.tokens && r.tokens.fills || null]) : null, s.fills || null, s.tokens && s.tokens.fills || null, s.styles && s.styles.fill || null, s.fills || !s.font ? null : s.font.color || null]);
-  function carriedFrom(n, was, next, styleOf2 = () => void 0, held3) {
-    const out = {};
-    if (wordsEdited(n, was) && textOf(was) === textOf(next) && n.characters !== textOf(next)) {
-      if (Array.isArray(next.runs)) return { problem: "its words were changed by hand to \u201C" + n.characters + "\u201D, and the spec's `runs` say the old ones", way: WORDS2 };
-      if (!n.characters.length) return { problem: "its words were deleted by hand, and the spec still has them", way: "leave the text out of the spec, or give it other words" };
-      out.words = n.characters;
-    }
-    if (fillOf(was) === fillOf(next) && colourEdited(n, was)) {
-      if (paintOf2(n).fills === figma.mixed && (out.words !== void 0 ? out.words : textOf(next)) !== n.characters) return { problem: "part of it was coloured by hand, and the spec's new words leave that colour no place", way: "give the text `fills` (or `runs` with colours) that say what it should be" };
-      out.colour = true;
-    }
-    if (was.name !== void 0 && was.name === next.name && n.name !== was.name) out.name = n.name;
-    const lost = lostBy(n, was, next, styleOf2, held3).filter((e) => !(e === "words" && out.words !== void 0) && !(e === "colour" && out.colour) && !(e === "name" && out.name !== void 0));
-    if (lost.length) out.lost = lost;
-    return Object.keys(out).length ? out : null;
-  }
-  function lostBy(n, was, next, styleOf2, held3) {
-    const edits = editsSaid(n, was, styleOf2, held3);
-    if (!next || !edits.length) return edits;
-    const after = editsSaid(n, next, styleOf2, void 0, true);
-    return edits.filter((e) => after.indexOf(e) >= 0 || e === "text style" && after.some((a) => STYLE_PARTS.indexOf(a) >= 0));
-  }
-  async function carryOver(from, to, c, still) {
-    if (c.name !== void 0) to.name = c.name;
-    if (c.words !== void 0) to.characters = c.words;
-    if (!c.colour) return;
-    const { fills, style } = paintOf2(from);
-    if (fills !== figma.mixed) {
-      setFills(to, fills.slice());
-      if (typeof style === "string") {
-        if (style) {
-          await to.setFillStyleIdAsync(style);
-          still();
-        }
-        return;
-      }
-    }
-    if (from.characters !== to.characters) return;
-    for (const r of from.getStyledTextSegments(["fills", "fillStyleId"])) {
-      if (fills === figma.mixed) to.setRangeFills(r.start, r.end, r.fills.slice());
-      if (r.fillStyleId) {
-        await to.setRangeFillStyleIdAsync(r.start, r.end, r.fillStyleId);
-        still();
-      }
-    }
-  }
-
-  // src/keyed-store.ts
-  var KEY_DATA = "dtwin.key";
-  var SPEC_DATA = "dtwin.spec";
-  var ID_DATA = "dtwin.id";
-  var PARENT_DATA = "dtwin.parent";
-  var PROPS_DATA = "dtwin.props";
-  var propId = (key) => key.slice(key.lastIndexOf("#") + 1);
-  var propIdData = (keys2, theirs = /* @__PURE__ */ new Set()) => keys2.size ? JSON.stringify([...keys2].map(([name, key]) => theirs.has(name) ? [name, propId(key), "theirs"] : [name, propId(key)])) : "";
-  function readPropIds(n) {
-    let v;
-    try {
-      v = JSON.parse(n.getPluginData(PROPS_DATA));
-    } catch {
-      return null;
-    }
-    if (!Array.isArray(v)) return null;
-    const out = /* @__PURE__ */ new Map();
-    for (const e of v) if (Array.isArray(e) && typeof e[0] === "string" && typeof e[1] === "string") out.set(e[0], { id: e[1], theirs: e[2] === "theirs" });
-    return out;
-  }
-  var indexEntry = (key) => "dtwin.key:" + key;
-  function markNode(n, key) {
-    n.setPluginData(KEY_DATA, key);
-    n.setPluginData(ID_DATA, key ? n.id : "");
-    if (!key) n.setPluginData(PARENT_DATA, "");
-  }
-  function stampNode(n, key, spec) {
-    markNode(n, key);
-    n.setPluginData(SPEC_DATA, JSON.stringify(ownSpec(spec)));
-    n.setPluginData(PARENT_DATA, n.parent ? n.parent.id : "");
-  }
-  var keyBuilt = (n, key) => key !== "" && n.getPluginData(KEY_DATA) === key && n.getPluginData(ID_DATA) === n.id;
-  function readIndex(key) {
-    return figma.root.getPluginData(indexEntry(key));
-  }
-  function writeIndex(key, id) {
-    figma.root.setPluginData(indexEntry(key), id);
-  }
-  var isObj14 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-  var holds = (n) => n.type === "FRAME" || n.type === "COMPONENT" || n.type === "COMPONENT_SET";
-  function readOld(n, key) {
-    const root = readNode(n, key);
-    if (!root) return null;
-    const byId = /* @__PURE__ */ new Map();
-    const walk2 = (o, see) => {
-      see(o);
-      for (const c of o.children.concat(o.strays || [])) walk2(c, see);
-    };
-    walk2(root, (o) => byId.set(o.ref.id, o));
-    walk2(root, (o) => {
-      if (o === root) return;
-      const id = o.ref.getPluginData(PARENT_DATA), home = byId.get(id);
-      if (id === "") o.home = "unknown";
-      else if (!home) o.home = "gone";
-      else if (!o.ref.parent || id !== o.ref.parent.id) o.home = { ref: home.ref, spec: home.spec };
-    });
-    return root;
-  }
-  function movedInto(n, key) {
-    const out = [];
-    if (n.type === "INSTANCE" || !("children" in n)) return out;
-    for (const c of n.children) {
-      const o = keyBuilt(c, key) ? readNode(c, key) : null;
-      if (o) out.push(o);
-      else out.push(...movedInto(c, key));
-    }
-    return out;
-  }
-  function readNode(n, key) {
-    let spec;
-    try {
-      spec = JSON.parse(n.getPluginData(SPEC_DATA));
-    } catch {
-      return null;
-    }
-    if (!isObj14(spec)) return null;
-    const children = [];
-    const whole3 = spec.clone !== void 0 || spec.svg !== void 0 || spec.svgFile !== void 0;
-    const strays2 = whole3 ? movedInto(n, key) : [];
-    if (!whole3 && holds(n)) {
-      for (const c of n.children) {
-        if (!keyBuilt(c, key)) continue;
-        const o = readNode(c, key);
-        if (o) children.push(o);
-      }
-    }
-    const edits = handEdits(n, spec);
-    return { ref: n, spec, children, ...strays2.length ? { strays: strays2 } : {}, ...edits.length ? { edited: true, edits } : {} };
   }
 
   // src/clones.ts
@@ -18979,7 +18979,7 @@
     const read2 = (o, lost) => {
       if (o.ref.removed) return;
       const n = o.ref;
-      out.set(n.id, { n, values: valuesOf(n, o.spec, lost(o)), links: listOn(n, "reactions"), notes: listOn(n, "annotations") });
+      out.set(n.id, { n, values: valuesOf(n, o.spec, lost(o), readText), links: listOn(n, "reactions"), notes: listOn(n, "annotations") });
       for (const c of o.children) read2(c, lost);
     };
     for (const [i, r] of reads) {

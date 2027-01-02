@@ -13,8 +13,7 @@ import { parseHexColor } from "../../bridge/src/hex-color.ts";
 import { effectOf } from "./effect-of";
 import { gradientIs } from "./gradient-of";
 import { boundId as boundTo, canonical, meaning } from "./kept";
-import { readText } from "./patch";
-import { partMeans, runsMean } from "./text-merge";
+import { partMeans, runsMean, type TextNow } from "./text-merge";
 import { leftoverPaint } from "./text-paint";
 import { DECORATION, LETTER_SPACING, LINE_HEIGHT, runFontName, TEXT_CASE } from "./text-runs";
 import { propNames, setFills } from "./util";
@@ -681,8 +680,8 @@ function ownSize(n: SceneNode, s: TreeNodeSpec): unknown {
   })];
 }
 /** What `n`, built from `s`, has now behind each of `words`, what was said to be set by hand on it: to compare with a later
- *  reading, as a word already said says nothing of a second change. One that cannot be read reads as nothing. */
-export function valuesOf(n: SceneNode, s: TreeNodeSpec, words: readonly string[]): Record<string, string> {
+ *  reading, as a word already said says nothing of a second change. One that cannot be read reads as nothing. `readText`: patch.ts's. */
+export function valuesOf(n: SceneNode, s: TreeNodeSpec, words: readonly string[], readText: (t: TextNode) => TextNow): Record<string, string> {
   const out: Record<string, string> = {};
   const over = n.type === "INSTANCE" && words.length ? overridden(n, s) || [] : [], below = new Map<string, SceneNode>([[n.id, n]]);
   const add = (x: SceneNode): void => { below.set(x.id, x); if ("children" in x) x.children.forEach(add); };
