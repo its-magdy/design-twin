@@ -184,9 +184,11 @@ const DIAL_SLACK_MS = 2;
 const MAX_PROOF_FRAME = 1024;
 /** RFC 6455 "Try Again Later": the close for the socket MAX_PENDING_AUTH pushes out. The plugin redials as for any close. */
 const CLOSE_TRY_AGAIN = 1013;
-/** The largest first frame read (an auth-hello is ~130 characters, an older plugin's minted token fewer); a bigger one is
- *  refused without being parsed. */
+/** The largest first frame parsed (an auth-hello is ~130 characters); a bigger one is refused unread. */
 const MAX_FIRST_FRAME = 4096;
+/** How the first frame of a plugin from 0.2.0 to 0.3.1 starts (THE OLD LOGINS). It is told by this alone, never parsed: a
+ *  configured token has no length limit. */
+const OLD_LOGIN_FRAME = '{"type":"auth","token":';
 
 // ---- the plugin <-> bridge protocol on the wire: plugin-frames.ts, the one module both sides type against.
 export type { AuthChallengeFrame, AuthOkFrame, BridgeFrame, CancelFrame, CommandFrame, HelloFrame, PluginWireFrame, ProgressFrame, ReplyFrame } from "./plugin-frames.ts";
@@ -804,7 +806,7 @@ function createBridge(settings: BridgeSettings, opts: BridgeOptions = {}) {
       ws.send(JSON.stringify({ type: "auth-ok", mac: proof("bridge", at) } satisfies AuthOkFrame));
       return register(ws);
     }
-    if (m?.type === "auth" && typeof m.token === "string") return refuseOld(ws);
+    if (typeof data === "string" && data.startsWith(OLD_LOGIN_FRAME)) return refuseOld(ws);
     noteNotHandshake();
     refuse(ws, CLOSE_BAD_TOKEN, "bad token");
   }

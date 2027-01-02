@@ -995,14 +995,17 @@ void (async () => {
     await bridge.listening;
     const plugin = fakePlugin(port, { token: longToken, hello: { file: "Long" } });
     ok("[auth-frame] a 5000-character configured token connects", await until(() => bridge.listClients().some((r) => r.file === "Long"), 2000));
+    plugin.stop();
+    await until(() => !bridge.isConnected(), 2000);
+    await fakePlugin(port, { token: longToken, sendsToken: true, hello: false }).opened.catch(() => {});
+    ok("[old-login] …and a plugin that sends one that long is still told for its age", bridge.oldPlugin() && !bridge.isConnected());
     const huge = new WsClient(`ws://127.0.0.1:${port}/`, { origin: "null" });
     let hugeCode = -1;
     huge.on("open", () => huge.send(JSON.stringify({ type: "auth-hello", proto: PLUGIN_AUTH_PROTO, nc: "0".repeat(64), pad: "x".repeat(4096) })));
     huge.on("close", (code: number) => { hugeCode = code; });
     huge.on("error", () => {});
     ok("[auth-frame] …and a first frame over the cap is refused 4401, a good auth-hello otherwise",
-      await until(() => hugeCode === 4401, 2000) && bridge.listClients().length === 1);
-    plugin.stop();
+      await until(() => hugeCode === 4401, 2000) && bridge.listClients().length === 0);
     huge.close();
     bridge.close();
   }
@@ -3794,6 +3797,8 @@ void (async () => {
   const wrongTok = doctor.checkPlugin({ clients: [], badToken: { at: 0 }, expected: "22222222" }, 10);
   ok("[doctor] plugin: a refused token reads as 'a different token' with the expected fingerprint and the fix",
     wrongTok.status === "fail" && /different token/.test(wrongTok.detail) && wrongTok.detail.includes("22222222") && /--show-token/.test(wrongTok.next ?? ""));
+  ok("[doctor] plugin: nobody came — says how to wait out the 15 s redial of a refused plugin",
+    /`--wait 30`.*"token rejected".*every 15 s/.test(doctor.checkPlugin({ clients: [] }, 10).next ?? ""));
   ok("[doctor] plugin: connected / nobody came / skipped",
     doctor.checkPlugin({ clients: [{ file: "F", pluginVersion: BRIDGE_VERSION, pluginStale: null }] }, 10).status === "ok" && doctor.checkPlugin({ clients: [] }, 10).status === "fail"
     && doctor.checkPlugin({ skipped: "why" }, 10).status === "warn");

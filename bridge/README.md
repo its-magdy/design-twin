@@ -166,7 +166,7 @@ What the plugin's window says when something answers but it does not connect:
 
 | Pill | What answered |
 |---|---|
-| `token rejected` | most likely dtwin with a different token (a plugin older than 0.4.0: any dtwin, see below) |
+| `token rejected` | most likely dtwin with a different token (or the plugin is older than 0.4.0, see below) |
 | `update dtwin` | most likely a dtwin up to 0.3.1, which cannot prove itself — update it and restart it (`dtwin --stop`, and quit and reopen Claude Code) |
 | `not dtwin` | something that could not prove it is your dtwin |
 | `not answering` | something that took the connection but did not finish the handshake: a busy dtwin, or another program |
@@ -446,7 +446,7 @@ open file is seen), then each file's `hello` (so it is named).
    Daemon line, with the command that stops it (see [Upgrading](#upgrading)). A bridge on one of the other two ports counts
    as the daemon, and the files of every bridge are listed.
 5. **Figma plugin** — can it actually connect? If a plugin is running with a *different* token, doctor
-   says so with both fingerprints, instead of the "nothing connected" that case otherwise looks like.
+   says so with the fingerprint it expects, instead of the "nothing connected" that case otherwise looks like.
 6. **Plugin files** — the per-user plugin copy `dtwin plugin` manages: installed or not, where, and whether it
    matches this dtwin.
 7. **Project** (the current directory) — `design/`, `design/target.json` and the profile build-screen will use
