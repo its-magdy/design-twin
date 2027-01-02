@@ -408,34 +408,35 @@ console.log("equivalence corpus (digests from the pre-speed-up implementation):"
   /** the same pixels at a byteOffset of `off` */
   const unaligned = (m: Rgba, off: number): Rgba => { const buf = new Uint8Array(m.data.length + off + 3); buf.set(m.data, off); return { w: m.w, h: m.h, data: buf.subarray(off, off + m.data.length) }; };
   const digest = (head: unknown, ...parts: Uint8Array[]): string => { const hh = crypto.createHash("sha256").update(JSON.stringify(head)); for (const p of parts) hh.update(p); return hh.digest("hex").slice(0, 16); };
-  const diffDigest = (a: Rgba, b: Rgba, k: number): string => { const d = diffPixels(a, b, diffOptionsFor(k)); return digest([d.compared, d.differing, d.aa, d.shiftTolerant, d.hot, d.hotTotal], d.mask, encodePng(renderDiff(b, d))); };
+  // the image's pixels, not its PNG bytes: how zlib compresses them differs between Bun versions (1.5 from 1.4)
+  const diffDigest = (a: Rgba, b: Rgba, k: number): string => { const d = diffPixels(a, b, diffOptionsFor(k)); return digest([d.compared, d.differing, d.aa, d.shiftTolerant, d.hot, d.hotTotal], d.mask, decodePng(encodePng(renderDiff(b, d))).data); };
 
   const base = page(97, 83, 1), alpha = page(64, 50, 2, true);
   const sparse = edit(base, (d, w) => { for (let y = 40; y < 46; y++) for (let x = 50; x < 58; x++) d.set([20, 20, 20, 255], (y * w + x) * 4); });
   const rowEnds = edit(base, (d, w) => { for (let y = 20; y < 30; y++) { d.set([0, 0, 0, 255], (y * w) * 4); d.set([0, 0, 0, 255], (y * w + w - 1) * 4); } });
   const variants: Array<[string, Rgba, Rgba, string[]]> = [
-    ["identical", base, copy(base), ["08b9b4367319e84f", "08b9b4367319e84f", "08b9b4367319e84f", "08b9b4367319e84f"]],
-    ["changed", base, edit(base, (d) => { for (let i = 0; i < d.length; i += 4) { d[i] = 255 - (d[i] ?? 0); d[i + 1] = 255 - (d[i + 1] ?? 0); } }), ["925936c192b86f4d", "35f11bbe168070e7", "f9411c1e33fae983", "e986d10949f495b3"]],
-    ["sparse", base, sparse, ["79ac2107d00935aa", "9b8806ab97781d66", "6573ba4b7c3e6a4b", "4ab8ca726c48c408"]],
-    ["shift 1 px", base, shifted(base, 1, 0), ["0de3fe7718ffa03d", "0de3fe7718ffa03d", "0de3fe7718ffa03d", "0de3fe7718ffa03d"]],
-    ["shift 2,1 px", base, shifted(base, 2, 1), ["a961b869ad4a4e6a", "6987fe0baf137a01", "0031ea066969a14b", "0031ea066969a14b"]],
-    ["re-flowed text", base, page(97, 83, 3), ["76d9c923a57a0b6c", "3c0990c1d84c10d5", "19425467efee5dc8", "54a9f81bead64510"]],
-    ["first / last byte", base, edit(base, (d) => { d[0] = 0; d[d.length - 1] = 0; d[d.length - 2] = 0; }), ["ecabece2160eff87", "ecabece2160eff87", "ecabece2160eff87", "ecabece2160eff87"]],
-    ["row ends", base, rowEnds, ["234e44fb15ed0fd2", "84220d62ce745caa", "84220d62ce745caa", "84220d62ce745caa"]],
-    ["red channel", base, edit(base, (d) => { for (let i = 0; i < d.length; i += 4) d[i] = 255 - (d[i] ?? 0); }), ["9a698bfe34ee6ed0", "18674dc86d3ed6e3", "b1ad6c5713ae7d85", "361d0b5411c1ade0"]],
-    ["alpha", alpha, edit(alpha, (d) => { for (let i = 3; i < d.length; i += 12) d[i] = 255 - (d[i] ?? 0); }), ["9f2884f73b35837e", "12461eb3b9beab43", "a820a885567f2619", "18b6c036d9ed0f7a"]],
-    ["alpha shift", alpha, shifted(alpha, 1, 1), ["a2249eb22eecf5b5", "a2249eb22eecf5b5", "a2249eb22eecf5b5", "a2249eb22eecf5b5"]],
-    ["transparent vs white", edit(alpha, (d) => { for (let i = 0; i < d.length / 2; i += 4) d.set([17, 99, 3, 0], i); }), edit(alpha, (d) => { for (let i = 0; i < d.length / 2; i += 4) d.set([255, 255, 255, 255], i); }), ["1f3149402b110380", "1f3149402b110380", "1f3149402b110380", "1f3149402b110380"]],
+    ["identical", base, copy(base), ["7bb09e1906688486", "7bb09e1906688486", "7bb09e1906688486", "7bb09e1906688486"]],
+    ["changed", base, edit(base, (d) => { for (let i = 0; i < d.length; i += 4) { d[i] = 255 - (d[i] ?? 0); d[i + 1] = 255 - (d[i + 1] ?? 0); } }), ["a232889609703862", "82e834be2269c8ae", "657e89c2febc100d", "63141ac8ab92a9bc"]],
+    ["sparse", base, sparse, ["321f5c98e1612f18", "3406eb6425a33d68", "b9c9a9d8370cc27d", "82bd5ac41d98797c"]],
+    ["shift 1 px", base, shifted(base, 1, 0), ["7de9b7b979d7b330", "7de9b7b979d7b330", "7de9b7b979d7b330", "7de9b7b979d7b330"]],
+    ["shift 2,1 px", base, shifted(base, 2, 1), ["cfe67674044b91b4", "5d3575b8d2f60067", "73d9db3e9e2f3285", "73d9db3e9e2f3285"]],
+    ["re-flowed text", base, page(97, 83, 3), ["04102fc337238e38", "456bce20ea1de69c", "be31021327e0f30d", "c86dd6dabeced999"]],
+    ["first / last byte", base, edit(base, (d) => { d[0] = 0; d[d.length - 1] = 0; d[d.length - 2] = 0; }), ["ed94801962939c18", "ed94801962939c18", "ed94801962939c18", "ed94801962939c18"]],
+    ["row ends", base, rowEnds, ["66ea62bd799cab6c", "fc3b324d9db7c03d", "fc3b324d9db7c03d", "fc3b324d9db7c03d"]],
+    ["red channel", base, edit(base, (d) => { for (let i = 0; i < d.length; i += 4) d[i] = 255 - (d[i] ?? 0); }), ["9dcb3b2860d76ee2", "9ee2fcce8203c86e", "637698deff435aa2", "c4ae4a87ee9712d8"]],
+    ["alpha", alpha, edit(alpha, (d) => { for (let i = 3; i < d.length; i += 12) d[i] = 255 - (d[i] ?? 0); }), ["76c2cfa5aeefd17d", "75558ee47f004d51", "afb3c43cf6d1e20b", "cf5227b8adfe75ec"]],
+    ["alpha shift", alpha, shifted(alpha, 1, 1), ["97c0d64bcaffc327", "97c0d64bcaffc327", "97c0d64bcaffc327", "97c0d64bcaffc327"]],
+    ["transparent vs white", edit(alpha, (d) => { for (let i = 0; i < d.length / 2; i += 4) d.set([17, 99, 3, 0], i); }), edit(alpha, (d) => { for (let i = 0; i < d.length / 2; i += 4) d.set([255, 255, 255, 255], i); }), ["edf46a49270b5954", "edf46a49270b5954", "edf46a49270b5954", "edf46a49270b5954"]],
   ];
   const ks = [1, 1.4222, 2, 3], bad: string[] = [];
   for (const [name, a, b, want] of variants) ks.forEach((k, i) => { const got = diffDigest(a, b, k); if (got !== want[i]) bad.push(`${name} k=${k}: ${got}`); });
   const views: Array<[string, Rgba, Rgba, number, string]> = [
-    ["shift 1 px", unaligned(base, 1), unaligned(shifted(base, 1, 0), 3), 1.4222, "0de3fe7718ffa03d"],
-    ["sparse", unaligned(base, 3), unaligned(sparse, 1), 2, "6573ba4b7c3e6a4b"],
-    ["identical", unaligned(base, 2), unaligned(base, 1), 1, "08b9b4367319e84f"],
-    ["row ends", unaligned(base, 1), unaligned(rowEnds, 2), 1, "234e44fb15ed0fd2"],
+    ["shift 1 px", unaligned(base, 1), unaligned(shifted(base, 1, 0), 3), 1.4222, "7de9b7b979d7b330"],
+    ["sparse", unaligned(base, 3), unaligned(sparse, 1), 2, "b9c9a9d8370cc27d"],
+    ["identical", unaligned(base, 2), unaligned(base, 1), 1, "7bb09e1906688486"],
+    ["row ends", unaligned(base, 1), unaligned(rowEnds, 2), 1, "66ea62bd799cab6c"],
     // read from the buffer's start instead of the view's, white rows would look equal to b's: the first byte must count
-    ["row start", unaligned(img(20, 10), 1), edit(img(20, 10), (d) => { d[0] = 0; }), 1, "8af367e55e28cb44"],
+    ["row start", unaligned(img(20, 10), 1), edit(img(20, 10), (d) => { d[0] = 0; }), 1, "1b6368a51012ee8c"],
   ];
   for (const [name, a, b, k, want] of views) { const got = diffDigest(a, b, k); if (got !== want) bad.push(`unaligned ${name} k=${k}: ${got}`); }
   check(`[equivalence] diffPixels + renderDiff: ${variants.length * ks.length + views.length} cases, the same counts / regions / mask / diff image${bad.length ? ` — differ: ${bad.join("; ")}` : ""}`, bad.length === 0);

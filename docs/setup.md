@@ -19,7 +19,7 @@ the bridge token and the daemon are covered in [`bridge/README.md`](../bridge/RE
 ## Prerequisites
 
 - The **Figma desktop app**. A browser tab can't import a development plugin. Any plan works, including free.
-- **[Bun](https://bun.sh/install) 1.4.2+** (CI runs 1.4.3, and the 1.4.2 floor on Linux). Everything here runs on Bun — the
+- **[Bun](https://bun.sh/install) 1.4.2+** (CI runs 1.5.0, and the 1.4.2 floor on Linux). Everything here runs on Bun — the
   CLI, the MCP server, the plugin's scripts and hooks; Node is not supported. Install: `curl -fsSL https://bun.sh/install | bash`
   (macOS, Linux) or `powershell -c "irm bun.sh/install.ps1 | iex"` (Windows).
 - **Claude Code**, for the skills.
