@@ -166,23 +166,20 @@ What the plugin's window says when something answers but it does not connect:
 
 | Pill | What answered |
 |---|---|
-| `token rejected` | most likely dtwin with a different token (a plugin older than 0.2.0: any dtwin, see below) |
+| `token rejected` | most likely dtwin with a different token (or the plugin is older than 0.4.0, see below) |
 | `update dtwin` | most likely a dtwin up to 0.3.1, which cannot prove itself — update it and restart it (`dtwin --stop`, and quit and reopen Claude Code) |
 | `not dtwin` | something that could not prove it is your dtwin |
 | `not answering` | something that took the connection but did not finish the handshake: a busy dtwin, or another program |
 
 It goes on trying the other ports meanwhile.
 
-**Older versions.** Update the plugin together with `dtwin`, in the order under [Upgrading](#upgrading). A plugin from
-0.2.0 to 0.3.1 sends the token itself as its first frame; the bridge accepts that until 0.5.0 and logs a line asking you
-to update.
-
-A plugin older than 0.2.0 puts the token in the URL (`?token=…`) and is refused, whatever that token is. Its window says
+**Older versions.** Update the plugin together with `dtwin`, in the order under [Upgrading](#upgrading). A plugin
+older than 0.4.0 sends the token itself (before 0.2.0 in the URL) and is refused, whatever that token is. Its window says
 `token rejected`, but pasting the token again does not help: reopen the plugin with Plugins → Development →
 **Hot reload plugin** on. If it still says so, `dtwin plugin status` says which folder it must be imported from, and
 whether to run `dtwin plugin update`. The bridge logs this once, and `dtwin doctor`, `dtwin list clients`,
 "not connected" errors and `dtwin --show-token` (on stderr) say it while such a plugin is trying to connect. A client
-that is not the plugin gets an HTTP 401.
+that is not the plugin and has a token in its URL gets an HTTP 401.
 
 **What this protects against, and what it doesn't.** The `0600` file stops *other users* on the
 machine. It does not stop another process running as *you* — only an OS keychain would, and this
@@ -449,7 +446,7 @@ open file is seen), then each file's `hello` (so it is named).
    Daemon line, with the command that stops it (see [Upgrading](#upgrading)). A bridge on one of the other two ports counts
    as the daemon, and the files of every bridge are listed.
 5. **Figma plugin** — can it actually connect? If a plugin is running with a *different* token, doctor
-   says so with both fingerprints, instead of the "nothing connected" that case otherwise looks like.
+   says so with the fingerprint it expects, instead of the "nothing connected" that case otherwise looks like.
 6. **Plugin files** — the per-user plugin copy `dtwin plugin` manages: installed or not, where, and whether it
    matches this dtwin.
 7. **Project** (the current directory) — `design/`, `design/target.json` and the profile build-screen will use

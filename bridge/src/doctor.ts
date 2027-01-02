@@ -298,15 +298,12 @@ function checkPlugin(r: PluginProbe, waitSec?: number): Check {
     const stale = (r.clients ?? []).some((cl) => cl.pluginStale);
     return { id: "plugin", title, status: stale ? "warn" as const : "ok" as const, detail: c.detail, ...(c.next ? { next: c.next } : {}) };
   }
-  if (r.badToken?.proof) {
-    return fail("plugin", title, `a plugin tried to connect, but its proof of the token does not match — most likely it has a different token (expected fingerprint ${r.expected})`, pasteToken);
-  }
   if (r.badToken) {
-    return fail("plugin", title, `a plugin IS running, but with a different token (fingerprint ${r.badToken.fingerprint || "none — its token field is empty"} vs expected ${r.expected})`, pasteToken);
+    return fail("plugin", title, `a plugin tried to connect, but its proof of the token does not match — most likely it has a different token (expected fingerprint ${r.expected})`, pasteToken);
   }
   if (r.oldPlugin) return fail("plugin", title, oldPlugin, reopenOldPlugin);
   if (r.error) return fail("plugin", title, `could not open a bridge to check: ${r.error}`);
-  return fail("plugin", title, `no plugin connected within ${waitSec}s`, `${runPlugin}; \`--wait 30\` waits longer`);
+  return fail("plugin", title, `no plugin connected within ${waitSec}s`, `${runPlugin}; \`--wait 30\` waits longer (a plugin whose window says "token rejected" tries again only every 15 s)`);
 }
 
 const ageStr = (ms: number) => { const h = ms / 3600000; return h < 1 ? `${Math.max(0, Math.round(ms / 60000))} min` : h < 48 ? `${h.toFixed(1)}h` : `${Math.round(h / 24)} days`; };

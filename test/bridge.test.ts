@@ -34,6 +34,7 @@ import { STYLE_KINDS, buildDesignSystemLayout } from "../bridge/src/design-syste
 import type { ComponentsEntry } from "../bridge/src/seed-components.ts";
 import { writePages } from "../bridge/src/write-out.ts";
 import type { AssetIndexEntry } from "../bridge/src/write-out.ts";
+import { PLUGIN_AUTH_PROTO } from "../bridge/src/plugin-frames.ts";
 import { BRIDGE_VERSION, pluginStalenessNote, daemonRowStalenessNote } from "../bridge/src/staleness.ts";
 import type { ClientRow, HelloFrame, ProgressTick, ReplyFrame } from "../bridge/src/server-core.ts";
 import { COMMANDS } from "../bridge/src/commands.ts";
@@ -151,7 +152,6 @@ for (const [what, token] of [["", undefined], [", the right token in the URL", T
 const URL_TOKENS = [TOKEN, "nope", "short", "", "null"];
 ok("[auth] a token in the URL logs nobody in, right, wrong or empty: a plugin is let in only to be refused, anybody else gets a 401",
   URL_TOKENS.every((token) => plugin({ token }) === "bad" && admit({ token }) === 401 && admit({ token, origin: "http://localhost:3000" }) === 401));
-ok("[auth] safeEqual is length-safe", core.safeEqual("abc", "abcdef") === false && core.safeEqual("abc", "abc") === true);
 
 // ---------------------------------------------------------------- seed-components CLI
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "seed-test-"));
@@ -812,7 +812,7 @@ void (async () => {
   // A browser socket cannot read an HTTP 401 (it sees an opaque 1006, same as "nothing listening"), so
   // the plugin's iframe (Origin "null") is admitted and closed with 4401 instead. The properties that
   // make that safe are what is tested: it is never a client, and everyone else still gets the 401.
-  // The old login (the token in the URL, plugins before 0.2.0) is refused the same way, whatever its token.
+  // The old logins (the token in the URL before 0.2.0, as the first frame up to 0.3.1) are refused the same way, whatever the token.
   {
     const port = nextPort++;
     const bridge = core.createBridge(settingsAt(port), { firstConnId: 1, settleMs: 0 });
@@ -835,13 +835,17 @@ void (async () => {
     ok("[bad-token] the plugin iframe (Origin null) gets close code 4401 it can read, not an opaque refusal",
       plugin.opened === true && plugin.code === core.CLOSE_BAD_TOKEN && core.CLOSE_BAD_TOKEN === 4401);
     ok("[bad-token] and was never registered as a client, even though it sent a hello", plugin.clients === 0 && !bridge.isConnected());
-    // A plugin from before 0.2.0: the right token gets it no further than a wrong one.
+    // A plugin from before 0.4.0: the right token gets it no further than a wrong one.
     const before = JSON.stringify(bridge.authStats());
     for (const [what, token] of [["right", TOKEN], ["wrong", "wrong"]] as const) {
       const old = fakePlugin(port, { token, hello: { file: "intruder" }, legacyUrlToken: true });
       const r = await closed(old.ws);
       ok(`[old-login] ?token= with the ${what} token (Origin null) is let in only to be closed 4401, never registered, its hello not read`,
         /\?token=/.test(old.url) && r.opened && r.code === 4401 && r.reason === "update the plugin" && r.clients === 0 && bridge.connectionInfo().connectionsThisRun === 0);
+      const framed = fakePlugin(port, { token, hello: { file: "intruder" }, sendsToken: true });
+      const f = await closed(framed.ws);
+      ok(`[old-login] the ${what} token as the first frame is closed 4401 too, never registered, its hello not read`,
+        !/token/.test(framed.url) && f.opened && f.code === 4401 && f.reason === "update the plugin" && f.clients === 0 && bridge.connectionInfo().connectionsThisRun === 0);
       const late = await closed(new WsClient(`ws://127.0.0.1:${port}/?token=${token}`, { origin: "null" }).on("open", function (this: WsClient) { this.send(JSON.stringify({ type: "auth", token: TOKEN })); }));
       ok(`[old-login] …nor does a login in its first frame help it (${what} token)`, late.code === 4401 && late.clients === 0);
       const node = await refused(token, { raw: true });
@@ -858,10 +862,9 @@ void (async () => {
     bridge.close();
   }
 
-  // ------------------------------------------------- server-core: the token in the FIRST FRAME (#189)
-  // How plugins up to 0.3.1 authenticate, taken until 0.5.0 (the current handshake: test/bridge-auth.test.ts). They dial
-  // a URL with no token in it and send `{type:"auth", token}` as its first frame. Until that frame checks out the socket is held unregistered:
-  // nothing is routed to it and nothing it sends is read. A bad token, or any other first frame, closes it with 4401;
+  // ------------------------------------------------- server-core: the FIRST FRAME (#189)
+  // The handshake itself: test/bridge-auth.test.ts. Until it is done the socket is held unregistered:
+  // nothing is routed to it and nothing it sends is read. Any first frame but an auth-hello closes it with 4401;
   // a socket that never says anything is closed with 4408 once the auth window passes.
   {
     console.log("\nserver-core — first-frame auth:");
@@ -884,11 +887,10 @@ void (async () => {
       return { c, ended };
     };
 
-    // A valid first-frame token, as plugins up to 0.3.1 send it.
-    const plugin = fakePlugin(port, { token: TOKEN, sendsToken: true, hello: { file: "Design" }, on: { ping: (): PingReply => ({ pong: true, page: "P", file: "Design" }) } });
+    const plugin = fakePlugin(port, { token: TOKEN, hello: { file: "Design" }, on: { ping: (): PingReply => ({ pong: true, page: "P", file: "Design" }) } });
     await plugin.opened;
     ok("[auth-frame] the fake plugin's URL carries no token", !/token/.test(plugin.url));
-    ok("[auth-frame] a valid token in the first frame registers the client", await until(() => bridge.listClients().some((r) => r.file === "Design"), 2000));
+    ok("[auth-frame] the handshake registers the client", await until(() => bridge.listClients().some((r) => r.file === "Design"), 2000));
     const pong = await bridge.request("ping", {}, { timeoutMs: 5000 }).catch(() => null);
     ok("[auth-frame] and commands reach it", !!pong && pong.reply.pong === true);
 
@@ -897,7 +899,6 @@ void (async () => {
     const w = await wrong.ended;
     ok("[auth-frame] a wrong token in the first frame is closed with 4401", w.opened && w.code === core.CLOSE_BAD_TOKEN);
     ok("[auth-frame] …and was never registered (its hello was not read)", bridge.listClients().length === 1 && !bridge.listClients().some((r) => r.file === "intruder"));
-    // An auth frame whose token is not a string, and one with no token, are bad tokens too.
     const notString = await dialRaw((c) => c.send(JSON.stringify({ type: "auth", token: 12345 }))).ended;
     const missing = await dialRaw((c) => c.send(JSON.stringify({ type: "auth" }))).ended;
     ok("[auth-frame] a non-string or missing token in the auth frame is closed with 4401", notString.code === 4401 && missing.code === 4401);
@@ -932,7 +933,7 @@ void (async () => {
     const s = await silent.ended;
     ok("[auth-frame] …and is closed with 4408 once the auth window passes", s.code === core.CLOSE_AUTH_TIMEOUT && core.CLOSE_AUTH_TIMEOUT === 4408 && s.frames.length === 0);
 
-    // A no-Origin client (a script, not the iframe) goes through the same first-frame check.
+    // A no-Origin client (a script, not the iframe) goes through the same check.
     const noOrigin = await dialRaw((c) => c.send(JSON.stringify({ type: "auth", token: "wrong" })), {}).ended;
     ok("[auth-frame] a client with no Origin header and a wrong first-frame token is closed 4401", noOrigin.opened && noOrigin.code === 4401);
     // Origin and Host are still checked at the HTTP layer, token or no token.
@@ -986,24 +987,25 @@ void (async () => {
     for (const x of [a, b, c, next]) x.c.close();
     bridge.close();
   }
-  // A configured token has no length limit, so a token longer than the
-  // auth-frame cap still authenticates in the first frame; a first frame bigger than the raised cap is still refused.
+  // A configured token has no length limit, and is in no frame: a long one connects. A first frame over the cap is refused.
   {
     const port = nextPort++;
     const longToken = "k".repeat(5000);
     const bridge = core.createBridge(settingsAt(port, { token: { ok: true, resolved: { token: longToken, source: "env", path: null, created: false } } }), { firstConnId: 1, settleMs: 0 });
     await bridge.listening;
-    const plugin = fakePlugin(port, { token: longToken, sendsToken: true, hello: { file: "Long" } });
-    ok("[auth-frame] a 5000-character configured token authenticates in the first frame (not refused for its length)",
-      await until(() => bridge.listClients().some((r) => r.file === "Long"), 2000));
+    const plugin = fakePlugin(port, { token: longToken, hello: { file: "Long" } });
+    ok("[auth-frame] a 5000-character configured token connects", await until(() => bridge.listClients().some((r) => r.file === "Long"), 2000));
+    plugin.stop();
+    await until(() => !bridge.isConnected(), 2000);
+    await fakePlugin(port, { token: longToken, sendsToken: true, hello: false }).opened.catch(() => {});
+    ok("[old-login] …and a plugin that sends one that long is still told for its age", bridge.oldPlugin() && !bridge.isConnected());
     const huge = new WsClient(`ws://127.0.0.1:${port}/`, { origin: "null" });
     let hugeCode = -1;
-    huge.on("open", () => huge.send(JSON.stringify({ type: "auth", token: "k".repeat(5000 * 6 + 64) })));
+    huge.on("open", () => huge.send(JSON.stringify({ type: "auth-hello", proto: PLUGIN_AUTH_PROTO, nc: "0".repeat(64), pad: "x".repeat(4096) })));
     huge.on("close", (code: number) => { hugeCode = code; });
     huge.on("error", () => {});
-    ok("[auth-frame] …and a first frame over that bridge's raised cap is still refused 4401",
-      await until(() => hugeCode === 4401, 2000) && bridge.listClients().length === 1);
-    plugin.stop();
+    ok("[auth-frame] …and a first frame over the cap is refused 4401, a good auth-hello otherwise",
+      await until(() => hugeCode === 4401, 2000) && bridge.listClients().length === 0);
     huge.close();
     bridge.close();
   }
@@ -3480,19 +3482,12 @@ void (async () => {
     }));
 
   console.log("\nserver-core — hashed compare:");
-  // safeEqual does not short-circuit on length before timingSafeEqual (which would leak the token's
-  // length). Hashing first makes both sides 32 bytes, so unequal lengths compare normally (and false)
-  // rather than returning early — or throwing, which is what a raw timingSafeEqual would do.
-  ok("[auth] equal tokens compare true", core.safeEqual("abc", "abc"));
-  ok("[auth] different-LENGTH tokens compare false instead of throwing", core.safeEqual("abc", "abcdef") === false);
-  ok("[auth] same-length different tokens compare false", core.safeEqual("abc", "abd") === false);
-  ok("[auth] the empty token compares false against a real one", core.safeEqual("", TOKEN) === false);
   // The check is bound to the token its bridge was made with — strings only, so a token that failed to
   // resolve (null) can never be compared, and the literal token "null" authenticates nothing.
   {
     const other = core.createBridge(settingsAt(nextPort++, { token: tokenOf("other-token-xyz") }), { settleMs: 0 });
     const got = async (token: string): Promise<string> => {
-      const p = fakePlugin(other.port, { token, sendsToken: true, hello: false });
+      const p = fakePlugin(other.port, { token, hello: false });
       return p.opened.then(() => { p.stop(); return "in"; }, asErr).then((r) => (typeof r === "string" ? r : r.message));
     };
     ok("[auth] a bridge checks against the token IT was given, not the module's", /4401/.test(await got(TOKEN)) && await got("other-token-xyz") === "in");
@@ -3799,9 +3794,11 @@ void (async () => {
     && doctor.checkPort(8787, { free: false, holder: "websocket" }, { daemon: true, pid: 7 }).status === "warn" // another version: nothing routes through it
     && doctor.checkPort(8787, { free: false, holder: "websocket" }, null).status === "warn"
     && doctor.checkPort(8787, { free: false, holder: "http", detail: "x" }, null).status === "fail");
-  const wrongTok = doctor.checkPlugin({ clients: [], badToken: { at: 0, fingerprint: "11111111" }, expected: "22222222" }, 10);
-  ok("[doctor] plugin: a refused token reads as 'running, wrong token' with both fingerprints and the fix",
-    wrongTok.status === "fail" && wrongTok.detail.includes("11111111") && wrongTok.detail.includes("22222222") && /--show-token/.test(wrongTok.next ?? ""));
+  const wrongTok = doctor.checkPlugin({ clients: [], badToken: { at: 0 }, expected: "22222222" }, 10);
+  ok("[doctor] plugin: a refused token reads as 'a different token' with the expected fingerprint and the fix",
+    wrongTok.status === "fail" && /different token/.test(wrongTok.detail) && wrongTok.detail.includes("22222222") && /--show-token/.test(wrongTok.next ?? ""));
+  ok("[doctor] plugin: nobody came — says how to wait out the 15 s redial of a refused plugin",
+    /`--wait 30`.*"token rejected".*every 15 s/.test(doctor.checkPlugin({ clients: [] }, 10).next ?? ""));
   ok("[doctor] plugin: connected / nobody came / skipped",
     doctor.checkPlugin({ clients: [{ file: "F", pluginVersion: BRIDGE_VERSION, pluginStale: null }] }, 10).status === "ok" && doctor.checkPlugin({ clients: [] }, 10).status === "fail"
     && doctor.checkPlugin({ skipped: "why" }, 10).status === "warn");
@@ -3978,22 +3975,23 @@ void (async () => {
   nextPort++;
 
   // probePlugin against the REAL handshake: a plugin-shaped client (Origin "null") with each token.
-  // `how`: plugins up to 0.3.1 send the token itself, which is what gives a fingerprint.
-  const pluginLike = (port: number, tok: string, how: { sendsToken?: true; legacyUrlToken?: true } = { sendsToken: true }, ms = 150) => setTimeout(() => { fakePlugin(port, { token: tok, hello: false, ...how }); }, ms);
+  const pluginLike = (port: number, tok: string, how: { sendsToken?: true; legacyUrlToken?: true } = {}, ms = 150) => setTimeout(() => { fakePlugin(port, { token: tok, hello: false, ...how }); }, ms);
   pluginLike(nextPort, "not-the-token");
   // The own view, or a failure naming the error it carried (a probe that could not open its bridge).
   const ownView = (v: Awaited<ReturnType<typeof doctor.probePlugin>>) => { if ("error" in v) throw new Error("probePlugin: " + v.error); return v; };
   const refusedProbe = ownView(await doctor.probePlugin(settingsAt(nextPort++), 3000));
-  ok("[doctor] probePlugin: a wrong-token plugin is reported by fingerprint, not as 'nothing running'",!!(
-    refusedProbe.clients.length === 0 && refusedProbe.badToken && refusedProbe.badToken.fingerprint === store.fingerprint("not-the-token")
+  ok("[doctor] probePlugin: a wrong-token plugin is reported as one, not as 'nothing running'",!!(
+    refusedProbe.clients.length === 0 && refusedProbe.badToken && !refusedProbe.oldPlugin
     && refusedProbe.expected === store.fingerprint(TOKEN)));
   pluginLike(nextPort, TOKEN);
   const goodProbe = ownView(await doctor.probePlugin(settingsAt(nextPort++), 3000));
   ok("[doctor] probePlugin: a right-token plugin is reported connected", goodProbe.clients.length === 1 && !goodProbe.badToken);
-  pluginLike(nextPort, TOKEN, { legacyUrlToken: true });
-  const oldProbe = ownView(await doctor.probePlugin(settingsAt(nextPort++), 1000));
-  ok("[doctor] probePlugin: a plugin from before 0.2.0 is reported as one, not as a wrong token or as nobody",
-    oldProbe.oldPlugin === true && !oldProbe.badToken && oldProbe.clients.length === 0);
+  for (const how of [{ legacyUrlToken: true }, { sendsToken: true }] as const) {
+    pluginLike(nextPort, TOKEN, how);
+    const oldProbe = ownView(await doctor.probePlugin(settingsAt(nextPort++), 1000));
+    ok(`[doctor] probePlugin: a plugin from before 0.4.0 is reported as one, not as a wrong token or as nobody (${Object.keys(how).join()})`,
+      oldProbe.oldPlugin === true && !oldProbe.badToken && oldProbe.clients.length === 0);
+  }
   pluginLike(nextPort, TOKEN, { legacyUrlToken: true });
   pluginLike(nextPort, TOKEN, {}, 700);
   const bothProbe = ownView(await doctor.probePlugin(settingsAt(nextPort++), 3000));

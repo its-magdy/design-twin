@@ -11,6 +11,11 @@ list of merged PRs.
 
 ### Changed
 
+- **A Figma plugin older than 0.4.0 no longer connects**, as 0.4.0 announced. Those plugins send the bridge token itself,
+  and dtwin now refuses that, whatever the token. The plugin's window says `token rejected`, but pasting the token again
+  does not help: run `dtwin plugin update`, then close the plugin in Figma and run it again, with **Plugins → Development →
+  Hot reload plugin** on. Your token stays. While such a plugin is trying to connect, `dtwin doctor`, `dtwin list clients`,
+  "not connected" errors and `dtwin --show-token` say so. A plugin from 0.4.0 connects as before.
 - **The MCP server runs on version 2 of the MCP TypeScript SDK** (#294). Nothing to do: the tools, their options and their
   answers are the same, and a client that connects today still does. Only a malformed
   request, which no working client sends, is refused with another error code (`-32602`, was `-32603`). An install brings

@@ -51,8 +51,8 @@ type HeldBy =
   | { via: "free"; port: PortProbe; refused: string | null; silent?: string }
   | { heldBy: "websocket" | "http" | "unknown"; detail?: string; port: PortProbe; refused: string | null; silent?: string };
 
-/** A token the probe bridge refused (server-core authStats().lastBadToken). */
-export interface BadToken { at: number; fingerprint: string | null; proof?: boolean }
+/** A proof the probe bridge refused: another token made it (server-core authStats().lastBadToken). */
+export interface BadToken { at: number }
 
 /** What a bridge of this process's own saw in its window. */
 export type OwnView =

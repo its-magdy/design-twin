@@ -762,7 +762,7 @@ part("token", async () => {
 });
 
 part("old plugin", async () => {
-  console.log("\na plugin from before 0.2.0:");
+  console.log("\na plugin from before 0.4.0:");
   {
     await start();
     const a = proc("session", 8787, { settleMs: 0 }), b = proc("session", 8788, { settleMs: 0 });
@@ -772,15 +772,15 @@ part("old plugin", async () => {
     // The command its window names, as a process: it asks the bridges that are up over their sockets, all in this suite's folder.
     const showToken = () => dtwin(["--show-token"], { env: bridgeEnv({ token: TOKEN, set: { DT_TEST_PEERS: "0" } }) });
     const before = await showToken();
-    check("none: no word of one in an error, a listing, doctor's look or --show-token", !(await said(a)).includes("0.2.0") && before.stdout.trim() === TOKEN && before.stderr === "");
-    await fakePlugin(at(8788), { token: TOKEN, legacyUrlToken: true }).opened.catch(() => {});
+    check("none: no word of one in an error, a listing, doctor's look or --show-token", !(await said(a)).includes("0.4.0") && before.stdout.trim() === TOKEN && before.stderr === "");
+    await fakePlugin(at(8788), { token: TOKEN, sendsToken: true }).opened.catch(() => {});
     check("one refused on another port's bridge: every refusal and the listing say so, once each", (await said(a)).split(oldPluginNote).length === 5);
     const doctorSees = async (): Promise<boolean> => { const s = await bridgeObserver({ ...settingsAt(await freePort()), peers: [8787, 8788] }).holder(); return "via" in s && s.via === "daemon" && s.status.oldPlugin === true; };
     check("…and so does doctor's look", await doctorSees());
     const shown = await showToken();
     check("--show-token adds it on stderr; stdout is the token alone", shown.status === 0 && shown.stdout === TOKEN + "\n" && shown.stderr === `[dtwin] note: ${oldPluginNote}\n`);
     await file(8788, "Alpha").opened;
-    check("a current plugin has connected: nothing says it any more", !(await said(a)).includes("0.2.0") && !(await doctorSees()) && (await showToken()).stderr === "");
+    check("a current plugin has connected: nothing says it any more", !(await said(a)).includes("0.4.0") && !(await doctorSees()) && (await showToken()).stderr === "");
   }
 });
 

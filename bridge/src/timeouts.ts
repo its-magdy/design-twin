@@ -104,7 +104,7 @@ export const SILENT_ASK_MS = 500;
  *  (a bundle that predates `hello`) is taken as it is once this passes, so it cannot hold a whole connect window. */
 export const IDENTIFY_GRACE_MS = 3000;
 
-// How long after its last refused dial a plugin from before 0.2.0 still counts as open (server-core.ts oldPlugin): it
+// How long after its last refused dial a plugin from before 0.4.0 still counts as open (server-core.ts oldPlugin): it
 // dials again every 15 s, or once a minute in a hidden window.
 export const OLD_PLUGIN_MS = 90_000;
 

@@ -8,6 +8,7 @@ import net from "node:net";
 import os from "node:os";
 import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
+import { oldPluginNote } from "../bridge/src/hints.ts";
 import { check, report } from "./assert.ts";
 import { settingsAt } from "./bridge-settings.ts";
 import { must } from "./fixtures.ts";
@@ -104,7 +105,7 @@ console.log("the real bridge:");
   check("a wrong token is closed 4401 after the challenge, which the plugin reads as 'wrong token'", wrong.code === 4401 && wrong.auth.refusal(wrong.code) === "token");
   check("…having been given no MAC to test guesses against, and never registered", wrong.got.length === 1 && !wrong.got.join().includes("mac") && bridge.listClients().length === 2);
   const bad = bridge.authStats().lastBadToken;
-  check("…and dtwin doctor says a plugin has a different token, claiming no fingerprint for it", bad?.proof === true && bad.fingerprint === null
+  check("…and dtwin doctor says a plugin has a different token, not claiming which", bad !== null
     && /most likely it has a different token \(expected fingerprint [0-9a-f]{8}\)/.test(checkPlugin({ badToken: bad, expected: bridge.authStats().expected }).detail));
 
   const failures = bridge.authStats().failures;
@@ -142,8 +143,8 @@ console.log("the real bridge:");
   check("a MAC of the bridge's role is no proof for the plugin", roles.code === 4401);
 
   const old = fakePlugin(port, { token: TOKEN, sendsToken: true, hello: { file: "Old plugin" } });
-  await old.opened;
-  check("a plugin up to 0.3.1 (the token as its first frame) still connects", await until(() => bridge.listClients().some((c) => c.file === "Old plugin")));
+  const refusedOld = await old.opened.then(() => "", String);
+  check("a plugin up to 0.3.1 (the right token as its first frame) is refused 4401 and never registered", /4401/.test(refusedOld) && bridge.listClients().length === 2);
   p.stop(); old.stop(); r.c.close();
   bridge.close();
 }
@@ -298,18 +299,17 @@ console.log("the log of refused connections (#313):");
   }
   {
     const clock = fakeClock(), log = createRefusalLog(clock);
-    check("a wrong token is said once, another one and none at all on their own", log.token("aaaaaaaa") && !log.token("aaaaaaaa") && log.token("bbbbbbbb") && log.token(null) && !log.token(null));
-    check("…and neither hides a failed proof or a connection that is no plugin", log.proof(0) && log.handshake() && !log.handshake());
+    check("a failed proof does not hide a connection that is no plugin, which is said once", log.proof(0) && log.handshake() && !log.handshake());
     let again = 0;
-    for (let i = 0; i < 100; i++) { clock.advance(REFUSAL_LOG_MS); if (log.token("aaaaaaaa")) again++; if (log.handshake()) again++; }
+    for (let i = 0; i < 100; i++) { clock.advance(REFUSAL_LOG_MS); if (log.handshake()) again++; }
     check("…nothing again while they keep coming", again === 0);
     clock.advance(AWAY_MS);
-    check("…nor after a while with none", !log.token("aaaaaaaa") && !log.handshake());
+    check("…nor after a while with none", !log.handshake());
     clock.advance(AWAY_MS + 1);
-    check("…and each again once it was away for longer than that", log.token("aaaaaaaa") && log.token("bbbbbbbb") && log.handshake());
+    check("…and again once it was away for longer than that", log.handshake());
   }
   {
-    // 100 refusals a second for 2 minutes, a new token or an arbitrary dial time each.
+    // 100 refusals a second for 2 minutes, an arbitrary dial time each.
     const flood = (say: (log: ReturnType<typeof createRefusalLog>, i: number) => boolean): number[] => {
       const clock = fakeClock(), log = createRefusalLog(clock), said: number[] = [];
       for (let i = 0; i < 12_000; i++, clock.advance(10)) if (say(log, i)) said.push(i * 10);
@@ -317,18 +317,14 @@ console.log("the log of refused connections (#313):");
     };
     // Never over the cap in 30 s, and said again in the last 30 s: the cap must not silence the log for good.
     const capped = (said: number[]): boolean => must(said.at(-1), "a line") > 120_000 - REFUSAL_LOG_MS - 1000 && said.every((t) => said.filter((u) => u >= t && u - t <= REFUSAL_LOG_MS).length <= MAX_REASONS);
-    check("a new wrong token every time is said at most MAX_REASONS times per 30 s", capped(flood((log, i) => log.token(`t${i}`))));
-    check("…and so is a failed proof with any dial time", [(i: number) => i, (i: number) => i * 10, (i: number) => -i * 50_000, (i: number) => i * 50_000, (i: number) => (i * 7919) % 100_003]
+    check("a failed proof with any dial time is said at most MAX_REASONS times per 30 s", [(i: number) => i, (i: number) => i * 10, (i: number) => -i * 50_000, (i: number) => i * 50_000, (i: number) => (i * 7919) % 100_003]
       .every((at) => capped(flood((log, i) => log.proof(at(i))))));
   }
 
   {
     // Nine at once, one more than is said in 30 s: the ninth is said when there is room, not hidden for good.
-    const clock = fakeClock(), log = createRefusalLog(clock), said: string[] = [];
-    for (let t = 0; t < 40; t++, clock.advance(1000)) for (let i = 0; i <= MAX_REASONS; i++) if (log.token(`t${i}`)) said.push(`t${i}`);
-    check("one more reason than fits is said as soon as there is room, though the others keep coming", said.length === MAX_REASONS + 1 && new Set(said).size === said.length);
     const from = Array.from({ length: MAX_REASONS + 1 }, (_, i) => ({ from: i * 150 }));
-    check("…windows with a failed proof too", lines(from, 40_000).length === MAX_REASONS + 1);
+    check("one more window than fits is said as soon as there is room, though the others keep coming", lines(from, 40_000).length === MAX_REASONS + 1);
   }
 
   check("windows that come one after another are each said, past MAX_REASONS of them too", (() => {
@@ -361,10 +357,10 @@ console.log("the log of refused connections (#313):");
   `], { cwd: import.meta.dir, env: { ...process.env, FIGMA_BRIDGE_TOKEN: TOKEN }, timeout: 20_000 });
   const log = child.stderr.toString(), said = log.split("\n").filter((l) => l.includes("rejected a connection"));
   const print = (t: string) => crypto.createHash("sha256").update(t).digest("hex").slice(0, 8);
-  check("a real bridge says each of three windows' failed proofs, and each wrong token, once", said.length === 5 && said.filter((l) => l.includes("its proof does not match")).length === 3
-    && ["old-plugin-one", "old-plugin-two"].every((t) => said.filter((l) => l.includes(`presented ${print(t)}`)).length === 1));
-  check("…with no token in the log, and every refusal still counted", !/stale-token|old-plugin/.test(log) && !log.includes(TOKEN)
-    && (JSON.parse(child.stdout.toString()) as { failures: number }).failures === 7);
+  check("a real bridge says each of three windows' failed proofs once", said.length === 3 && said.every((l) => l.includes("its proof does not match")));
+  check("…and the plugins that sent their token once between them, with what to do", log.split(oldPluginNote).length === 2);
+  check("…with no token in the log, nor an old plugin's fingerprint, and every failed proof still counted", !/stale-token|old-plugin/.test(log) && !log.includes(TOKEN) && ["old-plugin-one", "old-plugin-two"].every((t) => !log.includes(print(t)))
+    && (JSON.parse(child.stdout.toString()) as { failures: number }).failures === 4);
 }
 
 console.log("a flood of silent sockets:");

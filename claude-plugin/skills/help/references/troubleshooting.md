@@ -74,7 +74,7 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
   - `waiting` — it WAS connected and the bridge went away. Normal after a one-shot `dtwin` pull ends.
   - `token rejected` (red, and the section opens itself) — a bridge is running with a different token: run
     `dtwin --show-token`, paste the result into **Bridge token** + Save. If `dtwin doctor` or that command says the plugin
-    is older than 0.2.0, the token is not the problem: turn on **Plugins → Development → Hot reload plugin** and reopen the
+    is older than 0.4.0, the token is not the problem: turn on **Plugins → Development → Hot reload plugin** and reopen the
     plugin. If it still says so, `dtwin plugin status` says which folder to import it from and whether to run
     `dtwin plugin update`.
   - `update dtwin` (red, and the section opens itself; scroll down to it in a small window) — most likely the dtwin
@@ -110,10 +110,12 @@ verb forms — `dtwin status`, `dtwin token show`, `dtwin list libraries` … �
   still runs on Bun) — see the `bun: command not found` entry below.
 - **`dtwin pull --out <dir>` → "outDir is positional"** → write `dtwin pull <dir>`. There is also no
   `--port`: set `FIGMA_BRIDGE_PORT` (`DTWIN_PORT` is not read; `dtwin doctor` warns about it).
-- **Token rejected / 401** → token mismatch: the plugin's **Bridge token** field doesn't equal
+- **Token rejected / 401** → first run `dtwin doctor --wait 30`. If it says the plugin is older than 0.4.0, update the
+  plugin (`dtwin plugin update`, then close it in Figma and run it again with Hot reload plugin on): pasting the token
+  does not help. Otherwise it is a token mismatch: the plugin's **Bridge token** field doesn't equal
   the bridge's. Run `dtwin --token-status` (says which source is winning — a saved token *shadowed* by
   a `FIGMA_BRIDGE_TOKEN` export or a `FIGMA_BRIDGE_TOKEN_FILE` is the usual surprise), then `dtwin --show-token` and re-paste + Save.
-  The bridge also logs the mismatch itself, with both fingerprints. Most common cause: someone ran
+  The bridge also logs the mismatch itself, with the fingerprint it expects. Most common cause: someone ran
   `--rotate-token` and the plugin still has the old one cached in `clientStorage`. A running MCP server
   takes the new token on its next tool call; only one started with `FIGMA_BRIDGE_TOKEN` or a token file needs a restart.
 - **"the saved bridge token was deleted"** → someone ran `dtwin --forget-token` while the MCP server was running. Run
