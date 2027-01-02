@@ -305,9 +305,10 @@ screens.
    italic or oblique, `wdth` when either says a width). A text with a text style on it, or on a part of it, refuses the fields the style decides: a raw font would take it out of the design system, which
    a patch does not do by the way. Another style (`styles.text`) or an edit of the style (`setStyle`) says what is meant.
    `align` and `valign` are no style's and are set. `font.color` is refused: `fills` is the colour's one field.
-   A font is looked up before the batch runs, in the dry run too. One given without its family or its weight takes the rest
-   from the text, so after an op of the batch that can change a text's font it waits for its own op (`patch.ts`
-   `fontsLaterAt`; a run's and a copy's too), and a missing one then puts the batch back.
+   A font is looked up before the batch runs; a patch's and a rule's `font` in the dry run too (a patch's `runs` and a
+   copy's edits, like a tree spec's fonts, only when the write is sent). One given without its family or its weight takes
+   the rest from the text, so after an op of the batch that can change that part of that text's font it waits for its own
+   op (`patch.ts` `fontsLaterAt`; a run's and a copy's too), and a missing one then puts the batch back.
 3. **No eval.** The plugin never runs code an agent sent. Every write is a row in a fixed, typed table.
 4. **Write is the inverse of read.** The spec uses the field names and the compact one-node-per-line form
    of the read export, with defaults omitted. A field the read form has that a write cannot set is
