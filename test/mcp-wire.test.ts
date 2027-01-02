@@ -10,6 +10,9 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { check, report } from "./assert.ts";
 import { bridgeEnv, MCP, startMcp, type McpChild } from "./children.ts";
+import { fakePlugin, HANG } from "./fake-plugin.ts";
+import { malformed } from "./fixtures.ts";
+import type { ScreenReply } from "../bridge/src/commands.ts";
 import { MCP_TOOLS } from "../bridge/src/mcp-tools.ts";
 
 // (short: a unix socket path is capped at 104 bytes on macOS; /tmp is not there on Windows)
@@ -79,23 +82,80 @@ try {
     check(`the call in flight is answered, then the server exits 0 (${s.replyLine(900) ?? "no answer"})`, done && s.exit()?.code === 0 && /stdin closed/.test(s.replyLine(900) ?? ""));
   }
 
-  console.log("a client of the 2026-07-28 protocol, which the server does not speak:");
+  console.log("the 2026-07-28 protocol:");
   {
-    const s = start(), none = json({ rpcError: { code: -32601, message: "Method not found" } });
-    const asked = await Promise.all(["2026-07-28", "2099-01-01"].map((v) => s.rpc("server/discover", { _meta: { ...MODERN, "io.modelcontextprotocol/protocolVersion": v } })));
-    check(`server/discover is an unknown method, whatever version it names (${json(asked)})`, asked.every((r) => json(r) === none));
-    check("…and the client that then opens with initialize is served", (await initialize(s, "2025-06-18"))?.protocolVersion === "2025-06-18" && json(names(await s.rpc("tools/list", {}))) === ALL);
-    // (on a connection of its own, which it opens)
-    const fresh = start(), plain = await s.rpc("tools/list", {}), list = await fresh.rpc("tools/list", { _meta: MODERN }), no = await fresh.rpc("tools/call", { name: "nope", arguments: {}, _meta: MODERN });
-    check("a request that carries that protocol's `_meta` is answered as one without it", json(list) === json(plain) && json(no) === json({ content: [{ type: "text", text: "MCP error -32602: Tool nope not found" }], isError: true }));
+    const s = start(), older = start();
+    await initialize(older);
+    const found = await s.rpc("server/discover", { _meta: MODERN });
+    check("server/discover names the version, the tools capability and the instructions", json(found?.supportedVersions) === '["2026-07-28"]' && json(found?.capabilities) === '{"tools":{"listChanged":true}}' && /^`client` on a figma_\* tool/.test(String(found?.instructions)));
+    const list = await s.rpc("tools/list", { _meta: MODERN }), old = await older.rpc("tools/list", {});
+    const without = Array.isArray(old?.tools) ? old.tools.map((t) => { const { execution, ...rest } = rec(t); return execution === undefined ? null : rest; }) : null;
+    check("the listing is the older one without `execution`", json(names(list)) === ALL && json(list?.tools) === json(without));
+    const stamp = { resultType: "complete", _meta: { "io.modelcontextprotocol/serverInfo": rec(list?._meta)["io.modelcontextprotocol/serverInfo"] } };
+    check(`a reply says it is complete, and who answered (${json(stamp)})`, list?.resultType === "complete" && rec(stamp._meta["io.modelcontextprotocol/serverInfo"]).name === "designtwin");
+    for (const [what, params] of Object.entries({
+      "an unknown tool": { name: "nope", arguments: {} }, "one named like a property every object has": { name: "toString", arguments: {} },
+      "a missing argument": { name: "figma_list_children", arguments: {} }, "an argument no tool has": { name: "figma_status", arguments: { clent: "x" } },
+      "a bad field deep in a batch": { name: "figma_write", arguments: { dryRun: true, ops: [{ op: "setFill", nodeId: "1:2", color: "red" }] } },
+    })) {
+      const got = await s.rpc("tools/call", { ...params, _meta: MODERN }), was = await older.rpc("tools/call", params);
+      check(`${what} is refused in the older client's words: ${json(refused(got))}`, was?.isError === true && json(got) === json({ ...was, ...stamp }));
+    }
+    const task = { name: "figma_list_clients", arguments: {}, task: { ttl: 1000 } }, asked = await s.rpc("tools/call", { ...task, _meta: MODERN });
+    check(`a call that asks for a task is refused, not run (${json(asked)})`, json(asked) === json({ rpcError: { code: -32603, message: "Server does not support task creation (required for tools/call)" } }) && json(asked) === json(await older.rpc("tools/call", task)));
+    check("a request of this protocol on a connection that opened with `initialize` is answered like the rest of it", json(await older.rpc("tools/list", { _meta: MODERN })) === json(old));
     s.kill();
+    older.kill();
+  }
+  {
+    const s = start(), unknown = await s.rpc("server/discover", { _meta: { ...MODERN, "io.modelcontextprotocol/protocolVersion": "2099-01-01" } });
+    check(`server/discover for a version the server does not know names those it does (${json(unknown)})`, json(unknown) === json({ rpcError: { code: -32022, message: "Unsupported protocol version: 2099-01-01", data: { supported: ["2026-07-28"], requested: "2099-01-01" } } }));
+    const found = await s.rpc("server/discover", { _meta: MODERN }), r = await initialize(s, "2025-06-18"), list = await s.rpc("tools/list", {});
+    check("…and a client that asked, and then opens with initialize, gets the older protocol", found?.resultType === "complete" && r?.protocolVersion === "2025-06-18" && Array.isArray(list?.tools) && json(Object.keys(list)) === '["tools"]' && json(names(list)) === ALL && list.tools.every((t) => rec(t).execution !== undefined));
+    s.kill();
+  }
+  {
+    const p = place(), s = start(p), port = (): string | undefined => /DT_TEST_EPHEMERAL_PORT: 8789 -> (\d+)/.exec(s.stderr())?.[1];
+    await until(() => port() !== undefined);
+    let hang = false;
+    const plugin = fakePlugin(Number(port()), { token: p.token, unhandled: HANG, on: {
+      ping: () => ({ pong: true, page: "Page A", file: "Sample File" }),
+      exportSelection: (_a, ctx) => {
+        if (hang) return HANG;
+        for (const index of [1, 2]) ctx.progress({ phase: "pages", page: { index, of: 2, name: "P" + index }, nodes: index });
+        return malformed<ScreenReply>({ screenName: "Sample", screen: { screen: "Sample", nodes: [{ id: "9:1", name: "Sample", type: "FRAME", box: { x: 0, y: 0, w: 10, h: 10 } }] }, variables: { collections: [], variables: [], hygiene: [] }, assets: [] });
+      },
+    } });
+    await plugin.opened;
+    const got = await s.rpc("tools/call", { name: "figma_export_selection", arguments: {}, _meta: { ...MODERN, progressToken: "p" } });
+    const frames = s.stdout().split("\n").filter(Boolean).map((l) => rec(JSON.parse(l) as unknown)), kinds = json(frames.map((f) => f.method ?? "result"));
+    check(`an export's progress reaches it, before the result (${kinds})`, got?.isError !== true && got?.resultType === "complete" && kinds === '["notifications/progress","notifications/progress","result"]' && rec(frames[0]?.params).progressToken === "p");
+    hang = true;
+    s.send({ id: 901, method: "tools/call", params: { name: "figma_export_selection", arguments: {}, _meta: MODERN } });
+    await until(() => plugin.commands("exportSelection").length === 2);
+    s.notify("notifications/cancelled", { requestId: 901, _meta: MODERN });
+    const cancelled = await until(() => plugin.cancels.length === 1), after = await s.rpc("tools/call", { name: "nope", arguments: {}, _meta: MODERN });
+    check("a cancelled call is cancelled in the plugin, and not answered", cancelled && after?.resultType === "complete" && s.replyLine(901) === undefined);
+    plugin.terminate();
+    s.kill();
+  }
+  {
+    const s = start();
+    await s.waitFor(/MCP server up/, 10_000);
+    // (a subscription left open must not keep the server either)
+    s.send({ id: 899, method: "subscriptions/listen", params: { notifications: { toolsListChanged: true }, _meta: MODERN } });
+    s.send({ id: 900, method: "tools/call", params: { name: "figma_get_selection", arguments: { client: "no-such-file" }, _meta: MODERN } });
+    await Bun.sleep(200);
+    s.child.stdin?.end();
+    const done = await until(() => s.exit() !== null), line = s.replyLine(900) ?? "";
+    check(`a call in flight when stdin closes is answered, then the server exits 0 (${line || "no answer"})`, done && s.exit()?.code === 0 && /stdin closed/.test(line) && /"resultType":"complete"/.test(line));
   }
   {
     const p = place(), env = Object.fromEntries(Object.entries(p.env).filter((e): e is [string, string] => e[1] !== undefined));
     const c = new Client({ name: "wire", version: "0" }, { versionNegotiation: { mode: "auto" } });
     await c.connect(new StdioClientTransport({ command: process.execPath, args: [MCP], env, cwd: p.cwd, stderr: "ignore" }));
     const listed = (await c.listTools()).tools.map((t) => t.name);
-    check(`the SDK's own client, told to take the newest it can, falls back and lists them (${c.getNegotiatedProtocolVersion()})`, c.getNegotiatedProtocolVersion() === "2025-11-25" && json(listed) === ALL);
+    check(`the SDK's own client, told to take the newest it can, takes it and lists them (${c.getNegotiatedProtocolVersion()})`, c.getNegotiatedProtocolVersion() === "2026-07-28" && json(listed) === ALL);
     await c.close();
   }
 } finally {

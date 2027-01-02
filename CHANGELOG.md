@@ -15,6 +15,8 @@ list of merged PRs.
   answers are the same, and a client that connects today still does. Only a malformed
   request, which no working client sends, is refused with another error code (`-32602`, was `-32603`). An install brings
   4 packages instead of about 90.
+- **The MCP server also speaks the 2026-07-28 MCP protocol** (#578). Nothing to do: a client that knows it gets it, with
+  the same tools and answers, and a client of an older protocol reads what it did.
 - **A session with Design Twin uses about half the tokens it did.** The MCP server's tool listing, which every session
   pays for, is half the size with the same tools and options. The `design-in-figma`, `extract` and `help` skills load a
   short core and only the references the job needs, so fixing one layer reads about a quarter of what it did. Dry runs,

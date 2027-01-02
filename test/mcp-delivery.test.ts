@@ -266,6 +266,21 @@ console.log("\nthe export tools, end to end — screens:");
     check("…another connection's figma_status has no lastWrite: it wrote nothing", st.lastWrite === null && first.lastWrite !== null);
     await other.close();
   }
+  {
+    // (2026-07-28 has no session: each request stands alone, and the connection is all there is to remember by)
+    const open = async (): Promise<Client> => {
+      const [mine, its] = InMemoryTransport.createLinkedPair(), c = new Client({ name: "mcp-delivery-2026", version: "0.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
+      mod.serve(its);
+      await c.connect(mine);
+      return c;
+    };
+    const wrote = async (c: Client): Promise<unknown> => rec(parse(textOf(await c.callTool({ name: "figma_status", arguments: {} }))).lastWrite).tool;
+    const [a, b] = await Promise.all([open(), open()]);
+    await a.callTool({ name: "figma_export_url", arguments: { url: "1:2", writeToDisk: true, outDir: "modern" } });
+    const said = [await wrote(a), await wrote(b)];
+    check(`…and of two 2026-07-28 connections, only the one that wrote has a lastWrite (${json(said)})`, json(said) === json(["figma_export_url", undefined]));
+    await Promise.all([a.close(), b.close()]);
+  }
   check("…lastWrite {implicit, the screen file}, no prev", json(first.lastWrite && { ...first.lastWrite, at: "-" }) === json({ tool: "figma_export_url", at: "-", implicit: true, file: S }));
   label = "B";
   const differs = await call("figma_export_url", { url: "1:2" });

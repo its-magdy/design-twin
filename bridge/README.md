@@ -1218,8 +1218,9 @@ No token needs to go in that `.mcp.json`: the MCP server reads the same per-user
 does, so the one you already pasted into the plugin keeps working (set `FIGMA_BRIDGE_TOKEN` in the
 registration only if you deliberately want the MCP on a *different* token from the CLI).
 The server also hosts the bridge WebSocket the plugin connects to. Built on `@modelcontextprotocol/server`
-(the MCP TypeScript SDK v2; tool schemas are zod, validated per call). It takes the `initialize` handshake
-(protocol 2024-10-07 to 2025-11-25); a client of the 2026-07-28 protocol falls back to it.
+(the MCP TypeScript SDK v2; tool schemas are zod, validated per call). It speaks the
+2026-07-28 protocol, and every older one from 2024-10-07 on to a client that opens with `initialize`: the same tools and
+answers in each.
 
 Tools (16): `figma_status`, `figma_list_clients`, `figma_whoami`, `figma_get_selection`, `figma_get_changes`, `figma_list_libraries`,
 `figma_list_pages`, `figma_list_children`, `figma_export_full`, `figma_export_design_system`, `figma_export_selection`, `figma_export_url`,
