@@ -28,6 +28,7 @@ import { parseHexColor } from "../../bridge/src/hex-color.ts";
 import { matchByName, quoteList } from "../../bridge/src/name-match.ts";
 import type { SourceValue, TextStyleTokenField } from "../../bridge/src/source-spec.ts";
 import { setBatchPlan, type BatchPlan, type Planned } from "./batch-plan";
+import { isNoted, noteProblem } from "./annotations";
 import { applyStyle, effectOf, fontAfter, followersOfMany, LAYER_OPS, LINE_UNITS, styleSnapshot, styleUses, TEXT_CASES, TEXT_DECORATIONS, writeImpact, type StyleTarget } from "./sources";
 import { solid } from "./tree";
 import { componentImpact } from "./component-build";
@@ -906,6 +907,8 @@ export async function designImpact(ops: readonly WriteOp[]): Promise<WriteImpact
     if (at) {
       if (k.changedLayers !== undefined) at.changedLayers = k.changedLayers;
       if (k.affects) at.affects = k.affects;
+      if (k.warnings) at.warnings = k.warnings;
+      if (k.handEdits) at.handEdits = k.handEdits;
       if (k.problem !== undefined) at.problem = at.problem !== undefined ? at.problem + "; " + k.problem : k.problem;
     } else steps.push(k);
   }
@@ -921,7 +924,7 @@ export async function designImpact(ops: readonly WriteOp[]): Promise<WriteImpact
     if (LAYER_OPS.indexOf(op.op) < 0 || !op.nodeId) continue;
     let n: BaseNode | null = null;
     try { n = await nodeById(op.nodeId); } catch { n = null; } // the write itself says so
-    if (n && n.type !== "PAGE" && n.type !== "DOCUMENT") sets(n);
+    if (n && n.type !== "PAGE" && n.type !== "DOCUMENT" && !(op.op === "annotate" && (noteProblem(n) !== null || isNoted(n, op.text)))) sets(n);
   }
   const dests = ops.some((o) => o.op === "createTree" && o.section !== undefined) ? (await resolveDests(ops)).dests : new Map<number, Dest>();
   for (const p of await intoLockedProblems(ops, (i) => { const d = dests.get(i); return d && !keyed.some((k) => k.index === i) ? d : null; })) {

@@ -89,6 +89,17 @@ list of merged PRs.
 
 ### Added
 
+- **`patch` sets a text's `font` in place** (#558): family, weight, size, line height, letter spacing, case, decoration
+  and alignment, in a tree spec's shape. The text keeps its id, words and colour, and a bold word or a link in it keeps
+  what the patch does not set. A text in a text style refuses it: name another style, or edit the style.
+- **Sending a keyed design again says what the designer changed on it** (#558). The reply and the dry run list each layer
+  changed by hand since it was last sent, and whether the write keeps, replaces or loses each change (`handEdits`).
+- **The dry run of a keyed design says what a rebuild would lose** (#558): the same sentences as the review card and the
+  applied reply's `warnings`, which now share one wording, and now name annotations too. The reply's `rebuilt` gives each rebuilt layer's new id.
+- **A question can be pinned to its layer as a Figma annotation** (#300). Ask for it after an audit: the new `annotate`
+  write adds one annotation per question and keeps the ones already there. It always waits for Apply, as everyone with
+  the file can read it, and the same text is not added twice. This needs the new Figma plugin: run `dtwin plugin update`
+  and reopen the plugin.
 - `capture-page` carries a page's shadows and gradients into Figma (#298). Before, both were left out and only counted,
   so cards, dialogs and hero sections came out flat. This needs the new Figma plugin: run `dtwin plugin update` and
   reopen the plugin.
@@ -150,6 +161,8 @@ list of merged PRs.
 
 ### Fixed
 
+- Sending a keyed design again with auto-layout turned on for a frame no longer shrinks the frame to its content, and
+  turning it off no longer fixes a side that fills: the frame keeps its size, as in a fresh build (#558).
 - `capture-page` no longer loses a shadow beside a ring without saying so (#298). It was neither written nor counted.
 - The Stop hook no longer blocks a build for a colour in the generated `tokens.css` whose token has a Chinese, Arabic or
   other non-Latin name, and no longer reports such a token as declared nowhere. The plan skeleton joins those tokens to the

@@ -5447,7 +5447,7 @@ var NODE_RULES = {
   reactions: refuse("wire a layer's prototype with a setReactions op once the tree lands (the reply's `handles` give the ids)"),
   variableModes: refuse("set a frame's mode with a setVariableMode op after the tree lands"),
   resolvedModes: refuse("it is read-only (what the frame inherits)"),
-  annotations: NOT_YET,
+  annotations: refuse("add one to the layer with an `annotate` op"),
   devStatus: NOT_YET,
   devStatusNote: NOT_YET,
   css: refuse("it is read-only"),
@@ -5647,6 +5647,18 @@ var PATCH_STROKE_RULES = {
   align: oneOf("inside", "outside", "center"),
   paints: refuse("only solid stroke `colors` can be written yet")
 };
+var PATCH_FONT_RULES = {
+  ...FONT_RULES,
+  color: refuse("set a text's colour with `fills`"),
+  valign: oneOf("top", "center", "bottom"),
+  case: oneOf("original", "upper", "lower", "title", "small_caps", "small_caps_forced"),
+  decoration: oneOf("none", "underline", "strikethrough")
+};
+var fontCheck = (v) => {
+  const bad = objOf(PATCH_FONT_RULES)(v);
+  if (bad !== null || !isObj3(v)) return bad;
+  return Object.keys(v).every((k) => v[k] === void 0 || k === "weightValue" || k === "fontStyle") ? "sets nothing; give `family`, `weight`, `size` or another field of a tree spec's `font`" : null;
+};
 var tokenValue = (v) => v === null ? null : ref(v);
 var tokenList = (v) => v === null ? null : typeof v === "string" ? ref(v) : Array.isArray(v) && v.length > 0 ? (() => {
   for (const [i, x] of v.entries()) {
@@ -5692,6 +5704,7 @@ var PATCH_FIELDS = {
   effects: effectsCheck,
   styles: objOf(STYLE_RULES),
   text: str2,
+  font: fontCheck,
   runs: NODE_RULES.runs,
   autoResize: oneOf("width_and_height", "height", "truncate", "none"),
   tokens: objOf(PATCH_TOKEN_RULES)

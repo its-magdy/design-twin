@@ -13,6 +13,7 @@ import { check, report } from "./assert.ts";
 import { DISK_READS, LIVE_READS, MCP_TOOLS, WRITES, planeOf } from "../bridge/src/mcp-tools.ts";
 import { MCP_HELP } from "../bridge/src/cli-commands.ts";
 import { WRITE_OPS, WRITE_OP_NAMES } from "../bridge/src/commands.ts";
+import { PATCH_FIELD_NAMES } from "../bridge/src/patch-spec.ts";
 import { CANDIDATES_NOTE, USAGE as CAPTURE_USAGE } from "../design-to-code/capture-page.ts";
 
 const REPO = path.join(import.meta.dirname, "..");
@@ -211,6 +212,12 @@ console.log("figma_write's ops, wherever they are listed:");
     // What the plugin requires of an op (commands.ts WRITE_OPS) is in the row's Required cell.
     const unsaid = WRITE_OP_NAMES.flatMap((op) => WRITE_OPS[op].required.filter((f) => !(table.get(op) ?? "").includes("`" + f + "`")).map((f) => `${op}.${f}`));
     check(`${rel}, the op table: each row names what its op requires${say("missing", unsaid)}`, unsaid.length === 0);
+  }
+  // The fields a patch sets (patch-spec.ts PATCH_FIELDS), in the table of each text that lists them (#558).
+  for (const rel of ["bridge/README.md", "claude-plugin/skills/design-in-figma/references/patch.md"]) {
+    const raw = fs.readFileSync(path.join(REPO, rel), "utf8");
+    const table = raw.slice(raw.indexOf("| Field | Value |", rel === "bridge/README.md" ? raw.indexOf("`patch` changes an existing node by id") : 0)).split(/\n\s*\n/)[0] ?? "";
+    agree(`${rel}, the patch table: every field a patch sets, and no other`, [...table.matchAll(/^\| ((?:`\w+`(?:, )?)+) \|/gm)].flatMap((m) => [...(m[1] ?? "").matchAll(/\w+/g)].map((x) => x[0])), PATCH_FIELD_NAMES);
   }
   // The README's tool list: "`figma_write` (batch of safe ops — a (what it is) / b / …; **no arbitrary code".
   const entry = /`figma_write` \(batch of safe ops — (.*?); \*\*no arbitrary/.exec(doc("bridge/README.md"))?.[1] ?? "";

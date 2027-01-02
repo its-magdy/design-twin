@@ -18,7 +18,7 @@ import { fakePlugin, fail, HANG, type FakePlugin } from "./fake-plugin.ts";
 import { malformed } from "./fixtures.ts";
 import { EDITS_OFF_MESSAGE, pendingNote, rejectedMessage, unreviewedMessage, waitingMessage } from "../bridge/src/commands.ts";
 import { REVIEW_CARD_MAX_MS, REVIEW_HOLD_MS, REVIEW_IDLE_MS } from "../bridge/src/timeouts.ts";
-import type { PingReply, ScreenReply, ScreenshotReply, WhoamiReply, WriteImpactReply, WritePending, WriteReply, WriteResult } from "../bridge/src/commands.ts";
+import type { PingReply, ScreenReply, ScreenshotReply, WhoamiReply, WriteImpactReply, WriteImpactStep, WritePending, WriteReply, WriteResult } from "../bridge/src/commands.ts";
 import type { BridgeFrame, CommandFrame } from "../bridge/src/server-core.ts";
 // Type-only: erased before Bun runs this file, so the server module is NOT imported here (it is
 // booted as a subprocess below — importing it would start a real bridge + stdio transport).
@@ -115,13 +115,13 @@ void (async () => {
       && dryRefs.steps[1]?.invalid === "tree.children[0]: `props` is only on an INSTANCE node");
     // patch / move / delete: one row per patched field; a move and a delete counted apart; a bad patch refused by path.
     const dryPatch = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [
-      { op: "patch", nodeId: "1:2", set: { text: "Hi", tokens: { opacity: "alpha/md" } } }, { op: "patch", nodeId: "1:3", set: { font: {} } },
+      { op: "patch", nodeId: "1:2", set: { text: "Hi", tokens: { opacity: "alpha/md" } } }, { op: "patch", nodeId: "1:3", set: { type: "FRAME" } },
       { op: "move", nodeId: "1:4", parentId: "1:5" }, { op: "delete", nodeId: "1:6" },
     ] } }))) as WritePreview;
     ok("dryRun previews a patch as an overwrite with one row per field, counts a move and a delete, and refuses a field a patch cannot set, through the tool",
       dryPatch.overwrites === 2 && dryPatch.moves === 1 && dryPatch.deletes === 1 && dryPatch.invalid === 1
       && JSON.stringify(dryPatch.steps[0]?.fields) === JSON.stringify([{ field: "text", to: '"Hi"' }, { field: "tokens", to: '{"opacity":"alpha/md"}' }])
-      && /^set\.font: a patch cannot set it/.test(dryPatch.steps[1]?.invalid ?? "") && dryPatch.steps[3]?.effect === "deletes");
+      && /^set\.type: a patch cannot set it/.test(dryPatch.steps[1]?.invalid ?? "") && dryPatch.steps[3]?.effect === "deletes");
     ok("…and with no plugin to count what a source edit (a patch may be one) carries to, the note says so instead of guessing",
       /none answered \(no plugin is connected\)/.test(dryPatch.note) && dryPatch.steps.every((st) => st.affects === undefined));
     const dryProto = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "createTree", tree: { handle: "__proto__" } }] } }))) as WritePreview;
@@ -447,12 +447,15 @@ void (async () => {
         : a.ops[0]?.op === "move"
         // A move out of a main component: what follows it (figma-plugin/src/sources.ts writeImpact's move case).
         ? { steps: [{ index: 0, op: "move", affects: { instances: 4 } }] }
+        : a.ops[0]?.op === "createTree" && (a.ops[0].tree as { key?: string }).key === "resent"
+        // A keyed re-send: what a rebuild loses, and the layers changed by hand (figma-plugin/src/keyed.ts keyedImpact).
+        ? { steps: [{ index: 0, op: "createTree", changedLayers: 1, warnings: ["tree.children[0] (1:2, `truncate` changed): 'Total' is built anew, and what was set by hand on it (font size) is lost"], handEdits: { layers: [{ id: "1:2", name: "Total", loses: ["font size"] }], notRead: "a drawing" } }] }
         : a.ops[0]?.op === "createTree"
         // A component spec: whether the file makes it or updates its own (figma-plugin/src/component-build.ts componentImpact).
         ? { steps: [{ index: 0, op: "createTree", plan: { create: [], update: ["component set 'Button'"] }, affects: { instances: 3 }, change: "would update component set 'Button' in place (3 instances follow)" }] }
-        : a.ops[0]?.op === "setVariableMode" || a.ops[0]?.op === "setReactions" || a.ops[0]?.op === "clearVariableMode"
-        // A mode or interactions: a source edit only on a main component's layer ("c:2" here; sources.ts writeImpact).
-        ? { steps: a.ops.flatMap((o, index) => (o.nodeId === "c:2" ? [{ index, op: o.op, affects: { instances: 2 } }] : [])) }
+        : a.ops[0]?.op === "setVariableMode" || a.ops[0]?.op === "setReactions" || a.ops[0]?.op === "clearVariableMode" || a.ops[0]?.op === "annotate"
+        // A mode, interactions or an annotation: a source edit only on a main component's layer ("c:2" here; sources.ts writeImpact).
+        ? { steps: a.ops.flatMap((o, index): WriteImpactStep[] => (o.nodeId === "c:2" ? [{ index, op: o.op, affects: { instances: 2 } }] : o.op === "annotate" && o.nodeId === "c:4" ? [{ index, op: o.op, change: "it has this annotation already, so nothing changes" }] : o.op === "annotate" && o.nodeId === "c:5" ? [{ index, op: o.op, problem: "'Area' (c:5) is a SECTION, which has no annotations in Figma" }] : [])) }
         : a.ops[0]?.op === "setFill"
         // A legacy setFill: a source edit only on a main component's layer ("c:2" here; sources.ts writeImpact). "k:1" is
         // locked (creates.ts designImpact's `locked`).
@@ -509,6 +512,10 @@ void (async () => {
       drySource.steps[0]?.affects?.nodes === 24 && drySource.steps[0].affects.variables === 1 && /another library file/.test(drySource.steps[1]?.refusedByFile ?? "")
       && drySource.refusedByFile === 1 && /`affects` counts what follows/.test(drySource.note) && !/`(match|plan|bind|slotsLeft|changedLayers)`/.test(drySource.note) && /page 'Old' could not be read/.test(drySource.note)
       && JSON.stringify(editsPlugin.commands("writeImpact").at(-1)?.args).includes('"variable":"color/brand","value":"#2563eb"') && editsPlugin.commands("write").length === writesBeforeDry);
+    const dryAgain = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "createTree", tree: { key: "resent", layout: { display: "flex" }, children: [{ text: "x", x: 4 }] } }] } }))) as { steps: Array<{ warnings?: string[]; handEdits?: unknown }> };
+    ok(`[RESEND] a keyed re-send's dry run carries what a rebuild loses, beside the spec's own warnings, and the layers changed by hand (${JSON.stringify(dryAgain.steps)})`,
+      dryAgain.steps[0]?.warnings?.length === 2 && /have no effect inside auto-layout/.test(dryAgain.steps[0].warnings[0] ?? "") && /'Total' is built anew.*is lost$/.test(dryAgain.steps[0].warnings[1] ?? "")
+      && JSON.stringify(dryAgain.steps[0].handEdits) === JSON.stringify({ layers: [{ id: "1:2", name: "Total", loses: ["font size"] }], notRead: "a drawing" }));
     const createOps = [{ op: "createVariables", collection: "Tokens", modes: ["Light", "Dark"], variables: [["color/bg", "color", "#ffffff", "#111111"]] },
       { op: "createStyles", styles: [{ name: "Card", kind: "effect", set: { effects: [{ type: "drop_shadow", color: "#00000040", offset: { x: 0, y: 2 }, radius: 8 }] } }] }];
     const dryCreate = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: createOps } }))) as WritePreview;
@@ -610,6 +617,8 @@ void (async () => {
       editsPlugin.commands("writeImpact").length === asksBefore + 1 && dryMove.wouldWait === true && /other layers follow/.test(dryMove.waitReason ?? ""));
     reviewLayers = 20;
     const sixFills = Array.from({ length: 6 }, (_, i) => ({ op: "setFill", nodeId: "5:" + (i + 1), color: "#ff0000" }));
+    const dryNoted = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "annotate", nodeId: "c:4", text: "Which icon?" }] } }))) as WritePreview;
+    ok(`[REVIEW] …and one its layer already has is called no new one (${String(dryNoted.waitReason)})`, dryNoted.wouldWait === true && dryNoted.waitReason === "it repeats 1 annotation its layer already has");
     const dryCount = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: sixFills } }))) as WritePreview;
     ok(`[REVIEW] …and so would one that takes the layers changed since the last approval over 25 (${String(dryCount.waitReason)})`,
       dryCount.wouldWait === true && /26 existing layers would have changed since your last approval \(over 25\)/.test(dryCount.waitReason ?? ""));
@@ -632,6 +641,11 @@ void (async () => {
       ok(`[REVIEW] …${op.op} asks the plugin: one in a main component waits, one outside does not (${String(inMain.waitReason)})`,
         editsPlugin.commands("writeImpact").length === asked + 2 && inMain.wouldWait === true && /other layers follow/.test(inMain.waitReason ?? "") && inMain.steps[0]?.affects?.instances === 2 && outside.wouldWait === false);
     }
+    const dryNote = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "annotate", nodeId: "c:3", text: "Which icon?" }, { op: "annotate", nodeId: "c:3", text: " " }, { op: "annotate", nodeId: "c:5", text: "Which one?" }] } }))) as WritePreview;
+    ok(`[REVIEW] …an annotation always waits, counted as an overwrite; an empty one is invalid, and neither that one nor one the file refuses is counted as added (${String(dryNote.waitReason)}; ${JSON.stringify(dryNote.steps)})`,
+      dryNote.wouldWait === true && /^it adds 1 annotation /.test(dryNote.waitReason ?? "") && dryNote.overwrites === 3 && dryNote.invalid === 1 && dryNote.steps[2]?.refusedByFile !== undefined && /^node c:3: one annotation more/.test(dryNote.steps[0]?.change ?? "") && /needs a text/.test(dryNote.steps[1]?.invalid ?? ""));
+    const drySame = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "annotate", nodeId: "c:3", text: "Which icon?" }, { op: "annotate", nodeId: "c:3", text: " Which\n icon? " }, { op: "annotate", nodeId: "c:6", text: "Which icon?" }] } }))) as WritePreview;
+    ok(`[REVIEW] …and two with the same words on one layer are one, as the write adds one (${String(drySame.waitReason)})`, /^it adds 2 annotations /.test(drySame.waitReason ?? ""));
     const reason = "Use the spacing token instead.";
     const rejectedText = await failText({ ok: false, applied: [], refused: "rejected", reason, error: rejectedMessage(reason) });
     ok(`[REVIEW] a rejected write is an error carrying the designer's reason, not a generic failure (got ${JSON.stringify(rejectedText)})`,

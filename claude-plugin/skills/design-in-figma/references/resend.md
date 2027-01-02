@@ -26,14 +26,15 @@ instead of building a second one:
   built anew (a text's font, size, line height, letter spacing, case, underline, text style, link, list, paragraph
   spacing, alignment; a text's or a frame's stroke, effects, size, rotation, constraints, blend mode,
   opacity, visibility; a frame's fill, corner radius, auto-layout and clipping; an instance's overrides, its own fill
-  and stroke among them): the review card and `warnings` name each, "'Total' is built anew, and what was set by hand on
+  and stroke among them, and properties): the review card and `warnings` name each, "'Total' is built anew, and what was set by hand on
   it (font size and line height) is lost" (the card names five layers and counts the rest; for a frame that becomes
   another kind of layer it also counts the edited layers inside it). Prototype links go with a text or a frame built
   anew whoever made them, you with `setReactions` or the designer: the card and `warnings` say so, and you send them
-  again with `setReactions` once the layer is built. The dry run does not say it, and hand edits inside
-  a drawing or a copy, and a layer moved by hand, are not read at all:
-  when a re-send will rebuild layers the designer may have styled, tell the user before sending it, or put their values
-  in the spec (an edit the new spec sets to the same value is kept and not named). New `runs` over words they edited are
+  again with `setReactions` once the layer is built (`rebuilt`: old id → new). Annotations on a layer built anew go too, said
+  the same way: pin them again with `annotate` if the user wants them. The dry run's `warnings` say the same, word for word:
+  tell the user before sending, or put their values
+  in the spec (an edit the new spec sets to the same value is kept and not named). Edits inside
+  a drawing or a copy, a variable font's axis, and a layer moved by hand, are not read at all. New `runs` over words they edited are
   refused: put their words in the spec. So are new words over a text they coloured in part: say its `fills`;
 - `page` and `section` must be absent or the result's (an update never moves it, nor makes a page or section for it); a key appears once per batch; if the result was deleted, a new one is
   built. Removing a node that holds a layer the key did not build refuses the batch.
@@ -42,13 +43,15 @@ instead of building a second one:
 
 A keyed re-send overwrites: it changes the existing screen's nodes in place (a designer's hand edit to a field the new
 spec changes is lost, any other stays) and removes every node the new spec drops. Its dry run does not list
-those: the step counts as a `creates`, its `change` describes the whole spec and says that an existing result of that
+what it removes: the step counts as a `creates`, its `change` describes the whole spec and says that an existing result of that
 key is updated in place instead. With a plugin connected it has `changedLayers` (how many of the file's layers it
 would change, this plugin session's own left out), and `refusedByFile` when it would remove a locked layer, add or reorder one
-inside a locked layer, or lose a hand edit on a layer moved to another frame. Tell the user plainly which screen it updates and what your spec adds, changes and
+inside a locked layer, or lose a hand edit on a layer moved to another frame. `handEdits` (in the reply too) lists each layer
+changed since you last sent it, by the designer or your own `patch`, and whether the write `keeps`, `replaces` or `loses` each change:
+tell the user what you would replace or lose. Tell the user plainly which screen it updates and what your spec adds, changes and
 drops against the one you sent last time; the real reply then lists `changed`, `created` and `removed`.
 
 ## Replies
 
-A keyed re-send: `{id, key, changed?: [{id, handle?, fields}], created?, removed?, reordered?, handles?}`, or
+A keyed re-send: `{id, key, changed?: [{id, handle?, fields}], created?, removed?, reordered?, handles?, rebuilt?, handEdits?}`, or
 `{id, key, unchanged: true}`.

@@ -269,7 +269,7 @@ work the same way on those files.
 - **Allow edits** is off by default and nothing on the bridge or MCP side can turn it on. Once ticked, it stays on for
   every file until you untick it. `figma_write` runs no arbitrary code. **Review each change first** (on by default) shows
   each change in the plugin window first, to apply or reject (with a reason that goes back to Claude); even with it
-  off, a change to a variable, style, main component or locked layer, a change by rule, a delete of a layer it did not
+  off, a change to a variable, style, main component or locked layer, a change by rule, a new annotation, a delete of a layer it did not
   create, or one past 25 layers since your last approval, still waits.
 - **Windows details.** The `dtwin serve` daemon runs over a named pipe with a token handshake there
   ([#61](https://github.com/its-magdy/design-twin/pull/61), closing [#12](https://github.com/its-magdy/design-twin/issues/12)).

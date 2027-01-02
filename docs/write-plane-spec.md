@@ -32,7 +32,8 @@ create, within limits and with a delete of one always reviewed (decision 24), is
 written against the page it came from — `capture-page --verify`, the verify step's own expect, probe and compare
 (decision 25) — is built; raw SVG input — a tree spec node `{type: "SVG", svg | svgFile}` drawn by Figma's SVG import,
 its markup checked as untrusted (decision 12) — is built; swapping a layer built by hand as a copy of a component for an
-instance of it — `replaceWithInstance` (#239) — is built)
+instance of it — `replaceWithInstance` (#239) — is built; pinning a question to its layer as an annotation — `annotate`
+(decision 28) — is built)
 Date: 2026-11-11
 
 This document records the design agreed for letting an agent write to a Figma file at the lowest token
@@ -298,6 +299,16 @@ screens.
 1. **Tree spec for creating.** One nested document describes a whole screen and lands in one call. It
    carries no ids, no `parentId` and no references between ops.
 2. **Patch ops for changing.** Existing nodes are changed by id, through a typed op table.
+   A text's `font` is set in place (#558): each field the patch gives on the whole text, the ones it leaves out as they
+   are, run by run (a family alone keeps each run's weight, and every font that makes must load; a weight alone keeps the
+   variable-font axes its style does not decide: `wght` goes, `slnt` and `ital` when the old or the new style name says
+   italic or oblique, `wdth` when either says a width). A text with a text style on it, or on a part of it, refuses the fields the style decides: a raw font would take it out of the design system, which
+   a patch does not do by the way. Another style (`styles.text`) or an edit of the style (`setStyle`) says what is meant.
+   `align` and `valign` are no style's and are set. `font.color` is refused: `fills` is the colour's one field.
+   A font is looked up before the batch runs; a patch's and a rule's `font` in the dry run too (a patch's `runs` and a
+   copy's edits, like a tree spec's fonts, only when the write is sent). One given without its family or its weight takes
+   the rest from the text, so after an op of the batch that can change that part of that text's font (a rule counts whatever it matches: that is not
+   looked at here) it waits for its own op (`patch.ts` `fontsLaterAt`; a run's and a copy's too), and a missing one then puts the batch back.
 3. **No eval.** The plugin never runs code an agent sent. Every write is a row in a fixed, typed table.
 4. **Write is the inverse of read.** The spec uses the field names and the compact one-node-per-line form
    of the read export, with defaults omitted. A field the read form has that a write cannot set is
@@ -318,6 +329,7 @@ screens.
 | Colour or brand update | change the variable or style once | one op; Figma propagates |
 | Fault in a repeated part | patch the local main component once | one op; instances follow |
 | Wire screens into a prototype | `setReactions` on each layer that reacts, `setFlowStart` on a flow's first frame | one op per layer, after the screens exist |
+| Pin a question to its layer | `annotate`, only when the user asked | one op per question |
 
 6. **Clone and patch.** A spec node may say "copy this node, with these overrides": `{clone: id, edits}`, the
    node's own fields a patch of the copy and each edit a patch of one of its layers (by id, or a name unique in the
@@ -386,18 +398,42 @@ screens.
     makes them either, but a `setReactions` op does, and nothing recorded says whether the designer drew one or an op
     set it. They go with a text or a frame built anew whoever made them, so the card says that apart, and of the layers
     inside it too ("the prototype links on it and on 1 layer inside it are not made again, whoever made them"), and
-    the reply says to send them again with `setReactions` (`hand-edits.ts` `linksLost`). An edit is lost when
+    the reply says to send them again with `setReactions` (`hand-edits.ts` `linksLost`). Annotations go and are said the same
+    way, with `annotate` (`notesLost`; an instance's that its main component has too are not). An edit is lost when
     the layer is other than the stored spec made it and other than the new spec makes it: one the new spec gives it too
     is not said, nor is anything on an update in place. Any other layer built anew (an instance of another component, a
     drawing, a copy, another kind of layer) takes nothing over: said the same way, with every layer of the spec inside
     it counted that has any of the above changed (a frame that becomes a text takes its layers with it), and for an
     instance what Figma lists as overridden, inside it and on the instance itself (a fill, stroke, effects or corners
-    of its own; not the words and visibility its `props` give, and not its size, which Figma lists whenever the spec
-    gives one: that is read against the spec's `box`). Not read, because nothing recorded says what a build left
-    there: the layers of a drawing (its markup's) and a copy with its layers (its source's, as it was then; of a copy,
+    of its own; not words and visibility a property decides, and not its size, which Figma lists whenever the spec
+    gives one: that is read against the spec's `box`) and its component properties (`propEdits`): each held to the value
+    the stored `props` give it, else to the default of its main component, which is looked up before the update is planned
+    and read as it is now; a swapped layer by the names a spec can give that component. One the component no longer has, or
+    that cannot be told, is not said. Not read, because nothing recorded says what a build left
+    there: an instance swapped for another component, a variable font's axis changed alone (a read gives every axis, and the
+    value the named style has is not known), the layers of a drawing (its markup's) and a copy with its layers (its source's, as it was then; of a copy,
     only the name, opacity and visibility its own spec gives), a layer's place and its order in its frame, and smaller
     settings no spec gives (layout grids, export settings, corner smoothing, a list's nesting level). A number the spec
     once bound to a variable and a later update unbound keeps the variable's last value, so it reads as set by hand.
+    The applied reply's `warnings` and the dry run carry the card's sentences word for word (#558, `lossSaid`), each after the
+    layer's place, its id and why it is built anew (`rebuildsSaid`). Both plan through `readPlan` and `readLosses`; the dry run
+    resolves the text styles the spec names and loads no font. The dry run cannot know a new layer's id, so the sentence has
+    the old one and the reply maps it to the new (`rebuilt`).
+    Both also list every layer that is other than its stored spec (`handEdits`, `handsOf`), each change under what the write
+    does with it: kept unless the update sets that field, replaced when it does, lost when the layer goes or is built anew
+    without it, or when new words leave a part's formatting no place (they take the first character's). It goes by the
+    word: a stroke whose colour alone the update sets is replaced, and so is any property the spec gives when one of them
+    changes (`props` is set whole). Nothing recorded says who made a change, so a `patch` of
+    the agent's own counts. One the new spec makes too is left out, and a component set's own frame, which Figma draws, is not
+    read. It is read once the batch is to run, before its first op, and not for the card. The list is always on: it reads each layer
+    once more, about 20 fields, in turns of 50 ms with Figma's own work between them, so a large design does not stand still.
+    The designer can work in those turns, and at every other await of the batch. Under a card its guard sees that; with no
+    card, every layer about to go, dropped or built anew, is read once more right before the first removal (`lateEdit`) and
+    held to its reading as the update was planned (`standsOf`): the value behind each hand edit, and each link and annotation.
+    Another value, or a new one, fails the op, so the batch is put back and the agent sends it again. Each side of a
+    layer's size is judged alone; one the batch can have moved is not compared (`sizeSet`: pinned to both of its frame's
+    sides, or scaled, and the frame's length there changed; filling an auto-layout that changed). A link or annotation a dropped
+    layer had before the send goes with it unsaid.
     A text that sizes to its content grows around its middle when centred, and to the left when right-aligned, so new
     words, a font or a style move it. Middle- or bottom-aligned, it grows upwards too, and so does one of a fixed width as
     its lines wrap (#525): its `y` alone, for Figma keeps its width. One that stood at its spec's `x`/`y` before the update is put back there (#514,
@@ -629,8 +665,9 @@ screens.
     done, and when it is put back. A part that reads other than the change left it is the designer's: it stays, is set
     again if putting another part back moved it, and is named in the reply and the window; the change still counts as put
     back. Compared by what it means: a bound field by its variable, a styled paint by its style, a hugging or filling axis
-    by its mode. A text is decided part by part (words, font, decoration, link, colour, lists: `text-merge.ts`), its old
-    runs carried over the words the designer edited. Newest first, a part one change kept is kept by the older ones too.
+    by its mode. A text is decided part by part (words, font, size, line height and each other field of its font,
+    decoration, link, colour, lists: `text-merge.ts`; in a text style the font is one part), its old runs carried over the
+    words the designer edited. Newest first, a part one change kept is kept by the older ones too.
     What a change moves beside the parts it sets goes back last, once every change is back (#527,
     `figma-plugin/src/around.ts`): before the batch, and again around each op, the place, turn and size of the layers it can move are read (the layer itself,
     the ones its frame holds by constraints, the frames that hug it and their absolutely placed layers, the followers of a
@@ -718,7 +755,7 @@ screens.
       the card is, so a Put back clicked while the preview is still landing is done, not dropped. Limits: a preview is in
       the file, so everyone in it sees it (the card says so); a preview that is put back leaves **two** undo entries (the
       preview, then the put-back — a Cmd-Z after Put back brings the preview back; a plugin cannot drop a step); not
-      offered when the batch deletes or re-sends a keyed tree, which cannot be put back; and if the plugin window
+      offered when the batch deletes or re-sends a keyed tree, which cannot be put back, or has an `annotate`; and if the plugin window
       closes or Figma reloads while a preview is up, nothing can put it back — it stays as applied. A card that ends
       while previewing (withdrawn, expired, out of time) puts the preview back first, unless "Allow edits" was turned
       off, after which the plugin changes nothing and the reply lists the preview as applied.
@@ -731,7 +768,7 @@ screens.
       component this session made — a `createVariables` / `createStyles` row — `seedTokens` included — that gives a variable or style the file
       has a value other than the one it holds: a change other layers follow; each op's answer is its row's `source` in
       `WRITE_OPS`, and an op whose layer cannot be read then waits), or it is a
-      bulk change by rule (a `patchWhere` sets `bulkByRule`), or it changes a locked layer (decision 27), or it deletes a layer this plugin session did not create
+      bulk change by rule (a `patchWhere` sets `bulkByRule`), or it changes a locked layer (decision 27), or it adds an annotation (decision 28), or it deletes a layer this plugin session did not create
       (decision 24), or the existing layers changed since the
       designer's last approval exceed 25 (fixed). Counted: existing layers a batch patches, moves or deletes (a delete:
       every layer it takes, an instance as one; a keyed
@@ -933,7 +970,7 @@ screens.
       text had is cleared first: the runs say all of them. A run with a `font` says its letter spacing, case and
       decoration whole (one left out is the default, or the style's decoration), so the first character's do not carry
       onto it; a run with no `font` keeps them, and `decoration: "none"` clears one. A run's font is loaded and its axes checked before the batch
-      runs, as a tree spec's are. Over the patch's own `styles.text` or a run's `textStyle`, style-owned font fields
+      runs, as a tree spec's are (one given in part can wait for its op: decision 2). Over the patch's own `styles.text` or a run's `textStyle`, style-owned font fields
       are warned about. The text is kept run by run before (keepText), so a later failure puts its old formatting back.
     - **Keyed re-send.** A text whose `runs`, `href`, `list` or `indent` changed is built anew, as one with `runs` whose `font`
       did (a plain text's `font` is set in place, decision 11).
@@ -1270,6 +1307,23 @@ screens.
     - **Dry run.** `writeImpact` gives the locked layers (`locked`), `wouldWait` counts them, and the refusals above are
       `refusedByFile`. A `bind: true` re-send is bound to the file first (`figma-plugin/src/bind.ts`, which only reads), as the
       write does, so both plan the same update: a locked text whose new font no longer binds its style, say, is refused in both.
+28. **An annotation is added, never replaced (#300).** `{op: "annotate", nodeId, text}` puts one Figma annotation on a
+    layer, so a question of `audit-design` can sit where the designer works. (`figma-plugin/src/annotations.ts`)
+    - **Always waits**, whatever "Review each change first" says: everyone who can open the file can read it. The card
+      shows the whole text (at most 1,000 characters). `audit-design` never sends it; an agent does when the user asks. A
+      batch with one offers no preview, whatever else is in it: on the canvas everyone could read it before Apply.
+    - **The others stay.** Figma sets the list whole, and an annotation can be read with its text twice (`label`,
+      `labelMarkdown`). Each one there goes back with one of them, the plain text when both read the same and else the
+      markdown, and with its properties and category. The list is read again: one that came back other fails the op and the list is set as it was. The new
+      one is a `label`: a question can hold `*`, `_` or `#`, which markdown would take for formatting.
+    - **Once.** A text the layer has already, whoever wrote it, is not added again (spaces and line breaks count as one
+      space). The dry run, the card and the reply say so, and the layer then counts as neither locked nor followed.
+    - **Refused** before anything changes: an empty text, a layer whose kind has no annotations (a group, a section, a
+      boolean operation), a layer of a library's component.
+    - **Put back:** an annotation has no id, so the one added is found by its content and only it goes. One the designer
+      added meanwhile stays; the added one, reworded by them, stays and its layer is named. An annotation they add while the card
+      is up does not bring the card up anew, as nothing of it is overwritten.
+    - A layer in a main component is a source edit, as for every op that sets a layer's values.
 
 ## Build order
 

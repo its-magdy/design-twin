@@ -10,7 +10,7 @@ import { describeTree, sizePhrase } from "../bridge/src/tree-spec.ts";
 import { checkTree } from "../bridge/src/tree-check.ts";
 import { writeOpError, writeOpPreview, type WriteOp } from "../bridge/src/commands.ts";
 
-const facts = (f: Partial<ReviewFacts> = {}): ReviewFacts => ({ checkbox: false, sourceEdits: 0, bulkByRule: false, lockedLayers: 0, existingDeletes: 0, layers: 0, sinceApproval: 0, ...f });
+const facts = (f: Partial<ReviewFacts> = {}): ReviewFacts => ({ checkbox: false, sourceEdits: 0, bulkByRule: false, annotations: 0, repeated: 0, lockedLayers: 0, existingDeletes: 0, layers: 0, sinceApproval: 0, ...f });
 
 console.log("\nwhen a write waits:");
 check("the limit is 25 layers, fixed", REVIEW_LAYER_LIMIT === 25);
@@ -22,6 +22,8 @@ check("…and a bulk change by rule (#171's hook)", reviewDecision(facts({ bulkB
 check("over the limit in one batch waits; exactly the limit does not", reviewDecision(facts({ layers: 26 })).wait && /it changes 26 existing layers \(over 25\)/.test(reviewDecision(facts({ layers: 26 })).reason) && !reviewDecision(facts({ layers: 25 })).wait);
 const lock = reviewDecision(facts({ lockedLayers: 1 }));
 check("the box clear: a change of a locked layer still waits, however few (decision 27)", lock.wait && lock.reason === "it changes 1 locked layer" && reviewDecision(facts({ lockedLayers: 3 })).reason === "it changes 3 locked layers");
+check("the box clear: an annotation waits, however few", reviewDecision(facts({ annotations: 1 })).reason === "it adds 1 annotation that everyone with the file can read" && /adds 2 annotations/.test(reviewDecision(facts({ annotations: 2 })).reason));
+check("…and one its layer already has still waits, called no new one", reviewDecision(facts({ repeated: 1 })).wait && reviewDecision(facts({ repeated: 1 })).reason === "it repeats 1 annotation its layer already has" && reviewDecision(facts({ annotations: 1, repeated: 1 })).reason === "it adds 1 annotation that everyone with the file can read");
 const del = reviewDecision(facts({ existingDeletes: 1, layers: 1 }));
 check("the box clear: a delete of a layer the session did not create still waits, saying only Undo brings it back (decision 24)",
   del.wait && del.reason === "it deletes 1 existing layer (only Undo in Figma brings it back)"
@@ -33,10 +35,11 @@ check("every reason that holds is named, the box last", /^it changes a variable.
 check("layers are counted once, this session's own left out", countLayers(["1:1", "1:1", "1:2", "9:9"], (id) => id === "9:9") === 2);
 
 console.log("\nwhen a preview is offered:");
-const pv = { sourceEdits: 0, bulkByRule: false, layers: 0, deletes: false, keyedResend: false };
+const pv = { sourceEdits: 0, bulkByRule: false, layers: 0, deletes: false, keyedResend: false, annotates: false };
 check("a source edit, a bulk change by rule, or a batch over the limit by itself", previewOffered({ ...pv, sourceEdits: 1 }) && previewOffered({ ...pv, bulkByRule: true }) && previewOffered({ ...pv, layers: 26 }));
 check("not a small change", !previewOffered({ ...pv, layers: 25 }));
 check("never with a delete or a keyed re-send (they cannot be put back)", !previewOffered({ ...pv, sourceEdits: 1, deletes: true }) && !previewOffered({ ...pv, layers: 40, keyedResend: true }));
+check("nor with an annotation: everyone with the file would read it before Apply", !previewOffered({ ...pv, sourceEdits: 1, bulkByRule: true, layers: 40, annotates: true }));
 
 console.log("\nthe card's lines:");
 /** The first line of a card, as text ("(no line)" when there is none). */

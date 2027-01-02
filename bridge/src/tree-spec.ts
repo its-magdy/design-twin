@@ -349,7 +349,7 @@ const LENGTH = (units: readonly string[], value: Check = num): Check => (v) => {
   if (bad !== null) return bad;
   return v.unit === undefined ? "is missing unit" : v.value === undefined ? "is missing value" : null;
 };
-const FONT_RULES: Record<keyof FontSpec, Rule> = {
+export const FONT_RULES: Record<keyof FontSpec, Rule> = {
   size: (v) => (v === "mixed" ? "'mixed' cannot be written (one size per text node)" : isNum(v) && v >= 1 ? null : "must be a number ≥ 1"),
   family: nonEmpty, weight: nonEmpty, color: hex,
   align: oneOf("left", "center", "right", "justified"),
@@ -750,7 +750,7 @@ const NODE_RULES: Record<keyof IrNode, Rule> & { handle: Rule; key: Rule; svg: R
   overlay: refuse("a frame's overlay settings (position, background, close on click outside) are read-only to plugins in Figma's API; set them in Figma's Prototype panel"),
   textTokens: refuse(DS_REF),
   reactions: refuse("wire a layer's prototype with a setReactions op once the tree lands (the reply's `handles` give the ids)"), variableModes: refuse("set a frame's mode with a setVariableMode op after the tree lands"),
-  resolvedModes: refuse("it is read-only (what the frame inherits)"), annotations: NOT_YET, devStatus: NOT_YET,
+  resolvedModes: refuse("it is read-only (what the frame inherits)"), annotations: refuse("add one to the layer with an `annotate` op"), devStatus: NOT_YET,
   devStatusNote: NOT_YET, css: refuse("it is read-only"), pluginData: NOT_YET, sharedData: NOT_YET, motion: NOT_YET,
   asset: refuse("a vector drawing goes back as an SVG node, `{type: \"SVG\", svgFile: \"<the asset's path>\"}`; an image is a fill: `fills: [{type: \"image\", file}]` (a path on disk) or `{type: \"image\", hash}` (one already in the file)"), assetSkipped: refuse("it is read-only"), assetFrom: refuse("it is read-only"),
   unreadable: refuse("Figma could not read this layer, so it is a stub, not a design; fix it in Figma and read it again"),
@@ -813,7 +813,7 @@ const INSTANCE_FIELDS = new Set(["type", "component", "props", "name", "handle",
 const SVG_FIELDS = new Set(["type", "svg", "svgFile", "color", "name", "handle", "hidden", "x", "y", "box", "renderBox", "reference", "fallback",
   "absolute", "grow", "alignSelf", "widthMode", "heightMode", "opacity", "tokens", "propRefs"]);
 /** The font fields a text style sets: on a styled text they are accepted and set nothing. */
-const STYLE_FONT_FIELDS = ["family", "weight", "size", "lineHeight", "letterSpacing", "case", "decoration", "variationSettings"] as const;
+export const STYLE_FONT_FIELDS = ["family", "weight", "size", "lineHeight", "letterSpacing", "case", "decoration", "variationSettings"] as const;
 const SIDE_PAD = ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"] as const;
 const CORNERS = [["tl", "topLeftRadius"], ["tr", "topRightRadius"], ["br", "bottomRightRadius"], ["bl", "bottomLeftRadius"]] as const;
 const STROKE_SIDES = [["top", "strokeTopWeight"], ["right", "strokeRightWeight"], ["bottom", "strokeBottomWeight"], ["left", "strokeLeftWeight"]] as const;

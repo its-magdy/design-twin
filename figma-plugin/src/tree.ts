@@ -31,14 +31,14 @@
 //     node.setBoundVariable(field, variable). Setting the raw value afterwards unbinds it, so binding comes last.
 import type { AppliedWrite, WriteOp } from "../../bridge/src/commands.ts";
 import { parseHexColor } from "../../bridge/src/hex-color.ts";
-import { nearestNames, quoteList } from "../../bridge/src/name-match.ts";
+import { fontMissing } from "./fonts";
 import { imagePaint } from "./images";
 import { gradientPaint } from "./gradient-of";
 import { fontOf, givenSize, nodeKind, NUMBER_TOKEN_FIELDS, runsOf, textOf, type EffectSpec, type TreeFill, type TreeNodeSpec, type TreeSummary } from "../../bridge/src/tree-spec.ts";
 import { applyRuns, axisProblem, runFontName, DECORATION, LETTER_SPACING, LINE_HEIGHT, TEXT_CASE, type RunDeps } from "./text-runs";
 import { checkTree } from "../../bridge/src/tree-check.ts";
 import { cloneUses, copiedLayers, copiesOf, makeCopy, resolveClones, restamp, type CloneTarget, type CopyPatch } from "./clones";
-import { patchCopy } from "./patch";
+import { fontsLaterAt, patchCopy } from "./patch";
 import { noRefs, resolveRefs, treeUses, type RefResolution, type ResolvedRefs, type Use } from "./tree-refs";
 import { componentKey, componentRootOf, type ComponentRootType } from "../../bridge/src/component-spec.ts";
 import { inFlow } from "./kept";
@@ -89,20 +89,12 @@ export async function resolveTreeOps(ops: readonly WriteOp[], bound: ReadonlyMap
   const cloneTargets: CloneTarget[] = [];
   const problems: OpProblem[] = [];
   const loaded = new Map<string, Promise<string | null>>();
-  let available: Promise<string[]> | null = null;
-  const availableNames = (): Promise<string[]> => {
-    if (!available) available = figma.listAvailableFontsAsync().then((fs) => fs.map((f) => f.fontName.family + " " + f.fontName.style), () => []);
-    return available;
-  };
   // One load per distinct font across the batch; null = loaded, else the reason it did not.
   const load = (family: string, weight: string): Promise<string | null> => {
     const key = family + "|" + weight;
     let p = loaded.get(key);
     if (!p) {
-      p = figma.loadFontAsync({ family, style: weight }).then(() => null, async () => {
-        const near = nearestNames(family + " " + weight, await availableNames());
-        return "font '" + family + " " + weight + "' is not available in this file" + (near.length ? "; closest: " + quoteList(near) : "");
-      });
+      p = figma.loadFontAsync({ family, style: weight }).then(() => null, () => fontMissing({ family, style: weight }, loaded));
       loaded.set(key, p);
     }
     return p;
@@ -135,11 +127,10 @@ export async function resolveTreeOps(ops: readonly WriteOp[], bound: ReadonlyMap
     const axisErrors = fontErrors.length ? [] : variationProblems(spec, labels);
     for (const e of axisErrors) bad(e);
     specs.set(index, { spec, labels });
-    // The copies: each source and the layers its edits name (a text's fonts are loaded when its patch applies after a
-    // variable edit of the batch, as a patch op's are).
+    // The copies: each source and the layers its edits name (a text's fonts that an earlier op of the
+    // batch can change are loaded when its patch applies, as a patch op's are).
     const copies = copiesOf(spec, "tree", labels, []);
-    const fontsLater = ops.slice(0, index).some((o) => o.op === "setVariable" || o.op === "createVariables");
-    const clones = copies.length ? await resolveClones(copies, (f) => load(f.family, f.style), bad, fontsLater) : new Map<TreeNodeSpec, CloneTarget>();
+    const clones = copies.length ? await resolveClones(copies, (f) => load(f.family, f.style), bad, fontsLaterAt(ops, index)) : new Map<TreeNodeSpec, CloneTarget>();
     for (const c of copies) cloneRefs.push(...cloneUses(index, c.s, c.path));
     for (const c of clones.values()) cloneTargets.push(c);
     // (Its page, when the file has it, was loaded by resolveDests: dynamic-page, before its children are read.)

@@ -11,6 +11,7 @@ that file before you set `layout`, `strokes`, `tokens` or `props`. A solid paint
 | `name`, `hidden` | `hidden: true` hides, `false` shows |
 | `opacity` | 0–1 |
 | `text`, `styles` | a TEXT's characters; `{text: style}`; `{fill: style}` / `{stroke: style}`: a paint style for the node's fills / strokes (set over the paints the patch sets); `{effect: style}`: an effect style for its effects (set over the effects the patch sets) |
+| `font` | a TEXT's font in place, as in a tree spec but for `color` (use `fills`): a field given is set on the whole text, one left out stays as it is run by run (a bold word; its variable-font axes, but for those a new `weight` decides (weight; slant or width, as in "Bold Italic"), and not under another family). Off: `case: "original"`, `decoration: "none"`, `valign: "top"`. On a text in a text style only `align` and `valign`; the rest is refused (name another style) |
 | `runs` | a TEXT's characters in styled runs, as in a tree spec: the whole text is replaced (each run over the formatting of its first character as it is now, or over its text style — a run with a `font` sets its letter spacing, case and decoration whole; a link or list a run leaves out is cleared) |
 | `autoResize` | `width_and_height` \| `height` \| `truncate` \| `none` |
 | `fills` | replaces the paints (`[]` for none); paints as in a tree spec |
@@ -23,8 +24,7 @@ that file before you set `layout`, `strokes`, `tokens` or `props`. A solid paint
 | `tokens` | as in a tree spec; `null` unbinds the field and keeps its value |
 | `props` | an INSTANCE's property values (an instance-swap property takes a component, as in a tree spec; a library one must be in the file already) |
 
-A patch does not move a node (`x`/`y` → `move`), change its `type`, `children` or `font` (name a text style instead), or
-swap an instance's component. Whether the node exists and has each field is checked before anything runs.
+A patch does not move a node (`x`/`y` → `move`), change its `type` or `children`, or swap an instance's component. Whether the node exists and has each field is checked before anything runs.
 
 ## Reply
 

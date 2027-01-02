@@ -12,12 +12,17 @@ import { fontOf, givenSize, nodeKind, placeRuns, runsOf, textOf, type EffectSpec
 import { parseHexColor } from "../../bridge/src/hex-color.ts";
 import { effectOf } from "./effect-of";
 import { gradientIs } from "./gradient-of";
-import { boundId } from "./kept";
+import { boundId as boundTo, canonical, isGroup, meaning } from "./kept";
+import { partMeans, runsMean, type TextNow } from "./text-merge";
 import { leftoverPaint } from "./text-paint";
 import { DECORATION, LETTER_SPACING, LINE_HEIGHT, runFontName, TEXT_CASE } from "./text-runs";
-import { setFills } from "./util";
+import { propNames, setFills } from "./util";
 
 const near = (a: number, b: number): boolean => Math.abs(a - b) <= 0.6 / 255;
+/** The layer editsSaid is reading, with its bindings read once: each read of a node crosses to Figma, and every number field
+ *  asks for them. Only while it reads (it never awaits). */
+let reading: { of: object; boundVariables: unknown } | null = null;
+const boundId = (n: SceneNode, k: string): string | null => boundTo(reading && reading.of === n ? reading : n, k);
 
 /** A text's words are other than the spec's (never for one a component property decides). */
 export function wordsEdited(n: TextNode, s: TreeNodeSpec): boolean {
@@ -252,12 +257,13 @@ function typeOf(s: TreeNodeSpec, styleOf: (ref: string) => TextStyle | undefined
 /** The parts of a text's type that are other than a build of `s` gives it, on the whole text or on some of its
  *  characters, by the designer's name for each. On the spec's own words each character is held to its run; on other words
  *  (typed since) a character differs when no run of the spec looks like it.
- *  `held`: the styles the text is in, for a style of `s` that `styleOf` does not know (styleFinder). */
-export function typeEdits(n: TextNode, s: TreeNodeSpec, styleOf: StyleOf, held?: HeldStyles): string[] {
+ *  `held`: the styles the text is in, for a style of `s` that `styleOf` does not know (styleFinder). `first`: on its first
+ *  character alone. */
+export function typeEdits(n: TextNode, s: TreeNodeSpec, styleOf: StyleOf, held?: HeldStyles, first = false): string[] {
   const want = typeOf(s, styleFinder(n, styleOf, held));
   const placed = n.characters === want.text;
   const differs = new Set<Part>();
-  for (const seg of n.characters.length ? n.getStyledTextSegments(SEGMENT_FIELDS.slice()) : []) {
+  for (const seg of n.characters.length ? n.getStyledTextSegments(SEGMENT_FIELDS.slice()).slice(0, first ? 1 : undefined) : []) {
     const now: TypeLook = { font: { family: seg.fontName.family, style: seg.fontName.style }, size: seg.fontSize, lineHeight: seg.lineHeight, letterSpacing: seg.letterSpacing, textCase: seg.textCase, decoration: seg.textDecoration, styleId: seg.textStyleId, link: linkOf(seg.hyperlink), list: seg.listOptions ? seg.listOptions.type : "NONE" };
     const runs = placed ? want.runs.filter((r) => r.start < seg.end && r.end > seg.start) : want.runs;
     for (const [k] of PARTS) {
@@ -477,27 +483,135 @@ export function linksLost(n: SceneNode, s: TreeNodeSpec): boolean {
   } catch { return false; }
 }
 
+/** Whether `n`, built from `s`, has annotations a layer built anew in its place will not have: as with its links, no spec
+ *  makes them, and nothing recorded says whether the designer pinned one or an `annotate` op. A copy's are its source's,
+ *  and an instance's may be its main component's (`main`): the new one has those again. */
+export function notesLost(n: SceneNode, s: TreeNodeSpec, main: ComponentNode | undefined): boolean {
+  if (s.clone !== undefined) return false;
+  try {
+    const list = (x: object): string[] => { const v = read(x, "annotations"); return Array.isArray(v) ? v.map((a) => JSON.stringify(a)) : []; };
+    const again = main ? list(main) : [];
+    return list(n).some((a) => again.indexOf(a) < 0);
+  } catch { return false; }
+}
+
 /** Everything of `n` that is other than a build of `s` gives it, as far as it can be told, by the designer's name for it:
  *  handEdits, with a text's type part by part (typeEdits) and the rest of the layer's look (lookEdits). A copy is its
- *  source as it was, so only what its own spec says of it is held to that. */
-export function editsSaid(n: SceneNode, s: TreeNodeSpec, styleOf: StyleOf, held?: HeldStyles, loose = false): string[] {
+ *  source as it was, so only what its own spec says of it is held to that. `edits`: handEdits' answer, when it was asked already. */
+export function editsSaid(n: SceneNode, s: TreeNodeSpec, styleOf: StyleOf, held?: HeldStyles, loose = false, edits: readonly HandEdit[] = handEdits(n, s)): string[] {
   const copy = s.clone !== undefined;
-  const edits = handEdits(n, s);
   const has = (e: HandEdit): boolean => edits.indexOf(e) >= 0;
   // What is said of a layer never stops the write that asks: one Figma will not read part by part says nothing of that part.
   let type: string[] = [], look: string[] = [];
   if (n.type === "TEXT" && !copy) { try { type = typeEdits(n, s, styleOf, held); } catch { type = []; } }
-  if (!copy) { try { look = lookEdits(n, s, loose); } catch { look = []; } }
+  if (!copy) { try { reading = { of: n, boundVariables: "boundVariables" in n ? n.boundVariables : undefined }; look = lookEdits(n, s, loose); } catch { look = []; } finally { reading = null; } }
   return [...(has("words") && !copy ? ["words"] : []), ...(has("colour") ? ["colour"] : []), ...type, ...look, ...(has("name") ? ["name"] : []),
     ...(has("hidden") && !(copy && s.hidden === undefined) ? ["visibility"] : []), ...(has("opacity") && !(copy && s.opacity === undefined) ? ["opacity"] : [])];
 }
 
+/** What the properties of a result's instances are held to, looked up before the update is planned (keyed.ts): each one's
+ *  main component, by the instance's id, and every name a spec can give the components their swap properties show, by
+ *  that component's id (null: Figma did not hand it back). */
+export interface HeldProps { mains: ReadonlyMap<string, ComponentNode>; swaps: ReadonlyMap<string, readonly string[] | null> }
+const own = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
+/** The names a spec can give `c`: its id, key and name, and its set's when it is the set's default variant. */
+export function namesOf(c: ComponentNode): string[] {
+  const set = c.parent && c.parent.type === "COMPONENT_SET" ? c.parent : null;
+  return [c.id, c.key, c.name, ...(set && set.defaultVariant.id === c.id ? [set.id, set.key, set.name] : [])];
+}
+/** The component or set whose property definitions `main`'s instances have. */
+const ownerOf = (main: ComponentNode): ComponentNode | ComponentSetNode => (main.parent && main.parent.type === "COMPONENT_SET" ? main.parent : main);
+/** The value the spec's `props` give the property `key` (by its key, or its name when only one has it: tree-refs.ts mapProps);
+ *  undefined when they give none, null when which one they mean cannot be told. */
+function givenTo(s: TreeNodeSpec, key: string, keys: readonly string[]): string | boolean | undefined | null {
+  const given: Readonly<Record<string, unknown>> = s.props || {};
+  const value = (k: string): string | boolean | null => { const v = given[k]; return typeof v === "string" || typeof v === "boolean" ? v : null; };
+  if (own(given, key)) return value(key);
+  const bare = (k: string): string => { const i = k.lastIndexOf("#"); return i > 0 ? k.slice(0, i) : k; };
+  const name = bare(key);
+  if (!own(given, name) || keys.indexOf(name) >= 0) return undefined;
+  return keys.filter((k) => bare(k) === name).length > 1 ? null : value(name);
+}
+/** What the property `key` of `n` shows while nobody sets it: its component's default, and a variant's what the component
+ *  `s` names shows. Read as it is now, so a default changed since is every instance's. Undefined when it cannot be told. */
+function defaultOf(n: InstanceNode, s: TreeNodeSpec, key: string, type: string, held: HeldProps): string | boolean | undefined {
+  const main = held.mains.get(n.id);
+  if (!main) return undefined;
+  try {
+    const owner = ownerOf(main), ref = s.component;
+    if (type !== "VARIANT") { const d = owner.componentPropertyDefinitions; return own(d, key) ? (d[key] as ComponentPropertyDefinitions[string]).defaultValue : undefined; }
+    if (owner.type !== "COMPONENT_SET" || ref === undefined) return undefined;
+    const is = (c: ComponentNode | ComponentSetNode): boolean => c.id === ref || c.key === ref || c.name === ref;
+    const start = is(owner) ? owner.defaultVariant : owner.children.filter((c): c is ComponentNode => c.type === "COMPONENT" && is(c))[0];
+    const values = start && start.variantProperties;
+    return values && own(values, key) ? values[key] : undefined;
+  } catch { return undefined; } // (Figma throws on a set with errors, and on a library variant whose set it does not have)
+}
+/** The swap properties' components to look up on `n` before its properties can be told against `s`: those of each one that
+ *  is not the very id it is held to. */
+export function swapsToLookUp(n: InstanceNode, s: TreeNodeSpec, held: HeldProps): string[] {
+  const out: string[] = [];
+  try {
+    const now = n.componentProperties, keys = Object.keys(now);
+    for (const k of keys) {
+      const p = now[k];
+      if (!p || p.type !== "INSTANCE_SWAP" || typeof p.value !== "string") continue;
+      const given = givenTo(s, k, keys), want = given === undefined ? defaultOf(n, s, k, p.type, held) : given;
+      if (typeof want !== "string" || want === p.value) continue;
+      out.push(p.value);
+      if (given === undefined) out.push(want);
+    }
+  } catch { /* then none is compared */ }
+  return out;
+}
+/** The component properties of the instance `n` whose value is other than a build of `s` gives them, as the designer calls
+ *  each. `given`: only those `s` gives a value. One its component no longer has is no edit, nor one that cannot be told. */
+export function propEdits(n: InstanceNode, s: TreeNodeSpec, held: HeldProps, given = false): string[] {
+  // Swapped by a property of the component it is in: its own properties are then another component's.
+  if (s.propRefs && s.propRefs.mainComponent !== undefined) return [];
+  const out: string[] = [];
+  try {
+    const now = n.componentProperties, keys = Object.keys(now), names = propNames(keys);
+    for (const k of keys) {
+      const p = now[k];
+      if (!p || (typeof p.value !== "string" && typeof p.value !== "boolean")) continue;
+      const set = givenTo(s, k, keys);
+      if (set === null || (given && set === undefined)) continue;
+      const want = set === undefined ? defaultOf(n, s, k, p.type, held) : set;
+      if (want === undefined) continue;
+      // A value a write sets is never bound to a variable.
+      const bound = set !== undefined && !!p.boundVariables && !!p.boundVariables.value;
+      if (!bound && (p.value === want || (p.type === "INSTANCE_SWAP" && sameSwap(p.value, want, set === undefined, held)))) continue;
+      out.push("property " + cut(names.get(k) || k));
+    }
+  } catch { return []; }
+  return out;
+}
+/** Whether the component with the id `now` is the one `want` names (`byId`: by its id, as a default does), or that cannot be
+ *  told. One that was not looked up was swapped in since. */
+function sameSwap(now: string | boolean, want: string | boolean, byId: boolean, held: HeldProps): boolean {
+  const names = held.swaps.get(String(now));
+  if (names === undefined) return false;
+  if (names === null || !byId) return names === null || names.indexOf(String(want)) >= 0;
+  const other = held.swaps.get(String(want));
+  return !other || other[1] === names[1]; // the same key: a library's, under two ids
+}
+/** A layer's or a property's name as a list or a sentence has room for it (a text nobody named has all its words for a
+ *  name); `cut`: in quotes. */
+export const short = (name: string): string => (name.length > 40 ? name.slice(0, 39) + "…" : name);
+export const cut = (name: string): string => "'" + short(name) + "'";
+
 /** What the designer changed by hand on an instance and inside it, as Figma lists it (`overrides`), by their name for
- *  it. The values a spec's `props` set are the properties' (words, visibility, a swapped layer), so with `props` those
- *  are not counted. Of the instance itself, its look counts (a fill, a stroke, effects, corners of its own); its opacity
+ *  it. Words and visibility a property decides are that property's (propEdits), never said again here; where that cannot be
+ *  told they are not counted when the spec sets `props`. Of the instance itself, its look counts (a fill, a stroke, effects, corners of its own); its opacity
  *  and visibility are read against the spec (handEdits), and its size is listed whenever the spec gives one, or its
  *  content grows (lookEdits reads it where the spec fixes it). Null when Figma cannot say. */
 export function insideEdits(n: InstanceNode, s: TreeNodeSpec): string[] | null {
+  const all = overridden(n, s);
+  return all && all.map((o) => o.word).filter((w, i, ws) => ws.indexOf(w) === i);
+}
+/** …each override on its own: the word for it, the layer it is on (by id) and the field. */
+function overridden(n: InstanceNode, s: TreeNodeSpec): Array<{ word: string; id: string; field: string }> | null {
   let list: InstanceNode["overrides"];
   try { list = n.overrides || []; } catch { return null; }
   const byProps = !!s.props && Object.keys(s.props).length > 0;
@@ -514,16 +628,122 @@ export function insideEdits(n: InstanceNode, s: TreeNodeSpec): string[] | null {
   };
   const PROPS = ["characters", "styledTextSegments", "visible"];
   const OWN = ["opacity", "visible"];
-  const out: string[] = [];
+  const out: Array<{ word: string; id: string; field: string }> = [];
+  let below: Map<string, SceneNode> | null = null, keys: string[] | null = null;
+  /** Whether a property of `n` decides the field `f` of its layer `id`; null when that cannot be told. */
+  const byProp = (id: string, f: string): boolean | null => {
+    try {
+      if (!below) { below = new Map(); const all = below, add = (x: SceneNode): void => { all.set(x.id, x); if ("children" in x) x.children.forEach(add); }; n.children.forEach(add); }
+      if (!keys) keys = Object.keys(n.componentProperties);
+      const x = below.get(id);
+      if (!x) return null;
+      const refs = "componentPropertyReferences" in x ? x.componentPropertyReferences : null, key = refs && (f === "visible" ? refs.visible : refs.characters);
+      return !!key && keys.indexOf(key) >= 0;
+    } catch { return null; }
+  };
   for (const o of list) {
-    const own = o.id === n.id;
+    const itself = o.id === n.id;
     for (const f of o.overriddenFields as readonly string[]) {
-      const word = Object.prototype.hasOwnProperty.call(WORDS_OF, f) ? WORDS_OF[f] : undefined;
-      if (word === undefined || (own ? OWN.indexOf(f) >= 0 : byProps && PROPS.indexOf(f) >= 0)) continue;
-      if (out.indexOf(word) < 0) out.push(word);
+      const word = own(WORDS_OF, f) ? WORDS_OF[f] : undefined;
+      if (word === undefined || (itself && OWN.indexOf(f) >= 0)) continue;
+      if (!itself && PROPS.indexOf(f) >= 0) {
+        const decided = f === "styledTextSegments" ? null : byProp(o.id, f);
+        if (decided === null ? byProps : decided) continue;
+      }
+      out.push({ word, id: o.id, field: f });
     }
   }
   return out;
+}
+
+/** The fields behind each word said of a layer, but for its type and paints (valueOf). */
+const READ_BY: Readonly<Record<string, readonly string[]>> = {
+  words: ["characters"], name: ["name"], visibility: ["visible"], opacity: ["opacity"], alignment: ["textAlignHorizontal", "textAlignVertical"], "paragraph spacing": ["paragraphSpacing"], "paragraph indent": ["paragraphIndent"],
+  stroke: ["strokeWeight", "strokeTopWeight", "strokeRightWeight", "strokeBottomWeight", "strokeLeftWeight", "strokeAlign", "dashPattern"], "corner radius": ["topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius"],
+  "auto-layout": ["layoutMode", "layoutWrap", "itemSpacing", "counterAxisSpacing", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "primaryAxisAlignItems", "counterAxisAlignItems"],
+  clipping: ["clipsContent"], truncation: ["textTruncation", "maxLines"], rotation: ["rotation"], constraints: ["constraints"], "blend mode": ["blendMode"],
+};
+const PAINTS_BY: Readonly<Record<string, readonly [paints: string, style: string]>> = { colour: ["fills", "fillStyleId"], stroke: ["strokes", "strokeStyleId"], effects: ["effects", "effectStyleId"] };
+/** …and the part of a text's formatting (text-merge.ts). */
+const TYPE_BY: Readonly<Record<string, string>> = { font: "font", "font size": "size", "line height": "line", "letter spacing": "spacing", "letter case": "case", "underline or strikethrough": "decoration", link: "link", list: "list", colour: "fills" };
+/** A field as it means: by the variable that decides it, else its value. */
+const fieldOf = (n: object, k: string): unknown => { const id = boundTo(n, k); return id !== null ? { bound: id } : meaning(read(n, k)); };
+/** The part of a text's formatting (text-merge.ts) a field of it is, to read it run by run where the whole text reads mixed. */
+const RUNS_BY: Readonly<Record<string, string>> = {
+  fontName: "font", fontWeight: "font", textStyleId: "font", fontSize: "size", lineHeight: "line", letterSpacing: "spacing", textCase: "case", textDecoration: "decoration",
+  paragraphSpacing: "paragraph", paragraphIndent: "indent", listSpacing: "between", hyperlink: "link", fills: "fills", fillStyleId: "fills",
+};
+/** One side of a layer's size: its own length (null where its words, its content or its frame's auto-layout give it one),
+ *  and what its frame can change it by: `fills` it, `pulled` with it, and the frame's own length there and auto-layout. */
+interface Side { own: string; fills: boolean; pulled: boolean; frame: unknown; mode: unknown }
+export interface SizeNow { limits: string; auto: unknown; locked: boolean; w: Side; h: Side }
+export function sizeNow(n: SceneNode): SizeNow {
+  // A layer in a group is laid out, and scaled, by the frame the group is in.
+  let p: BaseNode | null = n.parent;
+  while (p && isGroup(p)) p = p.parent;
+  const mode = p ? read(p, "layoutMode") : undefined, pins = read(n, "constraints"), auto = read(n, "textAutoResize"), frame = p;
+  const free = mode === undefined || mode === "NONE" || read(n, "layoutPositioning") === "ABSOLUTE";
+  const side = (k: "width" | "height", pin: string, sizing: string): Side => {
+    const how = read(n, sizing), to = typeof pins === "object" && pins !== null ? read(pins, pin) : undefined;
+    const v = how === "HUG" || how === "FILL" || auto === "WIDTH_AND_HEIGHT" || (auto === "HEIGHT" && k === "height") ? null : fieldOf(n, k);
+    return { own: canonical(typeof v === "number" ? Math.round(v * 100) / 100 : v), fills: how === "FILL", pulled: n.parent !== frame || (free && (to === "STRETCH" || to === "SCALE")), frame: frame ? read(frame, k) : undefined, mode };
+  };
+  return { limits: canonical(["minWidth", "maxWidth", "minHeight", "maxHeight"].map((k) => fieldOf(n, k))), auto, locked: !!read(n, "targetAspectRatio"), w: side("width", "horizontal", "layoutSizingHorizontal"), h: side("height", "vertical", "layoutSizingVertical") };
+}
+/** Whether a layer's size went from `was` to `now` by more than its frame's own change did to it: each side alone, one pinned
+ *  to both of the frame's sides, or scaled, with the frame's length there; one that filled it, with its auto-layout; with
+ *  locked proportions, with the other side; a text's height set by its frame no longer follows its words. */
+export function sizeSet(now: SizeNow, was: SizeNow): boolean {
+  const moved = (a: Side, b: Side): boolean => ((a.pulled || b.pulled) && a.frame !== b.frame) || (a.fills && a.mode !== b.mode);
+  const w = moved(was.w, now.w), h = moved(was.h, now.h);
+  return now.limits !== was.limits || (now.auto !== was.auto && !(was.auto === "HEIGHT" && (h || now.h.fills)))
+    || (now.w.own !== was.w.own && !w && !(now.locked && (h || now.h.fills))) || (now.h.own !== was.h.own && !h && !(now.locked && (w || now.w.fills)));
+}
+/** What `n`, built from `s`, has now behind each of `words`, what was said to be set by hand on it: to compare with a later
+ *  reading, as a word already said says nothing of a second change (a size: sizeNow). One that cannot be read reads as nothing. `readText`: patch.ts's. */
+export function valuesOf(n: SceneNode, s: TreeNodeSpec, words: readonly string[], readText: (t: TextNode) => TextNow): Record<string, string> {
+  const out: Record<string, string> = {};
+  const over = n.type === "INSTANCE" && words.length ? overridden(n, s) || [] : [], below = new Map<string, SceneNode>([[n.id, n]]);
+  const add = (x: SceneNode): void => { below.set(x.id, x); if ("children" in x) x.children.forEach(add); };
+  if (over.length && "children" in n) { try { n.children.forEach(add); } catch { /* then those read as nothing */ } }
+  // One that reads mixed: run by run, or by the fields it is mixed from.
+  const field = (x: SceneNode, k: string, w: string): unknown => {
+    if (read(x, k) !== figma.mixed) return fieldOf(x, k);
+    const part = own(RUNS_BY, k) ? RUNS_BY[k] : undefined;
+    return x.type === "TEXT" && part !== undefined ? partMeans(readText(x), part) : (own(READ_BY, w) ? READ_BY[w] || [] : []).map((f) => fieldOf(x, f));
+  };
+  const inside = (id: string, k: string, w: string): unknown => {
+    const x = below.get(id);
+    return x ? x.type === "TEXT" && k === "styledTextSegments" ? (["font", "fills", "lists"] as const).map((f) => runsMean(readText(x), f)) : field(x, k, w) : null;
+  };
+  const valueOf = (w: string): unknown => {
+    if (n.type === "INSTANCE" && w.indexOf("property ") === 0) {
+      const now = n.componentProperties, keys = Object.keys(now), names = propNames(keys);
+      return keys.filter((k) => "property " + cut(names.get(k) || k) === w).map((k) => { const p = now[k]; return p ? [k, p.boundVariables && p.boundVariables.value ? p.boundVariables.value.id : p.value] : [k]; });
+    }
+    const part = n.type === "TEXT" && own(TYPE_BY, w) ? TYPE_BY[w] : undefined, paints = own(PAINTS_BY, w) ? PAINTS_BY[w] : undefined, style = paints ? read(n, paints[1]) : undefined;
+    return [
+      n.type === "TEXT" && w === "text style" ? n.getStyledTextSegments(["textStyleId"]).map((r) => [r.start, r.end, r.textStyleId]) : null,
+      n.type === "TEXT" && part !== undefined ? partMeans(readText(n), part) : paints ? (typeof style === "string" && style ? style : meaning(read(n, paints[0]))) : null,
+      (own(READ_BY, w) ? READ_BY[w] || [] : []).map((k) => field(n, k, w)), over.filter((o) => o.word === w).map((o) => [o.id, o.field, inside(o.id, o.field, w)]),
+    ];
+  };
+  for (const w of words) { try { out[w] = canonical(valueOf(w)); } catch { out[w] = ""; } }
+  return out;
+}
+/** Each prototype link, or annotation, `n` has, to compare with a later reading. */
+export function listOn(n: SceneNode, k: "reactions" | "annotations"): string[] {
+  try { const v = read(n, k); return Array.isArray(v) ? v.map(canonical) : []; } catch { return []; }
+}
+
+/** The hand edits of a text's type and colour that its first character has too. New words take that one's formatting, so
+ *  an edit on other words alone goes with them. */
+export function firstEdits(n: TextNode, s: TreeNodeSpec, styleOf: StyleOf, held?: HeldStyles): string[] {
+  try {
+    const at = n.characters.length ? n.getStyledTextSegments(["fills", "fillStyleId"])[0] : undefined;
+    const coloured = at ? paintsEdited(at.fills, typeof at.fillStyleId === "string" ? at.fillStyleId : "", s, true) : colourEdited(n, s);
+    return [...(coloured ? ["colour"] : []), ...typeEdits(n, s, styleOf, held, true)];
+  } catch { return []; }
 }
 
 const WORDS = "put the words it has now in the spec";

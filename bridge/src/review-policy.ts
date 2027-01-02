@@ -10,6 +10,7 @@
 //     `source`) — one change other layers follow;
 //   - it is a bulk change by rule (`patchWhere`, figma-plugin/src/rules.ts: `bulkByRule`);
 //   - it changes a layer the designer locked, or one inside a locked layer (`lockedLayers`, decision 27), whoever made it;
+//   - it adds an annotation (`annotate`, decision 28): everyone who can open the file reads it;
 //   - it deletes a layer this plugin session did not create (`existingDeletes`, decision 24): the one change the batch's
 //     put-back cannot undo (only the designer's Cmd-Z in Figma brings it back);
 //   - the existing layers changed since the designer's last approval, this batch included, exceed REVIEW_LAYER_LIMIT.
@@ -19,7 +20,8 @@
 // its preview), so a large change sent in chunks of 25 still stops at the chunk that crosses the line.
 //
 // The preview ("Preview on canvas") is offered for what is hard to judge from words: a source edit, a bulk change by
-// rule, a batch over the limit by itself. Not for a batch with a delete or a keyed re-send: those cannot be put back.
+// rule, a batch over the limit by itself. Not for a batch with a delete or a keyed re-send: those cannot be put back; nor
+// for one with an annotation: on the canvas everyone with the file can read it before the designer's Apply.
 
 /** The most existing layers that change between two of the designer's approvals before a write must wait. Fixed. */
 export const REVIEW_LAYER_LIMIT = 25;
@@ -34,6 +36,9 @@ export interface ReviewFacts {
   bulkByRule: boolean;
   /** how many locked layers it changes the values of (each once; the session's own included) */
   lockedLayers: number;
+  /** how many annotations it pins, and how many of its annotate ops repeat one the layer already has */
+  annotations: number;
+  repeated: number;
   /** how many layers this plugin session did not create its deletes take (each once; an instance is one layer) */
   existingDeletes: number;
   /** the existing layers it changes (see the header), each once */
@@ -57,6 +62,8 @@ export function reviewDecision(f: ReviewFacts): ReviewDecision {
   if (f.sourceEdits) reasons.push("it changes " + (f.sourceEdits === 1 ? "a variable, style or main component" : f.sourceEdits + " variables, styles or main components") + " that other layers follow");
   if (f.bulkByRule) reasons.push("it changes layers it picks by a rule");
   if (f.lockedLayers) reasons.push("it changes " + plural(f.lockedLayers, "locked layer"));
+  if (f.annotations) reasons.push("it adds " + plural(f.annotations, "annotation") + " that everyone with the file can read");
+  else if (f.repeated) reasons.push("it repeats " + plural(f.repeated, "annotation") + " " + (f.repeated === 1 ? "its layer already has" : "their layers already have"));
   if (f.existingDeletes) reasons.push("it deletes " + plural(f.existingDeletes, "existing layer") + " (only Undo in Figma brings " + (f.existingDeletes === 1 ? "it" : "them") + " back)");
   const total = f.sinceApproval + f.layers;
   if (total > REVIEW_LAYER_LIMIT) {
@@ -77,11 +84,13 @@ export interface PreviewFacts {
   /** it deletes a node, or a keyed createTree re-sends (and so may remove nodes): neither can be put back */
   deletes: boolean;
   keyedResend: boolean;
+  /** it has an `annotate` op */
+  annotates: boolean;
 }
 
 /** Whether the card offers "Preview on canvas". */
 export function previewOffered(f: PreviewFacts): boolean {
-  if (f.deletes || f.keyedResend) return false;
+  if (f.deletes || f.keyedResend || f.annotates) return false;
   return f.sourceEdits > 0 || f.bulkByRule || f.layers > REVIEW_LAYER_LIMIT;
 }
 

@@ -59,6 +59,7 @@ src/
                  (session.ts keeps the list of what it created)
   sources.ts     setVariable / setStyle and changes to a main component, and the dry run's writeImpact count
   variable-modes.ts  setVariableMode / clearVariableMode on a node
+  annotations.ts annotate: one annotation more on a layer, beside the ones it has
   reactions.ts   setReactions / setFlowStart / clearFlowStart: a layer's prototype interactions, a page's flow starts
   edits.ts       the "Allow edits" opt-in: off by default, saved per user in clientStorage
   review.ts      the designer's review: the card a write waits on, its preview, and the ticket the agent polls
@@ -89,7 +90,7 @@ nothing on the bridge can set it. The setting is saved per user for every file (
 Every applied or refused batch shows a Figma toast and a line in the window.
 
 **Review each change first** (on by default, saved the same way) holds a write that resolves against the file on a
-card at the top of the window; with it clear, a source edit, a bulk change by rule, a change to a locked layer, a
+card at the top of the window; with it clear, a source edit, a bulk change by rule, a change to a locked layer, a new annotation, a
 delete of a layer this session did not create, or one taking the layers changed since the last approval over 25 still
 waits (`bridge/src/review-policy.ts`). The card lists the change in plain words
 with old → new values, Show me, Details, **Apply**, **Reject** with a reason that goes back to the agent, and for a

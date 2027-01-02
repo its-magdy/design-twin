@@ -50,7 +50,7 @@ is the calling convention, spelled out under the diagram.
                          MCP front-end: interactive reads + the only WRITE path  — optional
   Claude Code ──MCP (stdio)──► figma-mcp [hosts persistent WS server] ⇄ ws ⇄ ui.html ⇄ code.js
           same reads as the CLI (inline, or to disk via writeToDisk:true) · figma_write (code → design,
-          19 typed ops plus the server's own `seedTokens`, dryRun preview, refused in read-only Dev Mode
+          20 typed ops plus the server's own `seedTokens`, dryRun preview, refused in read-only Dev Mode
           and while "Allow edits" is off)
 ```
 
@@ -477,12 +477,12 @@ our own `code.js` / `profiles/*.md` / skills. Our `build-screen` skill stays the
    Cmd-Z step (`commitUndo` before and after), except that Figma ends a step at each component property declared,
    edited or deleted (the call included); the batch still runs in op order, and the reply's `undoSteps` / `undoNote`
    say how many presses take it back (a new component still being built when a step ended is left hidden).
-   The op table (`bridge/src/commands.ts` `WRITE_OPS`, 19 ops) is read by all three places a write is checked —
+   The op table (`bridge/src/commands.ts` `WRITE_OPS`, 20 ops) is read by all three places a write is checked —
    the dry run, the plugin's wire check and `applyWrites` — and each spec shape has one pure check module the plugin
    bundle imports too: `createTree`'s tree spec (`tree-spec.ts`, with `tree-check.ts`; rows and fragments expanded
    first by `tree-expand.ts`; where it lands, `place-spec.ts`), `patch` (`patch-spec.ts`), `setVariable` / `setStyle` (`source-spec.ts`),
    `createVariables` / `createStyles` (`create-spec.ts`), the prototype ops `setReactions` / `setFlowStart` /
-   `clearFlowStart` (`reaction-spec.ts`), `patchWhere`'s rule (`rule-spec.ts`), `replaceWithInstance` (`swap-spec.ts`). What only the file can answer (names, fonts, pages and
+   `clearFlowStart` (`reaction-spec.ts`), `patchWhere`'s rule (`rule-spec.ts`), `replaceWithInstance` (`swap-spec.ts`), `annotate`'s text (`annotation-spec.ts`). What only the file can answer (names, fonts, pages and
    sections, a node's kind, a prototype's destinations) is resolved by the plugin before the first op runs (`tree-refs.ts`, `places.ts`, `patch.ts`,
    `sources.ts`, `creates.ts`, `reactions.ts`); a page or section a `createTree` asks to make is planned then, once for the batch, and
    made by the first op landing there, as a change the batch puts back on a failure.
@@ -615,7 +615,7 @@ our own `code.js` / `profiles/*.md` / skills. Our `build-screen` skill stays the
   A batch waits on a card in the window when **Review each change first** is ticked (on when never set, saved like
   Allow edits, set only from the window), or — whatever the box says — when it edits a source (a variable, a style, a
   main component or a layer inside one, by any op: `WRITE_OPS` `source`), is a bulk change by rule (`patchWhere`, recounted on Apply), changes a
-  locked layer or one inside it (spec decision 27), deletes a layer this session did not
+  locked layer or one inside it (spec decision 27), adds an annotation (spec decision 28), deletes a layer this session did not
   create (spec decision 24), or takes the existing layers changed since the last approval over 25
   (`bridge/src/review-policy.ts`, pure; layers this session created do not count). It waits once the batch has
   resolved and before anything touches the file. The card lists the batch in plain words with old → new values

@@ -12,24 +12,24 @@ import { keepsOldPaint, nodeChanged, type FakeNode, type FakeVariable, type Post
 import type { Case } from "./helpers.ts";
 import { treeWorld } from "./writes.ts";
 
-type World = Awaited<ReturnType<typeof treeWorld>>;
+export type World = Awaited<ReturnType<typeof treeWorld>>;
 type Spec = Record<string, unknown>;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 const kids = (n: FakeNode | undefined): readonly FakeNode[] => n?.children ?? [];
-const call = (n: FakeNode | undefined, m: string, ...args: unknown[]): unknown => { const f = n?.[m]; return typeof f === "function" ? (f as (...a: unknown[]) => unknown).apply(n, args) : undefined; };
+export const call = (n: FakeNode | undefined, m: string, ...args: unknown[]): unknown => { const f = n?.[m]; return typeof f === "function" ? (f as (...a: unknown[]) => unknown).apply(n, args) : undefined; };
 
-async function tick(until: () => boolean): Promise<void> {
+export async function tick(until: () => boolean): Promise<void> {
   for (let i = 0; i < 400 && !until(); i++) await new Promise((r) => setTimeout(r, 0));
 }
 /** A file nobody reviews but the case, its window's box clear: a small write applies at once. */
-async function reviewed(opts: Parameters<typeof treeWorld>[0] = {}): Promise<World> {
+export async function reviewed(opts: Parameters<typeof treeWorld>[0] = {}): Promise<World> {
   const w = await treeWorld({ kit: true, ...opts, extra: { reviewer: "real", clientStorage: { reviewWrites: false } } });
   w.figma.viewport = { scrollAndZoomIntoView: () => {} };
   return w;
 }
-const send = (w: World, ops: WriteOp[]): Promise<WriteResult> => w.api.applyWrites(ops.map((o) => ({ ...o })));
+export const send = (w: World, ops: WriteOp[]): Promise<WriteResult> => w.api.applyWrites(ops.map((o) => ({ ...o })));
 /** Send `ops` and wait for its card. */
-async function carded(w: World, ops: WriteOp[]) {
+export async function carded(w: World, ops: WriteOp[]) {
   const from = w.posted.length;
   const reply = send(w, ops);
   let done: WriteResult | undefined;
@@ -42,14 +42,14 @@ async function carded(w: World, ops: WriteOp[]) {
 /** The id the window has for `card` now: a card made anew has another (review.ts `shown`). */
 const showing = (w: World, card: PostedMessage): string => String([...w.posted].reverse().find((m) => m.type === "review" && String(m.id).startsWith(String(card.id)))?.id);
 /** Press a button of `card`, and wait until the plugin is done with it. */
-const press = async (w: World, card: PostedMessage, action: string): Promise<void> => {
+export const press = async (w: World, card: PostedMessage, action: string): Promise<void> => {
   await w.send({ type: "review-answer", id: showing(w, card), action });
   await new Promise((r) => setTimeout(r, 0));
   await tick(() => { const m = [...w.posted].reverse().find((x) => (x.type === "review-state" || x.type === "review-end") && String(x.id).startsWith(String(card.id))); return !!m && (m.type === "review-end" || m.state !== "busy"); });
 };
 const stateOf = (w: World): PostedMessage | undefined => [...w.posted].reverse().find((m) => m.type === "review-state");
 /** Preview `ops`, let the designer do `edit`, then Put back (or Reject). */
-async function previewed(w: World, ops: WriteOp[], edit: () => void | Promise<void>, finish = "put-back"): Promise<{ r: WriteResult; said: string[] }> {
+export async function previewed(w: World, ops: WriteOp[], edit: () => void | Promise<void>, finish = "put-back"): Promise<{ r: WriteResult; said: string[] }> {
   const { reply, card } = await carded(w, ops);
   if (card.previewable !== true) throw new Error("the card offers no preview");
   await press(w, card, "preview");
@@ -63,14 +63,14 @@ async function previewed(w: World, ops: WriteOp[], edit: () => void | Promise<vo
   if (!w.posted.some((m) => m.type === "review-end" && m.id === card.id)) await press(w, card, "reject");
   return { r: await reply, said: w.notified.slice(toasts) };
 }
-const solid = (hex: string): unknown[] => [{ type: "SOLID", color: { r: parseInt(hex.slice(1, 3), 16) / 255, g: parseInt(hex.slice(3, 5), 16) / 255, b: parseInt(hex.slice(5, 7), 16) / 255 } }];
-const hex = (n: FakeNode | undefined): string => {
+export const solid = (hex: string): unknown[] => [{ type: "SOLID", color: { r: parseInt(hex.slice(1, 3), 16) / 255, g: parseInt(hex.slice(3, 5), 16) / 255, b: parseInt(hex.slice(5, 7), 16) / 255 } }];
+export const hex = (n: FakeNode | undefined): string => {
   const p: unknown = Array.isArray(n?.fills) ? n.fills[0] : null;
   if (!isObj(p) || !isObj(p.color)) return Array.isArray(n?.fills) ? "none" : "mixed";
   return "#" + ["r", "g", "b"].map((k) => Math.round(Number((p.color as Record<string, unknown>)[k]) * 255).toString(16).padStart(2, "0")).join("");
 };
-const named = (w: World, name: string): FakeNode => { const n = w.alive().find((x) => x.name === name); if (!n) throw new Error("no layer '" + name + "'"); return n; };
-const rule = (name: string, set: Spec): WriteOp => ({ op: "patchWhere", where: { name }, scope: "file", set });
+export const named = (w: World, name: string): FakeNode => { const n = w.alive().find((x) => x.name === name); if (!n) throw new Error("no layer '" + name + "'"); return n; };
+export const rule = (name: string, set: Spec): WriteOp => ({ op: "patchWhere", where: { name }, scope: "file", set });
 
 /** Run `go` on a clock that moves 10 ms each time the plugin asks it; `at(n)` runs inside the n-th font load the update
  *  itself makes (not the ones made before the batch starts). Returns how many loads Figma was asked for, and those. */
@@ -274,7 +274,7 @@ export const cases: Case[] = [{
     const r = await send(w, [{ op: "createTree", tree: spec({ truncate: true, autoResize: "truncate" }) }]);
     const n = named(w, "Total");
     ok(`[KEEP-RESEND] truncation added: a new text with the old one's words and colour (${String(n.characters)}, ${hex(n)}; ${String(r.error)})`, r.ok && n !== t && n.characters === "Pay now" && hex(n) === "#ff0000");
-    ok(`[KEEP-RESEND] …said (${JSON.stringify(r.warnings)})`, (r.warnings ?? []).some((x) => /'Total' \(n:\d+\) was built anew \(`truncate` changed\) with the words “Pay now” and the colour the designer had given it by hand/.test(x)));
+    ok(`[KEEP-RESEND] …said (${JSON.stringify(r.warnings)})`, (r.warnings ?? []).some((x) => /tree\.children\[0\] \(n:\d+, `truncate` changed\): 'Total' is built anew; it keeps the words “Pay now” and the colour the designer gave it by hand$/.test(x)));
     const again = await send(w, [{ op: "createTree", tree: spec({ truncate: true, autoResize: "truncate" }) }]);
     ok("[KEEP-RESEND] …and still theirs at the next re-send", again.ok && again.applied[0]?.unchanged === true && n.characters === "Pay now");
     const runs = await send(w, [{ op: "createTree", tree: spec({ text: undefined, runs: [{ text: "Pay " }, { text: "nwo", font: { weight: "Bold" } }] }) }]);
@@ -976,7 +976,7 @@ export const cases: Case[] = [{
     call(named(w, "R"), "setRangeFills", 0, 2, solid("#00ff00"));
     const r = await send(w, [{ op: "createTree", tree: spec(20) }]);
     const colours = (): string => (call(named(w, "R"), "getStyledTextSegments", ["fills"]) as Array<{ characters: string; fills: unknown }>).map((s) => s.characters + ":" + hex({ fills: s.fills })).join("|");
-    ok(`[KEEP-RESEND] the font under runs changed: the green stays, and is said (${colours()}; ${JSON.stringify(r.warnings ?? r.error)})`, r.ok && colours() === "AB:#00ff00|CD:#0000ff" && (r.warnings ?? []).some((x) => /with the colour the designer had given it by hand/.test(x)));
+    ok(`[KEEP-RESEND] the font under runs changed: the green stays, and is said (${colours()}; ${JSON.stringify(r.warnings ?? r.error)})`, r.ok && colours() === "AB:#00ff00|CD:#0000ff" && (r.warnings ?? []).some((x) => /it keeps the colour the designer gave it by hand/.test(x)));
     const w2 = await reviewed({ rich: true });
     const one = (text: string, more: Spec = {}): Spec => ({ key: "k", name: "S", children: [{ name: "P", text, box: { w: 90, h: 20 }, ...more }] });
     await send(w2, [{ op: "createTree", tree: one("ABCD") }]);
@@ -2111,7 +2111,8 @@ export const cases: Case[] = [{
     await w3.send({ type: "set-review-writes", on: true });
     const { reply, card, from } = await carded(w3, [tree("New")]);
     let typed = false;
-    await timed(w3, () => press(w3, card, "apply"), (n) => { if (n === 3 && !typed) { typed = true; named(w3, "T35").characters = "Mine"; } });
+    // (The card closes as the batch starts, and the batch gives Figma turns before its first op: waited for until it is back.)
+    await timed(w3, async () => { await press(w3, card, "apply"); await tick(() => typed && stateOf(w3)?.state === "waiting"); }, (n) => { if (n === 3 && !typed) { typed = true; named(w3, "T35").characters = "Mine"; } });
     ok(`[RESEND-FONTS] a later text typed over partway: it stays, the rest goes back, the card is shown anew (${String(stateOf(w3)?.note)})`,
       typed && all(w3, "Old", { 35: "Mine" }) && stateOf(w3)?.state === "waiting" && w3.posted.slice(from).filter((m) => m.type === "review").length === 2);
     await press(w3, card, "reject");
@@ -2204,7 +2205,7 @@ export const cases: Case[] = [{
       call(t, "setRangeFills", 0, 2, solid(a)); call(t, "setRangeFills", 2, 4, solid(b));
       return { w, t };
     };
-    const carried = (r: WriteResult): boolean => (r.warnings ?? []).some((x) => /with the colour the designer had given it by hand/.test(x));
+    const carried = (r: WriteResult): boolean => (r.warnings ?? []).some((x) => /it keeps the colour the designer gave it by hand/.test(x));
     for (const [a, b, want] of [["#0000ff", "#0000ff", "ABCD:#0000ff"], ["#0000ff", "#00ff00", "AB:#0000ff|CD:#00ff00"]] as const) {
       const { w, t } = await recoloured(a, b);
       const r = await send(w, [{ op: "createTree", tree: spec(anew) }]);
@@ -2368,7 +2369,7 @@ export const cases: Case[] = [{
       const x = await approved(w, [{ op: "createTree", tree: holder(text(again)) }]);
       const want = "'Total' is built anew, and what was set by hand on it (" + lost + ") is lost";
       ok(`[CARD-LOSS] ${where}, ${what} set by hand: the card says it is lost (${JSON.stringify(x.lines)})`, x.r.ok && named(w, "Total") !== t && lossOf(x.lines) === want);
-      ok(`[CARD-LOSS] …and so does the reply (${said(x.r)})`, said(x.r).endsWith("what they had set by hand is not on it: " + lost));
+      ok(`[CARD-LOSS] …and so does the reply (${said(x.r)})`, said(x.r).endsWith("): " + want));
     }
     // A colour and words are carried over, and so is the name: nothing is lost, so the card warns of nothing.
     for (const [what, edit] of [
@@ -2384,7 +2385,7 @@ export const cases: Case[] = [{
       if (!t) throw new Error("no text");
       edit(t);
       const x = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text(again)] } }]);
-      ok(`[CARD-LOSS] ${what}: built anew with it, and the card warns of nothing (${JSON.stringify(x.lines)}; ${said(x.r)})`, x.r.ok && kids(named(w, "S"))[0] !== t && lossOf(x.lines) === "" && !/not on it/.test(said(x.r)));
+      ok(`[CARD-LOSS] ${what}: built anew with it, and the card warns of nothing (${JSON.stringify(x.lines)}; ${said(x.r)})`, x.r.ok && kids(named(w, "S"))[0] !== t && lossOf(x.lines) === "" && !/is lost/.test(said(x.r)));
     }
     // The new spec gives the text what the designer had set: the text built anew has it, so nothing is lost.
     {
@@ -2394,7 +2395,7 @@ export const cases: Case[] = [{
       t.fontSize = 20;
       t.lineHeight = { unit: "PIXELS", value: 30 };
       const x = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text({ ...again, font: { size: 20, lineHeight: { unit: "px", value: 30 } } })] } }]);
-      ok(`[CARD-LOSS] the spec now says what the designer had set: no warning (${JSON.stringify(x.lines)}; ${said(x.r)})`, x.r.ok && named(w, "Total") !== t && named(w, "Total").fontSize === 20 && lossOf(x.lines) === "" && !/not on it/.test(said(x.r)));
+      ok(`[CARD-LOSS] the spec now says what the designer had set: no warning (${JSON.stringify(x.lines)}; ${said(x.r)})`, x.r.ok && named(w, "Total") !== t && named(w, "Total").fontSize === 20 && lossOf(x.lines) === "" && !/is lost/.test(said(x.r)));
       // …but one of the two: only the other is lost.
       const v = await world();
       await approved(v, [{ op: "createTree", tree: { key: "k", name: "S", children: [text()] } }]);
@@ -2442,7 +2443,7 @@ export const cases: Case[] = [{
       const x = await approved(w, [{ op: "createTree", tree: rows(again) }]);
       const line = x.lines.find((l) => /is built anew/.test(l)) ?? "";
       ok(`[CARD-LOSS] seven texts built anew: five named, two counted (${line})`, x.r.ok && (line.match(/' is built anew, and what was set by hand on it \(font size\) is lost/g) ?? []).length === 5 && /; 2 more layers built anew lose what was set on them by hand/.test(line));
-      ok(`[CARD-LOSS] …and the reply names all seven (${(x.r.warnings ?? []).length})`, (x.r.warnings ?? []).filter((m) => /what they had set by hand is not on it: font size/.test(m)).length === 7);
+      ok(`[CARD-LOSS] …and the reply names all seven (${(x.r.warnings ?? []).length})`, (x.r.warnings ?? []).filter((m) => /what was set by hand on it \(font size\) is lost$/.test(m)).length === 7);
     }
     // An instance built anew (another component): what the designer set on it and inside it goes with the old one.
     for (const [what, edit, lost] of [
@@ -2459,7 +2460,7 @@ export const cases: Case[] = [{
       const x = await approved(w, [{ op: "createTree", tree: inst("Badge") }]);
       const want = lost ? "'Action' is built anew, and what was set by hand on it (" + lost + ") is lost" : "";
       ok(`[CARD-LOSS] an instance built anew, ${what}: ${lost ? "said on the card and in the reply" : "no warning"} (${JSON.stringify(x.lines)}; ${said(x.r)}; ${String(first.r.error ?? x.r.error ?? "")})`,
-        first.r.ok && x.r.ok && named(w, "Action") !== n && lossOf(x.lines) === want && (lost ? said(x.r).includes("what the designer had set by hand on the old one (" + lost + ") is not on it") : said(x.r) === ""));
+        first.r.ok && x.r.ok && named(w, "Action") !== n && lossOf(x.lines) === want && (lost ? said(x.r).endsWith("): " + want) : said(x.r) === ""));
     }
     // The instance's own look, overridden by hand (Figma lists the instance itself among its overrides): it goes too. Its
     // size and name are the spec's, and its opacity is read against the spec, so those listed alone say nothing.
@@ -2478,7 +2479,7 @@ export const cases: Case[] = [{
       const x = await approved(w, [{ op: "createTree", tree: inst("Badge") }]);
       const want = lost ? "'Action' is built anew, and what was set by hand on it (" + lost + ") is lost" : "";
       ok(`[CARD-LOSS] an instance built anew, ${what}: ${lost ? "said on the card and in the reply" : "no warning"} (${JSON.stringify(x.lines)}; ${said(x.r)}; ${String(first.r.error ?? x.r.error ?? "")})`,
-        first.r.ok && x.r.ok && named(w, "Action") !== n && lossOf(x.lines) === want && (lost ? said(x.r).includes("what the designer had set by hand on the old one (" + lost + ") is not on it") : said(x.r) === ""));
+        first.r.ok && x.r.ok && named(w, "Action") !== n && lossOf(x.lines) === want && (lost ? said(x.r).endsWith("): " + want) : said(x.r) === ""));
     }
     // A text in a text style the new spec no longer names (one of the causes of a text built anew): the style is looked
     // up from the text itself, so what was set by hand over it is still told.
@@ -2498,7 +2499,7 @@ export const cases: Case[] = [{
       const x = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [plainAgain()] } }]);
       const want = lost ? "'Total' is built anew, and what was set by hand on it (" + lost + ") is lost" : "";
       ok(`[CARD-LOSS] a styled text whose style the new spec drops, ${what}: ${lost ? "the card says it is lost" : "no warning"} (${JSON.stringify(x.lines)}; ${said(x.r)}; ${String(first.r.error ?? x.r.error ?? "")})`,
-        first.r.ok && x.r.ok && named(w, "Total") !== t && lossOf(x.lines) === want && (lost ? said(x.r).endsWith("what they had set by hand is not on it: " + lost) : !/not on it/.test(said(x.r))));
+        first.r.ok && x.r.ok && named(w, "Total") !== t && lossOf(x.lines) === want && (lost ? said(x.r).endsWith("): " + want) : !/is lost/.test(said(x.r))));
     }
     // Everything else a designer sets on a text by hand, each alone. `spec`: what the text is built with; `next`: what the
     // re-send adds to it (it always adds truncation, which builds the text anew).
@@ -2532,7 +2533,7 @@ export const cases: Case[] = [{
       const x = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text({ ...spec, ...again, ...next })] } }]);
       const want = lost ? "'Total' is built anew, and what was set by hand on it (" + lost + ") is lost" : "";
       ok(`[CARD-LOSS] a text built anew, ${what} set by hand: ${lost ? "the card says it is lost" : "no warning"} (${JSON.stringify(x.lines)}; ${said(x.r)}; ${String(first.r.error ?? x.r.error ?? "")})`,
-        first.r.ok && x.r.ok && named(w, "Total") !== t && lossOf(x.lines) === want && (lost ? said(x.r).endsWith("what they had set by hand is not on it: " + lost) : !/not on it/.test(said(x.r))));
+        first.r.ok && x.r.ok && named(w, "Total") !== t && lossOf(x.lines) === want && (lost ? said(x.r).endsWith("): " + want) : !/is lost/.test(said(x.r))));
     }
     // A frame the new spec makes another kind of layer goes whole: what was set by hand on it, each by name, and every
     // layer inside it that was changed, whatever was changed on it.
@@ -2571,7 +2572,7 @@ export const cases: Case[] = [{
       const name = lost.includes("name") ? "Panel" : "Box";
       const want = where ? "'" + name + "' is built anew, and what was set by hand " + where + " is lost" : "";
       ok(`[CARD-LOSS] a frame built anew as a text, ${what} set by hand: ${where ? "the card says it is lost" : "no warning"} (${JSON.stringify(x.lines)}; ${said(x.r)}; ${String(first.r.error ?? x.r.error ?? "")})`,
-        first.r.ok && x.r.ok && lossOf(x.lines) === want && (where ? /what the designer had set by hand on /.test(said(x.r)) : said(x.r) === ""));
+        first.r.ok && x.r.ok && lossOf(x.lines) === want && (where ? said(x.r).endsWith("): " + want) : said(x.r) === ""));
     }
     // Prototype links go with a layer built anew whoever made them: no spec makes them, and nothing recorded says whether
     // the designer drew one or a setReactions op set it. So the card never calls one set by hand: it says the links are
@@ -2591,7 +2592,7 @@ export const cases: Case[] = [{
         const x = await approved(w, [{ op: "createTree", tree: { key: "k", name: "S", children: [text(again)] } }]);
         ok(`[CARD-LOSS] a text built anew with a prototype link ${by} made: the card says the links are not made again, and nothing of it is called set by hand (${JSON.stringify(x.lines)}; ${said(x.r)}; ${String(first.r.error ?? x.r.error ?? "")})`,
           first.r.ok && linked && had && x.r.ok && named(w, "Total") !== t && anew(x.lines).includes("'Total' is built anew, and the prototype links on it are not made again, whoever made them")
-          && lossOf(x.lines) === "" && !/by hand/.test(anew(x.lines)) && !/by hand/.test(said(x.r)) && said(x.r).endsWith("was built anew (`truncate` changed), and the prototype links on the old one are not on it, whoever made them: send them again with `setReactions`"));
+          && lossOf(x.lines) === "" && !/by hand/.test(anew(x.lines)) && !/by hand/.test(said(x.r)) && said(x.r).endsWith(", `truncate` changed): 'Total' is built anew, and the prototype links on it are not made again, whoever made them (send them again with `setReactions`)") && x.r.applied[0]?.rebuilt?.[String(t.id)] === named(w, "Total").id);
         // …with a hand edit beside it: the edit is what was set by hand, the links are said apart
         const v = await world();
         await approved(v, [{ op: "createTree", tree: { key: "k", name: "S", children: [text()] } }]);
@@ -2601,7 +2602,7 @@ export const cases: Case[] = [{
         ok(`[CARD-LOSS] …and with a stroke set by hand beside it: only the stroke is called set by hand (${JSON.stringify(y.lines)}; ${said(y.r)})`,
           linked2 && y.r.ok && anew(y.lines).includes("'Total' is built anew, and what was set by hand on it (stroke) is lost; the prototype links on it are not made again, whoever made them")
           && lossOf(y.lines) === "'Total' is built anew, and what was set by hand on it (stroke) is lost"
-          && said(y.r).endsWith("what they had set by hand is not on it: stroke; the prototype links on the old one are not on it, whoever made them: send them again with `setReactions`"));
+          && said(y.r).endsWith("what was set by hand on it (stroke) is lost; the prototype links on it are not made again, whoever made them (send them again with `setReactions`)"));
         // on a frame built anew as a text, and on the text in it: the layer inside is not counted as changed by hand
         const u = await world();
         const made = await approved(u, [{ op: "createTree", tree: boxed() }]);
@@ -2609,7 +2610,7 @@ export const cases: Case[] = [{
         const z = await approved(u, [{ op: "createTree", tree: asText }]);
         ok(`[CARD-LOSS] a frame built anew as a text, a prototype link ${by} made on it and on the text in it: said for both, neither called set by hand (${JSON.stringify(z.lines)}; ${said(z.r)}; ${String(made.r.error ?? z.r.error ?? "")})`,
           made.r.ok && linked3 && z.r.ok && anew(z.lines).includes("'Box' is built anew, and the prototype links on it and on 1 layer inside it are not made again, whoever made them")
-          && lossOf(z.lines) === "" && !/by hand/.test(anew(z.lines)) && !/by hand/.test(said(z.r)) && said(z.r).endsWith(", and the prototype links on the old one and on 1 layer inside the old one are not on it, whoever made them: send them again with `setReactions`"));
+          && lossOf(z.lines) === "" && !/by hand/.test(anew(z.lines)) && !/by hand/.test(said(z.r)) && said(z.r).endsWith(", and the prototype links on it and on 1 layer inside it are not made again, whoever made them (send them again with `setReactions`)"));
       }
       // No link at all: nothing is said of links (the frame and the text loops above check the untouched layers whole).
       const w = await world();

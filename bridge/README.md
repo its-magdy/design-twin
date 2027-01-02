@@ -1224,7 +1224,7 @@ Tools (16): `figma_status`, `figma_list_clients`, `figma_whoami`, `figma_get_sel
 `figma_list_pages`, `figma_list_children`, `figma_export_full`, `figma_export_design_system`, `figma_export_selection`, `figma_export_url`,
 `figma_screenshot` (an on-demand PNG of ONE node — the single-node visual-validation counterpart to the
 export tools' whole-frame reference PNG; see `--screenshot` above),
-`figma_write` (batch of safe ops — createTree (a whole screen in one op, a copy of one with only its differences, rows of instances, named fragments; or a component, or a set of variants from a table, used by name later and updated in place when sent again) / patch (change an existing node by id) / patchWhere (the same patch on every layer a rule matches) / move / delete / replaceWithInstance (a hand-built copy of a component swapped for an instance of it) / setVariable / setStyle (change a local variable or style once, and everything using it follows) / createVariables / createStyles (a design system from nothing: a table of variables or styles in one op, updated in place when sent again) / seedTokens (those tables read from the project's token file on disk) / createFrame / createText / setFill / setText / setVariableMode / clearVariableMode / setReactions / setFlowStart / clearFlowStart (a prototype: what a layer does when tapped, and where a flow starts); **no arbitrary code
+`figma_write` (batch of safe ops — createTree (a whole screen in one op, a copy of one with only its differences, rows of instances, named fragments; or a component, or a set of variants from a table, used by name later and updated in place when sent again) / patch (change an existing node by id) / patchWhere (the same patch on every layer a rule matches) / move / delete / replaceWithInstance (a hand-built copy of a component swapped for an instance of it) / setVariable / setStyle (change a local variable or style once, and everything using it follows) / createVariables / createStyles (a design system from nothing: a table of variables or styles in one op, updated in place when sent again) / seedTokens (those tables read from the project's token file on disk) / createFrame / createText / setFill / setText / setVariableMode / clearVariableMode / setReactions / setFlowStart / clearFlowStart (a prototype: what a layer does when tapped, and where a flow starts) / annotate (one more annotation on a layer); **no arbitrary code
 execution**, unlike some community servers; a `fill` / `color` must be a hex colour — `#rgb`, `#rgba`,
 `#rrggbb` or `#rrggbbaa` with the `#`, never a name like `red` — and anything else is refused (by the
 schema here, and by the plugin for a write from another client) instead of painted as a wrong colour; `dryRun: true` returns a preview of what each op would
@@ -1277,6 +1277,7 @@ the current page):
 | `setReactions` | `nodeId`, `reactions` (the layer's prototype interactions in the read export's form, below) | — |
 | `setFlowStart` | `nodeId` (a frame at the top of its page or in a section), `name` (the flow's) | — |
 | `clearFlowStart` | `nodeId` | — |
+| `annotate` | `nodeId` (a layer), `text` (at most 1,000 characters, below) | — |
 | `createTree` | `tree` (one nested node spec, below), or `treeFile` (a path to the same spec as a JSON file) | `page` (a page's exact name or id; the current page when absent), `section` (a section's exact name on that page, or its id: with no `page`, on whichever page holds it), `createPage` / `createSection` (`true`: make the page or section when the file has none of that name; below), `bind` (`true`: the spec's raw values bound to the file's variables, text styles and paint and effect styles, below) |
 | `patch` | `nodeId`, `set` (the fields to change, below) | — |
 | `patchWhere` | `where` (a rule: `text`, `fill`, `variable`, `instanceOf`, `name`; every one given must hold), `set` (as a patch's) | `scope` (`"selection"`, `"page"` — the current page, the default — `"file"`, or page names or ids), `token` (the dry run's, needed above 25 matches; below) |
@@ -1365,6 +1366,12 @@ a batch that fails; a destination the same batch deletes, moves or drops from a 
 flow ops of one batch are checked in order against each other. Not written yet, each refused by name:
 variable, conditional and media actions, and media triggers. A frame's overlay settings (position, background) are
 read-only to plugins in Figma's API. The full grammar is in the skill's `references/prototype.md`.
+
+`annotate` adds one Figma annotation to a layer, a design question for example. The annotations already on it stay as they
+are; a text it has already is not added again (`unchanged` in the reply, which also counts the layer's `annotations`).
+Everyone who can open the file can read it, so it always waits for the designer's review, and the card shows the whole
+text. It is plain text: markdown signs are kept as typed. A group, a section or a boolean operation has no annotations in
+Figma, and is refused. A put-back removes only the annotation it added. It sets no category, and changes or removes none.
 
 `createTree` creates a whole screen in one op. `tree` is the root frame, written the way the read export writes a
 node: the same field names and values, defaults left out, no ids and no parent references. A node is a `FRAME`, a
@@ -1569,25 +1576,33 @@ same key comes back and the result is still in the file, it is updated instead o
   instance's dropped property, name or size), is built anew in the old one's place, which is removed. A text built anew
   takes over the words, colour and name the designer gave the old one by hand, unless the new spec changes them, and
   `warnings` says so. Nothing else set by hand is carried over to a layer built anew, so each such edit is named, on the
-  review card the designer approves and in `warnings`: "'Total' is built anew, and what was set by hand on it (font size
+  review card the designer approves, in `warnings` and, in the same words, in the dry run's step `warnings`: "'Total' is built anew, and what was set by hand on it (font size
   and line height) is lost". Named for a text: its font, size, line height, letter spacing, letter case, underline or
   strikethrough, text style (also one the new spec no longer names), link, list, paragraph spacing and alignment, on
   the whole text or a part of it; for a text and a frame: stroke, effects, size, truncation, rotation, constraints,
   blend mode, opacity and visibility; for a frame also its fill, corner radius, auto-layout (gap and
   padding included) and clipping; for an instance: what was overridden inside it and on the instance itself (its own
-  fill, stroke, effects, corners), its size where the spec gives one, and its opacity. Prototype links go with a text
+  fill, stroke, effects, corners), each component property with another value than the spec (or, left out of it, the
+  component's default) gives it ("property 'Label'"), its size where the spec gives one, and its opacity. Prototype links go with a text
   or a frame built anew whoever made them, the designer or a `setReactions` op, so they are not called set by hand:
   the card says "the prototype links on it are not made again, whoever made them", and `warnings` says to send them
-  again with `setReactions`. A frame that becomes another
+  again with `setReactions` (the reply's `rebuilt` gives the new id of each layer `warnings` names, by its old one). The
+  annotations on a layer built anew go with it and are said the same way (`annotate` pins them again); not those on a
+  layer inside an instance, a drawing or a copy. A frame that becomes another
   kind of layer goes with its layers: the card counts each layer inside it that has any of these changed ("and on 2
   layers inside it"). An edit the new spec sets to the same value is not named, nor is anything on a layer updated in
   place. A card that builds many layers anew names the first five and counts the rest; `warnings` has them all. Not
   read: hand edits to the layers of a drawing (`svg`) or of a copy (`clone`), which have no spec of their own to be
-  held to; a layer's place and order in its frame; a text's stroke side when the spec gives no `align`; layout grids
-  and export settings. Not offered: the dry run does not carry these sentences (the card and the applied reply do); a
-  re-send gives no list of every layer edited by hand, only those whose edit it would lose or that refuse it; and a
-  `patch` still cannot set a text's `font` (use a text style, or re-send the spec). New `runs` over words they edited,
-  or new words over a text they coloured in part, are refused;
+  held to; an instance swapped for another component; a variable font's axis changed alone (Figma gives every axis on each
+  read, set or not); a layer's place and order in its frame; a text's stroke side when the spec gives no `align`; layout grids
+  and export settings. The reply and the dry run also list every layer that is other than the spec it was last built from,
+  by hand or by a `patch` of yours, in `handEdits: {layers: [{id, name, keeps?, replaces?, loses?}], notRead}`: what was changed, in
+  the card's words, by what the write does with it (`keeps` it, `replaces` it with the new spec's value, or `loses` it: the
+  layer goes, or new words leave a word's formatting no place). An instance's `props` are set whole, so one changed by
+  hand is replaced when any of them changes. A name past 40 characters is cut. A change the new spec makes too is not listed, nor one on
+  a component set's own frame; with none there is no `handEdits`. Two can be listed though nobody touched them: a frame with
+  no size in either spec, as "size", once its auto-layout is dropped; an instance whose set has another default variant now. New `runs`
+  over words they edited, or new words over a text they coloured in part, are refused;
 - a frame whose children change order is reordered, and a layer the designer added inside keeps its place;
 - a layer moved into another frame of the result since the last send, which the spec still has where it was: if it, or a
   layer in it, was changed by hand, the batch is refused, and the error gives the `move` that puts it back (send that in
@@ -1604,11 +1619,14 @@ same key comes back and the result is still in the file, it is updated instead o
 
 Removals run last, with the batch's deletes; a node to be removed that holds a layer this key did not build refuses
 the batch (move the layer out, or keep the node in the spec). So does one that someone moves another layer of the same
-result into while the batch runs, a layer the batch has just built included: nothing is removed. Everything else is put back like any op's (as far as it can be) if the batch
+result into while the batch runs, a layer the batch has just built included: nothing is removed. And so does one the
+designer changes by hand while a batch that did not wait for review runs, a second change of the same thing, a prototype
+link or an annotation included: the error names the layer and the change, and the spec sent again carries it over or says it
+(but for a link or an annotation on a layer the spec drops, which goes with it). (On a layer that stays, such a change can be overwritten.) Everything else is put back like any op's (as far as it can be) if the batch
 fails, and the update is one Cmd-Z step. `page` and `section` must be left out or name the page and section the result is in (an update never moves it, nor makes a page or section). One key may appear
 once per batch. If the result was deleted, the key builds a new one.
 
-The reply lists only what changed: `{id, key, changed: [{id, handle?, fields}], created, removed, reordered, handles}`
+The reply lists only what changed: `{id, key, changed: [{id, handle?, fields}], created, removed, reordered, handles, rebuilt, handEdits}`
 (each part only when there is any; `handles` only for nodes built now or newly given a handle), or
 `{id, key, unchanged: true}` when the spec is the one sent last time. A fix round of one text is a reply of about 25
 tokens.
@@ -1621,6 +1639,7 @@ names them, and only the fields given change; each is checked with the rule the 
 | `name`, `hidden` | the layer name; `hidden: true` hides it, `false` shows it |
 | `opacity` | 0 to 1 |
 | `text`, `styles` | a TEXT's characters; `{text: style}` sets its text style; `{fill: style}` / `{stroke: style}` a paint style over the node's paints / strokes; `{effect: style}` an effect style over its effects (each by exact name, key or id) |
+| `font` | a TEXT's font in place, as in a tree spec but for `color` (use `fills`): each field given is set on the whole text, and one left out stays as it is, run by run (a bold word, a link; its variable-font axes, not under another family; under a new weight all but `wght`, and but the slant or width when the old or new style name says one, as in "Bold Italic" or "Condensed"). `case: "original"`, `decoration: "none"` and `valign: "top"` turn those off. On a text in a text style (or with a part in one) only `align` and `valign` are taken: anything else would take it out of its style, so it is refused. A font the file lacks is refused before anything changes, and in the dry run; when it leaves out the `family` or `weight` and an earlier op of the batch can change that on the same text (a rule counts whatever it matches), it is looked up as its op runs, and the batch is put back if it is missing |
 | `runs` | a TEXT's characters in styled runs, as in a tree spec: the text is replaced whole, each run over the formatting its first character has now (or its text style), a link or list a run leaves out cleared; put back run by run if a later op fails |
 | `autoResize` | a TEXT: `width_and_height` \| `height` \| `truncate` \| `none` |
 | `fills` | `[{type: "solid", color, opacity?, tokens?: {color: variable}}]`, replacing the paints (`[]` for none) |
@@ -1637,7 +1656,7 @@ Before anything runs, the plugin checks that the node exists and has each field 
 frame, a gap on a frame without auto-layout, `fill` in a parent without auto-layout are refused by name), that every
 variable, text style, property and variant value resolves exactly as in a tree spec (a library variable named in a
 patch is imported only once the whole batch resolved), and that the fonts a text change needs load. Any other field
-(`font`, `x`, `children`, …) is refused by name. The reply is `{id}` per patch (with `unbound` when raw colours,
+(`type`, `x`, `children`, …) is refused by name. The reply is `{id}` per patch (with `unbound` when raw colours,
 spacing, radii, stroke weights or effects were set where a variable could stand). The dry run shows one row per field
 (`fields: [{field, to}]`) and the change in one sentence.
 
@@ -1982,6 +2001,7 @@ resolves against the file then waits on a card in the window instead of running.
 - is a bulk change by rule (`patchWhere`); on Apply its matches are counted again, and the batch is refused when they
   are not the ones the card showed;
 - changes a locked layer, or one inside a locked layer: the card's first line names them;
+- adds an annotation (`annotate`);
 - deletes a layer this plugin session did not create (with everything inside it): only the designer's Undo in Figma
   brings it back, so the card says how many layers go and how many are theirs;
 - takes the existing layers changed since the designer's last approval over **25** (patched, moved, deleted or changed by a keyed re-send — a delete counts every layer it takes — plus the
@@ -1993,7 +2013,7 @@ The card lists the batch in plain words with old → new values ("30 layers: rad
 many layers a keyed re-send removes, says why it waited, and has **Show me** per line, **Details** (the dry run's
 sentences), **Apply**, and **Reject** with an optional reason. For a source edit, a `patchWhere` or a batch
 that changes more than 25 existing layers it also offers **Preview on canvas** (not with a delete or a keyed re-send,
-which cannot be put back), with a picture of the screens before and after: the batch is applied for real (everyone in the file sees it), then **Keep** leaves it applied and
+which cannot be put back, nor with an annotation, which everyone could then read), with a picture of the screens before and after: the batch is applied for real (everyone in the file sees it), then **Keep** leaves it applied and
 **Put back** restores it (that leaves two undo entries). It restores only what still is as the preview left it: words, a
 colour, a width, a section side or anything else the designer changed while the preview was up stays as they made it, which
 ends the review, and the window and the agent's reply both name what was kept; a preview left up when the plugin window closes cannot be put

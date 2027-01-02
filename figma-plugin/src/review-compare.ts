@@ -8,6 +8,7 @@
 // A lock on a layer it changes, or above it, is one of its fields: the card names it (locks.ts). A layer
 // that goes (a delete, a swap, a re-send's removals) is read with everything below it. Reads only, and
 // never throws.
+import { isNoted } from "./annotations";
 import { linksToSwapped } from "./swaps";
 import type { WriteOp } from "../../bridge/src/commands.ts";
 import type { ResolvedTargets } from "./review-reads";
@@ -328,6 +329,9 @@ export async function fileValues(list: readonly WriteOp[], t: ResolvedTargets): 
     if (mode) layer(i, mode.node, () => ({ main: main(mode.node), lock: lockOf(mode.node), mode: (mode.node.explicitVariableModes || {})[mode.collection.id] }));
     const proto = t.protos.get(i);
     if (proto) layer(i, proto.node, () => (proto.kind === "reactions" ? { main: main(proto.node), lock: lockOf(proto.node), reactions: proto.node.reactions } : { flow: proto.page.flowStartingPoints.filter((f) => f.nodeId === proto.node.id).map((f) => f.name) }));
+    // (Another annotation on it is not the op's: both stay.)
+    const note = t.notes.get(i);
+    if (note) layer(i, note.node, () => ({ main: main(note.node), lock: lockOf(note.node), noted: isNoted(note.node, note.text) }));
     const move = t.moves.get(i);
     if (move) layer(i, move.node, () => ({ ...where(move.node), into: inDocument(move.parent) ? main(move.parent) : null }));
     // A place among others is said by its number: what is there has to be what the card was made from. (On the frame it goes

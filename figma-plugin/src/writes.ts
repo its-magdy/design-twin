@@ -7,22 +7,24 @@ import { EDITS_OFF_MESSAGE, reviewLines, waitingMessage, writeOpError, type Appl
 import { cardLines } from "../../bridge/src/review-card.ts";
 import { checkPatch, isPatchSet } from "../../bridge/src/patch-spec.ts";
 import { takeRunWarnings } from "./text-runs";
+import { notesApart } from "../../bridge/src/annotation-spec.ts";
 import { previewOffered, reviewDecision } from "../../bridge/src/review-policy.ts";
 import { editsAllowed, editsAllowedNow } from "./edits";
 import { countUnreviewed, layersSinceApproval, openCard, outcomeOf, rememberWrite, reviewWrites, waitingTicket, type Card, type CardView, type PutBack, type Stale } from "./review";
 import { feedNow, feedOverran, touchedSince, watchToo } from "./change-feed";
 import { removeVariant } from "./variant-names";
-import { asLeft, guardWith, joined, layersMoved, ShownChanged, startOp, stillAsShown, stillGoing, stillMains, UNREADABLE, watchSides } from "./card-guard";
+import { asLeft, guarded, guardWith, joined, layersMoved, ShownChanged, startOp, stillAsShown, stillGoing, stillMains, UNREADABLE, watchSides } from "./card-guard";
 import { changedSince, fileValues, type FileValues } from "./review-compare";
 import { readBatch, SHOW_CAP } from "./review-reads";
 import { queueWork } from "./state";
 import { toast } from "./toast";
 import { applyMode, resolveModeOps, type ModeTarget } from "./variable-modes";
+import { applyNote, isNoted, resolveNoteOps, type NoteTarget } from "./annotations";
 import { applyFlow, applyReactions, destinationIds, resolvePrototypeOps, type ProtoTarget } from "./reactions";
 import { buildTree, resolveTreeOps, treeGone, type TreeTarget } from "./tree";
 import { destGone, intoLockedProblems, makeDest, pageHolding } from "./places";
 import { guardLocks, refuseIntoLocked, stillUnlocked } from "./locks";
-import { applyUpdate, checkRemoval, removalCount, removalsOf, resolveKeyed, touchedBy } from "./keyed";
+import { applyUpdate, checkRemoval, removalCount, removalsOf, resolveKeyed, stillAsPlanned, touchedBy } from "./keyed";
 import { countPropertySteps, fileChanged, orphanWarnings, propertyCalls, propertyUndoSteps, removeDefs } from "./component-build";
 import { fontReady, loadFontOrThrow } from "./fonts";
 import { applyPatch, changesBefore, keepText, resolvePatchOps, restoring, type PatchTarget } from "./patch";
@@ -34,7 +36,7 @@ import { applyCreates, CreateFailed, isCreateOp, resolveCreateOps, updatedSource
 import { setBatchPlan } from "./batch-plan";
 import { bindTreeOps } from "./bind";
 import { applyDelete, applyMove, checkDelete, checkDeleteLimit, existingDeleteCount, idsDeletedWith, mainRemovedWith, nestedDeletes, nestedNow, nodesBelow, resolveStructureOps, type DeleteTarget, type MoveTarget } from "./structure";
-import { asideOf, backLine, batchRefusal, countChanges, goneSentence, hasLanded, keptLine, landedResult, landedText, leftSomething, letGo, mergeLanded, newRestorePass, notQuite, refusalReason, restoreChanges, restoredRows, RestoreStopped, staying, textsOf, type Change, type Landed, type Note, type OpProblem } from "./write-batch";
+import { asideOf, backLine, batchRefusal, countChanges, goneSentence, hasLanded, keptLine, landedResult, landedText, leftSomething, letGo, mergeLanded, newRestorePass, notQuite, opSaid, refusalReason, restoreChanges, restoredRows, RestoreStopped, staying, textsOf, type Change, type Landed, type Note, type OpProblem } from "./write-batch";
 import type { WritesMsg } from "./messages";
 import { checkImages, makeImages, setBatchImages, type MadeImage } from "./images";
 import { imageTableError, type ImageTable } from "../../bridge/src/image-spec.ts";
@@ -108,7 +110,7 @@ function consent(): void {
 // resolvePatchOps), a move's node and new parent (structure.ts).
 interface Resolved {
   mode?: ModeTarget | undefined; proto?: ProtoTarget | undefined; tree?: TreeTarget | undefined; patch?: PatchTarget | undefined; move?: MoveTarget | undefined;
-  variable?: VariableTarget | undefined; style?: StyleTarget | undefined; rule?: RuleTarget | undefined; swap?: SwapTarget | undefined;
+  variable?: VariableTarget | undefined; style?: StyleTarget | undefined; rule?: RuleTarget | undefined; swap?: SwapTarget | undefined; note?: NoteTarget | undefined;
 }
 
 /** A node an op just created, as a Change whose undo removes it. */
@@ -143,7 +145,7 @@ async function reachOf(op: WriteOp, r: Resolved, mayGoBack: boolean): Promise<Re
 
 // Every op that changes the file pushes the Change it made onto `changes` (a node created, a value overwritten, a mode
 // set, a tree built, a node moved), so a later failure can undo all of them.
-async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variable, style, rule, swap }: Resolved, changes: Change[]): Promise<AppliedWrite> {
+async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variable, style, rule, swap, note }: Resolved, changes: Change[]): Promise<AppliedWrite> {
   switch (op.op) {
     case "createFrame": {
       const parent = await resolveParent(op.parentId); // before createFrame — no orphan on a bad parent
@@ -314,6 +316,16 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
       asLeft(proto.node);
       changes.push(change);
       return change.applied;
+    }
+    // Resolved up front: the layer exists and can have annotations (annotations.ts).
+    case "annotate": {
+      if (!note) throw new Error("annotate: the op was not resolved before the batch ran");
+      consent();
+      stillAsShown(note.node);
+      if (!isNoted(note.node, note.text)) stillUnlocked(note.node); // one it has already changes nothing
+      const applied = applyNote(note, changes);
+      asLeft(note.node);
+      return applied;
     }
     // Resolved up front: its page exists, its fonts are loaded and its names resolved, so the build makes every node
     // without an await; only setting text styles awaits, and consent is checked after each (tree.ts buildTree). The
@@ -675,6 +687,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     setBatchPlan(creates.plan);
     const modes = await resolveModeOps(list);
     const protos = await resolvePrototypeOps(list);
+    const notes = await resolveNoteOps(list);
     // A `bind: true` spec is bound to the file's variables and text styles (and what the create tables make) first: the
     // bound spec is what resolves, builds and, for a keyed re-send, is compared with the last one (bind.ts).
     const trees = await resolveTreeOps(list, await bindTreeOps(list, creates));
@@ -690,12 +703,12 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     const swaps = await resolveSwapOps(list);
     // A new layer into a locked parent or section (locks.ts); an update in place lands nowhere.
     const locked = await intoLockedProblems(list, (i) => { const t = trees.targets.get(i); return t && !t.update && !keyed.problems.some((p) => p.index === i) ? t.dest : null; });
-    const problems = [...swaps.problems, ...locked, ...imgs.problems, ...creates.problems, ...modes.problems, ...protos.problems, ...trees.problems, ...keyed.problems, ...patches.problems, ...rules.problems, ...structure.problems, ...sources.problems, ...deleteConflicts(list, structure.deletes, structure.moves, protos.targets), ...nestedDeletes(list, structure.deletes, structure.moves),
+    const problems = [...swaps.problems, ...locked, ...imgs.problems, ...creates.problems, ...modes.problems, ...protos.problems, ...notes.problems, ...trees.problems, ...keyed.problems, ...patches.problems, ...rules.problems, ...structure.problems, ...sources.problems, ...deleteConflicts(list, structure.deletes, structure.moves, protos.targets), ...nestedDeletes(list, structure.deletes, structure.moves),
       ...removalConflicts(list, trees.targets, structure.moves, protos.targets), ...moveConflicts(list, protos.targets, structure.moves), ...keyedDeleteConflicts(trees.targets, structure.deletes, structure.moves), ...sectionDeleteConflicts(trees.targets, structure.deletes, structure.moves),
       ...ruleConflicts(rules.targets, trees.targets, structure.deletes, structure.moves)].sort((a, b) => a.index - b.index);
-    return { creates, modes, protos, trees, patches, rules, structure, sources, swaps, problems };
+    return { creates, modes, protos, notes, trees, patches, rules, structure, sources, swaps, problems };
   };
-  const { creates, modes, protos, trees, patches, rules, structure, sources, swaps, problems } = await resolveBatch();
+  const { creates, modes, protos, notes, trees, patches, rules, structure, sources, swaps, problems } = await resolveBatch();
   const firstProblem = problems[0];
   if (firstProblem) {
     // Approved (or previewed) after a wait: the designer may have changed the file while the card was up, so the batch
@@ -715,13 +728,14 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   // now (resolveRuleOps with the card's tokens), and a batch whose matches drifted from the card's was refused above.
   // The designer's review (review.ts, spec decision 18): decided here, once the whole batch resolved (a batch that would
   // be refused never puts a card up) and before anything touches the file (the images and library imports below included).
-  const targets = { trees: trees.targets, patches: patches.targets, rules: rules.targets, modes: modes.targets, protos: protos.targets, moves: structure.moves, deletes: structure.deletes, variables: sources.variables, styles: sources.styles, creates, swaps: swaps.targets };
+  const targets = { trees: trees.targets, patches: patches.targets, rules: rules.targets, modes: modes.targets, protos: protos.targets, notes: notes.targets, moves: structure.moves, deletes: structure.deletes, variables: sources.variables, styles: sources.styles, creates, swaps: swaps.targets };
   const bulkByRule = rules.targets.size > 0;
   /** The batch as a card shows it, read from the file as it is now, and whether it waits. */
   const readCard = async (): Promise<{ view: CardView; wait: boolean; locks: ReadonlySet<string> }> => {
     const reads = await readBatch(list, targets);
     out.layers = reads.layers;
-    const decision = reviewDecision({ checkbox: await reviewWrites(), sourceEdits: reads.sourceEdits, bulkByRule, lockedLayers: reads.locked.length, existingDeletes: existingDeleteCount(structure.deletes.values(), structure.moves), layers: reads.layers, sinceApproval: layersSinceApproval() });
+    const noted = (is: boolean): number => notesApart([...notes.targets].filter(([i]) => { const o = reads.ops[i]; return (!!o && o.read.noted === true) === is; }).map(([, t]) => ({ layer: t.node.id, text: t.text })));
+    const decision = reviewDecision({ checkbox: await reviewWrites(), sourceEdits: reads.sourceEdits, bulkByRule, annotations: noted(false), repeated: noted(true), lockedLayers: reads.locked.length, existingDeletes: existingDeleteCount(structure.deletes.values(), structure.moves), layers: reads.layers, sinceApproval: layersSinceApproval() });
     const lines = cardLines(list, reads.ops.map((o) => o.read));
     const shows: CardView["shows"] = lines.map((l) => {
       const ids: string[] = [];
@@ -748,7 +762,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
       locks: new Set(locks),
       view: {
         lines, shows, details: reviewLines(list), why: decision.wait ? decision.reason : "",
-        previewable: previewOffered({ sourceEdits: reads.sourceEdits, bulkByRule, layers: reads.layers, deletes: structure.deletes.size > 0, keyedResend }),
+        previewable: previewOffered({ sourceEdits: reads.sourceEdits, bulkByRule, layers: reads.layers, deletes: structure.deletes.size > 0, keyedResend, annotates: notes.targets.size > 0 }),
         // What cannot be previewed is pictured as what goes (decision 26): each delete's layer, a keyed re-send's removals.
         // Every existing layer the batch changes, and where its moves land (the before picture's screens, uncapped).
         pictureIds: [...reads.ops.flatMap((o) => o.ids), ...[...structure.moves.values()].map((m) => m.parent.id)],
@@ -837,6 +851,8 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   // the images after it are not made. Ones made before either stay (nothing removes an image), and the refusal says so
   // (runBatch: landedResult, announce). A preview needs its images to show them: it makes them, and a put-back leaves
   // them loaded, with no layer of the batch using them (review.ts says so if the card then ends unapplied).
+  // (What the designer changed by hand on a result a re-send updates is read first, while nothing of the batch is in the file: keyed.ts.)
+  for (const t of trees.targets.values()) if (t.update) t.update.hands = await t.update.readHands();
   let madeImages: MadeImage[] = [];
   if (imgs.pending.length) {
     const m = await makeImages(imgs.pending, previewAllowed);
@@ -987,7 +1003,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   takeRunWarnings(); // none left from an earlier batch that failed
   const resolvedOf = (i: number): Resolved => ({
     mode: modes.targets.get(i), proto: protos.targets.get(i), tree: trees.targets.get(i), patch: patches.targets.get(i), move: structure.moves.get(i),
-    variable: sources.variables.get(i), style: sources.styles.get(i), rule: rules.targets.get(i), swap: swaps.targets.get(i),
+    variable: sources.variables.get(i), style: sources.styles.get(i), rule: rules.targets.get(i), swap: swaps.targets.get(i), note: notes.targets.get(i),
   });
   const running = [...list.entries()].filter(([, op]) => op.op !== "delete" && !isCreateOp(op));
   if (running.length > 1) {
@@ -1009,8 +1025,8 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     const row = rows[i];
     if (bound && bound.bind && row) { row.bind = bound.bind; delete row.unbound; }
     // What landing it said: a section it grew now runs into a neighbour.
-    if (bound) for (const m of bound.landed) warnings.push("ops[" + i + "]: " + m);
-    for (const m of takeRunWarnings()) warnings.push("ops[" + i + "]: " + m);
+    if (bound) for (const m of bound.landed) warnings.push(opSaid(i, m));
+    for (const m of takeRunWarnings()) warnings.push(opSaid(i, m));
   }
   // A variant dropped from a set's table: its instances lose their main component (said, not refused). Counted for every
   // re-send first: those are the batch's last awaits, and the designer can change the file at any of them (node-lookup.ts).
@@ -1088,6 +1104,13 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   const lost = [...removalConflicts(list, trees.targets, none, protos.targets), ...ruleConflicts(rules.targets, trees.targets, new Map(), none)][0];
   const lostOp = lost ? list[lost.index] : undefined;
   if (lost && lostOp) return fail(lost.index, lostOp, new Error(lost.message + " (a layer was moved while the batch ran; nothing was removed)"));
+  // With no card nothing above holds what the designer does while the batch runs: what they set by hand on a layer about to
+  // go is read once more.
+  if (!guarded()) for (const [i, t] of trees.targets) {
+    const op = list[i];
+    if (!op || !t.update) continue;
+    try { stillAsPlanned(t.update); } catch (e) { return fail(i, op, e); }
+  }
   for (const [i, t] of structure.deletes) {
     const op = list[i];
     if (!op) continue;
@@ -1127,7 +1150,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     // The reply counts what is removed now, after every other op (a later op may have moved a node out).
     const row = rows[i];
     if (row) { const n = removalCount(t.update); if (n) row.removed = n; else delete row.removed; }
-    for (const m of orphans.get(i) || []) warnings.push("ops[" + i + "]: " + m);
+    for (const m of orphans.get(i) || []) warnings.push(opSaid(i, m));
     try {
       for (const n of removalsOf(t.update)) {
         // Out of the document already (the designer deleted or detached it, at the orphan count's awaits or before): it is

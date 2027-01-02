@@ -89,7 +89,7 @@ const TEXT_SETS: ReadonlyArray<readonly [string, Set_]> = [
   ["words", { text: FOUR }], ["words and box", { text: FOUR, box: { w: 80, h: 80 } }], ["narrower box", { box: { w: 40 } }], ["words and narrower box", { text: FOUR, box: { w: 40, h: 160 } }],
   ["sizes to content", { autoResize: "width_and_height" }], ["fixed width", { text: FOUR, autoResize: "height" }], ["fixed", { autoResize: "none", text: FOUR }], ["cut off", { autoResize: "truncate", text: FOUR }],
   ["text style", { styles: { text: "Heading/H1" } }], ["words and style", { text: FOUR, styles: { text: "Heading/H1" } }], ["runs", { runs: [{ text: "four words are " }, { text: "bold", font: { weight: "Bold", size: 40 } }] }],
-  ["hidden", { hidden: true }], ["name and words", { name: "Other", text: "x" }],
+  ["font", { font: { size: 40, weight: "Bold" } }], ["hidden", { hidden: true }], ["name and words", { name: "Other", text: "x" }],
 ];
 
 export const cases: Case[] = [{

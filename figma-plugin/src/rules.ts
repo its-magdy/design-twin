@@ -20,7 +20,7 @@ import type { WriteImpactStep, WriteOp } from "../../bridge/src/commands.ts";
 import { isPatchSet } from "../../bridge/src/patch-spec.ts";
 import { checkRule, describeScope, describeWhere, globMatch, MAX_RULE_MATCHES, RULE_SAMPLES, RULE_TOKEN_MIN, ruleToken, solidMatches, tokenCount, type CheckedRule, type RuleMatch } from "../../bridge/src/rule-spec.ts";
 import { matchByName, quoteList } from "../../bridge/src/name-match.ts";
-import { changesBefore, resolvePatchNode, type PatchTarget } from "./patch";
+import { changesBefore, fontsLaterAt, resolvePatchNode, type PatchTarget } from "./patch";
 import { patchUses, resolveRefs, type RefResolution, type Use } from "./tree-refs";
 import { boundVariableIds } from "./sources";
 import { shownFills } from "./text-paint";
@@ -299,7 +299,7 @@ export async function resolveRuleOps(ops: readonly WriteOp[], mode: RuleMode = {
     }
     // Each match as a patch of its own: the same checks, the same keeping and putting back.
     const later = changesBefore(ops, index);
-    const fontsLater = ops.slice(0, index).some((o) => o.op === "setVariable" || o.op === "createVariables");
+    const fontsLater = fontsLaterAt(ops, index);
     const resolved: PatchTarget[] = [];
     const named: string[] = [];
     let misfits = 0;

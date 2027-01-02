@@ -61,7 +61,7 @@ export const modeScene = (): Scene => ({
 /** The consent() calls in each file of the plugin's sources (comments aside, and not the function's own definition). */
 const CONSENT_CALLS: Readonly<Record<string, number>> = {
   "component-build.ts": 6, "creates.ts": 6, "keyed.ts": 13, "node-lookup.ts": 1, "patch.ts": 2, "places.ts": 4, "reactions.ts": 1, "sources.ts": 3, "swaps.ts": 2, "tree.ts": 4,
-  "variant-names.ts": 1, "writes.ts": 20,
+  "variant-names.ts": 1, "writes.ts": 21,
 };
 function consentCalls(): Record<string, number> {
   const dir = new URL("../../figma-plugin/src/", import.meta.url);
@@ -111,9 +111,10 @@ async function writableOn(nodes: Record<string, FakeNode>, editorType?: string) 
 // ---- tree specs (createTree): a file whose nodes behave like Figma's where a tree build leans on it.
 
 const AVAILABLE_FONTS = [["Inter", "Regular"], ["Inter", "Bold"], ["Inter", "Semi Bold"], ["Roboto", "Regular"]] as const;
-/** Inter is a variable family here, Roboto a static one (getFontFamilyVariationAxes: null); any other family throws. */
+/** Inter and Flex (slant and width too) are variable families here, Roboto a static one (getFontFamilyVariationAxes: null); any other family throws. */
 const fontAxes = (family: string): string[] | null => {
   if (family === "Inter") return ["wght", "opsz"];
+  if (family === "Flex") return ["wght", "slnt", "ital", "wdth", "opsz"];
   if (family === "Roboto") return null;
   throw new Error("in Figma: unknown font family " + family);
 };
@@ -340,6 +341,22 @@ export async function treeWorld(opts: { kit?: boolean; extra?: Scene; fonts?: Re
       const pg = parentOf(top);
       if (hasLink && pg && pg.type === "PAGE" && Array.isArray(pg.flowStartingPoints) && pg.flowStartingPoints.length === 0) pg.flowStartingPoints = Object.freeze([{ nodeId: String(top.id), name: "Flow 1" }]);
     };
+    // Annotations, on the kinds the typings give them: set whole, frozen when read back. A read one has its text twice, as
+    // `label` and `labelMarkdown`; one that is set with both is refused here (whether Figma does is not known).
+    if (type !== "SECTION" && !group) {
+      let notes: readonly unknown[] = Object.freeze([]);
+      Object.defineProperty(fields, "annotations", { enumerable: true, configurable: true, get: () => notes, set: (list: unknown) => {
+        if (trap.has("annotations")) throw new Error("in Figma: cannot set annotations on " + String(fields.name));
+        if (!Array.isArray(list)) throw new Error("in Figma: annotations must be an array");
+        notes = Object.freeze(list.map((a: unknown) => {
+          if (!isNode(a)) throw new Error("in Figma: an annotation must be an object");
+          const { label, labelMarkdown } = a;
+          if (label !== undefined && labelMarkdown !== undefined) throw new Error("in Figma: an annotation takes label or labelMarkdown, not both");
+          const text = typeof labelMarkdown === "string" ? { label: labelMarkdown.replace(/\*\*/g, ""), labelMarkdown } : typeof label === "string" ? { label, labelMarkdown: label } : {};
+          return Object.freeze({ ...(JSON.parse(JSON.stringify(a)) as Record<string, unknown>), ...text });
+        }));
+      } });
+    }
     // null unbinds (the value stays), as Figma's does.
     fields.setBoundVariable = (field: string, v: unknown) => {
       const bound = isNode(fields.boundVariables) ? { ...fields.boundVariables } : {};
@@ -946,7 +963,7 @@ export const cases: Case[] = [{
       wPartial.applied.length === 0 && (wPartial.restored ?? []).length === 2 && created.every((n) => n.name !== "A" && n.name !== "B"));
     ok("write: partial failure reports the failing index + op", wPartial.failedAt === 2 && wPartial.failedOp === "setFill");
     ok("write: ops after the failure are not applied", created.filter((n) => n.name === "never").length === 0);
-    ok("write: unknown op is rejected, naming every op", must((await api.applyWrites([{ op: "nope" }])).error, "write nope error") === "`ops[0].op` is not one of createFrame | createText | setFill | setText | setVariableMode | clearVariableMode | setReactions | setFlowStart | clearFlowStart | createTree | patch | patchWhere | move | delete | setVariable | setStyle | createVariables | createStyles | replaceWithInstance");
+    ok("write: unknown op is rejected, naming every op", must((await api.applyWrites([{ op: "nope" }])).error, "write nope error") === "`ops[0].op` is not one of createFrame | createText | setFill | setText | setVariableMode | clearVariableMode | setReactions | setFlowStart | clearFlowStart | annotate | createTree | patch | patchWhere | move | delete | setVariable | setStyle | createVariables | createStyles | replaceWithInstance");
     // setFill and setText keep what they replace too: a later failure puts the fill and the text back.
     const fillsBefore = rectTarget.fills, textBefore = textTarget.characters;
     const wBack = await api.applyWrites([{ op: "setFill", nodeId: "r:1", color: "#123456" }, { op: "setText", nodeId: "t:1", text: "temporary" }, { op: "setFill", nodeId: "nope:2", color: "#fff" }]);
@@ -1009,6 +1026,7 @@ export const cases: Case[] = [{
       setReactions: { op: "setReactions", nodeId: h.b ?? "", reactions: [{ trigger: "on_click", actions: [{ type: "back" }] }] },
       setFlowStart: { op: "setFlowStart", nodeId: h.a ?? "", name: "Main" },
       clearFlowStart: { op: "clearFlowStart", nodeId: h.a ?? "" },
+      annotate: { op: "annotate", nodeId: h.b ?? "", text: "Which icon?" },
       clearVariableMode: { op: "clearVariableMode", nodeId: "f:1", collection: "Theme" },
       patch: { op: "patch", nodeId: "r:1", set: { fills: [{ type: "solid", color: "#00ff00" }] } },
       patchWhere: { op: "patchWhere", where: { name: "Existing A" }, set: { name: "Existing A" } },
@@ -1859,9 +1877,9 @@ export const cases: Case[] = [{
     ok("[PATCH-REFUSE] the library variable a refused batch names is not imported", w.imports.length === 0 && !/ops\[7\]/.test(err));
 
     // The shape: checked the same by the dry run, the wire and the plugin.
-    const shape = checkPatch({ font: { size: 3 }, fills: "red", box: { w: 10 }, widthMode: "fill", colour: "#fff", x: 4 });
+    const shape = checkPatch({ type: "FRAME", fills: "red", box: { w: 10 }, widthMode: "fill", colour: "#fff", x: 4 });
     ok("[PATCH-SHAPE] read fields refused by name, bad values and unknown keys with the nearest names",
-      shape.problems.some((m) => /^set\.font: a patch cannot set it — a text's font cannot be patched yet/.test(m))
+      shape.problems.some((m) => /^set\.type: a patch cannot set it — a node's type cannot change/.test(m))
       && shape.problems.some((m) => /^set\.x: a patch cannot set it/.test(m))
       && shape.problems.some((m) => /^set\.colour: not a field a patch sets/.test(m))
       && shape.problems.some((m) => /^set\.fills must be a list of paints/.test(m)));
