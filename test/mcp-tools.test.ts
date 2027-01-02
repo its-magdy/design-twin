@@ -7,8 +7,7 @@
 // Run with:  bun test/mcp-tools.test.ts
 import fs from "node:fs";
 import path from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { check, report } from "./assert.ts";
 import { DISK_READS, LIVE_READS, MCP_TOOLS, WRITES, planeOf } from "../bridge/src/mcp-tools.ts";
 import { MCP_HELP } from "../bridge/src/cli-commands.ts";
@@ -69,9 +68,9 @@ console.log("ARCHITECTURE.md:");
 }
 
 // What the server publishes for each tool: its parameters, which are required, and figma_write's op names.
-const { server } = await import("../bridge/src/figma-mcp.ts");
+const { createServer } = await import("../bridge/src/figma-mcp.ts");
 const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-await server.connect(serverSide);
+await createServer().connect(serverSide);
 const client = new Client({ name: "mcp-tools", version: "0.0.0" });
 await client.connect(clientSide);
 const { tools } = await client.listTools();

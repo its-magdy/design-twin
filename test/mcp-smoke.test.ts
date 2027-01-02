@@ -9,10 +9,9 @@ import os from "node:os";
 import path from "node:path";
 import { ok, report } from "./assert.ts";
 import { must } from "./fixtures.ts";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { ProgressNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
-import type { JSONRPCMessage, Progress } from "@modelcontextprotocol/sdk/types.js";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import type { JSONRPCMessage, Progress } from "@modelcontextprotocol/client";
 // The plugin stand-in — see fake-plugin.ts.
 import { fakePlugin, fail, HANG, type FakePlugin } from "./fake-plugin.ts";
 import { malformed } from "./fixtures.ts";
@@ -309,7 +308,7 @@ void (async () => {
     kids = 3;
     ticks = 2;
     const seen: Progress[] = [];
-    const withProgress = await client.callTool({ name: "figma_export_selection", arguments: {} }, undefined, { onprogress: (p) => seen.push(p) });
+    const withProgress = await client.callTool({ name: "figma_export_selection", arguments: {} }, { onprogress: (p) => seen.push(p) });
     const p0 = must(seen[0], "first progress notification");
     const p1 = must(seen[1], "second progress notification");
     ok("export tools forward the plugin's progress as notifications/progress (increasing, with a message)",
@@ -326,13 +325,13 @@ void (async () => {
       else if ("id" in m && "result" in m) wire.push("result");
       prev?.(m);
     };
-    for (let i = 0; i < 5; i++) await client.callTool({ name: "figma_export_selection", arguments: {} }, undefined, { onprogress: () => {} });
+    for (let i = 0; i < 5; i++) await client.callTool({ name: "figma_export_selection", arguments: {} }, { onprogress: () => {} });
     if (prev) transport.onmessage = prev; else delete transport.onmessage;
     ok("…and with ticks and the reply sent in ONE turn, every notifications/progress is on the wire before its result (5 runs)",
       wire.join(",") === Array(5).fill("progress,progress,result").join(","));
     burst = false;
     const quiet: unknown[] = [];
-    client.setNotificationHandler(ProgressNotificationSchema, (n) => { quiet.push(n); });
+    client.setNotificationHandler("notifications/progress", (n) => { quiet.push(n); });
     await client.callTool({ name: "figma_export_selection", arguments: {} });
     ok("…and a call WITHOUT a progressToken is sent none", quiet.length === 0);
 
@@ -352,7 +351,7 @@ void (async () => {
       await client2.connect(transport2);
       {
         const seen2: Progress[] = [];
-        const via = await client2.callTool({ name: "figma_export_selection", arguments: { format: "json" } }, undefined, { onprogress: (p) => seen2.push(p) });
+        const via = await client2.callTool({ name: "figma_export_selection", arguments: { format: "json" } }, { onprogress: (p) => seen2.push(p) });
         const s0b = must(seen2[0], "first daemon-routed progress notification");
         const s1b = must(seen2[1], "second daemon-routed progress notification");
         ok("a DAEMON-ROUTED export (a second session sharing this one's bridge) forwards the plugin's progress as notifications/progress too",
@@ -366,7 +365,7 @@ void (async () => {
           else if ("id" in m && "result" in m) wire2.push("result");
           prev2?.(m);
         };
-        for (let i = 0; i < 3; i++) await client2.callTool({ name: "figma_export_selection", arguments: {} }, undefined, { onprogress: () => {} });
+        for (let i = 0; i < 3; i++) await client2.callTool({ name: "figma_export_selection", arguments: {} }, { onprogress: () => {} });
         if (prev2) transport2.onmessage = prev2; else delete transport2.onmessage;
         ok("…and with ticks and the reply sent in ONE turn, every daemon-relayed notifications/progress is on the wire before its result (3 runs)",
           wire2.join(",") === Array(3).fill("progress,progress,result").join(","));
@@ -894,7 +893,7 @@ void (async () => {
       hang = true;
       const ac = new AbortController();
       const n0 = mark();
-      const cancelled = client.callTool({ name: "figma_export_url", arguments: { url: "9:1", client: "Sample App" } }, undefined, { signal: ac.signal }).catch(() => "aborted");
+      const cancelled = client.callTool({ name: "figma_export_url", arguments: { url: "9:1", client: "Sample App" } }, { signal: ac.signal }).catch(() => "aborted");
       await sleep(300);
       const sentId = sentSince(n0).find((f) => isCmd(f, "exportNode"))?.id;
       ac.abort();
@@ -918,7 +917,7 @@ void (async () => {
           await client3.connect(transport3);
           const ac3 = new AbortController();
           const n3 = mark();
-          const viaCall = client3.callTool({ name: "figma_export_url", arguments: { url: "9:1", client: "Sample App" } }, undefined, { signal: ac3.signal }).catch(() => "aborted");
+          const viaCall = client3.callTool({ name: "figma_export_url", arguments: { url: "9:1", client: "Sample App" } }, { signal: ac3.signal }).catch(() => "aborted");
           const until = Date.now() + 3000;
           while (Date.now() < until && !sentSince(n3).some((f) => isCmd(f, "exportNode"))) await sleep(50);
           const sentId3 = sentSince(n3).find((f) => isCmd(f, "exportNode"))?.id;
@@ -934,7 +933,7 @@ void (async () => {
       }
 
       // The client going away (stdin end) aborts the in-flight request too — the
-      // SDK's stdio transport does not notice stdin ending. client.close() ends stdin and waits 2 s before
+      // server watches stdin for that itself. client.close() ends stdin and waits 2 s before
       // SIGTERM, so a cancel frame inside that window can only come from the stdin watch.
       const n1 = mark();
       void client.callTool({ name: "figma_export_url", arguments: { url: "9:1", client: "Sample App" } }).catch(() => {});

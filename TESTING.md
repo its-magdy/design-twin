@@ -163,6 +163,8 @@ bun test/plan-status.test.ts          # expect: all checks pass, exit 0 — a pl
 bun test/verify-sets.test.ts          # expect: all checks pass, exit 0 — a verify set's files by kind, which
                                        # files only the verify tools write (the guard's and --publish's rule), the run cache's place
 bun test/mcp-share.test.ts            # expect: all checks pass, exit 0 — two MCP servers on one port share the bridge
+bun test/mcp-wire.test.ts             # expect: all checks pass, exit 0 — what a client reads on the wire, in hand-written frames: each handshake,
+                                       # the refusals' exact words, an answer after stdin has ended
 bun test/mcp-smoke.test.ts            # expect: all checks pass, exit 0 — boots the real MCP server over stdio
                                        # (port 8789, fixed token), lists tools, calls figma_write dryRun, and drives the inline size guard with a fake plugin
 bun test/write-cost.test.ts           # expect: all checks pass, exit 0 — what each write-plane job costs an agent (tokens, round trips) per

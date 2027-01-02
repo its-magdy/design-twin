@@ -7,8 +7,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { check, report } from "./assert.ts";
 import { dtwin } from "./children.ts";
 import { clientRow, manifest, node, variable } from "./fixtures.ts";
@@ -79,10 +78,10 @@ put("design/codeconnect.local.json", { components: Object.fromEntries(many(900, 
 put("tokens.dtcg.json", { color: { $type: "color", ...Object.fromEntries(many(900, (i) => [`c${i}`, { $value: "#112233" }])) }, motion: Object.fromEntries(many(1800, (i) => [`m${i}`, { $type: "duration", $value: { value: i, unit: "ms" } }])) });
 
 // ---------------------------------------------------------------- the tools
-const { server } = await import("../bridge/src/figma-mcp.ts");
+const { createServer } = await import("../bridge/src/figma-mcp.ts");
 const { MCP_TOOLS } = await import("../bridge/src/mcp-tools.ts");
 const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-await server.connect(serverSide);
+await createServer().connect(serverSide);
 const mc = new Client({ name: "mcp-replies", version: "0.0.0" });
 await mc.connect(clientSide);
 type Obj = Record<string, unknown>;
