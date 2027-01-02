@@ -14,6 +14,9 @@ export interface OpProblem {
   message: string;
 }
 
+/** What the op at `index` says of itself in a reply's `warnings`, the applied one's and the dry run's alike. */
+export const opSaid = (index: number, message: string): string => "ops[" + index + "]: " + message;
+
 /** What a refusal came after (batchRefusal): what the batch had landed (an image, an import), and the sentences of the
  *  changes it could not put back (restoreChanges `failed`). */
 export interface RefusalAfter { landed?: Landed; failed?: readonly string[] }

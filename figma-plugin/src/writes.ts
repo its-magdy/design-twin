@@ -35,7 +35,7 @@ import { applyCreates, CreateFailed, isCreateOp, resolveCreateOps, updatedSource
 import { setBatchPlan } from "./batch-plan";
 import { bindTreeOps } from "./bind";
 import { applyDelete, applyMove, checkDelete, checkDeleteLimit, existingDeleteCount, idsDeletedWith, mainRemovedWith, nestedDeletes, nestedNow, nodesBelow, resolveStructureOps, type DeleteTarget, type MoveTarget } from "./structure";
-import { asideOf, backLine, batchRefusal, countChanges, goneSentence, hasLanded, keptLine, landedResult, landedText, leftSomething, letGo, mergeLanded, newRestorePass, notQuite, refusalReason, restoreChanges, restoredRows, RestoreStopped, staying, textsOf, type Change, type Landed, type Note, type OpProblem } from "./write-batch";
+import { asideOf, backLine, batchRefusal, countChanges, goneSentence, hasLanded, keptLine, landedResult, landedText, leftSomething, letGo, mergeLanded, newRestorePass, notQuite, opSaid, refusalReason, restoreChanges, restoredRows, RestoreStopped, staying, textsOf, type Change, type Landed, type Note, type OpProblem } from "./write-batch";
 import type { WritesMsg } from "./messages";
 import { checkImages, makeImages, setBatchImages, type MadeImage } from "./images";
 import { imageTableError, type ImageTable } from "../../bridge/src/image-spec.ts";
@@ -1030,8 +1030,8 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     const row = rows[i];
     if (bound && bound.bind && row) { row.bind = bound.bind; delete row.unbound; }
     // What landing it said: a section it grew now runs into a neighbour.
-    if (bound) for (const m of bound.landed) warnings.push("ops[" + i + "]: " + m);
-    for (const m of takeRunWarnings()) warnings.push("ops[" + i + "]: " + m);
+    if (bound) for (const m of bound.landed) warnings.push(opSaid(i, m));
+    for (const m of takeRunWarnings()) warnings.push(opSaid(i, m));
   }
   // A variant dropped from a set's table: its instances lose their main component (said, not refused). Counted for every
   // re-send first: those are the batch's last awaits, and the designer can change the file at any of them (node-lookup.ts).
@@ -1155,7 +1155,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
     // The reply counts what is removed now, after every other op (a later op may have moved a node out).
     const row = rows[i];
     if (row) { const n = removalCount(t.update); if (n) row.removed = n; else delete row.removed; }
-    for (const m of orphans.get(i) || []) warnings.push("ops[" + i + "]: " + m);
+    for (const m of orphans.get(i) || []) warnings.push(opSaid(i, m));
     try {
       for (const n of removalsOf(t.update)) {
         // Out of the document already (the designer deleted or detached it, at the orphan count's awaits or before): it is

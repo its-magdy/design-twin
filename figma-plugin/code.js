@@ -10614,6 +10614,7 @@
   }
 
   // src/write-batch.ts
+  var opSaid = (index, message) => "ops[" + index + "]: " + message;
   function batchRefusal(problems, after = {}) {
     const line = (p) => "ops[" + p.index + "] (" + p.op + "): " + p.message;
     const first2 = problems[0];
@@ -19452,7 +19453,7 @@
         const { old, plan, held: held3 } = now;
         const ids = /* @__PURE__ */ new Set();
         const { carried, loses } = readLosses(old, plan, styleOf2, held3);
-        const warnings = [...rebuildsSaid(plan, carried, loses).values()];
+        const warnings = [...rebuildsSaid(plan, carried, loses).values()].map((m) => opSaid(index, m));
         const goes = /* @__PURE__ */ new Set();
         for (const r of goingOf(plan)) for (const n of layersTaken(r)) goes.add(n.id);
         const hands = await handsOf(old, plan, carried, loses, goes, styleOf2, held3, /* @__PURE__ */ new Map());
@@ -26321,8 +26322,8 @@
         row.bind = bound.bind;
         delete row.unbound;
       }
-      if (bound) for (const m of bound.landed) warnings.push("ops[" + i + "]: " + m);
-      for (const m of takeRunWarnings()) warnings.push("ops[" + i + "]: " + m);
+      if (bound) for (const m of bound.landed) warnings.push(opSaid(i, m));
+      for (const m of takeRunWarnings()) warnings.push(opSaid(i, m));
     }
     const orphans = /* @__PURE__ */ new Map();
     for (const [i, t] of trees.targets) {
@@ -26444,7 +26445,7 @@
         if (n) row.removed = n;
         else delete row.removed;
       }
-      for (const m of orphans.get(i) || []) warnings.push("ops[" + i + "]: " + m);
+      for (const m of orphans.get(i) || []) warnings.push(opSaid(i, m));
       try {
         for (const n of removalsOf(t.update)) {
           if (!inDocument(n)) continue;

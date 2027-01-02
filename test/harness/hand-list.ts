@@ -163,8 +163,8 @@ export const cases: Case[] = [{
     ok("[DRY-LOSS] the dry run changes no layer, no stored data and no undo step", state() === before && undo === 0);
     const { r, lines } = await approve(next);
     ok(`[DRY-LOSS] its sentences are the applied reply's warnings, word for word\n${(dry?.warnings ?? []).join("\n")}\n${(r.warnings ?? []).join("\n")}\n${String(r.error)}`,
-      r.ok && (dry?.warnings ?? []).length === 6 && json((dry?.warnings ?? []).map((m) => "ops[0]: " + m)) === json(r.warnings));
-    const clause = (m: string): string => m.replace(/^tree\S* \(.*?\): /, "").replace(/ \(send them.*?\)/, "").replace(/; it keeps .*/, "");
+      r.ok && (dry?.warnings ?? []).length === 6 && json(dry?.warnings) === json(r.warnings));
+    const clause = (m: string): string => m.replace(/^ops\[0\]: tree\S* \(.*?\): /, "").replace(/ \(send them.*?\)/, "").replace(/; it keeps .*/, "");
     const losing = (dry?.warnings ?? []).map(clause).filter((m) => /is lost|prototype links/.test(m));
     ok(`[DRY-LOSS] …and the card has each of them (${lines})`, losing.length === 5 && losing.every((m) => lines.includes(m)));
     ok(`[DRY-LOSS] …a link and a hand edit said apart, a text that only keeps its words too (${(dry?.warnings ?? [])[1]})`,
@@ -240,7 +240,7 @@ export const cases: Case[] = [{
     const other = page({ component: "Badge", name: "Go", handle: "go" }), dry = await dryRun(w, tree(other)), { reply, card } = await carded(w, [tree(other)]);
     await press(w, card, "apply");
     const r = await reply, loss = "'Go' is built anew, and what was set by hand on it (property 'Label') is lost";
-    ok(`[HAND-PROPS] built anew: said on the card, in the dry run and in the reply (${json(dry?.warnings)}; ${json(r.warnings ?? r.error)})`, r.ok && (card.lines ?? []).some((l) => lineText({ ...l, ops: [] }).includes(loss)) && (dry?.warnings ?? [])[0]?.endsWith(loss) === true && json(r.warnings) === json(["ops[0]: " + String((dry?.warnings ?? [])[0])]));
+    ok(`[HAND-PROPS] built anew: said on the card, in the dry run and in the reply (${json(dry?.warnings)}; ${json(r.warnings ?? r.error)})`, r.ok && (card.lines ?? []).some((l) => lineText({ ...l, ops: [] }).includes(loss)) && (dry?.warnings ?? [])[0]?.endsWith(loss) === true && json(r.warnings) === json(dry?.warnings));
   },
 }, {
   name: "re-send: the annotations of a layer built anew are not pinned again, and the card, the dry run and the reply say so (#300)",
@@ -260,7 +260,7 @@ export const cases: Case[] = [{
     named(w, "T").fontSize = 20;
     const next = page(text("T", ANEW), text("Both", ANEW), { text: "x", name: "Box", handle: "box" }, go("Badge"), svg("#f00"), text("Stays", { opacity: 0.5 }));
     const dry = await dryRun(w, tree(next)), { r, lines } = await approve(next);
-    const said0 = (dry?.warnings ?? []).map((m) => m.replace(/^tree\S* \(.*?\): /, ""));
+    const said0 = (dry?.warnings ?? []).map((m) => m.replace(/^ops\[0\]: tree\S* \(.*?\): /, ""));
     ok(`[NOTE-LOSS] the dry run names each (${json(said0)})`, json(said0) === json([
       "'T' is built anew, and what was set by hand on it (font size) is lost; the annotations on it are not made again, whoever made them (send them again with `annotate`)",
       "'Both' is built anew, and the prototype links and annotations on it are not made again, whoever made them (send them again with `setReactions` and `annotate`)",
@@ -268,7 +268,7 @@ export const cases: Case[] = [{
       "'Go' is built anew, and the annotations on it are not made again, whoever made them (send them again with `annotate`)",
       "'Mark' is built anew, and the annotations on it are not made again, whoever made them (send them again with `annotate`)",
     ]));
-    ok(`[NOTE-LOSS] …the reply says the same (${json(r.warnings ?? r.error)})`, r.ok && json(r.warnings) === json((dry?.warnings ?? []).map((m) => "ops[0]: " + m)) && Object.keys(r.applied[0]?.rebuilt ?? {}).length === 5);
+    ok(`[NOTE-LOSS] …the reply says the same (${json(r.warnings ?? r.error)})`, r.ok && json(r.warnings) === json(dry?.warnings) && Object.keys(r.applied[0]?.rebuilt ?? {}).length === 5);
     ok(`[NOTE-LOSS] …and so does the card (${json(lines)})`, said0.length === 5 && said0.every((m) => lines.some((l) => l.includes(m.replace(/ \(send .*/, "")))));
     ok("[NOTE-LOSS] …which is what happened", ["T", "Both", "Go", "Mark"].every((n) => json(named(w, n).annotations) === "[]") && json(named(w, "Stays").annotations).includes("Which?"));
     // One its component has shows on every instance of it, and on the new one too.
@@ -384,7 +384,7 @@ export const cases: Case[] = [{
     named(w, long).opacity = 0.5; named(w, "B " + long).characters = "Mine";
     const { dry, r, row } = await both(w, page(text(long), text("B " + long, ANEW)));
     ok(`[HAND-LIST] in the list (${said(row?.handEdits)})`, r.ok && said(row?.handEdits) === cut + ": keeps opacity | " + ("B " + long).slice(0, 39) + "…: keeps words" && json(dry?.handEdits) === json(row?.handEdits));
-    ok(`[HAND-LIST] …and where a text only keeps its words (${json(r.warnings)})`, (r.warnings ?? [])[0]?.endsWith("'" + ("B " + long).slice(0, 39) + "…' is built anew; it keeps the words “Mine” the designer gave it by hand") === true && json(r.warnings) === json(["ops[0]: " + String((dry?.warnings ?? [])[0])]));
+    ok(`[HAND-LIST] …and where a text only keeps its words (${json(r.warnings)})`, (r.warnings ?? [])[0]?.endsWith("'" + ("B " + long).slice(0, 39) + "…' is built anew; it keeps the words “Mine” the designer gave it by hand") === true && json(r.warnings) === json(dry?.warnings));
   },
 }, {
   name: "re-send: reading for the list gives Figma its turn back, and a layer deleted in that turn is left out (#558)",

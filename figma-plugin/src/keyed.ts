@@ -47,7 +47,7 @@ import { DECORATION, LETTER_SPACING, LINE_HEIGHT, TEXT_CASE } from "./text-runs"
 import { buildSubtree, checkMade, createdCount, madeFrom, madeNodes, newMade, placeAgain, stampAll, standing, type TreeTarget } from "./tree";
 import { componentKey, componentRootOf } from "../../bridge/src/component-spec.ts";
 import { arrangeVariants, componentReply, defsChange, existingComponent, leaveBound, planDefs, planWiring, syncComponent, textsFollowing, unwireGoing, type DefsPlan } from "./component-build";
-import { newRestorePass, RestoreStopped, type Change, type OpProblem } from "./write-batch";
+import { newRestorePass, opSaid, RestoreStopped, type Change, type OpProblem } from "./write-batch";
 import { addField, addSize, boundId, fieldTo, keptSentence, quoted, resizeTo, sizeTo, sizingField, sizingTo, watch, type Field } from "./kept";
 import { resolveRefs, treeUses } from "./tree-refs";
 import { goneFrom, inDocument, nodeById, putAt, stillInDocument, stillToRestore, takeBack } from "./node-lookup";
@@ -882,7 +882,7 @@ export async function keyedImpact(ops: readonly WriteOp[], bound: ReadonlyMap<nu
       const { old, plan, held } = now;
       const ids = new Set<string>();
       const { carried, loses } = readLosses(old, plan, styleOf, held);
-      const warnings = [...rebuildsSaid(plan, carried, loses).values()];
+      const warnings = [...rebuildsSaid(plan, carried, loses).values()].map((m) => opSaid(index, m)); // as the applied reply has them
       const goes = new Set<string>();
       for (const r of goingOf(plan)) for (const n of layersTaken(r)) goes.add(n.id);
       const hands = await handsOf(old, plan, carried, loses, goes, styleOf, held, new Map());
