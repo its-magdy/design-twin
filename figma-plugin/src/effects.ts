@@ -10,8 +10,7 @@ import { putShaderProperties } from "./paint";
 
 const GLASS_FIELDS: Array<keyof GlassEffect & Exclude<keyof IrGlassEffect, "type" | "tokens">> = ["lightIntensity", "lightAngle", "refraction", "depth", "dispersion", "radius"];
 
-// One Figma effect -> its IR record, bindings aside. Every branch starts from `{ type }` so the emitted
-// key order is type-first, exactly as it always was.
+// One Figma effect -> its IR record, bindings aside. Every branch starts from `{ type }`: type is the first key.
 function effectBody(e: Effect): IrEffect {
   if (e.type === "DROP_SHADOW" || e.type === "INNER_SHADOW") {
     const o: IrShadowEffect = { type: lower(e.type) };

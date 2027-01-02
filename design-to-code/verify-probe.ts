@@ -118,7 +118,7 @@ const selfSha256 = (): string => sha256Hex(fs.readFileSync(SELF));
 // `vite preview` of a stale dist carry the same assetsSha256 whatever the source tree says.
 type ServedBuild = Omit<BuildIdentity, "gitHead" | "gitDirty">;
 const BUILD_TYPES = new Set(["document", "script", "stylesheet"]);
-/** `unhashed` (LOW a): same-origin bodies left out of assetsSha256 (unread or failed) — recorded when > 0: a partial hash,
+/** `unhashed`: same-origin bodies left out of assetsSha256 (unread or failed) — recorded when > 0: a partial hash,
  *  which verify-screen never calls the same build as another. */
 export function buildFrom(url: string, served: ReadonlyMap<string, string>, viteClient: boolean, unhashed = 0): ServedBuild {
   const lines = [...served].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([p, h]) => `${p} ${h}`);
@@ -158,7 +158,7 @@ class UnreachableError extends Error {
 
 /** A URL without its fragment (a hash change never makes a new document). */
 const docUrl = (u: string): string => { const i = u.indexOf("#"); return i < 0 ? u : u.slice(0, i); };
-/** H-a: a main-frame navigation request to ANOTHER document URL than the one the page shows as it is issued is a
+/** A main-frame navigation request to ANOTHER document URL than the one the page shows as it is issued is a
  *  navigation; to the same URL it is a reload. (Chromium 153: page.url() when the request is issued is still the current
  *  document's URL, a pushState included — so a reload of a pushed URL is a reload.) */
 export function isNavigationAway(requestUrl: string, pageUrl: string): boolean {
@@ -222,7 +222,7 @@ interface Settled { note: string | null; token: string | null }
 
 /**
  * Wait until the page is ready (its load, fonts, --ready) and its DOM has been quiet for QUIET_MS (≤ 10 s).
- * M-a: a document still loading (a step's navigation committed before settling began) is waited for — its load first —
+ * A document still loading (a step's navigation committed before settling began) is waited for — its load first —
  * so a quiet but half-loaded document is never taken as settled (past the cap it is measured anyway, with a note).
  * a NEW document — told by the per-document token changing between two quiet polls, or by a main-frame load
  * — is waited for (its load) and settling starts over on it; a load event alone is not enough, because a reloaded
@@ -266,7 +266,7 @@ async function settle(page: Page, log: NavLog, gate: ScreenGate | undefined, tim
     loadNote = null; // the previous document's
     token = await docTokenOrNull(page);
   };
-  /** LOW b: the load note only while the document is still not complete (one that finished since is not "measured anyway") */
+  /** the load note only while the document is still not complete (one that finished since is not "measured anyway") */
   const noteNow = async (tok: string): Promise<string | null> => {
     if (loadNote === null) return null;
     let state: unknown = null;
@@ -284,11 +284,11 @@ async function settle(page: Page, log: NavLog, gate: ScreenGate | undefined, tim
     /** how long that wait was given */
     let readyMs = timeout;
     try {
-      // M-a: its load first (a document whose load is still pending can be quiet and half drawn)
+      // its load first (a document whose load is still pending can be quiet and half drawn)
       // a document whose load already timed out (in this settle or an earlier one) is not waited for again
-      // LOW c: an empty token (INIT_SCRIPT could not define one) is never a known document
+      // an empty token (INIT_SCRIPT could not define one) is never a known document
       const known = token !== null && token !== "" ? log.loadTimedOut.get(token) : undefined;
-      // LOW b: a remembered note is attached only while that document is still loading
+      // a remembered note is attached only while that document is still loading
       const state: unknown = await page.evaluate("document.readyState");
       if (state === "complete") { if (known !== undefined && token !== null) log.loadTimedOut.delete(token); }
       else if (known !== undefined) loadNote = known;
@@ -615,7 +615,7 @@ async function reachUrl(page: Page, log: NavLog, o: ProbeOptions): Promise<Settl
     // the last click still owns its late navigation while --ready is waited for
     const last = await settle(page, log, o.gate, o.timeout);
     if (log.lost !== null) throw new StepStateLostError(log.lost);
-    // LOW b: the last settle's note only — the first one's may be about a document the steps replaced, or one that has
+    // the last settle's note only — the first one's may be about a document the steps replaced, or one that has
     // finished loading since (the last settle re-checks that document's readyState)
     return { note: last.note, token: last.token };
   } finally {
@@ -779,10 +779,10 @@ async function pass(page: Page, log: NavLog, o: ProbeOptions): Promise<PassResul
   const settleNote = reached.note;
 
   try {
-    // L-a: the document settle saw quiet (after the steps: a step's own load is not a reload during measurement) —
+    // the document settle saw quiet (after the steps: a step's own load is not a reload during measurement) —
     // one that replaced it since is caught by the check after the screenshot, never measured as the settled one
     const token = reached.token ?? await docToken(page);
-    // LOW c: an empty token ("" — the init script defined none) is shared by every document: a load decides then
+    // an empty token ("" — the init script defined none) is shared by every document: a load decides then
     const navsAtReach = log.docLoads;
     const reachedUrl = page.url();
     const texts = [...new Set(specs.map(specText).filter((t) => t !== null).map((t) => t.text))];
@@ -1249,7 +1249,7 @@ function hoverTarget(c: Candidate | null, byTag: Map<string, Candidate[]>): stri
 export type ProbeRun =
   | { kind: "ok"; result: PassResult; navigation: ProbeNavigation; consoleErrors: string[]; build: ServedBuild }
   | { kind: "navigation"; why: string; navigation: ProbeNavigation }
-  /** H-a: a reload lost what a click step built in place, on the first pass and again on the re-run */
+  /** a reload lost what a click step built in place, on the first pass and again on the re-run */
   | { kind: "step-state"; why: string; navigation: ProbeNavigation }
   | { kind: "browser-gone"; why: string; navigation: ProbeNavigation }
   | { kind: "steps"; why: string; navigation: ProbeNavigation };
@@ -1805,7 +1805,7 @@ async function probeMain(argv: string[], own: OwnRunGuard, seam?: ProbeTestSeam)
       return 4;
     }
     if (run.kind === "step-state") {
-      // H-a: not the dev-server hint — on the replay the same click was followed by a reload again, so the click (or the
+      // not the dev-server hint — on the replay the same click was followed by a reload again, so the click (or the
       // app's answer to it) most likely reloads the page itself
       console.error(`verify-probe: ${run.why}, on the first pass and again on the re-run (the steps replayed) — nothing written.\n` +
         `  a reload brings the page back without what the click built in place, so the --steps (${stepsSource ?? "?"}) cannot hold the screen: ${steps.map((s, i) => describeStep(s, i)).join(" → ")}\n` +

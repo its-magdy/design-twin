@@ -47,7 +47,6 @@ globalThis.__designExport = { serialize, collectSelection, collectNode, collectS
 figma.showUI(__html__, { width: 360, height: 380, themeColors: true });
 console.log("[export] main.ts loaded (main thread)"); // visible with Plugins > Development > Use Developer VM
 
-// ---------- messaging ----------
 // Every main -> UI message goes through here so it is checked against the MainToUI contract (messages.ts).
 const post = (m: MainToUI): void => figma.ui.postMessage(m);
 const announceIdentity = createAnnouncer(post);

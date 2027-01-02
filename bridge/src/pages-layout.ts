@@ -1,7 +1,6 @@
 // The ONE definition of the pages/ layout an export lands in — shared by both writers.
 //
-// layers.json bundling EVERY exported top-level node into one file was measured at 24MB on a real
-// design-system export, unworkable for an agent that only wants to load one at a time. So it is split further:
+// One file with EVERY exported top-level node would be too big for an agent that loads one at a time. So:
 // one directory per Figma PAGE (mirroring Figma's own Page > Frame containment — a page can hold many
 // layers, never the reverse; "layer" is Figma's OWN term for any object in the file, per its Layers
 // panel — "screen" stays reserved for a hand-picked single selection, not this indiscriminate sweep),
@@ -185,13 +184,9 @@ export function screenStem(name: unknown, id: unknown): string {
 
 // --------------------------------------------------------- title / texts
 //
-// The Figma LAYER name is not the name a user reads on screen: `positions ` (trailing space) IS "Jet
-// Roles"; `Studio Configurations` IS "Guided Policies". A user who types the name they see gets
-// nothing from the index unless the index also carries that visible title. It must come from the
-// frame's OWN title slot, never from a sidebar/nav label drawn on every sibling screen ("Guided Policies"
-// also appears as a `Sub titles` nav item on all three Optimization-management
-// screens) — so the rule is: the first TEXT node inside a descendant literally named "Page Title",
-// and ONLY that; anywhere else and we would rather carry no title than a wrong one.
+// The Figma LAYER name is not always the name a user reads on screen, so the index carries the visible title too.
+// It comes from the frame's OWN title slot (a descendant literally named "Page Title") when there is one, not from
+// a sidebar/nav label drawn on every sibling screen: see deriveTitle.
 // Every walker below skips a hidden CHILD (and so its subtree), never the node it was called on: `shown`.
 const shown = (c: TextWalkNode | null | undefined): c is TextWalkNode => !!c && typeof c === "object" && !c.hidden;
 
@@ -206,9 +201,7 @@ export function firstByName(node: TextWalkNode | null | undefined, name: string)
 }
 
 // Figma's own placeholder for an unbound TEXT override inside a component instance renders the
-// literal string "Text" (verified in the real export: a `Page Title` instance's leading `Breadcrumb`
-// child carries one, "Back to Employees" style nav trails do too) — never a real title, so it is
-// excluded rather than trusted as "the first text we found".
+// literal string "Text" — never a real title.
 export const PLACEHOLDER_TEXT: ReadonlySet<string> = new Set(["text", "label"]);
 
 export function firstText(node: TextWalkNode | null | undefined): string | null {
@@ -224,11 +217,8 @@ export function firstText(node: TextWalkNode | null | undefined): string | null 
   return null;
 }
 
-// Within the Page Title slot, the layer that actually carries the visible title is itself named
-// "Title" (verified across all five real screens in the test export: `Page Title > Title(FRAME) >
-// Title Side(FRAME) > Title(TEXT)`, sitting AFTER a `Breadcrumb`/back-link instance that comes first
-// in reading order but carries only nav chrome and unbound placeholder text). Preferring the node
-// literally named "Title" over "first TEXT in the subtree" is what keeps the breadcrumb from winning.
+// Within the Page Title slot, the layer that carries the visible title is itself named "Title", and can sit AFTER a
+// breadcrumb/back-link instance: preferring it over "first TEXT in the subtree" keeps the breadcrumb from winning.
 function firstNamedText(node: TextWalkNode | null | undefined, name: string): string | null {
   if (!node || typeof node !== "object") return null;
   if (node.type === "TEXT" && node.name === name && typeof node.text === "string" && node.text.trim()) {
@@ -314,12 +304,8 @@ export function buildPageLayout(layersDoc: LayersDoc | null | undefined, sep: st
   let known: KnownPageDir[] = onDisk.slice();
   (layers || []).forEach((l, i) => {
     const pageName = l.page || "(no page)";
-    // Bucket on the page ID, not its name. Figma's Plugin API documents NO uniqueness constraint on
-    // PageNode.name (it is just "the name that appears in the layers panel", user-editable), and two
-    // pages really can both be called "Screens" — collect.ts's resolveOne refuses an ambiguous name
-    // for that reason. Keyed by name, those two DISTINCT pages merged into one bucket: one dir, one
-    // index listing both, and a pageDirs entry claiming a layer count for a page that doesn't exist
-    // as one page in Figma. no second directory was made, because only one bucket was ever created.
+    // Bucket on the page ID, not its name: Figma's Plugin API documents NO uniqueness constraint on
+    // PageNode.name, so keyed by name two pages both called "Screens" would merge into one.
     // Fall back to the name when pageId is absent so exports written before it still lay out.
     const key = l.pageId || "name:" + pageName;
     let bucket = byPage.get(key);
@@ -332,10 +318,8 @@ export function buildPageLayout(layersDoc: LayersDoc | null | undefined, sep: st
       // second page of the same name.
       known = known.filter((d) => d.dir !== dir);
       known.push({ dir, page: pageName, pageId: l.pageId || null, ...(doc.sourceFileKey ? { fileKeys: [doc.sourceFileKey] } : {}) });
-      // `index` is a POINTER, like every layer entry's `file`, not something the consumer reassembles
-      // from `dir` — a consumer rebuilding `pages/<dir>/index.json` would be right on exactly one of
-      // the two layouts. Emitting the real relative path on both makes the rule uniform: open
-      // `<outDir>/<index>` verbatim, whichever layout you were handed.
+      // `index` is a POINTER, like every layer entry's `file`: a consumer opens `<outDir>/<index>` verbatim,
+      // whichever of the two layouts it was handed.
       bucket = { page: pageName, ...ifDefined("pageId", l.pageId), dir, index: join(dir, "index.json"), entries: [] };
       byPage.set(key, bucket);
       pages.push(bucket);
@@ -343,8 +327,7 @@ export function buildPageLayout(layersDoc: LayersDoc | null | undefined, sep: st
     const base = screenStem(l.name, l.id) + ".json";
     // layersDoc.sourceFile is stamped by write-out.ts's writeExport (from what figma-pull.ts
     // resolved the connected client to be) — carry it onto every per-layer file too, same field a
-    // single-screen pull's writeScreen stamps, so doctor's exportSourceCounts() reads one field regardless
-    // of which pull shape produced the screen.
+    // single-screen pull's writeScreen stamps, whichever pull shape produced the screen.
     const src = layersDoc && layersDoc.sourceFile ? { sourceFile: layersDoc.sourceFile } : {};
     layerFiles.push({
       path: join(bucket.dir, base),
@@ -355,28 +338,19 @@ export function buildPageLayout(layersDoc: LayersDoc | null | undefined, sep: st
     const title = l.tree ? deriveTitle(l.tree) : undefined;
     const texts = l.tree ? collectTexts(l.tree) : undefined;
     const lost = l.tree ? unreadableIn([l.tree]).layers.length : 0;
-    // The collector pushes `layers` and `index` in lockstep (collect.ts), so row i exists. If a
-    // hand-built layersDoc ever runs short, the row is undefined and the entry is written without its
-    // name/id, exactly as the spread of undefined always did. Object.assign (not a spread) because it
-    // keeps that runtime while its typing (`{} & (Row | undefined) & …`) drops the undefined branch;
-    // same keys, same order, same values as `{ ...row, title, texts, …, file }`. `exportedAt` is the walk's, on each row:
-    // a later walk of another page keeps the row in the root index, under a stamp that is not this row's.
+    // The collector pushes `layers` and `index` in lockstep (collect.ts), so row i exists. Object.assign, not a
+    // spread: its typing drops the `undefined` branch. `exportedAt` is the walk's, on each row: a later walk of
+    // another page keeps the row in the root index, under a stamp that is not this row's.
     bucket.entries.push(Object.assign({}, (index || [])[i], { title, texts, ...ifDefined("unreadable", lost || undefined), ...ifDefined("exportedAt", doc.exportedAt), ...rowSrc, file: join(bucket.dir, base) }));
   });
-  // `pageId` is what makes two same-named entries tellable apart by a consumer — without it the only
-  // difference between them would be the disambiguating "_2" on a directory name, which is a
-  // filesystem artefact, not identity. Omitted (not null) on pre-pageId exports: JSON.stringify drops
-  // an undefined value, so the field's ABSENCE means "this export predates page ids", not "no page".
+  // `pageId` is what makes two same-named entries tellable apart by a consumer. Omitted (not null) on
+  // pre-pageId exports: the field's ABSENCE means "this export predates page ids", not "no page".
   const pageDirs: PageDirEntry[] = pages.map((b) => ({ page: b.page, ...ifDefined("pageId", b.pageId), dir: b.dir, index: b.index, layers: b.entries.length }));
-  // A consumer is told to read the ROOT index (extract/SKILL.md), not walk every pageDirs.index one
-  // hop down — so the root carries the same per-screen rows the per-page index does,
-  // flattened across every page. Additive: pageDirs keeps its own shape/consumers (doctor.ts et al).
-  // Object.assign onto the rest-copy (not a fresh literal) keeps the established key order: the
+  // A consumer is told to read the ROOT index (extract/SKILL.md), so the root carries the same per-screen rows the
+  // per-page indexes do. Object.assign onto the rest-copy (not a fresh literal) keeps the key order: the
   // manifest fields first, then pageDirs, then layers.
   const meta: PagesRootIndex = Object.assign(rest, { pageDirs, layers: pages.flatMap((b) => b.entries) });
-  // The per-page index CONTENTS, not just its path — same reasoning as layerFiles. Both writers would
-  // otherwise spell `{ page, layers: entries }` out themselves, which would put the one shape this module exists to
-  // single-source back into two files; they only stringify and write.
+  // The per-page index CONTENTS, not just its path, so both writers only stringify and write.
   // Each page's flow starts, canvas background and redlines, by the same page identity the buckets use (each carries its
   // page's id; a pre-pageId bucket matches on the name).
   const ofPage = <T extends { page: string; pageId: string }>(list: T[] | undefined, b: PageBucket): T[] =>
@@ -387,23 +361,14 @@ export function buildPageLayout(layersDoc: LayersDoc | null | undefined, sep: st
     return list.length || ofPage(rest.pagesRead, b).some((p) => p.measurements === true) ? list : undefined;
   };
   const indexFiles: Array<PageLayoutFile<PageIndex>> = pages.map((b) => ({ path: b.index, data: { page: b.page, ...ifDefined("pageId", b.pageId), walk, flows: ofPage(rest.flows, b), pageSettings: ofPage(rest.pageSettings, b), ...ifDefined("measurements", measurementsOf(b)), layers: b.entries } }));
-  // `pages`/`byPage` stay BUILD STATE, deliberately not returned: the same page list is already public
-  // as meta.pageDirs (dir + index + layer count), and returning a second view of it invited each writer
-  // to pick a different one — three shapes to keep in sync for one list. Writers mkdir from pageDirs.
+  // `pages`/`byPage` are not returned: the page list is public as meta.pageDirs, and writers mkdir from that.
   return { meta, layerFiles, indexFiles, rootIndex: join("index.json") };
 }
 
 
 // ---------------------------------------------------------------- the single-screen twin
 //
-// A --node/--selection pull does not land FLAT as design/<Screen>.json, named from the layer alone. That
-// would give a frame whose name ends in a space a file ending in `_`, let a second frame called `Popup`
-// silently overwrite the first, and leave the pull's variable slice and its assets with nowhere
-// per-screen to live — while a --page pull of the very same frame writes the nested layout above.
-// Two layouts for one kind of content, and every downstream skill would have to know which one it was
-// looking at.
-//
-// So a screen files into the SAME tree: pages/<PageDir>/<Name>__<id>.json, with its token slice and
+// A --node/--selection screen files into the SAME tree: pages/<PageDir>/<Name>__<id>.json, with its token slice and
 // its asset index as siblings. The difference from buildPageLayout is arrival, not shape — a page
 // pull writes every layer at once and can compute its index in one pass, whereas screens accumulate
 // one pull at a time, so the indexes here MERGE with whatever is already on disk (mergeScreenIndex

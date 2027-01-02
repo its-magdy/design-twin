@@ -347,7 +347,7 @@ const NOT_MODAL = "the battery runs only on a modal dialog (:modal / dialog[open
 export const DIALOG_IDS: readonly BehaviourCheckId[] = ["dialog.focus-on-open", "dialog.focus-trap", "dialog.escape-closes", "dialog.focus-return", "dialog.nested-escape", "dialog.scroll-open", "dialog.scrim", "dialog.click-outside"];
 
 // ---------------------------------------------------------------- page-side functions (SELF-CONTAINED)
-/** P1/R-key: start inside the active modal, whose inert background cannot receive focus, else body.
+/** Start inside the active modal, whose inert background cannot receive focus, else body.
  *  The sequential focus starting point must be known — after a click Chromium starts at the click point. SELF-CONTAINED. */
 export function sentinelInsert(_arg: null): boolean {
   const prev = window.__dtBeh;

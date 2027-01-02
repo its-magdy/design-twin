@@ -66,8 +66,7 @@ async function motionEasing(ez: MotionEasing | VariableAlias | undefined): Promi
 // (no keyframeOperation at this level); animations bindings are KeyframeBinding = {baseValue,
 // timelineDuration, tracks: ManualKeyframeTrack[]} where EACH track carries {id, keyframeOperation,
 // keyframes} one level deeper. manualTracks emits `{base, keyframes}`; animations emits `{base, duration,
-// tracks: [{op?, keyframes}]}`. The pre-fix read treated fills/strokes/effects as one binding each, so
-// their index-keyed tracks came out empty and were dropped.
+// tracks: [{op?, keyframes}]}`.
 async function keyframes(list: ReadonlyArray<ManualKeyframe> | undefined): Promise<MotionKeyframe[] | undefined> {
   if (!isList(list) || !list.length) return undefined;
   return Promise.all(list.map(async (k) => {
@@ -139,8 +138,7 @@ function isPropertyBindings<B extends object>(t: B | PropertyBindings<B>): t is 
 }
 
 // { key: binding } -> { key: converted }, empty entries dropped (scalar fields, shader properties, effect fields).
-// Every entry is resolved in parallel (Promise.all), then written back in source order — same output
-// order as the synchronous version, just with an async `conv`.
+// Every entry is resolved in parallel (Promise.all), then written back in source order.
 async function bindingMap<B, O extends object>(map: Partial<Record<string, B>> | undefined, conv: Convert<B, O>): Promise<Record<string, O> | undefined> {
   if (!map || typeof map !== "object") return undefined;
   const entries = Object.entries(map);

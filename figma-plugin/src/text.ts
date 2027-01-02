@@ -32,8 +32,7 @@ function decoLen(v: TextDecorationThickness | TextDecorationOffset | PluginAPI["
 // add the `| figma.mixed` variant a single segment never has). lineHeight/textDecoration* are declared
 // only on BaseNonResizableTextMixin's TextNode extension (NonResizableTextMixin) — TEXT_PATH's mixin
 // (NonResizableTextPathMixin) is the bare base and genuinely has none of them, so a TextPathNode passed
-// through the uniform-text fallback (no styled-text segment) always no-ops on these, exactly as the
-// `any`-typed original did (the runtime property simply doesn't exist there).
+// through the uniform-text fallback (no styled-text segment) always no-ops on these.
 interface TextStyleSource {
   fontSize: number | PluginAPI["mixed"];
   fontName: FontName | PluginAPI["mixed"];
@@ -111,28 +110,11 @@ function fontObj(src: TextStyleSource): FontSpec {
 // isn't assignable to getStyledTextSegments' `T extends (...)[]` (mutable array) constraint, and the
 // wider element type still gives every field below full compile-time checking (TS just can't narrow the
 // segment's Pick<> to exactly these 26 keys — it types it as the full StyledTextSegment shape instead).
-// Every field StyledTextSegment offers (plugin-api.d.ts 1.139.0 L5468-5589) except characters/start/end.
-// `textWrapStyle` (StyledTextSegment, plugin-api.d.ts 1.139.0 L5565-5568: "The text wrap style applied
-// to the paragraph." `textWrapStyle: TextWrapStyle`) is requested so a node whose node-level value is
-// figma.mixed yields one segment per wrap style (the typings' own example, L10122-10137). Requesting it
-// cannot split a node whose paragraphs all share one wrap style, so every other node's segments — and
-// output — are unchanged. Of the last four, three are proven the same way: `fontStyle` (L5496) is a
-// function of the already-requested fontName (Figma has no faux italic), and `paragraphIndent` (L5560) /
-// `paragraphSpacing` (L5564) can only differ across a node whose node-level value is figma.mixed
-// (L10027 / L10084). `textStyleOverrides` (L5588) — each member means "overridden relative to the text
-// style" (developers.figma.com/docs/plugins/api/TextStyleOverrides/) — is proven LIVE, not sticky
-// (Figma Desktop, 2026-09-25, §5.2: one text layer, one local text style at weight Regular, `--selection`
-// pulls after each step): (1) an override exists only for the semantic shortcuts — the Help Center
-// (help.figma.com/hc/en-us/articles/360039957034): "You can use keyboard shortcuts ⌘ Command B, ⌘ Command
-// I, and ⌘ Command U to bolden, italicize or underline parts of a text layer without breaking the
-// layer's existing text style" — ⌘B on a range gave a run with the style AND `["SEMANTIC_WEIGHT"]`;
-// a weight picked from the dropdown instead DETACHED the style from that range (its segment came back
-// with an empty textStyleId, so no `textStyle` and no list on that run — a split the node already had).
-// (2) Editing the STYLE itself to Bold made the list disappear and the node collapse to ONE segment;
-// editing it back to Regular took the range with it (the override was absorbed, not remembered). So an
-// override equal to the style's value is not reported and never splits a run — requesting the field
-// cannot make two runs of one. Proven for weight/⌘B only; italic/underline/strikethrough/hyperlink
-// follow the same documented rule and were not exercised.
+// Every field StyledTextSegment offers except characters/start/end. Requesting one never splits a run whose
+// parts share its value; without `textWrapStyle` a node whose paragraphs wrap differently would come back as one
+// run. `textStyleOverrides` lists what differs NOW from the text style a range still has (⌘B, ⌘I, ⌘U, a
+// hyperlink); a weight picked from the dropdown detaches the style instead. Both seen live for weight; the other
+// members follow the same documented rule and were not exercised.
 const TEXT_SEG_FIELDS: Array<keyof Omit<StyledTextSegment, "characters" | "start" | "end">> = [
   "fontName", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "textCase", "textDecoration",
   "textDecorationStyle", "textDecorationColor", "textDecorationThickness", "textDecorationOffset",
@@ -170,10 +152,9 @@ function styleOverrides(s: { textStyleId?: string; textStyleOverrides?: readonly
 }
 
 // Hyperlink / list / indent live on a styled-text SEGMENT or, for uniform text, on the node itself —
-// identical rules either way. One helper so a new inline attribute can't be added to the mixed-runs
-// branch and forgotten on the uniform one (the two copies this replaced had already drifted).
+// identical rules either way, so one helper for both.
 // All fields optional: TEXT_PATH's mixin doesn't declare listOptions/indentation at node level, so the
-// uniform-text fallback (the bare node) simply has none of them — same no-op it always was.
+// uniform-text fallback (the bare node) simply has none of them.
 interface InlineExtrasSource {
   hyperlink?: HyperlinkTarget | PluginAPI["mixed"] | null;
   listOptions?: TextListOptions | PluginAPI["mixed"];
@@ -197,9 +178,8 @@ function inlineExtras(src: InlineExtrasSource, out: Pick<TextFields, "href" | "l
 // carries the same BaseNonResizableTextMixin/NonResizableTextMixin typographic surface (fonts, runs,
 // decoration, paragraph/list spacing) but NONE of BaseNodeMixin's identity fields (no `name`/`id`/
 // `width`/`type`) since a cell's text isn't a scene node in its own right. The three reads below that
-// need those fields (`node.name`, `node.id`, `node.width`) are guarded the same way the original
-// `cell.text as TextNode` cast let them silently read `undefined` for a cell — behaviour unchanged,
-// just typed instead of cast. See developers.figma.com/docs/plugins/api/TextSublayerNode/.
+// need those fields (`node.name`, `node.id`, `node.width`) are guarded for a cell.
+// See developers.figma.com/docs/plugins/api/TextSublayerNode/.
 export async function serializeText(node: TextNode | TextPathNode | TextSublayerNode): Promise<TextFields> {
   const out: TextFields = { text: node.characters };
   let segs: ReturnType<TextNode["getStyledTextSegments"]> | undefined;
@@ -304,8 +284,7 @@ export async function serializeText(node: TextNode | TextPathNode | TextSublayer
   if (node.hasMissingFont === true) {
     out.missingFont = true;
     // Kinded: a real file has one of these per text node using the font — 80 identical sentences.
-    // `name`/`id` are BaseNodeMixin fields the TABLE-cell TextSublayerNode doesn't have — so a
-    // `cell.text as TextNode` cast would produce "undefined (undefined)" there; the type is explicit.
+    // `name`/`id` are BaseNodeMixin fields the TABLE-cell TextSublayerNode doesn't have.
     const name = "name" in node ? node.name : undefined;
     const id = "id" in node ? node.id : undefined;
     run().warnKind("missing font — Figma is substituting a fallback; the recorded family may differ from the render", name + " (" + id + ")");

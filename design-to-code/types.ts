@@ -8,21 +8,9 @@
 // `import type { … } from "./types.ts"` keeps working. This file declares the design-to-code-only
 // shapes (map, matching, findings, plan, verify, diff, resolve).
 //
-// Derived from FOUR sources, reconciled in this order of authority:
-//   1. The PRODUCER: figma-plugin/src/serialize.ts (+ paint.ts, text.ts, layout.ts, effects.ts,
-//      prototype.ts, variables.ts, components.ts, libraries.ts, assets.ts, collect.ts, run.ts) and the
-//      bridge writers that put those documents on disk (bridge/src/pages-layout.ts, design-system-layout.ts,
-//      variables-merge.ts, write-out.ts). The plugin types its output as a loose string-keyed bag
-//      (util.ts `Obj`), so what it ASSIGNS is what is declared here.
-//      RULE: the producer (serialize.ts) is authoritative for IR field names. A field a consumer reads
-//      that the producer never writes is declared only when an older export spelling still has to be read
-//      (and says so on the field), and is otherwise left out.
-//   2. The real exports under test/fixtures/livetest3/ (pages/**, design-system/*.json, variables.json,
-//      plan/**, verify/**, mapping.reference.json), test/fixtures/audit/*.json and test/fixtures/livetest4/
-//      (a key/kind census over every node of every fixture tree was run for the IR).
-//   3. TESTING.md "What the agent verifies in the exported JSON" and docs/design-to-code-spec.md.
-//   4. Every property access in design-to-code/*.ts (the consumers), which decided which fields are
-//      `?:` and which string values are literal unions (finding codes, kinds, verdicts, platforms).
+// RULE: the producer (figma-plugin/src/serialize.ts) is authoritative for IR field names. A field a consumer reads
+// that the producer never writes is declared only when an older export spelling still has to be read
+// (and says so on the field), and is otherwise left out.
 //
 // Conventions: `?:` on every field that a fixture or the producer treats as optional (the producer
 // emits nothing rather than an empty object — util.ts `nonEmpty`/`putNonEmpty`). Open vocabularies that

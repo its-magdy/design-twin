@@ -2,8 +2,7 @@
 //
 // The one decision behind every "is the plugin there, and which file do I mean?" answer: server-core's resolveClient
 // (route the request, or refuse it), the waits in its awaitClient, figma_status and the dry run's "Allow edits" read
-// (figma-mcp), `dtwin list clients`, and doctor. Each used to count rows for itself (0 / 1 / > 1, with or without a
-// target); they now ask this, and only word the answer.
+// (figma-mcp), `dtwin list clients`, and doctor. They ask this, and only word the answer.
 //
 // The target rules, in order: an exact connId, then an exact fileKey, then a case-insensitive substring of the file
 // name (the whole name, for a target in the form of a connId). No target names every connected file. A substring matching several files is "ambiguous", never the first.

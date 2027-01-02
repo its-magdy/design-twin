@@ -30,9 +30,7 @@ export const REVIEW_IDLE_MS = 120000;
 export const REVIEW_CARD_MAX_MS = 15 * 60000;
 export const TIMEOUTS = { command: 120000, selection: 120000, list: 300000, export: 300000, exportAll: 900000, write: REVIEW_HOLD_MAX_MS + 70000 };
 
-// The scope -> tier RULE is read-plan.ts's (with the rest of what a read sends): hoisting only the numbers
-// still left both front-ends restating which tier an export picks, and they had already drifted once (the
-// MCP copy omitted the selection tier).
+// The scope -> tier RULE is read-plan.ts's (with the rest of what a read sends).
 
 // How often the bridge pings each connected plugin socket, and so how long a silently dead one (a
 // laptop lid closed mid-session, a pulled cable, a renderer that vanished without a FIN) can sit in the

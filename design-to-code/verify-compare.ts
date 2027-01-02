@@ -709,11 +709,7 @@ interface Graded {
   visual: ReportVisual;
 }
 
-/**
- * compare(expectation, measured, opts?) -> report.
- * opts: { interactions: [...] extra interaction evidence (the --interactions file),
- *         expectationSha256, measuredSha256, artifactCheck: [{path, exists, image}] }
- */
+/** compare(expectation, measured, opts?) -> report. */
 export function compare(expectation: Expectation, measured: VerifyMeasured | null | undefined, opts?: CompareOptions | null): VerifyReportV2 {
   const cx = compareCtx(expectation, measured || {}, opts || {});
   for (const spec of cx.specs) compareSpec(cx, spec);
@@ -2431,7 +2427,6 @@ function viewportOf(measured: VerifyMeasured): { w: number; h: number } | null {
 function checkPlacement(cx: CompareCtx, n: NodeCtx): void {
   const { frameOf, deltas, placementGaps, probeFrames, multiFrame, measured } = cx;
   const { spec, got, zeroAtRest } = n;
-  // ---- placement: a designed-inside-the-frame node that renders outside it
   const fr = frameOf(spec);
   // (the frame root's own box IS the frame: a root larger than its design is its width/height delta, never "outside itself")
   if (fr.nodeId !== undefined && spec.nodeId === fr.nodeId) return;
@@ -2657,7 +2652,6 @@ function foreignTagsOf(cx: CompareCtx, g: Pick<Graded, "measuredIdsNotInExpectat
 /** measured keys the probe never reported under the canonical key */
 function fieldsNeverMeasuredOf(cx: CompareCtx): Pick<Graded, "fieldsNeverMeasured"> {
   const { unknownKeys, census } = cx;
-  // ---- measured keys a stated property reads that the probe never reported under the canonical key
   const fieldsNeverMeasured: VerifyCoverageV2["fieldsNeverMeasured"] = [];
   for (const [key, c] of census) {
     if (PROPERTIES.some((p) => p.optional && p.shapes.some((s) => s.census === key))) continue; // listed under `unverifiable` instead
@@ -3020,7 +3014,6 @@ function inferredRows(cx: CompareCtx, g: Pick<Graded, "interactions">): Pick<Gra
 /** one input note for the backgrounds compared through the element that paints them */
 function paintedByNote(cx: CompareCtx): void {
   const { paintedVia, inputNotes } = cx;
-  // backgrounds compared through the element that paints them
   if (paintedVia.length) inputNotes.push(`background compared through the element that paints it on ${paintedVia.length} node(s) whose own background is transparent (paintedBy): ` +
     `${paintedVia.slice(0, 5).map((p) => `${p.nodeId} by its ${p.how}`).join(", ")}${paintedVia.length > 5 ? `, …and ${paintedVia.length - 5} more` : ""}`);
 }
@@ -3090,7 +3083,6 @@ function openCounts(cx: CompareCtx): Pick<Graded, "open" | "high" | "medium" | "
 /** the steps the probe replayed to reach the screen, against the plan's navigate[] (never the verdict) */
 function reachInputOf(cx: CompareCtx): Pick<Graded, "reachInput"> {
   const { measured, inputNotes, plan } = cx;
-  // the steps the probe replayed to reach the screen, against the plan's navigate[] — informational, never the verdict
   const reachRaw: unknown = measured.reach;
   const reach = isProbeReach(reachRaw) ? reachRaw : undefined;
   if (reachRaw !== undefined && !reach && !inputNotes.some((n) => n.startsWith("measured.reach "))) inputNotes.push("measured.reach is not the probe's steps block; ignored");
@@ -3198,7 +3190,6 @@ function verdictOf(
     : integrityFailed ? "incomplete" : high || componentsAbsent.length || interactionsFailed.length ? "fail" : "incomplete";
   return { nodesExpected, reasons, lowConfidence, verdict };
 }
-/** report.coverage */
 /** how the screen's exported assets fared, when any was checked */
 function assetCoverage(cx: CompareCtx): Pick<VerifyCoverageV2, "assetIdentity"> | Record<string, never> {
   const unverified = cx.unverifiable.filter((u) => u.field === ASSET_IDENTITY).length;

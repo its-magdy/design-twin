@@ -2,11 +2,8 @@
 // document as `window.__dt` before any page script runs.
 //
 // Why: page.evaluate serialises a function with Function.prototype.toString() and runs the TEXT in the page, so a page-side
-// function (probe-page.ts, probe-drive.ts, probe-behaviour.ts) can reach no module helper. Each one used to carry its own copy
-// of the readers it needed — an element's path, a form control's shown text, the text a page shows, visibility, a short
-// description — and the copies drifted (the measure pass named an element inside an open shadow root by its light-DOM
-// position, the behaviour pass through the shadow root). Here each reader exists once. installPageRuntime is serialised the
-// same way and runs from the probe's init script (verify-probe.ts INIT_SCRIPT, on every navigation of every probe page), so
+// function (probe-page.ts, probe-drive.ts, probe-behaviour.ts) can reach no module helper. installPageRuntime is serialised the
+// same way and runs from the probe's init script (probe-browser.ts INIT_SCRIPT, on every navigation of every probe page), so
 // a page-side function may reference exactly one thing outside its own body: `window.__dt` (the PageRuntime of page-dom.ts).
 //
 // installPageRuntime itself is SELF-CONTAINED (every helper nested, nothing outside it but the page's globals) — a stray
@@ -428,7 +425,7 @@ export function installPageRuntime(): void {
   // one colour (a 1-px divider on one side too) and padding are decoration, as is a clearfix's empty content; its own
   // background image (a gradient, a url), border image, border sides in different colours or widths 2 px or more apart (a stripe)
   // are content, and so are its own inset box-shadow offset 2 px or more or blurred, sharp box-shadow rings in
-  // more than one colour (its border's included), and its own paint under a mask or a clip-path other than a rounded inset(0).
+  // more than one colour, and its own paint under a mask or a clip-path other than a rounded inset(0).
   // A scroll container's ::scroll-button (focusable, pressed like a button) and a scroll-marker group
   // are a second control: content. A label laid over the container from outside its subtree (see the walk at the end).
   // Not seen: a closed shadow root, the inside of an iframe
@@ -518,8 +515,8 @@ export function installPageRuntime(): void {
     const area = (e: PageElement, q: PageBox): number => { const c = clipped(e, q); return c ? Math.max(0, c.x1 - c.x0) * Math.max(0, c.y1 - c.y0) : Infinity; };
     const els: PageElement[] = [];
     const texts: Array<{ t: PageNode; e: PageElement }> = [];
-    // an explicit stack, the same order as the recursion it replaces (an element, its text, its shadow root's
-    // text and elements, then its light children)
+    // an explicit stack, depth first: an element, its own text, its open shadow root's own text, then the shadow root's
+    // children before the light ones
     const todo: PageElement[] = [box];
     for (let e = todo.pop(); e; e = todo.pop()) {
       if (tick()) return `more than ${OWN_WORK_CAP} boxes to check`;
@@ -754,7 +751,7 @@ export function installPageRuntime(): void {
   Object.defineProperty(window, "__dt", { value: dt, configurable: true });
 }
 
-/** The runtime as a script: what the probe's init script runs first in every document (verify-probe.ts INIT_SCRIPT), and what
+/** The runtime as a script: what the probe's init script runs first in every document (probe-browser.ts INIT_SCRIPT), and what
  *  a test evaluates in a page it built with setContent (no navigation, so no init script). */
 export const PAGE_RUNTIME = `(${installPageRuntime.toString()})();`;
 
@@ -783,7 +780,7 @@ const PATH_ENGINE_SCRIPT = `(() => {
   return { query, queryAll: (root, path) => { const el = query(root, path); return el ? [el] : []; } };
 })()`;
 /** Whether this process's Playwright has the engine (registerPathEngine): without it byPath hands Playwright the plain css
- *  path, as before the engine (a test that drives a page from its own Playwright without registering). */
+ *  path (a test that drives a page from its own Playwright without registering). */
 let pathEngine = false;
 /** Register the engine on a Playwright's selectors — once per Playwright instance, BEFORE any of its pages opens (by
  *  experiment, a page whose frames already hold Playwright's injected script does not get an engine registered after it:

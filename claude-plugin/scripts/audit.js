@@ -3976,9 +3976,8 @@ function audit(input, opts = {}) {
     gridMismatch,
     screenStatesScope,
     screens: roots.map((r) => r.label),
-    // The root node id(s) audited — additive, read only by the CLI's duplicate-artefact
-    // check: it lets a re-run find an EARLIER report for the same screen under a
-    // different name without re-parsing every screen export in the directory.
+    // The root node id(s) audited: how the CLI's duplicate-artefact check finds an EARLIER report for the same
+    // screen under a different name.
     nodeIds: roots.map((r) => r.tree && r.tree.id).filter((id) => !!id),
     summary: { blockers: count("blocker"), warnings: count("warning"), info: count("info") },
     hiddenLayers: { nodesSkipped: ac.hiddenIds.size, crossFileFindingsOmitted: hiddenFindingsOmitted },

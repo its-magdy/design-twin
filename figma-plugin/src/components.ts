@@ -58,7 +58,7 @@ function variantValues(main: ComponentNode): Record<string, string> | undefined 
 // MAX_DEPTH (this rides along on --design-system, which is documented as cheap) and walked with asset
 // policy "none" — a design-system pull has no asset manifest path, so a real exportAsync render here
 // would silently orphan files no writer ever looks for. The policy is the walk's own argument, not the
-// run's skipAssets read flipped across the await: that counted every variant graphic as a --no-assets skip.
+// run's skipAssets read, which would count every variant graphic as a --no-assets skip.
 const VARIANT_WALK_DEPTH = 3;
 function serializeVariant(main: ComponentNode): Promise<IrNode | null> {
   return serialize(main, 60 - VARIANT_WALK_DEPTH, undefined, undefined, undefined, "none"); // depth budget: MAX_DEPTH - N levels below main
@@ -258,10 +258,8 @@ export async function buildDesignSystem(opts?: { asLibrary?: string }): Promise<
   const components = await collectComponentCatalog(hygiene, asLibrary);
 
   // LIBRARY components. findAllWithCriteria({types:["COMPONENT",...]}) above only ever finds mains
-  // that live IN this document, so a file whose entire design system is a consumed library produced a
-  // catalog of zero components while every screen was full of instances of them — the component-side
-  // twin of the missing-library-variables bug variables.ts already fixes. Library mains cannot be
-  // enumerated (there is no getAvailableLibraryComponentsAsync), so they are recovered by walking
+  // that live IN this document, and library mains cannot be enumerated (there is no
+  // getAvailableLibraryComponentsAsync), so they are recovered by walking
   // instances; see libraries.ts for why their props may be inferred rather than defined.
   // Wrapped: this is an ADDITION to the catalog, and it must never be able to take the catalog with it.
   // In LIBRARY mode this walk is skipped entirely: inside the library file the components ARE local
@@ -355,8 +353,7 @@ export async function buildDesignSystem(opts?: { asLibrary?: string }): Promise<
 
   const [paintStyles, textStyles, effectStyles] = await Promise.all([
     // Paint styles carry their ACTUAL colors, not just a name.
-    // `tokens` (boundVariables) was read for TEXT styles only, so a paint style bound to a color
-    // variable silently lost that link — the binding is what makes it a token rather than a hex.
+    // `tokens` (boundVariables) is what makes a colour a token rather than a hex.
     catalogRows([...paint, ...libraryOf("PAINT")], async (s): Promise<IrPaintStyle> => ({ name: s.name, ...ifDefined("paints", await simplifyFills(s.paints)), ...ifDefined("tokens", await resolveBoundMap(s.boundVariables)), ...ifDefined("description", s.description || undefined), ...(await styleMeta(s)) })),
     catalogRows([...text, ...libraryOf("TEXT")], async (s): Promise<IrTextStyle> => ({
           name: s.name,

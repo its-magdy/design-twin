@@ -35,14 +35,8 @@
 //   5. text search        — query is a case-insensitive substring of row.name, row.title, or any of
 //                            row.texts (the first N deduped text strings on the frame).
 //
-// Evaluating exact layer name -> title -> plan header as a SEQUENCE, each tried only if the previous
-// stage matched nothing, is itself a fuzziness bug — pull the empty-state
-// sibling of "Jet Roles" (layer `Jet roles`, node 7314:83742) next to the real one (layer
-// `positions `, node 7314:87192) and the case-insensitive layer-name stage matches exactly the ONE
-// row named `Jet roles`, resolves, and never even LOOKS at the title stage — where the OTHER row
-// (`positions `, title "Jet Roles") would also have matched. Two rows visibly titled "Jet Roles" is
-// exactly the ambiguity this module exists to catch, and a sequence of independent exact stages hid it.
-// Collecting the union first is what makes "evaluated together" true in code, not just in comment.
+// The exact fields are a union, not a SEQUENCE: with layer name tried first, a query that is one screen's layer
+// name and another screen's title would resolve to the first and never look at the second.
 //
 // Neither 4c nor text search (stage 5) EVER resolves, even on exactly one hit:
 // a folded or text-search hit is always reported as `needs-confirmation` — a candidate list the caller must
@@ -146,17 +140,8 @@ function compactKeys(q: string): string[] {
   return keys;
 }
 
-// Returns one of:
-//   { status: "resolved", row, stage }                          — node id alone, or exactly one row
-//     in the exact-stage union.
-//   { status: "ambiguous", stage, candidates }                  — the exact-stage union has >1 row;
-//     each candidate's `matchedVia` names which field(s) it matched on.
-//   { status: "needs-confirmation", stage, candidates }       — one or more whitespace-insensitive (4c: stage
-//     "whitespace-insensitive match …", its rows first, then text-search rows) or text-search (stage "text search")
-//     hits; never auto-picked, even when there is only one.
-//   { status: "not-found", candidates, noTitles? }               — nothing matched anywhere;
-//     `noTitles: true` when NOT ONE row in this export carries a `title` at all, meaning the export
-//     predates title indexing and a re-pull (not a smarter query) is the fix.
+// `noTitles: true` when NOT ONE row in this export carries a `title`: most likely the export
+// predates title indexing and a re-pull (not a smarter query) is the fix.
 // Never throws on a query that matches nothing or matches many — that is the expected, handled case.
 function resolveScreen(exportDir: string, query: unknown, opts?: { planDir?: string | null; index?: ExportIndex }): ResolveScreenResult {
   const options = opts || {};

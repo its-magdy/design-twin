@@ -1213,7 +1213,6 @@ export function seedFromCss(text: string, opts: { collection?: string | undefine
     if (v === undefined) { v = cssTokenValue(raw); valueCache.set(raw, v); }
     return v;
   };
-  /** Two declarations that seed the same (`1.0` and `1`, `#fff` and `white`). */
   /** What a value seeds, as a small id: values that seed the same cell (`1.0` and `1`, `1rem` and `16px`, `#fff`
    *  and `white`) share one. Each distinct text is measured once, so comparing two is cheap however long they are. */
   const cellIds = new Map<string, number>(), idOfRaw = new Map<string, number>();

@@ -337,8 +337,7 @@ export async function dumpVariables(opts?: { asLibrary?: string }): Promise<Vari
     figma.variables.getLocalVariablesAsync(),
   ]);
   // ONE index keyed by collection id. Name, mode list and mode count are all derived from it, so
-  // merging a referenced remote collection is a single insert — the four parallel maps this replaced
-  // had to be written in lockstep, and missing one silently degraded the output (opaque mode ids).
+  // merging a referenced remote collection is a single insert.
   const collById = new Map<string, VariableCollection>(collections.map((c) => [c.id, c]));
   const localCollections = new Set(collections.map((c) => c.id));
   const collOf = (cid: string): VariableCollection | undefined => collById.get(cid);
@@ -354,19 +353,11 @@ export async function dumpVariables(opts?: { asLibrary?: string }): Promise<Vari
   // variable ids anything in this run actually referenced — fetch the non-local ones by id and
   // include them, a library's flagged remote:true. Collections/modes for them are resolved on demand below.
   // varName.obj() reads the run's memo cache — the walk ALREADY fetched each of these ids (that's how
-  // they got into ids()) and kept only .name, so this reuses that object instead of paying a second
-  // round trip per id. What remains is a cache read per id rather than the awaited-in-a-loop fetch
-  // this replaced, which serialized hundreds of round trips at the end of every library-backed export.
-  // Resolved to a FIXED POINT, because varName.ids() is only a SNAPSHOT of what the run had
-  // referenced by this point — i.e. variables bound to NODES. A variable's own alias target is looked
-  // up later (resolveModeValue, below), so a library primitive referenced ONLY as another variable's
-  // alias was never in this set: its NAME still resolved on demand (so `aliasOf` showed a friendly
-  // name) while the variable itself was dropped from `variables[]`. That produced a dangling
-  // reference downstream — the exact silent-drop this block exists to prevent, just one level further
-  // in — AND a false "broken alias … could not be resolved" hygiene line for a target that resolves
-  // fine. Found on a real library-backed file (4 dangling refs, 0 genuinely broken).
-  // Alias chains can be several levels deep (semantic -> semantic -> primitive), so iterate until no
-  // new ids appear rather than doing one extra pass.
+  // they got into ids()) — so this costs no second round trip per id.
+  // Resolved to a FIXED POINT: varName.ids() holds what the run looked up (nodes, styles, component properties), and
+  // a library primitive referenced ONLY as another variable's alias is not among them. Left out, it would be a dangling reference
+  // downstream and a false "broken alias" line here. Alias chains can be several levels deep (semantic ->
+  // semantic -> primitive), so iterate until no new ids appear rather than doing one extra pass.
   const aliasTargets = (v: Variable): string[] => {
     const out: string[] = [];
     for (const value of Object.values(v.valuesByMode || {})) out.push(...aliasIds(value));
@@ -439,9 +430,7 @@ export async function dumpVariables(opts?: { asLibrary?: string }): Promise<Vari
     );
   }
 
-  // Was `!localIds.has(raw.id)`, which fired on every LEGITIMATE library alias once remote
-  // variables started being resolved above — so a library-consuming file's hygiene list filled
-  // with non-issues. Only report an alias whose target we genuinely could not resolve.
+  // Only an alias whose target could not be resolved at all: a library alias is legitimate.
   const reportBrokenAliases = (v: Variable, ids: string[]): void => {
     for (const id of ids) if (!resolvedIds.has(id)) hygiene.push("broken alias in '" + v.name + "' — target " + id + " could not be resolved");
   };

@@ -6,8 +6,7 @@
 //   - daemon: another process holds it and serves it on the daemon socket (daemon.ts) — any dtwin command
 //             while `dtwin serve` runs, or a second MCP server.
 // The adapters only translate shapes. The RULES sit above them, in the Route, so the CLI and the MCP server
-// cannot drift apart again (they had: a named-client wait done two ways, a stall check only one of them ran,
-// the listClients/connectionInfo fallbacks copied). A route owns:
+// cannot drift apart. A route owns:
 //   - the connect window: how long a request waits for a plugin (and for a named file, `namedWaitMs`, which is
 //     the same window unless the policy says otherwise) before it is resolved against whatever is connected.
 //     A one-shot route over its own bridge spends it once, up front (connect()); every other route spends it

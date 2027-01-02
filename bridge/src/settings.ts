@@ -19,9 +19,6 @@
 //   peers        the other two ports, where another bridge of this user's may run (all-bridges.ts). DT_TEST_PEERS=0 — a
 //                TEST SEAM: none, so a suite never reaches a bridge somebody is using.
 //   runtimeDir   XDG_RUNTIME_DIR — where the daemon socket lives when private (daemonAddressOf; daemon.ts never reads env).
-//
-// --token-file used to reach server-core by being written into process.env before a dynamic import, because the
-// token was resolved at that module's load. It is now an argument here.
 import * as tokenStore from "./token-store.ts";
 import type { TokenSetting } from "./token-store.ts";
 import { ALLOWED_PORTS, parsePortEnv, portProblem } from "./ports.ts";
