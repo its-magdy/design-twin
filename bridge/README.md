@@ -66,7 +66,7 @@ dependency tree the release was tested with, never a newer one published since. 
 Or from a clone (to work on the code):
 ```
 git clone https://github.com/its-magdy/design-twin.git && cd design-twin
-bun install --frozen-lockfile   # @modelcontextprotocol/sdk (+ zod), for every workspace
+bun install --frozen-lockfile   # @modelcontextprotocol/server (+ zod), for every workspace
 cd bridge && bun link           # puts `dtwin` in ~/.bun/bin (on your PATH); nothing to build
 ```
 Or skip the link and run `bun --no-install --no-env-file /path/to/design-twin/bridge/src/figma-pull.ts` wherever
@@ -1217,8 +1217,9 @@ started without `~/.bun/bin` on its PATH). Claude Code then launches it over std
 No token needs to go in that `.mcp.json`: the MCP server reads the same per-user stored token the CLI
 does, so the one you already pasted into the plugin keeps working (set `FIGMA_BRIDGE_TOKEN` in the
 registration only if you deliberately want the MCP on a *different* token from the CLI).
-The server also hosts the bridge WebSocket the plugin connects to. Built on `@modelcontextprotocol/sdk`
-with the `McpServer` + `registerTool` + zod pattern (tool schemas are zod, validated per call).
+The server also hosts the bridge WebSocket the plugin connects to. Built on `@modelcontextprotocol/server`
+(the MCP TypeScript SDK v2; tool schemas are zod, validated per call). It takes the `initialize` handshake of every
+older client (protocol 2024-10-07 to 2025-11-25) and the newer one (2026-07-28).
 
 Tools (16): `figma_status`, `figma_list_clients`, `figma_whoami`, `figma_get_selection`, `figma_get_changes`, `figma_list_libraries`,
 `figma_list_pages`, `figma_list_children`, `figma_export_full`, `figma_export_design_system`, `figma_export_selection`, `figma_export_url`,
