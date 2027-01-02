@@ -927,7 +927,7 @@ export async function writeImpact(ops: readonly WriteOp[]): Promise<WriteImpactR
         const fixed = nd && op.op === "setReactions" ? replaceProblem(nd) : nd && op.op === "annotate" ? noteProblem(nd) : null; // as the write refuses it
         if (fixed !== null) { steps.push({ index, op: op.op, problem: fixed }); continue; }
         if (nd && op.op === "annotate" && isNoted(nd, op.text)) { steps.push({ index, op: op.op, change: ALREADY_NOTED }); continue; }
-        const font = nd && nd.type === "TEXT" && op.op === "patch" && isPatchSet(op.set) ? await fontProblems(nd, op.set.font, loadFont, fontsLaterAt(ops, index)) : [];
+        const font = nd && nd.type === "TEXT" && op.op === "patch" && isPatchSet(op.set) ? await fontProblems(nd, op.set.font, loadFont, fontsLaterAt(ops, index)(nd)) : [];
         if (font.length) { steps.push({ index, op: op.op, problem: font.join("; ") }); continue; }
         const c = nd ? componentOf(nd) : null;
         if (!nd || !c) continue; // not a source: an ordinary layer (or no node, which the write itself reports)

@@ -874,8 +874,8 @@
   function enqueue(fn, run2, bracketed) {
     const ticket = { run: run2, abandoned: false };
     queuedRuns.add(ticket);
-    const waits = inChain > 0;
-    if (waits) postQueued(run2);
+    const waits2 = inChain > 0;
+    if (waits2) postQueued(run2);
     inChain++;
     const go = () => {
       queuedRuns.delete(ticket);
@@ -883,7 +883,7 @@
         inChain--;
         return Promise.reject(abandonedError());
       }
-      if (!bracketed && waits) postStarted(run2);
+      if (!bracketed && waits2) postStarted(run2);
       const ran = bracketed ? bracket(fn, run2) : Promise.resolve().then(fn);
       return ran.finally(() => {
         inChain--;
@@ -13122,16 +13122,39 @@
     return o.op === "setVariableMode" || o.op === "clearVariableMode" || o.op === "setReactions" || o.op === "setFlowStart" || o.op === "clearFlowStart" || o.op === "annotate" || o.op === "delete";
   }
   function fontsLaterAt(ops, index) {
-    const before = ops.slice(0, index);
-    return before.some((o) => o.op === "setVariable" || o.op === "createVariables") ? "all" : before.some(setsFonts) ? "rest" : void 0;
+    const before = ops.slice(0, index), kept = before.some((o) => o.op === "setVariable" || o.op === "createVariables");
+    return (t) => {
+      const sets = before.map((o) => fontSetBy(o, t));
+      const family = sets.some((x) => x.family), weight = sets.some((x) => x.weight);
+      return kept || family || weight ? { kept, family, weight } : void 0;
+    };
   }
-  function setsFonts(o) {
-    if (o.op === "patch" || o.op === "patchWhere") {
-      const s = isPatchSet(o.set) ? o.set : {};
-      return [s.text, s.font, s.runs, s.props, s.styles && s.styles.text].some((v) => v !== void 0);
+  var waits = (f, later2) => !!later2 && (later2.family && (!f || f.family === void 0) || later2.weight && (!f || f.weight === void 0));
+  var idPath = (id) => ";" + id.replace(/^I/, "") + ";";
+  function fontSetBy(o, t) {
+    const all = (v) => ({ family: v, weight: v });
+    const inside = t.id.charAt(0) === "I";
+    if (o.op === "patch" || o.op === "patchWhere" || o.op === "setText") {
+      if (o.op !== "patchWhere" && (!o.nodeId || idPath(t.id).indexOf(idPath(o.nodeId)) < 0)) return all(false);
+      const s = o.op === "setText" ? { text: "" } : isPatchSet(o.set) ? o.set : {};
+      if (s.runs || s.styles && s.styles.text !== void 0 || s.props && inside || s.text !== void 0 && t.fontName === figma.mixed) return all(true);
+      return { family: !!s.font && s.font.family !== void 0, weight: !!s.font && s.font.weight !== void 0 };
     }
-    if (o.op === "createTree") return componentRootOf(o.tree) !== null || !!o.tree && typeof o.tree.key === "string";
-    return ["setText", "setStyle", "createStyles", "setVariableMode", "clearVariableMode", "move", "replaceWithInstance"].indexOf(o.op) >= 0;
+    if (o.op === "setVariable" || o.op === "createVariables" || o.op === "setVariableMode" || o.op === "clearVariableMode" || o.op === "move") return all(fontBound(t));
+    if (o.op === "replaceWithInstance") return all(inside);
+    if (o.op === "createTree") {
+      const comp = componentRootOf(o.tree), key = comp ? componentKey(comp.name) : o.tree ? o.tree.key : void 0;
+      return all(typeof key === "string" && (inside || builtUnder(t, key)));
+    }
+    return all(false);
+  }
+  var fontBound = (t) => readText(t).runs.some((r) => {
+    const b = asSegment(r).boundVariables;
+    return !!b && !!(b.fontFamily || b.fontStyle || b.fontWeight);
+  });
+  function builtUnder(n, key) {
+    for (let a = n; a && a.type !== "PAGE"; a = a.parent) if (a.getPluginData(KEY_DATA) === key) return true;
+    return false;
   }
   async function textStyleNow(t) {
     const id = t.textStyleId;
@@ -13168,10 +13191,9 @@
     const first2 = parts[0];
     return first2 && parts.every((p) => same2(p.name, first2.name)) ? [{ start: 0, end: len, name: first2.name }] : parts;
   }
-  var inFull = (f) => !!f && f.family !== void 0 && f.weight !== void 0;
   async function fontProblems(t, font, loadFont, later2) {
     const out = [];
-    if (later2 && !inFull(font)) return out;
+    if (waits(font, later2)) return out;
     const say2 = (m) => {
       if (out.indexOf(m) < 0) out.push(m);
     };
@@ -13249,7 +13271,7 @@
     for (const t of targets.values()) t.refs = r.refs;
     return { targets, problems, imports: r.imports, importCount: r.importCount };
   }
-  async function resolvePatchNode(nd, set, later2, loadFont, bad, fontsLater, librarySwaps = false) {
+  async function resolvePatchNode(nd, set, later2, loadFont, bad, fontsLaterOf, librarySwaps = false) {
     const gone = () => goneFrom(nd, bad);
     if (gone()) return null;
     if (nd.type === "DOCUMENT" || nd.type === "PAGE") {
@@ -13261,7 +13283,8 @@
     const fit = unfit(node, set);
     const misfits = later2 ? fit.kind : [...fit.kind, ...fit.state];
     for (const m of misfits) bad(m);
-    if (node.type === "TEXT" && fontsLater !== "all") {
+    const fontsLater = node.type === "TEXT" && fontsLaterOf ? fontsLaterOf(node) : void 0;
+    if (node.type === "TEXT" && !(fontsLater && fontsLater.kept)) {
       const fonts = await fontsToKeep(node);
       if (gone()) return null;
       for (const f of fonts) {
@@ -13276,12 +13299,12 @@
       const f0 = len ? node.getRangeFontName(0, 1) : node.fontName;
       if (!(typeof sid === "string" && sid) && f0 !== figma.mixed) {
         const base2 = { family: f0.family, weight: f0.style };
-        for (const f of runSummary(set.runs.filter((r) => !fontsLater || inFull(r.font)), base2, false).fonts) {
+        for (const f of runSummary(set.runs.filter((r) => !waits(r.font, fontsLater)), base2, false).fonts) {
           const err = await loadFont({ family: f.family, style: f.weight });
           if (err) bad("set.runs: the " + err);
         }
         set.runs.forEach((r, i) => {
-          if (r.textStyle !== void 0 || !r.font || fontsLater && !inFull(r.font)) return;
+          if (r.textStyle !== void 0 || !r.font || waits(r.font, fontsLater)) return;
           const axis = axisProblem(r.font.variationSettings, runFontName(r.font, base2).family, "set.runs[" + i + "]");
           if (axis !== null) bad(axis);
         });
@@ -13362,7 +13385,7 @@
     }
     if (gone()) return null;
     if (misfits.length) return null;
-    return { node, name, set, unbound: checkPatch(set).summary.unbound, props, refs: { instances: /* @__PURE__ */ new Map(), variables: /* @__PURE__ */ new Map(), textStyles: /* @__PURE__ */ new Map(), paintStyles: /* @__PURE__ */ new Map(), effectStyles: /* @__PURE__ */ new Map(), components: /* @__PURE__ */ new Map() }, bound, ...swapsLater ? { swapsLater } : {}, ...fontsLater && node.type === "TEXT" ? { fontsLater } : {} };
+    return { node, name, set, unbound: checkPatch(set).summary.unbound, props, refs: { instances: /* @__PURE__ */ new Map(), variables: /* @__PURE__ */ new Map(), textStyles: /* @__PURE__ */ new Map(), paintStyles: /* @__PURE__ */ new Map(), effectStyles: /* @__PURE__ */ new Map(), components: /* @__PURE__ */ new Map() }, bound, ...swapsLater ? { swapsLater } : {}, ...fontsLater ? { fontsLater } : {} };
   }
   function putBack(n, k, v) {
     if (!same2(getF2(n, k), v)) setF(n, k, v);
@@ -14272,7 +14295,7 @@
       if (v) problems.push(v);
     }
     if (problems.length) throw new Error("'" + name + "' (" + node.id + ", a layer of a copy): " + problems.join("; "));
-    if (on.fontsLater === "all" && node.type === "TEXT") {
+    if (on.fontsLater && on.fontsLater.kept && node.type === "TEXT") {
       for (const f of await fontsToKeep(node)) {
         if (fontReady(f)) continue;
         if (!await loadFontAgain(f)) throw new Error("'" + name + "' uses the font '" + f.family + " " + f.style + "', which is not available in this file, so it cannot be changed");
@@ -14288,7 +14311,7 @@
     still();
     await checkBeforeApply(t);
     still();
-    if (t.fontsLater === "all" && t.node.type === "TEXT") {
+    if (t.fontsLater && t.fontsLater.kept && t.node.type === "TEXT") {
       const fonts = await fontsToKeep(t.node);
       still();
       for (const f of fonts) {
@@ -17801,8 +17824,8 @@
         const bound = [];
         if (st.type === "TEXT") {
           const bv = st.boundVariables || {};
-          const fontBound = !!(bv.fontFamily || bv.fontStyle || bv.fontWeight);
-          if (fontUnknown.has(st.id) || fontBound && ops.slice(0, index).some((o) => o.op === "setVariable" || o.op === "createVariables")) fontUnknown.add(st.id);
+          const fontBound2 = !!(bv.fontFamily || bv.fontStyle || bv.fontWeight);
+          if (fontUnknown.has(st.id) || fontBound2 && ops.slice(0, index).some((o) => o.op === "setVariable" || o.op === "createVariables")) fontUnknown.add(st.id);
           else {
             let fontOk = true;
             const projected = fontNow2.get(st.id);
@@ -18369,7 +18392,7 @@
             steps2.push({ index, op: op.op, change: ALREADY_NOTED });
             continue;
           }
-          const font = nd && nd.type === "TEXT" && op.op === "patch" && isPatchSet(op.set) ? await fontProblems(nd, op.set.font, loadFont, fontsLaterAt(ops, index)) : [];
+          const font = nd && nd.type === "TEXT" && op.op === "patch" && isPatchSet(op.set) ? await fontProblems(nd, op.set.font, loadFont, fontsLaterAt(ops, index)(nd)) : [];
           if (font.length) {
             steps2.push({ index, op: op.op, problem: font.join("; ") });
             continue;

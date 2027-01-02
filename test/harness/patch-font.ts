@@ -334,6 +334,66 @@ export const cases: Case[] = [{
     ok("[PATCH-FONT-ORDER] …the first text is as it was before its copy, but for the weight", look(t) !== before && json(t.fontName) === json(REGULAR));
   },
 }, {
+  name: "patch font: only an op that can change what a font leaves out, on that text, puts its check off; after any other a missing font is refused before the first op (#558)",
+  async run() {
+    /** A Bold text beside another one, in a file whose second family has only Regular. */
+    const bold = async (make: Record<string, unknown> = {}): Promise<{ w: World; t: FakeNode; other: FakeNode }> => {
+      const { w, t } = await file({ font: { weight: "Bold", size: 14 }, ...make });
+      await send(w, [{ op: "createTree", tree: { name: "O", children: [{ text: "Go", name: "Other" }] } }]);
+      return { w, t, other: named(w, "Other") };
+    };
+    const BESIDE: ReadonlyArray<readonly [string, (t: FakeNode, other: FakeNode) => WriteOp]> = [
+      ["a font patch of another text", (_t, other) => patch(other, { weight: "Semi Bold", size: 32 })],
+      ["a size", (t) => patch(t, { size: 32 })],
+      ["another family, as the patch gives one", (t) => patch(t, { family: "Inter" })],
+      ["a size by a rule", () => ({ op: "patchWhere", where: { name: "Total" }, scope: "file", set: { font: { size: 32 } } })],
+      ["new words for a text in one font", (t) => ({ op: "setText", nodeId: String(t.id), text: "Pay later" })],
+      ["a variable it does not use", () => ({ op: "createVariables", collection: "Sizes", variables: [["gap", "number", 4]] })],
+      ["a style it does not use", () => ({ op: "setStyle", style: "Body", set: { size: 18 } })],
+      ["a keyed tree that did not build it", () => ({ op: "createTree", tree: { name: "K", key: "k", children: [{ text: "x" }] } })],
+      ["a new component", () => ({ op: "createTree", tree: { name: "Novel", type: "COMPONENT", box: { w: 10, h: 10 }, children: [{ text: "x" }] } })],
+    ];
+    const says = /font 'Roboto Bold' is not available/;
+    for (const [what, first] of BESIDE) {
+      const { w, t, other } = await bold(), ops = [first(t, other), patch(t, { family: "Roboto" })], was = look(t) + look(other), count = w.alive().length;
+      const dry = await impact(w, ops), r = await send(w, ops);
+      ok(`[PATCH-FONT-SCOPE] ${what}, then a family that lacks its weight: refused in the dry run and before the first op (${json(dry.steps)}; ${String(r.error)})`,
+        dry.steps.some((s) => s.index === 1 && says.test(s.problem ?? "")) && !r.ok && r.restored === undefined && r.applied.length === 0 && says.test(r.error ?? "") && look(t) + look(other) === was && w.alive().length === count);
+    }
+    // A rule and a copy go by the same answer.
+    const c = await bold(), rule2 = await impact(c.w, [patch(c.other, { weight: "Bold" }), rule("Total", { font: { family: "Roboto" } })]);
+    ok(`[PATCH-FONT-SCOPE] …a rule after it too (${json(rule2.steps)})`, rule2.steps.some((s) => s.index === 1 && says.test(s.problem ?? "")));
+    const copied = await send(c.w, [patch(c.other, { weight: "Bold" }), { op: "createTree", tree: { name: "C", children: [{ clone: String(c.t.id), font: { family: "Roboto" } }] } }]);
+    ok(`[PATCH-FONT-SCOPE] …and a copy (${String(copied.error)})`, !copied.ok && copied.restored === undefined && says.test(copied.error ?? ""));
+    // What can change it: nothing is said before, and the write lands.
+    const m = await bold({ font: { size: 14 } });
+    call(m.t, "setRangeFontName", 4, 7, BOLD);
+    const words = [{ op: "setText", nodeId: String(m.t.id), text: "Pay later" } as WriteOp, patch(m.t, { family: "Roboto" })];
+    const k = await bold();
+    const keyed = (weight: string): WriteOp => ({ op: "createTree", tree: { name: "K", key: "k", children: [{ text: "Keyed", name: "Keyed", font: { weight } }] } });
+    await send(k.w, [keyed("Bold")]);
+    for (const [what, w, t, ops] of [["new words for a text in two fonts", m.w, m.t, words], ["the tree that built it, sent again", k.w, named(k.w, "Keyed"), [keyed("Regular"), patch(named(k.w, "Keyed"), { family: "Roboto" })]]] as const) {
+      const dry = await impact(w, [...ops]), r = await send(w, [...ops]);
+      ok(`[PATCH-FONT-SCOPE] ${what}: looked up as the patch runs (${json(dry.steps)}; ${parts(t, "fontName")}; ${String(r.error)})`, dry.steps.every((s) => s.problem === undefined) && r.ok && json(t.fontName) === json({ family: "Roboto", style: "Regular" }));
+    }
+    // A font that follows a variable, and a text inside an instance, whose main component's text is changed first.
+    const v = await bold();
+    const segs = v.w.raw(v.t).getStyledTextSegments as (f: readonly string[]) => Array<Record<string, unknown>>;
+    v.w.raw(v.t).getStyledTextSegments = (f: readonly string[]) => segs(f).map((s) => ({ ...s, ...(f.includes("boundVariables") ? { boundVariables: { fontStyle: { type: "VARIABLE_ALIAS", id: "VariableID:30:9" } } } : {}) }));
+    const follows = await impact(v.w, [{ op: "createVariables", collection: "Sizes", variables: [["gap", "number", 4]] }, patch(v.t, { family: "Roboto" })]);
+    ok(`[PATCH-FONT-SCOPE] a weight that follows a variable, after a variable edit: put off (${json(follows.steps)})`, follows.steps.every((s) => s.problem === undefined));
+    const inner = async (first: (main: FakeNode, other: FakeNode) => WriteOp): Promise<string> => {
+      const x = await bold(), main = String(x.other.id);
+      const id = x.w.raw(x.t); id.id = "I9:9;" + main;
+      const real = x.w.figma.getNodeByIdAsync;
+      x.w.figma.getNodeByIdAsync = (q: string) => (q === "I9:9;" + main ? Promise.resolve(x.t) : real(q));
+      const dry = await impact(x.w, [first(x.other, named(x.w, "S")), patch(x.t, { family: "Roboto" })]);
+      return json(dry.steps.map((s) => s.problem ?? ""));
+    };
+    const fromMain = await inner((main) => patch(main, { weight: "Regular" })), byProps = await inner(() => ({ op: "patch", nodeId: "9:9", set: { props: { State: "On" } } })), size = await inner((main) => patch(main, { size: 30 }));
+    ok(`[PATCH-FONT-SCOPE] inside an instance: put off after its main component's text, or the instance's properties, are changed; not after a size (${fromMain}; ${byProps}; ${size})`, !says.test(fromMain) && !says.test(byProps) && says.test(size));
+  },
+}, {
   name: "patch font: patchWhere and a copy's edits take it too (#558)",
   async run() {
     const { w, t } = await file();
