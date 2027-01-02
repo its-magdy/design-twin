@@ -118,8 +118,9 @@ const cuts = (lists: ReadonlyArray<readonly Run[]>, len: number): number[] => {
   for (const l of lists) for (const r of l) { at.add(r.start); at.add(r.end); }
   return [...at].filter((x) => x >= 0 && x <= len).sort((a, b) => a - b);
 };
-/** Whether two run lists of one text read the same under `g`. */
+/** Whether two run lists of one text read the same under `g` (an empty text's: its one run of no length). */
 function equal(g: Group, a: readonly Run[], b: readonly Run[], len: number): boolean {
+  if (!len) { const x = a[0], y = b[0]; return x === undefined || y === undefined || view(g, x) === view(g, y); }
   const at = cuts([a, b], len);
   return at.every((s, i) => {
     if (i === at.length - 1) return true;
@@ -140,6 +141,11 @@ export function withoutTheirs(after: TextNow, now: TextNow, theirs: ReadonlySet<
   return out;
 }
 function withGroup(base: TextNow, from: TextNow, g: Group): TextNow {
+  if (!base.chars.length) {
+    const r: Run = { ...(base.runs[0] || {}), start: 0, end: 0 }, src = from.runs[0];
+    if (src) give(r, src, g);
+    return { chars: "", runs: [r] };
+  }
   const theirs = carry(from.runs, from.chars, base.chars);
   const at = cuts([base.runs, theirs], base.chars.length);
   if (at.length < 2) return base;

@@ -11119,6 +11119,10 @@
     return [...at3].filter((x) => x >= 0 && x <= len).sort((a, b) => a - b);
   };
   function equal(g, a, b, len) {
+    if (!len) {
+      const x = a[0], y = b[0];
+      return x === void 0 || y === void 0 || view(g, x) === view(g, y);
+    }
     const at3 = cuts([a, b], len);
     return at3.every((s, i) => {
       if (i === at3.length - 1) return true;
@@ -11134,6 +11138,11 @@
     return out;
   }
   function withGroup(base2, from, g) {
+    if (!base2.chars.length) {
+      const r = { ...base2.runs[0] || {}, start: 0, end: 0 }, src = from.runs[0];
+      if (src) give(r, src, g);
+      return { chars: "", runs: [r] };
+    }
     const theirs = carry(from.runs, from.chars, base2.chars);
     const at3 = cuts([base2.runs, theirs], base2.chars.length);
     if (at3.length < 2) return base2;

@@ -245,6 +245,28 @@ export const cases: Case[] = [{
     await s.w.send({ type: "set-review-writes", on: true });
     const styled = await previewed(s.w, [rule("Total", { styles: { text: "Heading/H1" } })], () => { s.t.fontSize = 30; s.t.textStyleId = ""; });
     ok(`[PATCH-FONT-MERGE] a text in a style, its size set by hand: kept whole (${String(s.t.fontSize)}; ${String(styled.r.error)})`, s.t.fontSize === 30 && s.t.textStyleId === "" && /keeps its font, changed since/.test(styled.r.error ?? ""));
+    // A text without words has one formatting all the same, read off the text itself: the same parts.
+    const empty = async (ops: WriteOp[], edit: (t: FakeNode) => void): Promise<{ t: FakeNode; error: string }> => {
+      const e = await file();
+      e.t.characters = "";
+      await e.w.send({ type: "set-review-writes", on: true });
+      const { r: back } = await previewed(e.w, ops, () => { edit(e.t); });
+      return { t: e.t, error: String(back.error) };
+    };
+    const bolder = await empty([rule("Total", { font: { size: 40 } })], (x) => { x.fontName = BOLD; });
+    ok(`[PATCH-FONT-EMPTY] a size, then Bold by hand, on a text without words (${json([bolder.t.fontName, bolder.t.fontSize])}; ${bolder.error})`,
+      json(bolder.t.fontName) === json(BOLD) && bolder.t.fontSize === 14 && /'Total' \([^)]+\) keeps its font, changed since/.test(bolder.error));
+    for (const set of [{ font: { size: 40, weight: "Bold" } }, { styles: { text: "Body" } }]) {
+      const own = await empty([rule("Total", set), rule("Total", { opacity: 0.5 })], () => {});
+      ok(`[PATCH-FONT-EMPTY] …the write's own ${Object.keys(set).join()} goes back, and nothing is said to be kept (${json([own.t.fontName, own.t.fontSize, own.t.textStyleId])}; ${own.error})`,
+        json([own.t.fontName, own.t.fontSize]) === json([REGULAR, 14]) && !own.t.textStyleId && !/keeps its/.test(own.error));
+    }
+    // …one the designer gives it while the write waits for the text style is theirs as well.
+    const d = await file();
+    d.t.characters = "";
+    d.w.hooks.onStyle = async () => { d.t.fills = solid("#0000ff"); };
+    const during = await send(d.w, [{ op: "patch", nodeId: String(d.t.id), set: { styles: { text: "Body" } } }, { op: "setFill", nodeId: "gone:1", color: "#ffffff" }]);
+    ok(`[PATCH-FONT-EMPTY] a colour given while the write waits stays (${hex(d.t)}, ${json(d.t.textStyleId)}; ${String(during.error)})`, !during.ok && hex(d.t) === "#0000ff" && !d.t.textStyleId);
   },
 }, {
   name: "patch font: the fonts are the text's as the earlier ops of the batch leave it (#558)",
