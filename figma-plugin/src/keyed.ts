@@ -42,7 +42,7 @@ import { fontOf, nodeKind, type TreeFont, type TreeNodeSpec } from "../../bridge
 import { keyBuilt, PARENT_DATA, readIndex, readOld, SPEC_DATA, stampNode } from "./keyed-store";
 import { applyPatch, fontsToKeep, keepText, readText, resolvePatchNode, restoring, type PatchTarget } from "./patch";
 import { asLeft, backFrom, guarded, ShownChanged, stillAsShown } from "./card-guard";
-import { carriedFrom, carryOver, cut, editsSaid, firstEdits, insideEdits, linksLost, listOn, lostBy, namesOf, notesLost, propEdits, short, stylesToLookUp, swapsToLookUp, valuesOf, type Carried, type HeldProps, type HeldStyles, type StyleOf } from "./hand-edits";
+import { carriedFrom, carryOver, cut, editsSaid, firstEdits, insideEdits, linksLost, listOn, lostBy, namesOf, notesLost, propEdits, short, sizeNow, sizeSet, stylesToLookUp, swapsToLookUp, valuesOf, type Carried, type HeldProps, type HeldStyles, type SizeNow, type StyleOf } from "./hand-edits";
 import { DECORATION, LETTER_SPACING, LINE_HEIGHT, TEXT_CASE } from "./text-runs";
 import { buildSubtree, checkMade, createdCount, madeFrom, madeNodes, newMade, placeAgain, stampAll, standing, type TreeTarget } from "./tree";
 import { componentKey, componentRootOf } from "../../bridge/src/component-spec.ts";
@@ -281,14 +281,14 @@ function readLosses(old: OldNode<SceneNode>, plan: Plan<SceneNode>, styleOf: Sty
 const paintsOn = (n: TextNode): string => JSON.stringify(n.getStyledTextSegments(["fills", "fillStyleId"]));
 /** What a layer about to go has that goes with it: what stands behind each hand edit that would be lost, by its word, and
  *  each link and annotation. */
-interface Stand { n: SceneNode; values: Readonly<Record<string, string>>; links: readonly string[]; notes: readonly string[] }
+interface Stand { n: SceneNode; values: Readonly<Record<string, string>>; size: SizeNow; links: readonly string[]; notes: readonly string[] }
 /** That of every layer of the spec `plan` removes, by id, each read once; `reads`: readBuild's of each layer built anew. */
 function standsOf(old: OldNode<SceneNode>, plan: Plan<SceneNode>, reads: ReadonlyMap<number, BuildRead>, styleOf: StyleOf, held: Held): Map<string, Stand> {
   const olds = oldNodes(old), out = new Map<string, Stand>();
   const read = (o: OldNode<SceneNode>, lost: (o: OldNode<SceneNode>) => readonly string[]): void => {
     if (o.ref.removed) return;
     const n = o.ref;
-    out.set(n.id, { n, values: valuesOf(n, o.spec, lost(o), readText), links: listOn(n, "reactions"), notes: listOn(n, "annotations") });
+    out.set(n.id, { n, values: valuesOf(n, o.spec, lost(o), readText), size: sizeNow(n), links: listOn(n, "reactions"), notes: listOn(n, "annotations") });
     for (const c of o.children) read(c, lost);
   };
   for (const [i, r] of reads) {
@@ -302,12 +302,11 @@ function standsOf(old: OldNode<SceneNode>, plan: Plan<SceneNode>, reads: Readonl
  *  layer and what of it, or null. Asked right before the removals, with no await between (writes.ts). Each layer is held to
  *  what it was as the update was planned (`stood`), by value: an edit, a link or a note the plan had read is carried over or
  *  said, another value of it is not. The batch's own ops change nothing on these layers, but for one they moved out (which
- *  stays) and the size of one that follows its frame's. */
+ *  stays) and the sides of one that go with its frame's (hand-edits.ts sizeSet). */
 function lateEdit(old: OldNode<SceneNode>, plan: Plan<SceneNode>, reads: ReadonlyMap<number, BuildRead>, stood: ReadonlyMap<string, Stand>, painted: ReadonlyMap<number, string>, styleOf: StyleOf, held: Held): string | null {
   const olds = oldNodes(old), again = new Map<number, BuildRead>();
-  const pinned = (n: SceneNode): boolean => "constraints" in n && (n.constraints.horizontal !== "MIN" || n.constraints.vertical !== "MIN");
-  const added = (now: readonly string[], was: readonly string[]): boolean => now.some((x) => was.indexOf(x) < 0);
-  const more = (now: Stand, was: Stand): string[] => [...Object.keys(now.values).filter((w) => (Object.prototype.hasOwnProperty.call(was.values, w) ? now.values[w] !== was.values[w] : !(w === "size" && pinned(now.n)))),
+  const added = (now: readonly string[], was: readonly string[]): boolean => { const had = new Set(was); return now.some((x) => !had.has(x)); };
+  const more = (now: Stand, was: Stand): string[] => [...Object.keys(now.values).filter((w) => (w === "size" ? sizeSet(now.size, was.size) : !Object.prototype.hasOwnProperty.call(was.values, w) || now.values[w] !== was.values[w])),
     ...(added(now.links, was.links) ? ["prototype links"] : []), ...(added(now.notes, was.notes) ? ["annotations"] : [])];
   const say = (n: SceneNode, what: readonly string[]): string => cut(n.name) + " (" + n.id + "): " + listed(what);
   const inside = (n: SceneNode, top: SceneNode): boolean => { let p: BaseNode | null = n; while (p && p !== top) p = p.parent; return p === top; };

@@ -430,8 +430,9 @@ screens.
     The designer can work in those turns, and at every other await of the batch. Under a card its guard sees that; with no
     card, every layer about to go, dropped or built anew, is read once more right before the first removal (`lateEdit`) and
     held to its reading as the update was planned (`standsOf`): the value behind each hand edit, and each link and annotation.
-    Another value, or a new one, fails the op, so the batch is put back and the agent sends it again. The size of a layer
-    its frame's edges, content or auto-layout size is not compared: the batch moves that. A link or annotation a dropped
+    Another value, or a new one, fails the op, so the batch is put back and the agent sends it again. Each side of a
+    layer's size is judged alone; one the batch can have moved is not compared (`sizeSet`: pinned to both of its frame's
+    sides, or scaled, and the frame's length there changed; filling an auto-layout that changed). A link or annotation a dropped
     layer had before the send goes with it unsaid.
     A text that sizes to its content grows around its middle when centred, and to the left when right-aligned, so new
     words, a font or a style move it. Middle- or bottom-aligned, it grows upwards too, and so does one of a fixed width as

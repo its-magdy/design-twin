@@ -11874,8 +11874,7 @@
     truncation: ["textTruncation", "maxLines"],
     rotation: ["rotation"],
     constraints: ["constraints"],
-    "blend mode": ["blendMode"],
-    size: ["minWidth", "maxWidth", "minHeight", "maxHeight"]
+    "blend mode": ["blendMode"]
   };
   var PAINTS_BY = { colour: ["fills", "fillStyleId"], stroke: ["strokes", "strokeStyleId"], effects: ["effects", "effectStyleId"] };
   var TYPE_BY = { font: "font", "font size": "size", "line height": "line", "letter spacing": "spacing", "letter case": "case", "underline or strikethrough": "decoration", link: "link", list: "list", colour: "fills" };
@@ -11883,15 +11882,38 @@
     const id = boundId(n, k);
     return id !== null ? { bound: id } : meaning(read(n, k));
   };
-  function ownSize(n, s) {
-    if (s.grow !== void 0 || s.alignSelf !== void 0) return null;
-    const pinned = read(n, "constraints"), auto = s.widthMode === void 0 && s.heightMode === void 0 ? read(n, "textAutoResize") : void 0;
-    return [auto, ...[["width", "horizontal", "layoutSizingHorizontal", s.widthMode], ["height", "vertical", "layoutSizingVertical", s.heightMode]].map(([k, side2, sizing2, mode2]) => {
-      const how = read(n, sizing2), edge = typeof pinned === "object" && pinned !== null ? read(pinned, side2) : void 0;
-      if (mode2 !== void 0 || how === "HUG" || how === "FILL" || auto === "WIDTH_AND_HEIGHT" || auto === "HEIGHT" && k === "height" || edge !== void 0 && edge !== "MIN") return null;
-      const v = fieldOf(n, k);
-      return typeof v === "number" ? Math.round(v * 100) / 100 : v;
-    })];
+  var RUNS_BY = {
+    fontName: "font",
+    fontWeight: "font",
+    textStyleId: "font",
+    fontSize: "size",
+    lineHeight: "line",
+    letterSpacing: "spacing",
+    textCase: "case",
+    textDecoration: "decoration",
+    paragraphSpacing: "paragraph",
+    paragraphIndent: "indent",
+    listSpacing: "between",
+    hyperlink: "link",
+    fills: "fills",
+    fillStyleId: "fills"
+  };
+  function sizeNow(n) {
+    let p = n.parent;
+    while (p && isGroup(p)) p = p.parent;
+    const mode2 = p ? read(p, "layoutMode") : void 0, pins = read(n, "constraints"), auto = read(n, "textAutoResize"), frame = p;
+    const free = mode2 === void 0 || mode2 === "NONE" || read(n, "layoutPositioning") === "ABSOLUTE";
+    const side2 = (k, pin, sizing2) => {
+      const how = read(n, sizing2), to = typeof pins === "object" && pins !== null ? read(pins, pin) : void 0;
+      const v = how === "HUG" || how === "FILL" || auto === "WIDTH_AND_HEIGHT" || auto === "HEIGHT" && k === "height" ? null : fieldOf(n, k);
+      return { own: canonical3(typeof v === "number" ? Math.round(v * 100) / 100 : v), fills: how === "FILL", pulled: n.parent !== frame || free && (to === "STRETCH" || to === "SCALE"), frame: frame ? read(frame, k) : void 0, mode: mode2 };
+    };
+    return { limits: canonical3(["minWidth", "maxWidth", "minHeight", "maxHeight"].map((k) => fieldOf(n, k))), auto, locked: !!read(n, "targetAspectRatio"), w: side2("width", "horizontal", "layoutSizingHorizontal"), h: side2("height", "vertical", "layoutSizingVertical") };
+  }
+  function sizeSet(now, was) {
+    const moved = (a, b) => (a.pulled || b.pulled) && a.frame !== b.frame || a.fills && a.mode !== b.mode;
+    const w = moved(was.w, now.w), h = moved(was.h, now.h);
+    return now.limits !== was.limits || now.auto !== was.auto && !(was.auto === "HEIGHT" && (h || now.h.fills)) || now.w.own !== was.w.own && !w && !(now.locked && (h || now.h.fills)) || now.h.own !== was.h.own && !h && !(now.locked && (w || now.w.fills));
   }
   function valuesOf(n, s, words3, readText2) {
     const out = {};
@@ -11906,9 +11928,14 @@
       } catch {
       }
     }
-    const inside = (id, k) => {
+    const field2 = (x, k, w) => {
+      if (read(x, k) !== figma.mixed) return fieldOf(x, k);
+      const part = own2(RUNS_BY, k) ? RUNS_BY[k] : void 0;
+      return x.type === "TEXT" && part !== void 0 ? partMeans(readText2(x), part) : (own2(READ_BY, w) ? READ_BY[w] || [] : []).map((f) => fieldOf(x, f));
+    };
+    const inside = (id, k, w) => {
       const x = below2.get(id);
-      return x ? x.type === "TEXT" && k === "styledTextSegments" ? ["font", "fills", "lists"].map((w) => runsMean(readText2(x), w)) : fieldOf(x, k) : null;
+      return x ? x.type === "TEXT" && k === "styledTextSegments" ? ["font", "fills", "lists"].map((f) => runsMean(readText2(x), f)) : field2(x, k, w) : null;
     };
     const valueOf = (w) => {
       if (n.type === "INSTANCE" && w.indexOf("property ") === 0) {
@@ -11922,9 +11949,8 @@
       return [
         n.type === "TEXT" && w === "text style" ? n.getStyledTextSegments(["textStyleId"]).map((r) => [r.start, r.end, r.textStyleId]) : null,
         n.type === "TEXT" && part !== void 0 ? partMeans(readText2(n), part) : paints3 ? typeof style === "string" && style ? style : meaning(read(n, paints3[0])) : null,
-        (own2(READ_BY, w) ? READ_BY[w] || [] : []).map((k) => fieldOf(n, k)),
-        w === "size" ? ownSize(n, s) : null,
-        over.filter((o) => o.word === w).map((o) => [o.id, o.field, inside(o.id, o.field)])
+        (own2(READ_BY, w) ? READ_BY[w] || [] : []).map((k) => field2(n, k, w)),
+        over.filter((o) => o.word === w).map((o) => [o.id, o.field, inside(o.id, o.field, w)])
       ];
     };
     for (const w of words3) {
@@ -19012,7 +19038,7 @@
     const read2 = (o, lost) => {
       if (o.ref.removed) return;
       const n = o.ref;
-      out.set(n.id, { n, values: valuesOf(n, o.spec, lost(o), readText), links: listOn(n, "reactions"), notes: listOn(n, "annotations") });
+      out.set(n.id, { n, values: valuesOf(n, o.spec, lost(o), readText), size: sizeNow(n), links: listOn(n, "reactions"), notes: listOn(n, "annotations") });
       for (const c of o.children) read2(c, lost);
     };
     for (const [i, r] of reads) {
@@ -19030,10 +19056,12 @@
   }
   function lateEdit(old, plan, reads, stood, painted, styleOf2, held3) {
     const olds = oldNodes(old), again = /* @__PURE__ */ new Map();
-    const pinned = (n) => "constraints" in n && (n.constraints.horizontal !== "MIN" || n.constraints.vertical !== "MIN");
-    const added = (now, was) => now.some((x) => was.indexOf(x) < 0);
+    const added = (now, was) => {
+      const had = new Set(was);
+      return now.some((x) => !had.has(x));
+    };
     const more = (now, was) => [
-      ...Object.keys(now.values).filter((w) => Object.prototype.hasOwnProperty.call(was.values, w) ? now.values[w] !== was.values[w] : !(w === "size" && pinned(now.n))),
+      ...Object.keys(now.values).filter((w) => w === "size" ? sizeSet(now.size, was.size) : !Object.prototype.hasOwnProperty.call(was.values, w) || now.values[w] !== was.values[w]),
       ...added(now.links, was.links) ? ["prototype links"] : [],
       ...added(now.notes, was.notes) ? ["annotations"] : []
     ];

@@ -329,6 +329,11 @@ export const cases: Case[] = [{
       ["the size of a text inside a frame that goes", "In", (n) => { n.fontSize = 19; }, (n) => { n.fontSize = 28; }, "font size"],
       ["an annotation inside it", "In", (n) => { n.annotations = [{ label: "Why?" }]; }, (n) => { n.annotations = [{ label: "When?" }]; }, "annotations"],
       ["the box of the frame", "Box", (n) => { call(n, "resize", 210, 100); }, (n) => { call(n, "resize", 220, 100); }, "size"],
+      // Pinned, a layer is moved with its frame; only one pinned to both sides, or scaled, is resized with it, on that side, when it is.
+      ...([["MAX", "MIN"], ["CENTER", "MIN"], ["MIN", "STRETCH"], ["STRETCH", "MIN"], ["SCALE", "SCALE"]] as const).flatMap(([horizontal, vertical]) => ([200, 210] as const).map((w) =>
+        [`the width of the frame, pinned ${horizontal} and ${vertical}, ${w} before`, "Box", (n: FakeNode) => { n.constraints = { horizontal, vertical }; call(n, "resize", w, 100); }, (n: FakeNode) => { call(n, "resize", 220, 100); }, "size"] as const)),
+      ["the height of a frame pinned to the bottom", "Box", (n) => { n.constraints = { horizontal: "MIN", vertical: "MAX" }; }, (n) => { call(n, "resize", 200, 120); }, "size"],
+      ["the paragraph spacing of a word", "Gone", (n) => { call(n, "setRangeParagraphSpacing", 0, 3, 4); }, (n) => { call(n, "setRangeParagraphSpacing", 0, 3, 9); }, "paragraph spacing"],
       ["an instance's label", "Go", (n) => { call(n, "setProperties", { "Label#1:0": "Mine" }); }, (n) => { call(n, "setProperties", { "Label#1:0": "Typed" }); }, "property 'Label'"],
       ["an instance's opacity", "Go", (n) => { n.opacity = 0.5; }, (n) => { n.opacity = 0.3; }, "opacity"],
       ["the size of a text the spec drops", "Gone", (n) => { n.fontSize = 19; }, (n) => { n.fontSize = 28; }, "font size"],
@@ -370,6 +375,27 @@ export const cases: Case[] = [{
       x.raw(go).children = [inner]; x.raw(go).overrides = [{ id, overriddenFields: ["fills"] }];
       const r = await during(x, now, "style", () => { if (late) inner.fills = solid("#0000ff"); });
       ok(`[LATE-AGAIN] a colour inside an instance, ${late ? "changed again: refused" : "left as it is: lands"} (${String(r.error)})`, late ? !r.ok && /'Go' \(n:\d+\): colour; nothing was removed/.test(r.error ?? "") : r.ok);
+    }
+    // …where the whole field reads mixed before and after: run by run, and corner by corner.
+    const INNER: ReadonlyArray<readonly [string, string, Record<string, unknown>, Record<string, unknown>, string]> = [
+      ["the size of a word", "fontSize", { fontSize: 19 }, { fontSize: 28 }, "font size"],
+      ["the weight of a word", "fontName", { fontName: BOLD }, { fontName: { family: "Inter", style: "Semi Bold" } }, "font"],
+      ["the colour of a word", "fills", { fills: solid("#ff0000") }, { fills: solid("#0000ff") }, "colour"],
+      ["the line height of a word", "lineHeight", { lineHeight: { unit: "PIXELS", value: 20 } }, { lineHeight: { unit: "PIXELS", value: 30 } }, "line height"],
+      ["a link on a word", "hyperlink", { hyperlink: { type: "URL", value: "https://example.com/a" } }, { hyperlink: { type: "URL", value: "https://example.com/b" } }, "link"],
+      ["a corner", "cornerRadius", { topLeftRadius: 4 }, { topLeftRadius: 9 }, "corner radius"],
+    ];
+    for (const [what, field, had, has, word] of INNER) for (const late of [true, false]) {
+      const x = await file();
+      await build(x, was);
+      const go = named(x, "Go"), id = "I" + String(go.id) + ";1:2";
+      let first = had;
+      const inner = field === "cornerRadius"
+        ? { id, type: "FRAME", name: "In it", cornerRadius: x.figma.mixed, topRightRadius: 0, bottomLeftRadius: 0, bottomRightRadius: 0, get topLeftRadius() { return first.topLeftRadius; } }
+        : { id, type: "TEXT", name: "In it", characters: "Pay now", [field]: x.figma.mixed, getStyledTextSegments: (fields: string[]) => [{ start: 0, end: 3, ...Object.fromEntries(fields.map((f) => [f, first[f]])) }, { start: 3, end: 7 }] };
+      x.raw(go).children = [inner]; x.raw(go).overrides = [{ id, overriddenFields: [field] }];
+      const r = await during(x, now, "style", () => { if (late) first = has; });
+      ok(`[LATE-MIXED] ${what} inside an instance, ${late ? "changed again: refused" : "left as it is: lands"} (${String(r.error)})`, late ? !r.ok && (r.error ?? "").includes(`'Go' (${String(go.id)}): ${word}; nothing was removed`) && go.removed === false : r.ok);
     }
     // Carried over already, then changed: the new text has the old words.
     const w = await file();
@@ -425,6 +451,25 @@ export const cases: Case[] = [{
       edits(w);
       const r = await send(w, [tree(design(now, how === "dropped" ? [text("New")] : kids(true)))]);
       ok(`[LATE-HONEST] the frame ${what}, its edited layers ${how}: lands (${String(r.error)}; ${said(r.applied[0]?.handEdits)})`, r.ok && (r.applied[0]?.handEdits?.layers ?? []).length >= 4);
+    }
+    // A size set by hand before, which the frame's own change moves: a side that filled it, was pinned to it, or goes with the other by locked proportions.
+    const ROWS: ReadonlyArray<readonly [string, Spec, Spec, (w: World) => void, string, (n: FakeNode) => unknown]> = [
+      ["a side that filled a row, no row any more", { ...small, ...flex }, small, (w) => { const n = named(w, "Box"); call(n, "resize", 90, 30); n.layoutSizingHorizontal = "FILL"; }, "Box", (n) => n.layoutSizingHorizontal],
+      ["a side scaled with its frame", small, large, (w) => { const n = named(w, "Box"); call(n, "resize", 90, 30); n.constraints = { horizontal: "SCALE", vertical: "MIN" }; }, "Box", (n) => n.width],
+      ["a text whose height its frame changes", small, large, (w) => { const n = named(w, "Long"); call(n, "resize", 90, 30); n.textAutoResize = "HEIGHT"; n.constraints = { horizontal: "MIN", vertical: "STRETCH" }; }, "Long", (n) => n.textAutoResize],
+      ["the other side of one with locked proportions", { ...small, ...flex }, { ...large, ...flex }, (w) => { const n = named(w, "Box"); call(n, "resize", 90, 30); w.raw(n).targetAspectRatio = { x: 90, y: 30 }; n.layoutSizingHorizontal = "FILL"; }, "Box", (n) => n.height],
+    ];
+    for (const [what, was, now, edit, name, of] of ROWS) for (const late of [false, true]) {
+      const w = await treeWorld({ kit: true, rich: true, grows: true, layout: true, extra: { clientStorage: { reviewWrites: false } } });
+      w.figma.viewport = { scrollAndZoomIntoView: () => {} };
+      const design = (parent: Spec, children: Spec[]): Spec => ({ key: "k", name: "S", box: { w: 600, h: 400 }, ...flex, children: [{ name: "Row", handle: "row", ...parent, children }] });
+      await build(w, design(was, [{ name: "Box", handle: "box", box: { w: 80, h: 30 } }, { text: "Some words", name: "Long", handle: "long", box: { w: 80, h: 30 } }]));
+      edit(w);
+      const n = named(w, name), before = json(of(n));
+      let after = "";
+      w.hooks.onStyle = async () => { after = json(of(n)); if (late) n.minWidth = 12; };
+      const r = await send(w, [tree(design(now, [text("New", { font: undefined, styles: { text: "Body" } })]))]);
+      ok(`[LATE-HONEST] ${what} (${before} → ${after}), ${late ? "and a limit set by hand as it runs: refused" : "moved by the write alone: lands"} (${String(r.error)})`, before !== after && (late ? !r.ok && /: size; nothing was removed/.test(r.error ?? "") : r.ok && n.removed === true));
     }
   },
 }, {

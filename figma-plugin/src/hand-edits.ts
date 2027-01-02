@@ -12,7 +12,7 @@ import { fontOf, givenSize, nodeKind, placeRuns, runsOf, textOf, type EffectSpec
 import { parseHexColor } from "../../bridge/src/hex-color.ts";
 import { effectOf } from "./effect-of";
 import { gradientIs } from "./gradient-of";
-import { boundId as boundTo, canonical, meaning } from "./kept";
+import { boundId as boundTo, canonical, isGroup, meaning } from "./kept";
 import { partMeans, runsMean, type TextNow } from "./text-merge";
 import { leftoverPaint } from "./text-paint";
 import { DECORATION, LETTER_SPACING, LINE_HEIGHT, runFontName, TEXT_CASE } from "./text-runs";
@@ -661,34 +661,60 @@ const READ_BY: Readonly<Record<string, readonly string[]>> = {
   words: ["characters"], name: ["name"], visibility: ["visible"], opacity: ["opacity"], alignment: ["textAlignHorizontal", "textAlignVertical"], "paragraph spacing": ["paragraphSpacing"], "paragraph indent": ["paragraphIndent"],
   stroke: ["strokeWeight", "strokeTopWeight", "strokeRightWeight", "strokeBottomWeight", "strokeLeftWeight", "strokeAlign", "dashPattern"], "corner radius": ["topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius"],
   "auto-layout": ["layoutMode", "layoutWrap", "itemSpacing", "counterAxisSpacing", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "primaryAxisAlignItems", "counterAxisAlignItems"],
-  clipping: ["clipsContent"], truncation: ["textTruncation", "maxLines"], rotation: ["rotation"], constraints: ["constraints"], "blend mode": ["blendMode"], size: ["minWidth", "maxWidth", "minHeight", "maxHeight"],
+  clipping: ["clipsContent"], truncation: ["textTruncation", "maxLines"], rotation: ["rotation"], constraints: ["constraints"], "blend mode": ["blendMode"],
 };
 const PAINTS_BY: Readonly<Record<string, readonly [paints: string, style: string]>> = { colour: ["fills", "fillStyleId"], stroke: ["strokes", "strokeStyleId"], effects: ["effects", "effectStyleId"] };
 /** …and the part of a text's formatting (text-merge.ts). */
 const TYPE_BY: Readonly<Record<string, string>> = { font: "font", "font size": "size", "line height": "line", "letter spacing": "spacing", "letter case": "case", "underline or strikethrough": "decoration", link: "link", list: "list", colour: "fills" };
 /** A field as it means: by the variable that decides it, else its value. */
 const fieldOf = (n: object, k: string): unknown => { const id = boundTo(n, k); return id !== null ? { bound: id } : meaning(read(n, k)); };
-/** A layer's own size: a side that its content, its frame's auto-layout or its frame's edges give it is none of its own. */
-function ownSize(n: SceneNode, s: TreeNodeSpec): unknown {
-  if (s.grow !== undefined || s.alignSelf !== undefined) return null;
-  const pinned = read(n, "constraints"), auto = s.widthMode === undefined && s.heightMode === undefined ? read(n, "textAutoResize") : undefined;
-  return [auto, ...([["width", "horizontal", "layoutSizingHorizontal", s.widthMode], ["height", "vertical", "layoutSizingVertical", s.heightMode]] as const).map(([k, side, sizing, mode]) => {
-    const how = read(n, sizing), edge = typeof pinned === "object" && pinned !== null ? read(pinned, side) : undefined;
-    if (mode !== undefined || how === "HUG" || how === "FILL" || auto === "WIDTH_AND_HEIGHT" || (auto === "HEIGHT" && k === "height") || (edge !== undefined && edge !== "MIN")) return null;
-    const v = fieldOf(n, k);
-    return typeof v === "number" ? Math.round(v * 100) / 100 : v;
-  })];
+/** The part of a text's formatting (text-merge.ts) a field of it is, to read it run by run where the whole text reads mixed. */
+const RUNS_BY: Readonly<Record<string, string>> = {
+  fontName: "font", fontWeight: "font", textStyleId: "font", fontSize: "size", lineHeight: "line", letterSpacing: "spacing", textCase: "case", textDecoration: "decoration",
+  paragraphSpacing: "paragraph", paragraphIndent: "indent", listSpacing: "between", hyperlink: "link", fills: "fills", fillStyleId: "fills",
+};
+/** One side of a layer's size: its own length (null where its words, its content or its frame's auto-layout give it one),
+ *  and what its frame can change it by: `fills` it, `pulled` with it, and the frame's own length there and auto-layout. */
+interface Side { own: string; fills: boolean; pulled: boolean; frame: unknown; mode: unknown }
+export interface SizeNow { limits: string; auto: unknown; locked: boolean; w: Side; h: Side }
+export function sizeNow(n: SceneNode): SizeNow {
+  // A layer in a group is laid out, and scaled, by the frame the group is in.
+  let p: BaseNode | null = n.parent;
+  while (p && isGroup(p)) p = p.parent;
+  const mode = p ? read(p, "layoutMode") : undefined, pins = read(n, "constraints"), auto = read(n, "textAutoResize"), frame = p;
+  const free = mode === undefined || mode === "NONE" || read(n, "layoutPositioning") === "ABSOLUTE";
+  const side = (k: "width" | "height", pin: string, sizing: string): Side => {
+    const how = read(n, sizing), to = typeof pins === "object" && pins !== null ? read(pins, pin) : undefined;
+    const v = how === "HUG" || how === "FILL" || auto === "WIDTH_AND_HEIGHT" || (auto === "HEIGHT" && k === "height") ? null : fieldOf(n, k);
+    return { own: canonical(typeof v === "number" ? Math.round(v * 100) / 100 : v), fills: how === "FILL", pulled: n.parent !== frame || (free && (to === "STRETCH" || to === "SCALE")), frame: frame ? read(frame, k) : undefined, mode };
+  };
+  return { limits: canonical(["minWidth", "maxWidth", "minHeight", "maxHeight"].map((k) => fieldOf(n, k))), auto, locked: !!read(n, "targetAspectRatio"), w: side("width", "horizontal", "layoutSizingHorizontal"), h: side("height", "vertical", "layoutSizingVertical") };
+}
+/** Whether a layer's size went from `was` to `now` by more than its frame's own change did to it: each side alone, one pinned
+ *  to both of the frame's sides, or scaled, with the frame's length there; one that filled it, with its auto-layout; with
+ *  locked proportions, with the other side; a text's height set by its frame no longer follows its words. */
+export function sizeSet(now: SizeNow, was: SizeNow): boolean {
+  const moved = (a: Side, b: Side): boolean => ((a.pulled || b.pulled) && a.frame !== b.frame) || (a.fills && a.mode !== b.mode);
+  const w = moved(was.w, now.w), h = moved(was.h, now.h);
+  return now.limits !== was.limits || (now.auto !== was.auto && !(was.auto === "HEIGHT" && (h || now.h.fills)))
+    || (now.w.own !== was.w.own && !w && !(now.locked && (h || now.h.fills))) || (now.h.own !== was.h.own && !h && !(now.locked && (w || now.w.fills)));
 }
 /** What `n`, built from `s`, has now behind each of `words`, what was said to be set by hand on it: to compare with a later
- *  reading, as a word already said says nothing of a second change. One that cannot be read reads as nothing. `readText`: patch.ts's. */
+ *  reading, as a word already said says nothing of a second change (a size: sizeNow). One that cannot be read reads as nothing. `readText`: patch.ts's. */
 export function valuesOf(n: SceneNode, s: TreeNodeSpec, words: readonly string[], readText: (t: TextNode) => TextNow): Record<string, string> {
   const out: Record<string, string> = {};
   const over = n.type === "INSTANCE" && words.length ? overridden(n, s) || [] : [], below = new Map<string, SceneNode>([[n.id, n]]);
   const add = (x: SceneNode): void => { below.set(x.id, x); if ("children" in x) x.children.forEach(add); };
   if (over.length && "children" in n) { try { n.children.forEach(add); } catch { /* then those read as nothing */ } }
-  const inside = (id: string, k: string): unknown => {
+  // One that reads mixed: run by run, or by the fields it is mixed from.
+  const field = (x: SceneNode, k: string, w: string): unknown => {
+    if (read(x, k) !== figma.mixed) return fieldOf(x, k);
+    const part = own(RUNS_BY, k) ? RUNS_BY[k] : undefined;
+    return x.type === "TEXT" && part !== undefined ? partMeans(readText(x), part) : (own(READ_BY, w) ? READ_BY[w] || [] : []).map((f) => fieldOf(x, f));
+  };
+  const inside = (id: string, k: string, w: string): unknown => {
     const x = below.get(id);
-    return x ? x.type === "TEXT" && k === "styledTextSegments" ? (["font", "fills", "lists"] as const).map((w) => runsMean(readText(x), w)) : fieldOf(x, k) : null;
+    return x ? x.type === "TEXT" && k === "styledTextSegments" ? (["font", "fills", "lists"] as const).map((f) => runsMean(readText(x), f)) : field(x, k, w) : null;
   };
   const valueOf = (w: string): unknown => {
     if (n.type === "INSTANCE" && w.indexOf("property ") === 0) {
@@ -699,7 +725,7 @@ export function valuesOf(n: SceneNode, s: TreeNodeSpec, words: readonly string[]
     return [
       n.type === "TEXT" && w === "text style" ? n.getStyledTextSegments(["textStyleId"]).map((r) => [r.start, r.end, r.textStyleId]) : null,
       n.type === "TEXT" && part !== undefined ? partMeans(readText(n), part) : paints ? (typeof style === "string" && style ? style : meaning(read(n, paints[0]))) : null,
-      (own(READ_BY, w) ? READ_BY[w] || [] : []).map((k) => fieldOf(n, k)), w === "size" ? ownSize(n, s) : null, over.filter((o) => o.word === w).map((o) => [o.id, o.field, inside(o.id, o.field)]),
+      (own(READ_BY, w) ? READ_BY[w] || [] : []).map((k) => field(n, k, w)), over.filter((o) => o.word === w).map((o) => [o.id, o.field, inside(o.id, o.field, w)]),
     ];
   };
   for (const w of words) { try { out[w] = canonical(valueOf(w)); } catch { out[w] = ""; } }
