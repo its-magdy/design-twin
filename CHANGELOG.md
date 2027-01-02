@@ -9,6 +9,8 @@ list of merged PRs.
 
 ## [Unreleased]
 
+## [0.5.0] - 2027-01-02
+
 ### Changed
 
 - **Upgrade all three parts together, in the order in
@@ -1587,7 +1589,8 @@ The first release on npm: `@design-twin/dtwin`, published from CI with provenanc
 - Verify: compares a built screen with the design, including per-side borders and inset rings (#114), form-control
   values (#85), focus and hover states (#115), and the cause of size differences (#117).
 
-[Unreleased]: https://github.com/its-magdy/design-twin/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/its-magdy/design-twin/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/its-magdy/design-twin/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/its-magdy/design-twin/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/its-magdy/design-twin/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/its-magdy/design-twin/compare/v0.2.2...v0.3.0
