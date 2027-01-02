@@ -9,8 +9,14 @@ list of merged PRs.
 
 ## [Unreleased]
 
+## [0.5.0] - 2027-01-02
+
 ### Changed
 
+- **Upgrade all three parts together, in the order in
+  [`docs/setup.md`](https://github.com/its-magdy/design-twin/blob/main/docs/setup.md#upgrading)**: dtwin, the Figma plugin
+  and the Claude Code plugin. Run `dtwin --stop` and restart Claude Code on the way: a dtwin does not work through a
+  running one of another version. Your bridge token stays.
 - **A Figma plugin older than 0.4.0 no longer connects**, as 0.4.0 announced. Those plugins send the bridge token itself,
   and dtwin now refuses that, whatever the token. The plugin's window says `token rejected`, but pasting the token again
   does not help: run `dtwin plugin update`, then close the plugin in Figma and run it again, with **Plugins → Development →
@@ -1583,7 +1589,8 @@ The first release on npm: `@design-twin/dtwin`, published from CI with provenanc
 - Verify: compares a built screen with the design, including per-side borders and inset rings (#114), form-control
   values (#85), focus and hover states (#115), and the cause of size differences (#117).
 
-[Unreleased]: https://github.com/its-magdy/design-twin/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/its-magdy/design-twin/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/its-magdy/design-twin/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/its-magdy/design-twin/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/its-magdy/design-twin/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/its-magdy/design-twin/compare/v0.2.2...v0.3.0

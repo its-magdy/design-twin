@@ -1,6 +1,6 @@
 {
   "name": "design-twin-figma-plugin",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "description": "Figma plugin (main thread) for the free-plan Figma ↔ code pipeline: it reads the design and applies writes. TypeScript source in src/, bundled to code.js which manifest.json loads.",
