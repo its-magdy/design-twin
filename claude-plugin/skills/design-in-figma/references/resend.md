@@ -34,7 +34,7 @@ instead of building a second one:
   the same way: pin them again with `annotate` if the user wants them. The dry run's `warnings` say the same, word for word:
   tell the user before sending, or put their values
   in the spec (an edit the new spec sets to the same value is kept and not named). Edits inside
-  a drawing or a copy, and a layer moved by hand, are not read at all. New `runs` over words they edited are
+  a drawing or a copy, a variable font's axis, and a layer moved by hand, are not read at all. New `runs` over words they edited are
   refused: put their words in the spec. So are new words over a text they coloured in part: say its `fills`;
 - `page` and `section` must be absent or the result's (an update never moves it, nor makes a page or section for it); a key appears once per batch; if the result was deleted, a new one is
   built. Removing a node that holds a layer the key did not build refuses the batch.

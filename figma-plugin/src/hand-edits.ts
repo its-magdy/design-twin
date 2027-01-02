@@ -12,7 +12,9 @@ import { fontOf, givenSize, nodeKind, placeRuns, runsOf, textOf, type EffectSpec
 import { parseHexColor } from "../../bridge/src/hex-color.ts";
 import { effectOf } from "./effect-of";
 import { gradientIs } from "./gradient-of";
-import { boundId as boundTo } from "./kept";
+import { boundId as boundTo, canonical, meaning } from "./kept";
+import { readText } from "./patch";
+import { partMeans, runsMean } from "./text-merge";
 import { leftoverPaint } from "./text-paint";
 import { DECORATION, LETTER_SPACING, LINE_HEIGHT, runFontName, TEXT_CASE } from "./text-runs";
 import { propNames, setFills } from "./util";
@@ -606,6 +608,11 @@ export const cut = (name: string): string => "'" + short(name) + "'";
  *  and visibility are read against the spec (handEdits), and its size is listed whenever the spec gives one, or its
  *  content grows (lookEdits reads it where the spec fixes it). Null when Figma cannot say. */
 export function insideEdits(n: InstanceNode, s: TreeNodeSpec): string[] | null {
+  const all = overridden(n, s);
+  return all && all.map((o) => o.word).filter((w, i, ws) => ws.indexOf(w) === i);
+}
+/** …each override on its own: the word for it, the layer it is on (by id) and the field. */
+function overridden(n: InstanceNode, s: TreeNodeSpec): Array<{ word: string; id: string; field: string }> | null {
   let list: InstanceNode["overrides"];
   try { list = n.overrides || []; } catch { return null; }
   const byProps = !!s.props && Object.keys(s.props).length > 0;
@@ -622,7 +629,7 @@ export function insideEdits(n: InstanceNode, s: TreeNodeSpec): string[] | null {
   };
   const PROPS = ["characters", "styledTextSegments", "visible"];
   const OWN = ["opacity", "visible"];
-  const out: string[] = [];
+  const out: Array<{ word: string; id: string; field: string }> = [];
   let below: Map<string, SceneNode> | null = null, keys: string[] | null = null;
   /** Whether a property of `n` decides the field `f` of its layer `id`; null when that cannot be told. */
   const byProp = (id: string, f: string): boolean | null => {
@@ -644,10 +651,64 @@ export function insideEdits(n: InstanceNode, s: TreeNodeSpec): string[] | null {
         const decided = f === "styledTextSegments" ? null : byProp(o.id, f);
         if (decided === null ? byProps : decided) continue;
       }
-      if (out.indexOf(word) < 0) out.push(word);
+      out.push({ word, id: o.id, field: f });
     }
   }
   return out;
+}
+
+/** The fields behind each word said of a layer, but for its type and paints (valueOf). */
+const READ_BY: Readonly<Record<string, readonly string[]>> = {
+  words: ["characters"], name: ["name"], visibility: ["visible"], opacity: ["opacity"], alignment: ["textAlignHorizontal", "textAlignVertical"], "paragraph spacing": ["paragraphSpacing"], "paragraph indent": ["paragraphIndent"],
+  stroke: ["strokeWeight", "strokeTopWeight", "strokeRightWeight", "strokeBottomWeight", "strokeLeftWeight", "strokeAlign", "dashPattern"], "corner radius": ["topLeftRadius", "topRightRadius", "bottomRightRadius", "bottomLeftRadius"],
+  "auto-layout": ["layoutMode", "layoutWrap", "itemSpacing", "counterAxisSpacing", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "primaryAxisAlignItems", "counterAxisAlignItems"],
+  clipping: ["clipsContent"], truncation: ["textTruncation", "maxLines"], rotation: ["rotation"], constraints: ["constraints"], "blend mode": ["blendMode"], size: ["minWidth", "maxWidth", "minHeight", "maxHeight"],
+};
+const PAINTS_BY: Readonly<Record<string, readonly [paints: string, style: string]>> = { colour: ["fills", "fillStyleId"], stroke: ["strokes", "strokeStyleId"], effects: ["effects", "effectStyleId"] };
+/** …and the part of a text's formatting (text-merge.ts). */
+const TYPE_BY: Readonly<Record<string, string>> = { font: "font", "font size": "size", "line height": "line", "letter spacing": "spacing", "letter case": "case", "underline or strikethrough": "decoration", link: "link", list: "list", colour: "fills" };
+/** A field as it means: by the variable that decides it, else its value. */
+const fieldOf = (n: object, k: string): unknown => { const id = boundTo(n, k); return id !== null ? { bound: id } : meaning(read(n, k)); };
+/** A layer's own size: a side that its content, its frame's auto-layout or its frame's edges give it is none of its own. */
+function ownSize(n: SceneNode, s: TreeNodeSpec): unknown {
+  if (s.grow !== undefined || s.alignSelf !== undefined) return null;
+  const pinned = read(n, "constraints"), auto = s.widthMode === undefined && s.heightMode === undefined ? read(n, "textAutoResize") : undefined;
+  return [auto, ...([["width", "horizontal", "layoutSizingHorizontal", s.widthMode], ["height", "vertical", "layoutSizingVertical", s.heightMode]] as const).map(([k, side, sizing, mode]) => {
+    const how = read(n, sizing), edge = typeof pinned === "object" && pinned !== null ? read(pinned, side) : undefined;
+    if (mode !== undefined || how === "HUG" || how === "FILL" || auto === "WIDTH_AND_HEIGHT" || (auto === "HEIGHT" && k === "height") || (edge !== undefined && edge !== "MIN")) return null;
+    const v = fieldOf(n, k);
+    return typeof v === "number" ? Math.round(v * 100) / 100 : v;
+  })];
+}
+/** What `n`, built from `s`, has now behind each of `words`, what was said to be set by hand on it: to compare with a later
+ *  reading, as a word already said says nothing of a second change. One that cannot be read reads as nothing. */
+export function valuesOf(n: SceneNode, s: TreeNodeSpec, words: readonly string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  const over = n.type === "INSTANCE" && words.length ? overridden(n, s) || [] : [], below = new Map<string, SceneNode>([[n.id, n]]);
+  const add = (x: SceneNode): void => { below.set(x.id, x); if ("children" in x) x.children.forEach(add); };
+  if (over.length && "children" in n) { try { n.children.forEach(add); } catch { /* then those read as nothing */ } }
+  const inside = (id: string, k: string): unknown => {
+    const x = below.get(id);
+    return x ? x.type === "TEXT" && k === "styledTextSegments" ? (["font", "fills", "lists"] as const).map((w) => runsMean(readText(x), w)) : fieldOf(x, k) : null;
+  };
+  const valueOf = (w: string): unknown => {
+    if (n.type === "INSTANCE" && w.indexOf("property ") === 0) {
+      const now = n.componentProperties, keys = Object.keys(now), names = propNames(keys);
+      return keys.filter((k) => "property " + cut(names.get(k) || k) === w).map((k) => { const p = now[k]; return p ? [k, p.boundVariables && p.boundVariables.value ? p.boundVariables.value.id : p.value] : [k]; });
+    }
+    const part = n.type === "TEXT" && own(TYPE_BY, w) ? TYPE_BY[w] : undefined, paints = own(PAINTS_BY, w) ? PAINTS_BY[w] : undefined, style = paints ? read(n, paints[1]) : undefined;
+    return [
+      n.type === "TEXT" && w === "text style" ? n.getStyledTextSegments(["textStyleId"]).map((r) => [r.start, r.end, r.textStyleId]) : null,
+      n.type === "TEXT" && part !== undefined ? partMeans(readText(n), part) : paints ? (typeof style === "string" && style ? style : meaning(read(n, paints[0]))) : null,
+      (own(READ_BY, w) ? READ_BY[w] || [] : []).map((k) => fieldOf(n, k)), w === "size" ? ownSize(n, s) : null, over.filter((o) => o.word === w).map((o) => [o.id, o.field, inside(o.id, o.field)]),
+    ];
+  };
+  for (const w of words) { try { out[w] = canonical(valueOf(w)); } catch { out[w] = ""; } }
+  return out;
+}
+/** Each prototype link, or annotation, `n` has, to compare with a later reading. */
+export function listOn(n: SceneNode, k: "reactions" | "annotations"): string[] {
+  try { const v = read(n, k); return Array.isArray(v) ? v.map(canonical) : []; } catch { return []; }
 }
 
 /** The hand edits of a text's type and colour that its first character has too. New words take that one's formatting, so

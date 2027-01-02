@@ -50,7 +50,7 @@ export const cases: Case[] = [{
     left.fontSize = 20; set.fills = solid("#ff0000"); anew.strokes = solid("#0000ff");
     const { dry, r, row } = await both(w, page(text("Left", { opacity: 0.5 }), text("Set", { fills: [{ type: "solid", color: "#222222" }] }), text("Anew", ANEW)));
     ok(`[HAND-LIST] the reply lists all three (${said(row?.handEdits)}; ${String(r.error)})`, r.ok && said(row?.handEdits) === "Left: keeps font size | Set: replaces colour | Anew: loses stroke");
-    ok(`[HAND-LIST] …by id, with what is not read beside them (${json(row?.handEdits)})`, json(row?.handEdits?.layers.map((l) => l.id)) === json([left.id, set.id, anew.id]) && /a drawing \(`svg`\) or a copy \(`clone`\), an instance swapped for another component, and a layer's place and order/.test(row?.handEdits?.notRead ?? ""));
+    ok(`[HAND-LIST] …by id, with what is not read beside them (${json(row?.handEdits)})`, json(row?.handEdits?.layers.map((l) => l.id)) === json([left.id, set.id, anew.id]) && /a drawing \(`svg`\) or a copy \(`clone`\), an instance swapped for another component, a variable font's axis alone, and a layer's place and order/.test(row?.handEdits?.notRead ?? ""));
     ok("[HAND-LIST] …the dry run listed the same", json(dry?.handEdits) === json(row?.handEdits));
     ok("[HAND-LIST] …and that is what happened", left.fontSize === 20 && json(set.fills).includes("0.13") && named(w, "Anew") !== anew && json(named(w, "Anew").strokes) === "[]");
     const again = await both(w, page(text("Left", { opacity: 0.5 }), text("Set", { fills: [{ type: "solid", color: "#222222" }] }), text("Anew", ANEW)));
@@ -104,6 +104,8 @@ export const cases: Case[] = [{
       ["a word in bold over a text style, another style in the spec", style, (t) => { call(t, "setRangeFontName", 4, 7, BOLD); }, { font: undefined, styles: { text: "Heading/H1" } }, "T: replaces font"],
       ["the words and the size, built anew", {}, (t) => { t.characters = "Pay soon"; t.fontSize = 20; }, ANEW, "T: keeps words; loses font size"],
       ["the name and the visibility", {}, (t) => { t.name = "Mine"; t.visible = false; }, { hidden: true, opacity: 0.5 }, "Mine: keeps name"],
+      // Figma gives every axis on each read, set or not, and the style's own values are not known: never guessed at.
+      ["an axis of the font alone, as Figma reads every one", {}, (t) => { t.fontName = { family: "Inter", style: "Regular", variationSettings: { wght: 400, opsz: 14 } }; t.opacity = 0.5; }, ANEW, "T: loses opacity"],
       ["the stroke and the box", {}, (t) => { t.strokes = blue; call(t, "resize", 150, 20); }, { box: { w: 120, h: 20 } }, "T: keeps stroke; replaces size"],
     ];
     for (const [what, was, edit, now, want] of ROWS) {
@@ -316,6 +318,59 @@ export const cases: Case[] = [{
       const again = await send(w, [tree(now)]);
       ok(`[LATE-EDIT] …sent again, it lands and says what became of it (${said(again.applied[0]?.handEdits)}; ${String(again.error)})`, again.ok && (/links|annotations/.test(word) ? (again.warnings ?? []).some((m) => m.includes(word)) : said(again.applied[0]?.handEdits).includes(name + ": " + (name === "Mine" && /words|colour/.test(word) ? "keeps " : "loses ") + word)));
     }
+    // Changed before the send too, so the word is on the list already: what counts is the value (and each link and note).
+    const BACK = (type: string): unknown[] => [{ trigger: { type }, actions: [{ type: "BACK" }] }];
+    const AGAIN: ReadonlyArray<readonly [string, string, (n: FakeNode) => void, (n: FakeNode) => void, string]> = [
+      ["the size of a text built anew", "Mine", (n) => { n.fontSize = 19; }, (n) => { n.fontSize = 28; }, "font size"],
+      ["the size of a word in it", "Mine", (n) => { n.fontSize = 19; }, (n) => { call(n, "setRangeFontSize", 4, 7, 28); }, "font size"],
+      ["its stroke", "Mine", (n) => { n.strokes = solid("#ff0000"); }, (n) => { n.strokes = solid("#0000ff"); }, "stroke"],
+      ["a second annotation", "Mine", (n) => { n.annotations = [{ label: "Why?" }]; }, (n) => { n.annotations = [{ label: "Why?" }, { label: "When?" }]; }, "annotations"],
+      ["its prototype link", "Mine", (n) => { n.reactions = BACK("ON_CLICK"); }, (n) => { n.reactions = BACK("ON_HOVER"); }, "prototype links"],
+      ["the size of a text inside a frame that goes", "In", (n) => { n.fontSize = 19; }, (n) => { n.fontSize = 28; }, "font size"],
+      ["an annotation inside it", "In", (n) => { n.annotations = [{ label: "Why?" }]; }, (n) => { n.annotations = [{ label: "When?" }]; }, "annotations"],
+      ["the box of the frame", "Box", (n) => { call(n, "resize", 210, 100); }, (n) => { call(n, "resize", 220, 100); }, "size"],
+      ["an instance's label", "Go", (n) => { call(n, "setProperties", { "Label#1:0": "Mine" }); }, (n) => { call(n, "setProperties", { "Label#1:0": "Typed" }); }, "property 'Label'"],
+      ["an instance's opacity", "Go", (n) => { n.opacity = 0.5; }, (n) => { n.opacity = 0.3; }, "opacity"],
+      ["the size of a text the spec drops", "Gone", (n) => { n.fontSize = 19; }, (n) => { n.fontSize = 28; }, "font size"],
+      ["its words", "Gone", (n) => { n.characters = "Mine"; }, (n) => { n.characters = "Typed"; }, "words"],
+      ["its colour", "Gone", (n) => { n.fills = solid("#ff0000"); }, (n) => { n.fills = solid("#0000ff"); }, "colour"],
+      ["its alignment", "Gone", (n) => { n.textAlignHorizontal = "CENTER"; }, (n) => { n.textAlignHorizontal = "RIGHT"; }, "alignment"],
+      ["an annotation on it, its first", "Gone", () => {}, (n) => { n.annotations = [{ label: "Why?" }]; }, "annotations"],
+      ["a second annotation on it", "Gone", (n) => { n.annotations = [{ label: "Why?" }]; }, (n) => { n.annotations = [{ label: "Why?" }, { label: "When?" }]; }, "annotations"],
+      ["a prototype link on it", "Gone", () => {}, (n) => { n.reactions = BACK("ON_CLICK"); }, "prototype links"],
+    ];
+    for (const [what, name, before, edit, word] of AGAIN) for (const at of ["reading", "style"] as const) {
+      const w = await file();
+      await build(w, was);
+      const n = named(w, name);
+      before(n);
+      const r = await during(w, now, at, () => { edit(n); });
+      ok(`[LATE-AGAIN] ${what}, ${at === "reading" ? "as the list is read" : "as a later layer is styled"}: refused, all of it back (${String(r.error)})`,
+        !r.ok && r.applied.length === 0 && (r.error ?? "").includes(`'${name}' (${String(n.id)}): ${word}; nothing was removed, send it again`) && n.removed === false && named(w, name) === n);
+      const again = await send(w, [tree(now)]);
+      ok(`[LATE-AGAIN] …sent again, it lands (${String(again.error)})`, again.ok && !w.alive().includes(n));
+      // The same edits with nothing set while it runs: no one's change, so nothing to refuse.
+      const v = await file();
+      await build(v, was);
+      before(named(v, name)); edit(named(v, name));
+      const honest = await during(v, now, at, () => {});
+      ok(`[LATE-AGAIN] …and made before the send, it lands the first time (${String(honest.error)})`, honest.ok);
+    }
+    // Taken away again while it runs: nothing of theirs is left to lose.
+    const gone = await file();
+    await build(gone, was);
+    named(gone, "Gone").annotations = [{ label: "Why?" }]; named(gone, "Gone").fontSize = 20;
+    const off = await during(gone, now, "style", () => { named(gone, "Gone").annotations = []; named(gone, "Gone").fontSize = 14; });
+    ok(`[LATE-AGAIN] an edit taken back while it runs: lands (${String(off.error)})`, off.ok);
+    // Something set inside an instance, changed again: by the value its override has.
+    for (const late of [true, false]) {
+      const x = await file();
+      await build(x, was);
+      const go = named(x, "Go"), id = "I" + String(go.id) + ";1:2", inner: Record<string, unknown> = { id, type: "TEXT", name: "In it", characters: "Go", fills: solid("#ff0000") };
+      x.raw(go).children = [inner]; x.raw(go).overrides = [{ id, overriddenFields: ["fills"] }];
+      const r = await during(x, now, "style", () => { if (late) inner.fills = solid("#0000ff"); });
+      ok(`[LATE-AGAIN] a colour inside an instance, ${late ? "changed again: refused" : "left as it is: lands"} (${String(r.error)})`, late ? !r.ok && /'Go' \(n:\d+\): colour; nothing was removed/.test(r.error ?? "") : r.ok);
+    }
     // Carried over already, then changed: the new text has the old words.
     const w = await file();
     await build(w, was);
@@ -337,9 +392,39 @@ export const cases: Case[] = [{
       await build(u, at(300));
       const frame = named(u, "Row"), out = named(u, "Out"), resize = frame.resize as (w: number, h: number) => void;
       out.constraints = { horizontal: pinned ? "STRETCH" : "MIN", vertical: "MIN" };
+      if (pinned) call(out, "resize", 110, 20); // by hand, before the send: on the list, and still moved by the frame alone
       u.raw(frame).resize = (w: number, h: number) => { u.raw(out).width = Number(out.width) + w - Number(frame.width); resize(w, h); }; // as Figma's does, which the fake leaves out
       const y = await send(u, [tree(at(400))]);
       ok(`[LATE-EDIT] the size of a layer that goes, changed with its frame's, pinned to ${pinned ? "both sides: lands" : "the top left: refused"} (${String(y.error)})`, pinned ? y.ok && out.removed === true : !y.ok && /'Out' \(n:\d+\): size; nothing was removed/.test(y.error ?? ""));
+    }
+  },
+}, {
+  name: "re-send, no card up: what the write itself moves on a layer about to go, edited before the send, is no one's late edit (#558)",
+  async run() {
+    const flex = { layout: { display: "flex" } }, column = { layout: { display: "flex", flexDirection: "column", gap: 4 } }, small = { box: { w: 300, h: 60 } }, large = { box: { w: 420, h: 90 } };
+    const PARENTS: ReadonlyArray<readonly [string, Spec, Spec]> = [
+      ["turned into a row", small, { ...small, ...flex }], ["no row any more", { ...small, ...flex }, small], ["resized", small, large], ["a row, resized", { ...small, ...flex }, { ...large, ...flex }],
+      ["a row turned into a column, resized", { ...small, ...flex }, { ...large, ...column }], ["hugging", { ...small, ...flex }, { ...flex, widthMode: "hug", heightMode: "hug" }],
+    ];
+    const edits = (w: World): void => {
+      const t = named(w, "T"), long = named(w, "Long"), go = named(w, "Go"), box = named(w, "Box");
+      t.fontSize = 20; t.fontName = BOLD; t.fills = solid("#ff0000"); t.annotations = [{ label: "Why?" }]; t.constraints = { horizontal: "MAX", vertical: "CENTER" };
+      long.characters = "Typed by hand, and longer than it was"; long.fontSize = 18;
+      call(go, "setProperties", { "Label#1:0": "Mine" }); go.opacity = 0.5;
+      call(box, "resize", 90, 30); box.cornerRadius = 6; box.minWidth = 40; box.constraints = { horizontal: "STRETCH", vertical: "MIN" };
+      named(w, "In").strokes = solid("#0000ff");
+    };
+    for (const [what, was, now] of PARENTS) for (const how of ["dropped", "built anew"]) {
+      const w = await treeWorld({ kit: true, rich: true, grows: true, layout: true, extra: { clientStorage: { reviewWrites: false } } });
+      w.figma.viewport = { scrollAndZoomIntoView: () => {} };
+      await w.figma.loadFontAsync?.(BOLD);
+      const kids = (anew: boolean): Spec[] => [text("T", anew ? ANEW : {}), { text: "Some words that wrap", name: "Long", handle: "long", autoResize: "height", box: { w: 80 }, ...(anew ? { maxLines: 2, truncate: true } : {}) },
+        { component: anew ? "Badge" : "Button", name: "Go", handle: "go", ...(anew ? {} : { props: { Label: "Go" } }) }, anew ? { text: "x", name: "Box", handle: "box" } : { name: "Box", handle: "box", box: { w: 80, h: 30 }, children: [text("In")] }];
+      const design = (parent: Spec, children: Spec[]): Spec => ({ key: "k", name: "S", box: { w: 600, h: 400 }, ...flex, children: [{ name: "Row", handle: "row", ...parent, children }] });
+      await build(w, design(was, kids(false)));
+      edits(w);
+      const r = await send(w, [tree(design(now, how === "dropped" ? [text("New")] : kids(true)))]);
+      ok(`[LATE-HONEST] the frame ${what}, its edited layers ${how}: lands (${String(r.error)}; ${said(r.applied[0]?.handEdits)})`, r.ok && (r.applied[0]?.handEdits?.layers ?? []).length >= 4);
     }
   },
 }, {

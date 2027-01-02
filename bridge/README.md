@@ -1593,7 +1593,8 @@ same key comes back and the result is still in the file, it is updated instead o
   layers inside it"). An edit the new spec sets to the same value is not named, nor is anything on a layer updated in
   place. A card that builds many layers anew names the first five and counts the rest; `warnings` has them all. Not
   read: hand edits to the layers of a drawing (`svg`) or of a copy (`clone`), which have no spec of their own to be
-  held to; an instance swapped for another component; a layer's place and order in its frame; a text's stroke side when the spec gives no `align`; layout grids
+  held to; an instance swapped for another component; a variable font's axis changed alone (Figma gives every axis on each
+  read, set or not); a layer's place and order in its frame; a text's stroke side when the spec gives no `align`; layout grids
   and export settings. The reply and the dry run also list every layer that is other than the spec it was last built from,
   by hand or by a `patch` of yours, in `handEdits: {layers: [{id, name, keeps?, replaces?, loses?}], notRead}`: what was changed, in
   the card's words, by what the write does with it (`keeps` it, `replaces` it with the new spec's value, or `loses` it: the
@@ -1619,8 +1620,9 @@ same key comes back and the result is still in the file, it is updated instead o
 Removals run last, with the batch's deletes; a node to be removed that holds a layer this key did not build refuses
 the batch (move the layer out, or keep the node in the spec). So does one that someone moves another layer of the same
 result into while the batch runs, a layer the batch has just built included: nothing is removed. And so does one the
-designer changes by hand while a batch that did not wait for review runs: the error names the layer and the change, and the
-spec sent again carries it over or says it. (On a layer that stays, such a change can be overwritten.) Everything else is put back like any op's (as far as it can be) if the batch
+designer changes by hand while a batch that did not wait for review runs, a second change of the same thing, a prototype
+link or an annotation included: the error names the layer and the change, and the spec sent again carries it over or says it
+(but for a link or an annotation on a layer the spec drops, which goes with it). (On a layer that stays, such a change can be overwritten.) Everything else is put back like any op's (as far as it can be) if the batch
 fails, and the update is one Cmd-Z step. `page` and `section` must be left out or name the page and section the result is in (an update never moves it, nor makes a page or section). One key may appear
 once per batch. If the result was deleted, the key builds a new one.
 

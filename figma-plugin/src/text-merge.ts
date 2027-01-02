@@ -82,8 +82,10 @@ function view(g: Group, r: Run): string {
 
 /** What a text's runs mean under its font fields or its colour, run by run, as one comparable value: with their places and
  *  words only when there are several (one run is the whole text, however long). */
-export function runsMean(t: TextNow, what: "font" | "fills" | "lists"): string {
-  const g = what === "fills" ? FILL : what === "lists" ? LISTS : STYLE;
+export const runsMean = (t: TextNow, what: "font" | "fills" | "lists"): string => groupMeans(t, what === "fills" ? FILL : what === "lists" ? LISTS : STYLE);
+/** The same of the one part kept by `key` (TEXT_KEYS, but the words). */
+export const partMeans = (t: TextNow, key: string): string => PLAIN.filter((g) => g.keys.indexOf(key) >= 0).map((g) => groupMeans(t, g)).join();
+function groupMeans(t: TextNow, g: Group): string {
   const out: Array<[number, string]> = [];
   for (const r of t.runs) { const v = view(g, r), last = out[out.length - 1]; if (last && last[1] === v) last[0] = r.end; else out.push([r.end, v]); }
   return out.length > 1 ? canonical([t.chars, out]) : canonical(out.map((x) => x[1]));
