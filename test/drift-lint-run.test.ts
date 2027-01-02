@@ -7,8 +7,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { runSync } from "../design-to-code/proc.ts";
 import { runDriftLint, type DriftLintRun, type DriftLintRunInput } from "../design-to-code/drift-lint.ts";
 import { check, report } from "./assert.ts";
@@ -87,7 +86,7 @@ process.env.FIGMA_BRIDGE_PORT = "8789";
 process.env.FIGMA_BRIDGE_TOKEN = "drift-run-token";
 const mcp = await import("../bridge/src/figma-mcp.ts");
 const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-await mcp.server.connect(serverSide);
+await mcp.createServer().connect(serverSide);
 const client = new Client({ name: "drift-lint-run", version: "0.0.0" });
 await client.connect(clientSide);
 const home = process.cwd();

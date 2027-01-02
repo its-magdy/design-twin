@@ -14,9 +14,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { check, report } from "./assert.ts";
 import { manifest, screenReply, clientRow, node, variable } from "./fixtures.ts";
 import * as daemon from "../bridge/src/daemon.ts";
@@ -218,10 +217,10 @@ const listeners = () => ({ term: process.listenerCount("SIGTERM"), int: process.
 const before = listeners();
 const mod = await import("../bridge/src/figma-mcp.ts");
 check("importing it installs no signal handler, stdout guard or stdin reader (main() did not run)", json(listeners()) === json(before));
-check("it exports the server and the way to start it", typeof mod.runServer === "function" && typeof mod.server === "object" && mod.server !== null);
+check("it exports the way to make a server and the way to start one", typeof mod.runServer === "function" && typeof mod.createServer === "function");
 
 const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-await mod.server.connect(serverSide);
+await mod.createServer().connect(serverSide);
 const mc = new Client({ name: "mcp-delivery", version: "0.0.0" });
 await mc.connect(clientSide);
 type Got = { isError: boolean; text: string; json: Record<string, unknown> };
@@ -259,6 +258,14 @@ console.log("\nthe export tools, end to end — screens:");
   const first = await call("figma_export_url", { url: "1:2" });
   check("too big, omitted → spilled: the spill line, no replaced text, no wrote.prev",
     !first.isError && noteOf(first) === SPILLED + BASE && rec(first.json.wrote).prev === undefined && first.json.changes === undefined);
+  {
+    const [otherSide, its] = InMemoryTransport.createLinkedPair(), other = new Client({ name: "mcp-delivery-other", version: "0.0.0" });
+    await mod.createServer().connect(its);
+    await other.connect(otherSide);
+    const st = parse(textOf(await other.callTool({ name: "figma_status", arguments: {} })));
+    check("…another connection's figma_status has no lastWrite: it wrote nothing", st.lastWrite === null && first.lastWrite !== null);
+    await other.close();
+  }
   check("…lastWrite {implicit, the screen file}, no prev", json(first.lastWrite && { ...first.lastWrite, at: "-" }) === json({ tool: "figma_export_url", at: "-", implicit: true, file: S }));
   label = "B";
   const differs = await call("figma_export_url", { url: "1:2" });

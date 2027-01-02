@@ -61,7 +61,7 @@ export const RELEASED_FLUSH_CAP_MS = 1000;
 export interface ClientPresence {
   /** Aborted when the client goes or a signal arrives: every tool call's signal includes it, so a client that exits
    *  mid-export does not leave the plugin walking for nobody (the SDK aborts a call's own signal on
-   *  notifications/cancelled, but its stdio transport never notices stdin ENDING). */
+   *  notifications/cancelled; stdin ENDING is kept from its transport, figma-mcp.ts startServer). */
   readonly gone: AbortSignal;
   /** At startup, before anything writes to stdout: the stdout / stderr guards, the signal handlers, and the exit once
    *  the holder has let go. Once only. */
@@ -91,9 +91,9 @@ export function clientPresence(io: PresenceIO, holder: () => PresenceHolder): Cl
   }
 
   // Once the client has gone, its end of our stdout (and maybe stderr) is closed, and the next write — the result of
-  // a call the abort just settled, a progress notification — raises EPIPE as an 'error' event. The SDK's
-  // StdioServerTransport has no stdout 'error' listener, so that event is an uncaught exception and would kill the
-  // process that may now be serving other sessions. Installed at STARTUP, not when the client is seen to go: a killed
+  // a call the abort just settled, a progress notification — raises EPIPE as an 'error' event. With no
+  // listener that event is an uncaught exception and would kill the process that may now be serving other sessions; the
+  // SDK's transport has one only once it reads stdin, and only closes itself. Installed at STARTUP, not when the client is seen to go: a killed
   // client breaks both pipes at once, and a progress tick written before stdin's 'end' is handled must not be the
   // thing that kills the orphan. A stdout error IS the client going away (EPIPE: its read end is closed;
   // ERR_STREAM_DESTROYED: a write after that); a stderr one is swallowed — there is nobody left to tell.

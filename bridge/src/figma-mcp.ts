@@ -12,12 +12,12 @@
 //
 // ESM TypeScript like the rest of bridge/src/ (the MCP SDK is ESM-only). The bridge core and the other
 // bridge modules are imported directly, typed by their own source.
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { CallToolRequestSchema, ListToolsRequestSchema, type ListToolsResult, type ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import { ProtocolError, ProtocolErrorCode, Server } from "@modelcontextprotocol/server";
+import type { CallToolResult, ListToolsResult, ProgressToken, ServerContext, ToolAnnotations } from "@modelcontextprotocol/server";
+import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/stdio";
+import { PassThrough } from "node:stream";
 import { slimSchema } from "./slim-schema.ts";
 import { MCP_TOOLS, planeOf, type McpToolName } from "./mcp-tools.ts";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z, type ZodRawShape } from "zod";
 import { nearestNames } from "./name-match.ts";
 
@@ -29,8 +29,6 @@ import { errMsg } from "./errmsg.ts";
 import { runRead, tickMessage } from "./read-run.ts";
 import type { ReadRun } from "./read-run.ts";
 import type { ConnectionInfo, ProgressTick } from "./server-core.ts";
-import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type { ServerNotification, ServerRequest } from "@modelcontextprotocol/sdk/types.js";
 // The command/reply contract shared with the plugin (commands.ts): every route request below is
 // typed per command from it, so a tool cannot read a reply field the plugin never sends.
 import { componentRootOf } from "./component-spec.ts";
@@ -90,7 +88,7 @@ function session(): Holder {
 // guard). No stall check: a long-lived server's connection is warm. Every reply is checked against commands.ts
 // on arrival, and says WHICH connected file answered (null from a daemon too old to relay it) — what the export
 // tools stamp as `sourceFile` and whoami describes. `signal` is the tool call's own: the SDK aborts
-// `extra.signal` on notifications/cancelled, and stdin closing aborts every in-flight call (callSignal below);
+// the call's signal on notifications/cancelled, and stdin closing aborts every in-flight call (callSignal below);
 // the plugin then gets a cancel frame for the request, whichever side holds the bridge.
 const route = createRoute(() => session().upstream(), { connectWaitMs: 0, oneShot: false, namedWaitMs: NAMED_CLIENT_WAIT_MS });
 /** A request's reply alone. */
@@ -181,10 +179,16 @@ const wlog = (m: string) => console.error("[figma-mcp] " + m);
 // stdio transport's send() resolves once the frame is written, so the order on the wire is
 // notifications first, result last). A send that fails (the client went away) is swallowed: the
 // export itself carries on and its result is still the answer.
-type ToolExtra = RequestHandlerExtra<ServerRequest, ServerNotification>;
+/** What a tool's handler gets beside its arguments: its request, and what its connection keeps. */
+interface ToolExtra {
+  readonly signal: AbortSignal;
+  readonly progressToken: ProgressToken | undefined;
+  readonly notify: ServerContext["mcpReq"]["notify"];
+  readonly kept: Kept;
+}
 type OnTick = (t: ProgressTick) => void;
 async function withProgress<R>(extra: ToolExtra | undefined, run: (onTick: OnTick | undefined) => Promise<R>): Promise<R> {
-  const progressToken = extra?._meta?.progressToken;
+  const progressToken = extra?.progressToken;
   if (!extra || progressToken === undefined) return run(undefined);
   let progress = 0;
   // Spec (basic/utilities/progress): "Progress notifications MUST stop after completion" — and Claude Code
@@ -195,7 +199,7 @@ async function withProgress<R>(extra: ToolExtra | undefined, run: (onTick: OnTic
   const pending: Promise<void>[] = [];
   const onTick: OnTick = (t) => {
     if (settled || extra.signal.aborted || presence.gone.aborted) return;
-    pending.push(extra.sendNotification({ method: "notifications/progress", params: { progressToken, progress: ++progress, message: tickMessage(t) } })
+    pending.push(extra.notify({ method: "notifications/progress", params: { progressToken, progress: ++progress, message: tickMessage(t) } })
       .catch(() => { /* the client went away; the export itself carries on */ }));
   };
   try {
@@ -225,11 +229,16 @@ function pull<C extends ReadCmd>(extra: ToolExtra | undefined, plan: PlanOf<C>, 
   return progress ? withProgress(extra, run) : run(undefined);
 }
 
-// The most recent write THIS server made (per process — gone on restart). figma_status reports
+// What one connection keeps between its calls (createServer makes it): gone with the connection, never shared with another.
+interface Kept {
+  lastWrite: LastWrite | null;
+  /** the seeded rows of each write waiting for review, by ticket (writeAnswer) */
+  readonly ticketSeeds: Map<string, readonly SeedRecord[]>;
+}
+// The most recent write this connection made. figma_status reports
 // it beside lastScreenExport (which is read from disk), so an agent can see what an implicit spill touched.
 // `prevKept`: how many .prev copies an implicit full/design-system spill kept (0 when none differed).
 interface LastWrite { tool: string; at: string; implicit: boolean; file: string; prev?: string; prevKept?: number }
-let lastWrite: LastWrite | null = null;
 
 // An outDir the caller NAMED (or a writeToDisk:true, which writes to the default) is
 // checked BEFORE the export, so a refused path costs no plugin walk — the plugin is never asked.
@@ -243,7 +252,7 @@ function preflightOut(a: WriteArgs): void {
 
 // One export, delivered: the pure step (delivery.ts) decides inline / written / refused and words the note, from the
 // change report write-out returns for an implicit spill; this does the measuring, the writing and the bookkeeping.
-async function exportResult(tool: string, a: WriteArgs, run: ReadRun<ReadCmd>, opts?: { scale?: number | undefined }) {
+async function exportResult(extra: ToolExtra, tool: string, a: WriteArgs, run: ReadRun<ReadCmd>, opts?: { scale?: number | undefined }) {
   const r: Stamped<ExportReply> = run.reply;
   // The clock rides along inline too (top level); `write` is 0 — nothing was written. The text only when it fits: a
   // real export is tens of megabytes, so the size is measured without serialising it.
@@ -261,7 +270,7 @@ async function exportResult(tool: string, a: WriteArgs, run: ReadRun<ReadCmd>, o
   const said = describeWrite(d, "screen" in wrote ? { kind: "screen", dir, screen: wrote.screen, changes }
     : "reference" in wrote ? { kind: "screenshot", dir, reference: wrote.reference, changes }
     : { kind: "export", dir, changes });
-  lastWrite = { tool, at: new Date().toISOString(), implicit: d.implicit, file: said.file, ...ifDefined("prev", said.prev), ...ifDefined("prevKept", said.prevKept) };
+  extra.kept.lastWrite = { tool, at: new Date().toISOString(), implicit: d.implicit, file: said.file, ...ifDefined("prev", said.prev), ...ifDefined("prevKept", said.prevKept) };
   // A screenshot's node size and render scale (from the plugin; absent from an older one) beside the
   // PNG's own pixel size (writeScreenshot reads it from the bytes).
   const shot = "reference" in r ? { ...ifDefined("w", r.w), ...ifDefined("h", r.h), ...ifDefined("scale", r.scale) } : {};
@@ -272,9 +281,9 @@ async function exportResult(tool: string, a: WriteArgs, run: ReadRun<ReadCmd>, o
 // writeToDisk:true take the JSON path above unchanged. The JSON keeps deciding what is written: a screen too big
 // to return as JSON still spills to disk on its own (a read of it took minutes, and the files are the source of truth),
 // and its outline then comes beside that index. writeToDisk:false never writes, so it gets the outline alone.
-async function screenAnswer(tool: string, a: WriteArgs & { format?: "outline" | "json" | undefined }, run: ReadRun<ReadCmd>) {
+async function screenAnswer(extra: ToolExtra, tool: string, a: WriteArgs & { format?: "outline" | "json" | undefined }, run: ReadRun<ReadCmd>) {
   const r: Stamped<ExportReply> = run.reply;
-  if (a.format === "json" || a.writeToDisk === true || !("screen" in r)) return exportResult(tool, a, run);
+  if (a.format === "json" || a.writeToDisk === true || !("screen" in r)) return exportResult(extra, tool, a, run);
   const limit = inlineLimitChars();
   const source: OutlineSource = { screen: r.screen, screenName: r.screen.screen || r.screenName, sourceFile: r.sourceFile, variableCount: r.variables?.variables?.length, assetCount: r.assets?.length };
   const durationMs = run.durationMs().total;
@@ -283,9 +292,9 @@ async function screenAnswer(tool: string, a: WriteArgs & { format?: "outline" | 
   const fits = compactJsonWithin({ ...stripAssets(r), durationMs: run.durationMs() }, limit) !== null;
   if (fits || a.writeToDisk === false) {
     const outline = screenOutline(source, { limit, more, durationMs });
-    return outline ? textResult(outline.text) : exportResult(tool, a, run);
+    return outline ? textResult(outline.text) : exportResult(extra, tool, a, run);
   }
-  const written = await exportResult(tool, a, run);
+  const written = await exportResult(extra, tool, a, run);
   const index = written.content[0].text;
   const outline = screenOutline(source, { limit: limit - index.length - 1, more, durationMs });
   return outline ? { content: [written.content[0], { type: "text" as const, text: outline.text }] } : written;
@@ -353,64 +362,86 @@ import { readExportVerdict, statusSnapshot } from "./export-verdict.ts";
 // The version the server reports in its MCP `initialize` answer: the package's own, never a literal that
 // drifts from it.
 import pkg from "../package.json" with { type: "json" };
-const server = new McpServer({ name: "designtwin", version: pkg.version }, {
-  // Said once here, not in every tool: how one of several connected files is named, and what a shortened answer is.
-  instructions: "`client` on a figma_* tool names one of several connected Figma files: a connId (figma_list_clients), a fileKey or part of the file's name. With several connected, a call without it (and without a link) is refused with the choices, never guessed. " +
-    "An answer too long to return whole is shortened, never cut mid-JSON: `shortened` comes first, says how much each list is missing (`leftOut`) and names a `file` with the whole answer. Read that file (offset and limit, or a search) before you conclude that something is not there.",
-});
+// Said once here, not in every tool: how one of several connected files is named, and what a shortened answer is.
+const INSTRUCTIONS = "`client` on a figma_* tool names one of several connected Figma files: a connId (figma_list_clients), a fileKey or part of the file's name. With several connected, a call without it (and without a link) is refused with the choices, never guessed. " +
+  "An answer too long to return whole is shortened, never cut mid-JSON: `shortened` comes first, says how much each list is missing (`leftOut`) and names a `file` with the whole answer. Read that file (offset and limit, or a search) before you conclude that something is not there.";
 
-// The one place every answer leaves by, an error and the SDK's own refusal of bad arguments included: no answer is longer
-// than the client takes inline (fit-reply.ts). Set where the SDK sets its tools/call handler, so no tool can go round it.
 const NARROWER: { [T in McpToolName]?: string } = {
   figma_list_pages: "Or ask for less: depth 1 gives every page without its frames, and figma_list_children {nodeId: <page id>} the frames of one page.",
   figma_list_children: "Or name a row's id to figma_list_children for what is inside it.",
 };
-const setHandler = server.server.setRequestHandler.bind(server.server);
-server.server.setRequestHandler = ((schema: typeof CallToolRequestSchema, handler: Parameters<typeof setHandler<typeof CallToolRequestSchema>>[1]) => {
-  // The listing, which every session pays for: each input schema without the keywords that state a default (slim-schema.ts).
-  if ((schema as unknown) === ListToolsRequestSchema) {
-    setHandler(ListToolsRequestSchema, async (req, extra) => {
-      // `handler` is the SDK's own for this schema, whatever the parameter's type says; its answer is checked below.
-      const r = await handler(req as never, extra);
-      if (!("tools" in r) || !Array.isArray(r.tools)) return r;
-      return { ...r, tools: (r.tools as ListToolsResult["tools"]).map((t) => ({ ...t, inputSchema: slimSchema(t.inputSchema) })) };
-    });
-    return;
-  }
-  if (schema !== CallToolRequestSchema) { setHandler(schema, handler); return; }
-  setHandler(schema, async (req, extra) => {
-    const r = await handler(req, extra);
-    const tool = req.params.name;
-    const save: FitOptions["save"] = (text, ext) => saveReply(planeOf(tool) === undefined ? "answer" : tool, () => assertInsideCwd(), text, ext);
-    let room = inlineLimitChars();
-    if ("content" in r && Array.isArray(r.content)) {
-      for (const c of r.content as Array<{ type: string; text?: string }>) {
-        if (c.type !== "text" || c.text === undefined) continue;
-        c.text = fitReply(c.text, { limit: Math.max(room, 0), save, narrower: planeOf(tool) === undefined ? undefined : NARROWER[tool as McpToolName] });
-        room -= c.text.length;
-      }
-    }
-    return r;
+
+/** One tool: what `tools/list` shows of it, and what answers a call (the arguments still unchecked). */
+interface RegisteredTool {
+  listed(): ListToolsResult["tools"][number];
+  call(args: unknown, extra: ToolExtra): Promise<CallToolResult>;
+}
+const tools = new Map<string, RegisteredTool>();
+
+/** An MCP server for ONE connection: the tools are the module's, what it keeps between calls is its own. serveStdio calls
+ *  this once the client's first message shows which handshake it speaks (the 2026-07-28 one, or `initialize`).
+ *  The SDK's low-level Server, not its McpServer: every word a client reads (the listed schemas, the refusal of an
+ *  unknown tool or of bad arguments) is then written here, not in the SDK. */
+export function createServer(): Server {
+  const server = new Server({ name: "designtwin", version: pkg.version }, { capabilities: { tools: { listChanged: true } }, instructions: INSTRUCTIONS });
+  const kept: Kept = { lastWrite: null, ticketSeeds: new Map() };
+  server.setRequestHandler("tools/list", () => ({ tools: [...tools.values()].map((t) => t.listed()) }));
+  server.setRequestHandler("tools/call", async (req, ctx) => {
+    const { name, arguments: args } = req.params;
+    // No tool takes a task (`execution`, below): a call that asks for one is refused, never run as a plain call.
+    if (req.params.task !== undefined) throw new ProtocolError(ProtocolErrorCode.InternalError, "Server does not support task creation (required for tools/call)");
+    const { signal, _meta, notify } = ctx.mcpReq;
+    const r = await (tools.get(name)?.call(args, { signal, progressToken: _meta?.progressToken, notify, kept }) ?? badCall(`Tool ${name} not found`));
+    return fitted(name, r);
   });
-}) as typeof server.server.setRequestHandler;
+  return server;
+}
+/** A call refused before any tool ran (JSON-RPC's invalid-params code, in a tool result the agent reads). */
+const badCall = (why: string) => errorResult(`MCP error -32602: ${why}`);
+
+// The one place every answer leaves by, an error and a refusal of bad arguments included: no answer is longer than the
+// client takes inline (fit-reply.ts).
+function fitted(tool: string, r: CallToolResult): CallToolResult {
+  const save: FitOptions["save"] = (text, ext) => saveReply(planeOf(tool) === undefined ? "answer" : tool, () => assertInsideCwd(), text, ext);
+  let room = inlineLimitChars();
+  for (const c of r.content) {
+    if (c.type !== "text") continue;
+    c.text = fitReply(c.text, { limit: Math.max(room, 0), save, narrower: planeOf(tool) === undefined ? undefined : NARROWER[tool as McpToolName] });
+    room -= c.text.length;
+  }
+  return r;
+}
 
 // Every tool is registered through here, by a name in MCP_TOOLS (mcp-tools.ts, the list `dtwin mcp --help` and the
 // docs test read): a registration whose readOnlyHint disagrees with the list's plane stops the server at start-up, and
 // so does a tool in the list that was never registered (checked once all are, below).
-const registered = new Set<McpToolName>();
 // The arguments are STRICT: one the tool does not declare is refused by name, before the handler runs. Zod's default
 // strips it instead, and `figma_write {ops, dry_run: true}` was then a real write. A tool that takes none is given an
-// empty object to be strict about (the SDK checks nothing otherwise).
+// empty object to be strict about.
 function registerTool<S extends ZodRawShape>(
   name: McpToolName,
   config: { description: string; inputSchema?: S; annotations: ToolAnnotations },
-  cb: ToolCallback<ReturnType<typeof z.strictObject<S>>>,
+  cb: (args: z.output<ReturnType<typeof z.strictObject<S>>>, extra: ToolExtra) => Promise<CallToolResult>,
 ): void {
   if ((config.annotations.readOnlyHint === true) !== (planeOf(name) === "read")) throw new Error(`${name}: its readOnlyHint disagrees with its plane in MCP_TOOLS (${planeOf(name) ?? "?"})`);
-  registered.add(name);
   const shape = (config.inputSchema ?? {}) as S;
   const inputSchema = z.strictObject(shape, { error: (issue) => (issue.code === "unrecognized_keys" ? unknownArgs(name, issue.keys, Object.keys(shape)) : undefined) });
-  server.registerTool<ZodRawShape, typeof inputSchema>(name, { description: config.description, annotations: config.annotations, inputSchema }, cb);
+  tools.set(name, {
+    // `execution` says the tool takes no task (MCP 2025-11-25).
+    listed: () => ({ name, description: config.description, inputSchema: listedSchema(inputSchema), annotations: config.annotations, execution: { taskSupport: "forbidden" } }),
+    async call(args, extra) {
+      const r = await inputSchema.safeParseAsync(args ?? {});
+      if (r.success) return cb(r.data, extra);
+      const why = r.error.issues.map((i) => (i.path.length ? `${i.message} at ${argPath(i.path)}` : i.message)).join("\n");
+      return badCall(`Input validation error: Invalid arguments for tool ${name}: ${why}`);
+    },
+  });
+}
+/** Where in the arguments: `ops[0].fill`. */
+const argPath = (path: readonly PropertyKey[]): string => path.reduce<string>((at, k, i) => (i === 0 ? String(k) : typeof k === "number" ? `${at}[${k}]` : `${at}.${String(k)}`), "");
+/** The schema a tool lists: what it takes, without the keywords that state a default (every session pays for the listing). */
+function listedSchema(schema: z.ZodObject): ListToolsResult["tools"][number]["inputSchema"] {
+  return { ...slimSchema<Record<string, unknown>>(z.toJSONSchema(schema, { target: "draft-7", io: "input" })), type: "object" };
 }
 /** Why a call with arguments the tool does not take is refused: each by name, with the one it was likely meant to be. */
 function unknownArgs(tool: McpToolName, keys: readonly string[], known: readonly string[]): string {
@@ -436,10 +467,10 @@ registerTool(
   },
   guarded(async (a, extra) => {
     // One verdict on the export (export-verdict.ts) answers both the snapshot and the newest screen row (disk);
-    // lastWrite is this server's own last write (session).
+    // lastWrite is this connection's own last write.
     const verdict = readExportVerdict(exportRoot());
     const snapshot = statusSnapshot(verdict);
-    const ledger = { lastScreenExport: verdict.lastScreen, lastWrite };
+    const ledger = { lastScreenExport: verdict.lastScreen, lastWrite: extra.kept.lastWrite };
     if (!(a && a.client)) {
       const { clients, notes, sure } = await route.listing();
       const p = pluginPresence(clients);
@@ -674,7 +705,7 @@ registerTool(
   guarded(async (a, extra) => {
     preflightOut(a);
     const plan = planned(planRead({ kind: "pages", allPages: !!a.allPages, pages: a.page ?? [] }, a));
-    return exportResult("figma_export_full", a, await pull(extra, plan, a && a.client));
+    return exportResult(extra, "figma_export_full", a, await pull(extra, plan, a && a.client));
   })
 );
 
@@ -694,7 +725,7 @@ registerTool(
   // this is EXPORT-tier work despite taking no scope arguments — TIMEOUTS.list would undersell it.
   guarded(async (a, extra) => {
     preflightOut(a);
-    return exportResult("figma_export_design_system", a, await pull(extra, planned(planRead({ kind: "designSystem" }, a)), a && a.client));
+    return exportResult(extra, "figma_export_design_system", a, await pull(extra, planned(planRead({ kind: "designSystem" }, a)), a && a.client));
   })
 );
 
@@ -708,7 +739,7 @@ registerTool(
   },
   guarded(async (a, extra) => {
     preflightOut(a);
-    return screenAnswer("figma_export_selection", a, await pull(extra, planned(planRead({ kind: "selection" }, a)), a && a.client));
+    return screenAnswer(extra, "figma_export_selection", a, await pull(extra, planned(planRead({ kind: "selection" }, a)), a && a.client));
   })
 );
 
@@ -732,7 +763,7 @@ registerTool(
     const nodeId = parseNodeId(a.url);
     if (!nodeId) return errorResult("Couldn't find a node id in: " + a.url + " — paste a link that contains ?node-id=..., or the node id directly (e.g. 123:456).");
     preflightOut(a);
-    return screenAnswer("figma_export_url", a, await pull(extra, planned(planRead({ kind: "node", nodeId }, a)), a && a.client, { link: a.url }));
+    return screenAnswer(extra, "figma_export_url", a, await pull(extra, planned(planRead({ kind: "node", nodeId }, a)), a && a.client, { link: a.url }));
   })
 );
 
@@ -755,7 +786,7 @@ registerTool(
     const nodeId = toNodeId(a.nodeId);
     if (!nodeId) return errorResult("Provide a node id (e.g. 123:456) or a Figma URL containing ?node-id=... — see figma_list_pages.");
     preflightOut(a);
-    return exportResult("figma_screenshot", a, await pull(extra, planned(planRead({ kind: "screenshot", nodeId, scale: a.scale })), a && a.client, { progress: false, link: a.nodeId }), { scale: a.scale });
+    return exportResult(extra, "figma_screenshot", a, await pull(extra, planned(planRead({ kind: "screenshot", nodeId, scale: a.scale })), a && a.client, { progress: false, link: a.nodeId }), { scale: a.scale });
   })
 );
 
@@ -1029,10 +1060,9 @@ const REVIEW_HOLD = ((): number => {
   const n = Number(raw);
   return raw !== undefined && raw !== "" && Number.isFinite(n) ? Math.max(0, Math.min(REVIEW_HOLD_MAX_MS, n)) : REVIEW_HOLD_MS;
 })();
-const ticketSeeds = new Map<string, readonly SeedRecord[]>();
 
 /** A write's answer as the agent reads it: pending (its ticket remembered with its seeds), or the result. */
-function writeAnswer(sent: WriteReply, seeds: readonly SeedRecord[]) {
+function writeAnswer(sent: WriteReply, seeds: readonly SeedRecord[], { ticketSeeds }: Kept) {
   if (isPending(sent)) {
     if (seeds.length) { ticketSeeds.set(sent.ticket, seeds); while (ticketSeeds.size > 50) { const k = ticketSeeds.keys().next().value; if (k === undefined) break; ticketSeeds.delete(k); } }
     return textResult(sent);
@@ -1129,14 +1159,14 @@ registerTool(
       // A dry run previews a batch; it never asks about, or withdraws, a write that waits.
       if (a.dryRun) return errorResult("`dryRun` previews a batch (`ops`); it does not act on a `ticket`. Leave `dryRun` out to ask about the waiting write (or, with `cancel: true`, to withdraw it). Nothing was changed.");
       const sent = await ask("writeTicket", { ticket: a.ticket, holdMs: holdLeft(), ...(a.cancel ? { cancel: true } : {}) }, { timeoutMs: TIMEOUTS.write, target: a && a.client, signal: callSignal(extra) });
-      const seeds = ticketSeeds.get(a.ticket) || [];
+      const seeds = extra.kept.ticketSeeds.get(a.ticket) || [];
       // A withdrawal that took: say so plainly (it is what was asked, not a failure). Only a withdrawal: a write that had
       // ended another way (expired, out of time) is answered as that end. A plugin built before `unreviewed` says it by
       // its sentence.
       if (a.cancel && !isPending(sent) && sent.refused === "unreviewed" && (sent.unreviewed === "withdrawn" || (sent.unreviewed === undefined && sent.error === unreviewedMessage("withdrawn", 0)))) {
         return textResult({ cancelled: true, ticket: a.ticket, note: sent.error || "Withdrawn. Nothing in the file was changed." });
       }
-      return writeAnswer(sent, seeds);
+      return writeAnswer(sent, seeds, extra.kept);
     }
     if (a.cancel) return errorResult("`cancel` withdraws a write waiting for review: send it with that write's `ticket`.");
     // A field no op has is refused by name, as an unknown argument is: ignored, a misspelt `dryRun` in an op made a write.
@@ -1172,7 +1202,7 @@ registerTool(
     // answers within the hold either way — the result, or `{pending, ticket}` with the card still up — so ending this
     // call (the agent's cancel) does not withdraw the card: only {ticket, cancel} does, or the agent not asking again.
     const sent = await askWrite("write", { ops, ...(images ? { images } : {}), holdMs: holdLeft() }, a, { timeoutMs: TIMEOUTS.write, signal: callSignal(extra) });
-    return writeAnswer(sent, seeds);
+    return writeAnswer(sent, seeds, extra.kept);
   })
 );
 
@@ -1342,12 +1372,12 @@ registerTool(
   })
 );
 
-const unregistered = MCP_TOOLS.filter((t) => !registered.has(t.name)).map((t) => t.name);
+const unregistered = MCP_TOOLS.filter((t) => !tools.has(t.name)).map((t) => t.name);
 if (unregistered.length) throw new Error(`MCP_TOOLS lists ${unregistered.join(", ")}, which the server never registers`);
 
 // The server, started: stdio guards, signal handlers, the stdio transport, then the bridge. NOT run at import — only
 // when this file is the process entry (`bun figma-mcp.ts`, the .mcp.json entry) or `dtwin mcp` calls runServer() once
-// it has loaded this module — so a suite can load it and drive `server` in process.
+// it has loaded this module — so a suite can load it and drive `createServer()` in process.
 async function startServer() {
   // This process IS the user's MCP session: a stray rejection is logged and the session stays up; an
   // uncaught exception is logged and exits 1 (daemon.ts installCrashHandlers says why). Before that exit waits on
@@ -1368,8 +1398,12 @@ async function startServer() {
   // stderr: stdout carries the JSON-RPC the transport writes and nothing else.
   installQueuedConsole({ logTo: "stderr" });
   // stdio is the transport Claude Code speaks; the WebSocket to the plugin is internal.
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
+  // The transport reads a copy of stdin that never ends: it drops every answer still to come once its input ends, and a
+  // client that has closed stdin may still be reading. When the client is gone is presence's to say.
+  const input = new PassThrough();
+  process.stdin.on("data", (chunk: Buffer) => { input.write(chunk); });
+  process.stdin.on("error", () => { /* its close follows, and is the client going away */ });
+  serveStdio(createServer, { transport: new StdioServerTransport(input) });
   presence.watchStdin();
   // Resolve the bridge up front, so a port problem is reported at startup — but only REPORTED: the
   // stdio session stays up, every tool call retries the resolution, and a held port comes back as that
@@ -1393,6 +1427,5 @@ export function runServer(): void {
     exitFlushed(1);
   });
 }
-export { server };
 
 if (import.meta.main) runServer();
