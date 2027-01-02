@@ -3,10 +3,11 @@
 // Plugin API facts this leans on (@figma/plugin-typings, AnnotationsMixin): `annotations` is a plain writable list, set
 // whole, and an annotation has no id. Frames, components, sets, instances, texts and shapes have it; a group, a section and
 // a boolean operation do not. One that is read can carry its text twice, as `label` and as `labelMarkdown`; the typings do
-// not say both may be written, so the ones already there go back with one of them (writable). A new one is a `label`: a
-// question can hold "*", "_" or "#", which markdown would take for formatting.
+// not say both may be written, so the ones already there go back with one of them (writable): a plain text reads the same
+// in both, one with formatting does not. A new one is a `label`: a question can hold "*", "_" or "#", which markdown would
+// take for formatting.
 import type { AppliedWrite, WriteOp } from "../../bridge/src/commands.ts";
-import { keptSentence, quoted } from "./kept";
+import { keptSentence } from "./kept";
 import { goneFrom, nodeById, noNode, stillInDocument } from "./node-lookup";
 import { errMsg } from "./util";
 import type { Change, OpProblem } from "./write-batch";
@@ -25,10 +26,10 @@ const has = (list: readonly Annotation[], text: string): boolean => list.some((a
 /** `n` has an annotation with this text, whoever made it. */
 export const isNoted = (n: BaseNode, text: string | undefined): boolean => has(listOf(n), text || "");
 
-/** `a` as Figma takes it back: its text once, as the markdown when it has one (that holds its formatting). */
+/** `a` as Figma takes it back: its text once, as the markdown when that says more than the plain text. */
 function writable(a: Annotation): Annotation {
   return {
-    ...(a.labelMarkdown ? { labelMarkdown: a.labelMarkdown } : a.label ? { label: a.label } : {}),
+    ...(a.labelMarkdown && a.labelMarkdown !== a.label ? { labelMarkdown: a.labelMarkdown } : a.label ? { label: a.label } : {}),
     ...(a.properties && a.properties.length ? { properties: a.properties.map((p) => ({ type: p.type })) } : {}),
     ...(a.categoryId ? { categoryId: a.categoryId } : {}),
   };
@@ -83,8 +84,7 @@ export function applyNote(t: NoteTarget, changes: Change[]): AppliedWrite {
       const at = mine ? now.map(keyOf).lastIndexOf(keyOf(mine)) : -1;
       if (at >= 0) { node.annotations = now.filter((_, i) => i !== at).map(writable); return undefined; }
       // Not there: removed by hand, or reworded, which makes it theirs.
-      const theirs = beyond(now, after)[0];
-      return theirs ? [keptSentence(who, ["annotation " + quoted(theirs.label || theirs.labelMarkdown || "")])] : undefined;
+      return beyond(now, after).length ? [keptSentence(who, ["annotation"])] : undefined;
     },
   });
   return applied;

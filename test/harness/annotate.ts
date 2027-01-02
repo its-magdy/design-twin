@@ -8,7 +8,7 @@ import { lineText } from "../../bridge/src/review-card.ts";
 import { ok } from "../assert.ts";
 import type { FakeNode, PostedMessage } from "../fake-figma.ts";
 import type { Case } from "./helpers.ts";
-import { carded, named, press, previewed, reviewed, send, type World } from "./keep-edits.ts";
+import { carded, named, press, reviewed, send, type World } from "./keep-edits.ts";
 
 const json = (v: unknown): string => JSON.stringify(v);
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
@@ -107,23 +107,54 @@ export const cases: Case[] = [{
     const a = await file();
     const failed = await applied(a.w, [note(a.t), note(a.row), FAILS]);
     ok(`[ANNOTATE-BACK] a later op fails: both layers as they were (${String(failed.r.error)})`, !failed.r.ok && json(list(a.t)) === a.was && list(a.row).length === 0 && failed.r.applied.length === 0 && failed.r.restored?.length === 2 && !/keeps/.test(failed.r.error ?? ""));
-    // A preview (a layer of a component has one), then the designer's own edit, then Put back.
+    // The designer's own edit while a later op runs, which then fails: the batch is put back.
     const edits: Array<[string, (n: FakeNode) => void, string, RegExp | null]> = [
       ["added one", (n) => { byHand(n, "Mine"); }, "Mine", null],
-      ["reworded it", (n) => { n.annotations = [{ label: "Reworded" }]; }, "Reworded", /'Row' \([^)]+\) keeps its annotation “Reworded”, changed since/],
+      ["reworded it", (n) => { n.annotations = [{ label: "Reworded" }]; }, "Reworded", /'Row' \([^)]+\) keeps its annotation, changed since/],
       ["removed it", (n) => { n.annotations = []; }, "", null],
     ];
     for (const [what, edit, left, says] of edits) {
-      const { w, row } = await file("COMPONENT");
+      const { w, t, row } = await file();
       let shown = "";
-      const { r } = await previewed(w, [note(row)], () => { shown = labels(row); edit(row); });
-      ok(`[ANNOTATE-BACK] they ${what} over the preview (${labels(row)}; ${String(r.error)})`, shown === ASK && labels(row) === left && (says ? says.test(r.error ?? "") : r.refused === "rejected" && !/keeps/.test(r.error ?? "")));
+      w.hooks.onReactions = async () => { w.hooks.onReactions = undefined; shown = labels(row); edit(row); };
+      const { r } = await applied(w, [note(row), { op: "setReactions", nodeId: String(t.id), reactions: [{ trigger: "on_click", actions: [{ type: "back" }] }] }, FAILS]);
+      ok(`[ANNOTATE-BACK] they ${what} before the batch failed (${labels(row)}; ${String(r.error)})`, !r.ok && shown === ASK && labels(row) === left && (says ? says.test(r.error ?? "") && !(r.error ?? "").includes("Reworded") : !/keeps/.test(r.error ?? "")));
     }
     const b = await file();
     const { reply, card } = await carded(b.w, [note(b.row)]);
     byHand(b.row, "Mine");
     await press(b.w, card, "apply");
     ok(`[ANNOTATE-BACK] one they added while the card was up does not ask again: both stay (${labels(b.row)})`, (await reply).ok && labels(b.row) === "Mine | " + ASK && cards(b.w).length === 1);
+  },
+}, {
+  name: "annotate: a batch with one offers no preview, alone or beside other ops, and the button pressed anyway puts nothing in the file (#300)",
+  async run() {
+    for (const more of [[], ["Row"]]) {
+      const { w, t, row, was } = await file("COMPONENT");
+      const { reply, card } = await carded(w, [note(t), ...more.map((n): WriteOp => ({ op: "patch", nodeId: String(named(w, n).id), set: { opacity: 0.5 } }))]);
+      ok(`[ANNOTATE-PREVIEW] ${more.length ? "beside a patch" : "alone"}: none offered, and the card has all of the text (${linesOf(card).join(" | ")})`, card.previewable === false && linesOf(card).some((l) => l.includes(ASK)));
+      await press(w, card, "preview");
+      ok(`[ANNOTATE-PREVIEW] …pressed anyway: nothing is in the file (${labels(t)})`, json(list(t)) === was && row.opacity !== 0.5);
+      await press(w, card, "apply");
+      ok("[ANNOTATE-PREVIEW] …and Apply adds it", (await reply).ok && list(t).length === 3);
+    }
+  },
+}, {
+  name: "annotate: one already there keeps its form: a plain text that looks like markdown stays plain, a formatted one stays formatted (#300)",
+  async run() {
+    const plain = "**literal** and _this_";
+    const read = (n: FakeNode): string => json(list(n).slice(0, 3).map((a) => [a.label, a.labelMarkdown, a.categoryId]));
+    for (const fails of [false, true]) {
+      const { w, row } = await file();
+      row.annotations = [{ label: plain, categoryId: "cat:1" }, { labelMarkdown: "**Bold** rule" }, { labelMarkdown: "just words" }];
+      const was = read(row), { r } = await applied(w, [note(row), ...(fails ? [FAILS] : [])]);
+      ok(`[ANNOTATE-PLAIN] ${fails ? "taken back" : "one more"}: the others as they were (${json(list(row))}; ${String(r.error)})`, r.ok !== fails && read(row) === was && list(row).length === (fails ? 3 : 4));
+    }
+    // The agent's own, as plain as it was sent, with the next one after it.
+    const { w, row } = await file();
+    await applied(w, [note(row, plain)]);
+    const { r } = await applied(w, [note(row, "Two?")]);
+    ok(`[ANNOTATE-PLAIN] one the agent sent, and another after it (${labels(row)}; ${String(r.error)})`, r.ok && labels(row) === plain + " | Two?");
   },
 }, {
   name: "annotate: 'Allow edits' turned off while an op before it runs: nothing is added (#300)",

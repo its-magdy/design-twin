@@ -746,7 +746,7 @@ screens.
       the card is, so a Put back clicked while the preview is still landing is done, not dropped. Limits: a preview is in
       the file, so everyone in it sees it (the card says so); a preview that is put back leaves **two** undo entries (the
       preview, then the put-back — a Cmd-Z after Put back brings the preview back; a plugin cannot drop a step); not
-      offered when the batch deletes or re-sends a keyed tree, which cannot be put back; and if the plugin window
+      offered when the batch deletes or re-sends a keyed tree, which cannot be put back, or has an `annotate`; and if the plugin window
       closes or Figma reloads while a preview is up, nothing can put it back — it stays as applied. A card that ends
       while previewing (withdrawn, expired, out of time) puts the preview back first, unless "Allow edits" was turned
       off, after which the plugin changes nothing and the reply lists the preview as applied.
@@ -1301,17 +1301,18 @@ screens.
 28. **An annotation is added, never replaced (#300).** `{op: "annotate", nodeId, text}` puts one Figma annotation on a
     layer, so a question of `audit-design` can sit where the designer works. (`figma-plugin/src/annotations.ts`)
     - **Always waits**, whatever "Review each change first" says: everyone who can open the file can read it. The card
-      shows the whole text (at most 1,000 characters). `audit-design` never sends it; an agent does when the user asks.
+      shows the whole text (at most 1,000 characters). `audit-design` never sends it; an agent does when the user asks. A
+      batch with one offers no preview, whatever else is in it: on the canvas everyone could read it before Apply.
     - **The others stay.** Figma sets the list whole, and an annotation can be read with its text twice (`label`,
-      `labelMarkdown`). Each one there goes back with one of them, the markdown when it has it, and with its properties
-      and category. The list is read again: one that came back other fails the op and the list is set as it was. The new
+      `labelMarkdown`). Each one there goes back with one of them, the plain text when both read the same and else the
+      markdown, and with its properties and category. The list is read again: one that came back other fails the op and the list is set as it was. The new
       one is a `label`: a question can hold `*`, `_` or `#`, which markdown would take for formatting.
     - **Once.** A text the layer has already, whoever wrote it, is not added again (spaces and line breaks count as one
       space). The dry run, the card and the reply say so, and the layer then counts as neither locked nor followed.
     - **Refused** before anything changes: an empty text, a layer whose kind has no annotations (a group, a section, a
       boolean operation), a layer of a library's component.
     - **Put back:** an annotation has no id, so the one added is found by its content and only it goes. One the designer
-      added meanwhile stays; the added one, reworded by them, stays and is named. An annotation they add while the card
+      added meanwhile stays; the added one, reworded by them, stays and its layer is named. An annotation they add while the card
       is up does not bring the card up anew, as nothing of it is overwritten.
     - A layer in a main component is a source edit, as for every op that sets a layer's values.
 

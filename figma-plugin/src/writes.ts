@@ -767,7 +767,7 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
       locks: new Set(locks),
       view: {
         lines, shows, details: reviewLines(list), why: decision.wait ? decision.reason : "",
-        previewable: previewOffered({ sourceEdits: reads.sourceEdits, bulkByRule, layers: reads.layers, deletes: structure.deletes.size > 0, keyedResend }),
+        previewable: previewOffered({ sourceEdits: reads.sourceEdits, bulkByRule, layers: reads.layers, deletes: structure.deletes.size > 0, keyedResend, annotates: notes.targets.size > 0 }),
         // What cannot be previewed is pictured as what goes (decision 26): each delete's layer, a keyed re-send's removals.
         // Every existing layer the batch changes, and where its moves land (the before picture's screens, uncapped).
         pictureIds: [...reads.ops.flatMap((o) => o.ids), ...[...structure.moves.values()].map((m) => m.parent.id)],

@@ -2011,7 +2011,7 @@ The card lists the batch in plain words with old → new values ("30 layers: rad
 many layers a keyed re-send removes, says why it waited, and has **Show me** per line, **Details** (the dry run's
 sentences), **Apply**, and **Reject** with an optional reason. For a source edit, a `patchWhere` or a batch
 that changes more than 25 existing layers it also offers **Preview on canvas** (not with a delete or a keyed re-send,
-which cannot be put back), with a picture of the screens before and after: the batch is applied for real (everyone in the file sees it), then **Keep** leaves it applied and
+which cannot be put back, nor with an annotation, which everyone could then read), with a picture of the screens before and after: the batch is applied for real (everyone in the file sees it), then **Keep** leaves it applied and
 **Put back** restores it (that leaves two undo entries). It restores only what still is as the preview left it: words, a
 colour, a width, a section side or anything else the designer changed while the preview was up stays as they made it, which
 ends the review, and the window and the agent's reply both name what was kept; a preview left up when the plugin window closes cannot be put

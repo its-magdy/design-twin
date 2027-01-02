@@ -20,7 +20,8 @@
 // its preview), so a large change sent in chunks of 25 still stops at the chunk that crosses the line.
 //
 // The preview ("Preview on canvas") is offered for what is hard to judge from words: a source edit, a bulk change by
-// rule, a batch over the limit by itself. Not for a batch with a delete or a keyed re-send: those cannot be put back.
+// rule, a batch over the limit by itself. Not for a batch with a delete or a keyed re-send: those cannot be put back; nor
+// for one with an annotation: on the canvas everyone with the file can read it before the designer's Apply.
 
 /** The most existing layers that change between two of the designer's approvals before a write must wait. Fixed. */
 export const REVIEW_LAYER_LIMIT = 25;
@@ -83,11 +84,13 @@ export interface PreviewFacts {
   /** it deletes a node, or a keyed createTree re-sends (and so may remove nodes): neither can be put back */
   deletes: boolean;
   keyedResend: boolean;
+  /** it has an `annotate` op */
+  annotates: boolean;
 }
 
 /** Whether the card offers "Preview on canvas". */
 export function previewOffered(f: PreviewFacts): boolean {
-  if (f.deletes || f.keyedResend) return false;
+  if (f.deletes || f.keyedResend || f.annotates) return false;
   return f.sourceEdits > 0 || f.bulkByRule || f.layers > REVIEW_LAYER_LIMIT;
 }
 

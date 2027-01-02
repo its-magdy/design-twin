@@ -35,10 +35,11 @@ check("every reason that holds is named, the box last", /^it changes a variable.
 check("layers are counted once, this session's own left out", countLayers(["1:1", "1:1", "1:2", "9:9"], (id) => id === "9:9") === 2);
 
 console.log("\nwhen a preview is offered:");
-const pv = { sourceEdits: 0, bulkByRule: false, layers: 0, deletes: false, keyedResend: false };
+const pv = { sourceEdits: 0, bulkByRule: false, layers: 0, deletes: false, keyedResend: false, annotates: false };
 check("a source edit, a bulk change by rule, or a batch over the limit by itself", previewOffered({ ...pv, sourceEdits: 1 }) && previewOffered({ ...pv, bulkByRule: true }) && previewOffered({ ...pv, layers: 26 }));
 check("not a small change", !previewOffered({ ...pv, layers: 25 }));
 check("never with a delete or a keyed re-send (they cannot be put back)", !previewOffered({ ...pv, sourceEdits: 1, deletes: true }) && !previewOffered({ ...pv, layers: 40, keyedResend: true }));
+check("nor with an annotation: everyone with the file would read it before Apply", !previewOffered({ ...pv, sourceEdits: 1, bulkByRule: true, layers: 40, annotates: true }));
 
 console.log("\nthe card's lines:");
 /** The first line of a card, as text ("(no line)" when there is none). */

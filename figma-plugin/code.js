@@ -9498,7 +9498,7 @@
     return reasons.length ? { wait: true, reason: reasons.join("; ") } : { wait: false, reason: "" };
   }
   function previewOffered(f) {
-    if (f.deletes || f.keyedResend) return false;
+    if (f.deletes || f.keyedResend || f.annotates) return false;
     return f.sourceEdits > 0 || f.bulkByRule || f.layers > REVIEW_LAYER_LIMIT;
   }
   function countLayers(ids, own5) {
@@ -16776,7 +16776,7 @@
   var isNoted = (n, text) => has2(listOf(n), text || "");
   function writable(a) {
     return {
-      ...a.labelMarkdown ? { labelMarkdown: a.labelMarkdown } : a.label ? { label: a.label } : {},
+      ...a.labelMarkdown && a.labelMarkdown !== a.label ? { labelMarkdown: a.labelMarkdown } : a.label ? { label: a.label } : {},
       ...a.properties && a.properties.length ? { properties: a.properties.map((p) => ({ type: p.type })) } : {},
       ...a.categoryId ? { categoryId: a.categoryId } : {}
     };
@@ -16845,8 +16845,7 @@
           node.annotations = now.filter((_, i) => i !== at3).map(writable);
           return void 0;
         }
-        const theirs = beyond(now, after)[0];
-        return theirs ? [keptSentence(who, ["annotation " + quoted2(theirs.label || theirs.labelMarkdown || "")])] : void 0;
+        return beyond(now, after).length ? [keptSentence(who, ["annotation"])] : void 0;
       }
     });
     return applied;
@@ -26037,7 +26036,7 @@
           shows,
           details: reviewLines(list),
           why: decision.wait ? decision.reason : "",
-          previewable: previewOffered({ sourceEdits: reads.sourceEdits, bulkByRule, layers: reads.layers, deletes: structure.deletes.size > 0, keyedResend }),
+          previewable: previewOffered({ sourceEdits: reads.sourceEdits, bulkByRule, layers: reads.layers, deletes: structure.deletes.size > 0, keyedResend, annotates: notes.targets.size > 0 }),
           // What cannot be previewed is pictured as what goes (decision 26): each delete's layer, a keyed re-send's removals.
           // Every existing layer the batch changes, and where its moves land (the before picture's screens, uncapped).
           pictureIds: [...reads.ops.flatMap((o) => o.ids), ...[...structure.moves.values()].map((m) => m.parent.id)],
