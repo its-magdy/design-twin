@@ -37,7 +37,7 @@ import { newRestorePass, notQuite, RestoreStopped, type Change, type Note, type 
 import { addField, addPlace, canonical, isGroup, addSize, addStyled, boundId, coordTo, fieldTo, keptSentence, quoted, resizeTo, same, sizeTo, sizingField, sizingTo, styledTo, unsaid, watch, type Field, type Watch } from "./kept";
 import { asLeft, backFrom, stillAsShown } from "./card-guard";
 import { stillUnlocked } from "./locks";
-import { mergeText, withPart, type Merged, type Run, type TextNow } from "./text-merge";
+import { mergeText, TEXT_KEYS, withoutTheirs, withPart, type Merged, type Run, type TextNow } from "./text-merge";
 import { fontMissing, fontReady, loadFontAgain } from "./fonts";
 import { shownFills } from "./text-paint";
 import { goneFrom, holding, inDocument, nodeById, noNode, removedWith, stillInDocument, stillToRestore } from "./node-lookup";
@@ -515,11 +515,6 @@ async function variablesById(ids: Iterable<string>): Promise<Map<string, Variabl
 }
 
 const fontId = (f: FontName): string => f.family + "|" + f.style;
-/** The parts text-merge.ts keeps, by key. */
-const TEXT_KEYS = ["characters", "font", "decoration", "link", "fills", "list", "wrap"] as const;
-/** The part a range field belongs to when the text has a style, or none (both keys it can have are the same but for a
- *  decoration and a link). */
-const groupKey = (f: string): string => (f === "fills" || f === "fillStyleId" ? "fills" : f === "listOptions" || f === "indentation" ? "list" : f === "textWrapStyle" ? "wrap" : f === "hyperlink" ? "link" : f.indexOf("textDecoration") === 0 ? "decoration" : "font");
 /** A text's characters and runs, as text-merge.ts reads them: an empty text's own fields as one run of no length. */
 export function readText(t: TextNode): TextNow {
   const chars = t.characters;
@@ -587,9 +582,7 @@ export async function keepText(t: TextNode, still: () => void = () => {}): Promi
       for (const k of mergeText(after, after, now, new Set()).kept) theirs.add(k);
       return;
     }
-    if (!theirs.size) { after = now; return; }
-    if (!theirs.has("characters")) after = { chars: now.chars, runs: withPart(now, after, theirs.has("fills") ? "fills" : "font").runs };
-    else for (const k of ["font", "fills"] as const) if (!theirs.has(k)) after = withPart(after, now, k);
+    after = theirs.size ? withoutTheirs(after, now, theirs) : now;
   };
   const restore = async (allowed: () => boolean, pass: RestorePass = newRestorePass()): Promise<string[]> => {
     // After each await: "Allow edits" still on, and the text not removed meanwhile (its fields would throw; what was
@@ -637,13 +630,12 @@ export async function keepText(t: TextNode, still: () => void = () => {}): Promi
     if (whole && !chars.length) {
       // Its style (kept when it already matches), then the properties on top, then the bindings — but for a formatting
       // the designer gave it since.
-      const theirs = (f: string): boolean => m.kept.has(groupKey(f));
-      const style = typeof whole.textStyleId === "string" && !theirs("textStyleId") ? whole.textStyleId : null;
+      const style = typeof whole.textStyleId === "string" && !m.keeps("textStyleId") ? whole.textStyleId : null;
       if (style !== null && t.textStyleId !== style) { await t.setTextStyleIdAsync(style); check(); }
-      for (const [k, v] of whole.props) if (!theirs(k)) putBack(t, k, v);
-      if (typeof whole.fillStyleId === "string" && !theirs("fillStyleId") && t.fillStyleId !== whole.fillStyleId) { await t.setFillStyleIdAsync(whole.fillStyleId); check(); }
+      for (const [k, v] of whole.props) if (!m.keeps(k)) putBack(t, k, v);
+      if (typeof whole.fillStyleId === "string" && !m.keeps("fillStyleId") && t.fillStyleId !== whole.fillStyleId) { await t.setFillStyleIdAsync(whole.fillStyleId); check(); }
       for (const [f, id] of whole.bound) {
-        if (boundId(t, f) === id || theirs("boundVariables")) continue;
+        if (boundId(t, f) === id || m.keeps(f)) continue;
         const v = id ? vars.get(id) : null;
         if (v !== undefined) t.setBoundVariable(f, v);
       }

@@ -657,8 +657,9 @@ screens.
     done, and when it is put back. A part that reads other than the change left it is the designer's: it stays, is set
     again if putting another part back moved it, and is named in the reply and the window; the change still counts as put
     back. Compared by what it means: a bound field by its variable, a styled paint by its style, a hugging or filling axis
-    by its mode. A text is decided part by part (words, font, decoration, link, colour, lists: `text-merge.ts`), its old
-    runs carried over the words the designer edited. Newest first, a part one change kept is kept by the older ones too.
+    by its mode. A text is decided part by part (words, font, size, line height and each other field of its font,
+    decoration, link, colour, lists: `text-merge.ts`; in a text style the font is one part), its old runs carried over the
+    words the designer edited. Newest first, a part one change kept is kept by the older ones too.
     What a change moves beside the parts it sets goes back last, once every change is back (#527,
     `figma-plugin/src/around.ts`): before the batch, and again around each op, the place, turn and size of the layers it can move are read (the layer itself,
     the ones its frame holds by constraints, the frames that hug it and their absolutely placed layers, the followers of a

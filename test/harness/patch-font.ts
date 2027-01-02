@@ -192,7 +192,7 @@ export const cases: Case[] = [{
     await w.send({ type: "set-review-writes", on: true });
     const { r: back, said } = await previewed(w, [rule("Total", { font })], () => { t.fontSize = 50; });
     ok(`[PATCH-FONT-BACK] a size set over the preview stays and is named, in the reply and the toast (${String(t.fontSize)}; ${String(back.error)}; ${json(said)})`,
-      !back.ok && t.fontSize === 50 && /'Total' \([^)]+\) keeps its font, changed since/.test(back.error ?? "") && said.some((s) => /kept what you changed since: .*font/.test(s)) && t.textAlignHorizontal !== "RIGHT");
+      !back.ok && t.fontSize === 50 && /'Total' \([^)]+\) keeps its font size, changed since/.test(back.error ?? "") && said.some((s) => /kept what you changed since: .*font size/.test(s)) && t.textAlignHorizontal !== "RIGHT");
     // A bigger font moves the layers under it: those go back too.
     const v = await reviewed({ rich: true, grows: true, layout: true });
     await send(v, [{ op: "createTree", tree: { name: "S", layout: { display: "flex", flexDirection: "column" }, children: [{ text: "Pay now", name: "Total", font: { size: 14 } }, { name: "Under", box: { w: 40, h: 40 } }] } }]);
@@ -202,6 +202,49 @@ export const cases: Case[] = [{
     await v.send({ type: "set-review-writes", on: true });
     await previewed(v, [rule("Total", { font: { size: 60 } })], () => { moved = at(); });
     ok(`[PATCH-FONT-BACK] what the new size moved is back (${was} → ${moved} → ${at()})`, moved !== was && at() === was);
+  },
+}, {
+  name: "patch font: put back, each field of a plain text's font is its own: the designer's stays, the write's goes back (#558)",
+  async run() {
+    const SIZE = { unit: "PIXELS", value: 50 };
+    type Row = readonly [what: string, ops: Font[], edit: (t: FakeNode) => void, left: Font, kept: string];
+    const ROWS: readonly Row[] = [
+      ["a size, then a weight by hand", [{ size: 40 }], (t) => { t.fontName = BOLD; }, { fontName: BOLD, fontSize: 14 }, "font"],
+      ["a weight, then a size by hand", [{ weight: "Bold" }], (t) => { t.fontSize = 30; }, { fontName: REGULAR, fontSize: 30 }, "font size"],
+      ["a size and a line height, then the size by hand", [{ size: 40, lineHeight: { unit: "px", value: 50 } }], (t) => { t.fontSize = 30; }, { fontSize: 30, lineHeight: { unit: "AUTO" } }, "font size"],
+      ["a size and a case, then a letter spacing by hand", [{ size: 40, case: "upper" }], (t) => { t.letterSpacing = { unit: "PIXELS", value: 3 }; }, { fontSize: 14, textCase: "ORIGINAL", letterSpacing: { unit: "PIXELS", value: 3 } }, "letter spacing"],
+      ["two ops, a size and a weight, then the weight by hand", [{ size: 40 }, { weight: "Semi Bold" }], (t) => { t.fontName = BOLD; }, { fontName: BOLD, fontSize: 14 }, "font"],
+      ["two ops on the size, then a line height by hand", [{ size: 40 }, { size: 50 }], (t) => { t.lineHeight = SIZE; }, { fontSize: 14, lineHeight: SIZE }, "line height"],
+      ["a size and a weight, then both by hand", [{ size: 40, weight: "Semi Bold" }], (t) => { t.fontName = BOLD; t.fontSize = 30; }, { fontName: BOLD, fontSize: 30 }, "font and its font size"],
+    ];
+    for (const [what, fonts, edit, left, kept] of ROWS) {
+      const { w, t } = await file();
+      await w.send({ type: "set-review-writes", on: true });
+      const { r } = await previewed(w, fonts.map((font) => rule("Total", { font })), () => { edit(t); });
+      const now = json(Object.fromEntries(Object.keys(left).map((k) => [k, t[k]])));
+      ok(`[PATCH-FONT-MERGE] ${what} (${now}; ${String(r.error)})`, now === json(left) && new RegExp("'Total' \\([^)]+\\) keeps its " + kept + ", changed since").test(r.error ?? ""));
+    }
+    // A word made bold by hand: that word's weight stays, every part's size goes back.
+    const { w, t } = await file();
+    call(t, "setRangeFontSize", 0, 3, 22);
+    await w.send({ type: "set-review-writes", on: true });
+    await previewed(w, [rule("Total", { font: { size: 40 } })], () => { call(t, "setRangeFontName", 4, 7, BOLD); });
+    ok(`[PATCH-FONT-MERGE] a word made bold (${parts(t, "fontSize")}; ${parts(t, "fontName")})`, parts(t, "fontSize") === "Pay=22  now=14" && parts(t, "fontName") === `Pay =${json(REGULAR)} now=${json(BOLD)}`);
+    // A field bound to a variable by hand is that field's: the others go back.
+    const b = await file();
+    b.t.boundVariables = {};
+    await b.w.send({ type: "set-review-writes", on: true });
+    const segs = b.w.raw(b.t).getStyledTextSegments as (f: readonly string[]) => Array<Record<string, unknown>>;
+    let bound = false;
+    b.w.raw(b.t).getStyledTextSegments = (f: readonly string[]) => segs(f.filter((k) => k !== "boundVariables")).map((s) => ({ ...s, ...(f.includes("boundVariables") ? { boundVariables: bound ? { letterSpacing: { type: "VARIABLE_ALIAS", id: "VariableID:30:9" } } : {} } : {}) }));
+    b.w.raw(b.t).getRangeBoundVariable = (_s: number, _e: number, f: string) => (bound && f === "letterSpacing" ? { type: "VARIABLE_ALIAS", id: "VariableID:30:9" } : null);
+    const { r } = await previewed(b.w, [rule("Total", { font: { size: 40 } })], () => { bound = true; });
+    ok(`[PATCH-FONT-MERGE] a letter spacing bound by hand (${String(b.t.fontSize)}; ${String(r.error)})`, b.t.fontSize === 14 && /keeps its letter spacing, changed since/.test(r.error ?? ""));
+    // In a text style the font is one part still: a style taken off in part would be another look than either's.
+    const s = await file({ font: undefined, styles: { text: "Body" } });
+    await s.w.send({ type: "set-review-writes", on: true });
+    const styled = await previewed(s.w, [rule("Total", { styles: { text: "Heading/H1" } })], () => { s.t.fontSize = 30; s.t.textStyleId = ""; });
+    ok(`[PATCH-FONT-MERGE] a text in a style, its size set by hand: kept whole (${String(s.t.fontSize)}; ${String(styled.r.error)})`, s.t.fontSize === 30 && s.t.textStyleId === "" && /keeps its font, changed since/.test(styled.r.error ?? ""));
   },
 }, {
   name: "patch font: the fonts are the text's as the earlier ops of the batch leave it (#558)",
