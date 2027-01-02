@@ -11,6 +11,10 @@ list of merged PRs.
 
 ### Changed
 
+- **Upgrade all three parts together, in the order in
+  [`docs/setup.md`](https://github.com/its-magdy/design-twin/blob/main/docs/setup.md#upgrading)**: dtwin, the Figma plugin
+  and the Claude Code plugin. Run `dtwin --stop` and restart Claude Code on the way: a dtwin does not work through a
+  running one of another version. Your bridge token stays.
 - **A Figma plugin older than 0.4.0 no longer connects**, as 0.4.0 announced. Those plugins send the bridge token itself,
   and dtwin now refuses that, whatever the token. The plugin's window says `token rejected`, but pasting the token again
   does not help: run `dtwin plugin update`, then close the plugin in Figma and run it again, with **Plugins → Development →
