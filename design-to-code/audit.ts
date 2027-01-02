@@ -13,10 +13,7 @@
 //   catalog      design/design-system/components.local.json  { components:[{type,name,props}] }
 //                (a --as-library export's libraries/<dir>/components.json is the same shape)
 //   assets       design/pages/<dir>/<layer>.assets.json  { heavy:[{file,bytes,paths}], files:[{file,node}] }
-// Returns ONE object, whose full shape is (this is also what --out writes to <out>.json, and the
-// only schema for it — live run #11 hit an agent guessing at the top level because the prose cited
-// fields like `exportedAt`/`manifest`/`screen`, which belong to the INPUT export and are not
-// re-exposed here):
+// Returns ONE object, whose full shape is (this is also what --out writes to <out>.json):
 //   platform          "web"|"ios"|"android"|"react-native"|"flutter" — what the findings assume
 //   platformAssumed   true when no platform was given and "web" was guessed
 //   crossFile         the cross-check run on the same screen (cross-check.ts): { inputs, summary, findings,
@@ -81,8 +78,6 @@ import { overridesFileOf } from "./audit-gate.ts";
 import { OVERRIDE_CAP } from "../bridge/src/instance-overrides.ts";
 import { safe } from "../bridge/src/pages-layout.ts";
 import { namedLayers, unreadableIn } from "../bridge/src/unreadable.ts";
-
-
 
 // Minimum hit-area per platform. web = WCAG 2.5.8 AA (24 CSS px); 44 is the recommended AAA target.
 const TOUCH_MIN: Record<AuditPlatform, number> = { web: 24, ios: 44, android: 48, "react-native": 44, flutter: 48 };
@@ -214,7 +209,7 @@ const hasTok = (node: IrNode, ...keys: string[]): boolean => {
 /**
  * One audit input: a screen document, optionally wrapped as `{ doc, label, vars }` (the wrapper's
  * `label` names the screen in findings; `vars` is its own <Screen>.vars.json slice for the cross-file
- * pass). An unwrapped document is read as itself, exactly as the JS did (`d.doc !== undefined ? d.doc : d`).
+ * pass). An unwrapped document is read as itself.
  */
 export interface AuditInput { doc?: ScreenDoc | null; label?: string; vars?: TokensDoc | null; assets?: ScreenAssetsDoc | null }
 /** One argument of audit(): a wrapped input, or a screen document on its own. */
@@ -264,8 +259,7 @@ interface RunLike { font?: FontSpec; tokens?: TokenMap; textStyle?: string; fill
 // The spacing step a design system's own tokens use — the gcd of every positive numeric value of a
 // FLOAT variable in a spacing collection or scoped to GAP. The real tokens.json shape is a flat
 // `variables[]` whose rows name their `collection` and carry `values: { <mode>: number | {aliasOf} }`
-// (aliases add no new value — they point at another row, which is counted itself). The reader
-// does not look for `collections[].variables`, a shape no export has. Null when
+// (aliases add no new value — they point at another row, which is counted itself). Null when
 // fewer than two values, or when the gcd is below 2 (a 1px "grid" says nothing).
 function spacingStep(tokens: TokensDoc | null | undefined): number | null {
   const values: number[] = [];
@@ -401,9 +395,8 @@ function audit(input: AuditArg | Array<AuditArg | null | undefined> | null | und
     gridMismatch,
     screenStatesScope,
     screens: roots.map((r) => r.label),
-    // The root node id(s) audited — additive, read only by the CLI's duplicate-artefact
-    // check: it lets a re-run find an EARLIER report for the same screen under a
-    // different name without re-parsing every screen export in the directory.
+    // The root node id(s) audited: how the CLI's duplicate-artefact check finds an EARLIER report for the same
+    // screen under a different name.
     nodeIds: roots.map((r) => r.tree && r.tree.id).filter((id): id is string => !!id),
     summary: { blockers: count("blocker"), warnings: count("warning"), info: count("info") },
     hiddenLayers: { nodesSkipped: ac.hiddenIds.size, crossFileFindingsOmitted: hiddenFindingsOmitted },

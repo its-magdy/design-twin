@@ -264,7 +264,7 @@ export function readExportIndex(exportRoot: string): ExportIndex {
   const exportedAtOf = (row: IndexRow): string | undefined => (typeof row.exportedAt === "string" && row.exportedAt) || (fromRoot.has(row) ? rootStamp : undefined);
   const dateOf = (row: IndexRow): number => Date.parse(exportedAtOf(row) ?? "");
   // `a` says when it was pulled, and that is after `b` — or `b` says no date at all: only dtwin 0.3.1 and earlier wrote rows without one, so
-  // a row without is the earlier pull (it used to count as the later one, and the older export was read without a word)
+  // a row without is the earlier pull
   const datedAfter = (a: IndexRow, b: IndexRow): boolean => !Number.isNaN(dateOf(a)) && !(dateOf(b) >= dateOf(a));
   // a page index's row a root row gives way to must be one a reader can use: its file is there and holds a screen
   const readable = (row: IndexRow): boolean => { const f = inside(root, row.file); return f !== null && "doc" in readJson(f, isScreenDoc); };

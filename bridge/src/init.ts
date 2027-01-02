@@ -15,9 +15,7 @@
 //     its own key and keeping its other fields, at this install — and says so (--dry-run only says so).
 //   - Needs no bridge, no plugin, no port: it only touches the project directory and the per-user
 //     token file, so it works while a daemon or the MCP server holds 8787.
-//   - The MCP registration is opt-in (--mcp): the MCP server binds the same port as the CLI, so a
-//     project that registers it cannot run one-shot `dtwin` pulls while Claude Code is open —
-//     a trade-off the user should choose, not inherit from a setup command.
+//   - The MCP registration is opt-in (--mcp): the user's choice, not something to inherit from a setup command.
 //
 //   dtwin init            # design/, design/target.json (detected stack), bridge token, next steps
 //   dtwin init --mcp      # …and register the MCP server in ./.mcp.json
@@ -307,7 +305,7 @@ function mcpPortNote(raw: string | undefined): string {
   return `While it runs it holds ${held} — use its writeToDisk:true instead of one-shot dtwin pulls`;
 }
 
-// Pure planner: what init WOULD do in `cwd`. Returns { actions:[{kind, path?, content?, note}], steps:[…] }.
+// Pure planner: what init WOULD do in `cwd`.
 // Split from the writer so the test suite can assert the plan without touching a real HOME.
 function plan(cwd: string, { mcp = false, mcpEntry, refuseMcp, probe, portEnv, token }: PlanOptions): InitAction[] {
   const actions: InitAction[] = [];

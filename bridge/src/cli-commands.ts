@@ -1,15 +1,8 @@
 // cli-commands.ts — THE registry of dtwin's commands, modelled on read-opts.ts.
 //
-// The command family used to be worked out by hand at every site that needed it: the flag lists the
-// unknown-flag check knew, the index-command list the guards walked, the five booleans openSession
-// re-derived "is this an export?" from, the per-command wording of a read-option refusal, the dispatch
-// if-chain, the verb tables in verbs.ts and the hand routing of mcp/init/doctor/seed in cli(). Each one
-// is a place a new command can be added and then forgotten, and the failure is SILENT: a guard that
-// does not know a command lets it combine with another, and only one of the two runs. That is not
-// hypothetical — `--list --list-pages` was accepted for exactly that reason (listCmd folded the two
-// flags into one value, so the "two index commands" guard only ever saw one), and ran --list-pages.
-//
-// So: one COMMANDS row is a whole command — its flag, the family that decides what it may be combined
+// Every site that asks about a command reads this table, because a hand-kept list that misses one fails
+// SILENTLY: a guard that does not know a command lets it combine with another, and only one of the two runs.
+// One COMMANDS row is a whole command — its flag, the family that decides what it may be combined
 // with, the read it plans (and so which read options it takes), what it prints, its `dtwin <verb>`
 // spellings. A FAMILY says whether its commands reach the plugin (open a session) and write an export;
 // GUARDS are the combination refusals per family, in the order the first one wins; MODIFIERS are the

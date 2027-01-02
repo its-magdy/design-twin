@@ -57,16 +57,12 @@ function solidPaint(hex: string | undefined, what: string): SolidPaint {
   return p;
 }
 
-// Resolve an explicit parentId to a container, or throw. Same contract as setFill/setText below: a
-// write that didn't land where it was asked to must NOT report success.
-//
-// This is resolved BEFORE the node is created, deliberately. nodeById resolves to null for an
-// invalid or removed id — and for invisible instance children when skipInvisibleInstanceChildren is
-// on (which the design-system read toggles) — so a stale id is ordinary, not exotic. The old code
-// silently fell back to currentPage: an agent composing a tree (createFrame root -> createFrame
-// parentId:root -> children) got ok:true and a flat pile of nodes on the canvas. Validating first
-// also means a bad parent fails WITHOUT leaving an orphan node the caller can't see in `applied`.
 const parentGone = (parentId: string): string => "parent '" + parentId + "' not found (invalid or removed id)";
+// Resolve an explicit parentId to a container, or throw: a write that didn't land where it was asked to must NOT
+// report success. Resolved BEFORE the node is created, so a bad parent fails WITHOUT leaving an orphan node the
+// caller can't see in `applied`. nodeById resolves to null for an invalid or removed id — and for invisible
+// instance children when skipInvisibleInstanceChildren is on (which the design-system read toggles) — so a stale
+// id is ordinary, not exotic.
 async function resolveParent(parentId?: string): Promise<ChildrenMixin & BaseNode> {
   if (!parentId) return figma.currentPage;
   const p = await nodeById(parentId);
@@ -219,10 +215,8 @@ async function applyWrite(op: WriteOp, { mode, proto, tree, patch, move, variabl
       if (madeOn && madeOn !== parent && inDocument(madeOn)) joined(madeOn, t);
       return change.applied;
     }
-    // setFill/setText THROW rather than no-op. nodeById resolves to null for an invalid or
-    // removed id (and for invisible instance children when skipInvisibleInstanceChildren is on), and
-    // not every node type carries fills/characters. Returning {id} in those cases reported a write
-    // that never happened — over MCP the agent reads that as success and builds on a false premise.
+    // setFill/setText THROW rather than no-op: nodeById can resolve to null (see resolveParent), and not every
+    // node type carries fills/characters. Over MCP an {id} back reads as a write that happened.
     case "setFill": {
       const nd = op.nodeId ? await nodeById(op.nodeId) : null;
       if (!nd) throw new Error("setFill: no node with id '" + op.nodeId + "' (invalid or removed)");

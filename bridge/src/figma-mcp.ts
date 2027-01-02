@@ -21,13 +21,6 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z, type ZodRawShape } from "zod";
 import { nearestNames } from "./name-match.ts";
 
-// The bridge core. `request`'s `timeoutMs` (3rd) is server-core's default-120s budget: exports on a
-// real design-system file routinely run longer than that — the dtwin CLI scales its own default
-// for the same reason — so the export tools below pass an explicit, larger budget rather than
-// inheriting a default tuned for small commands like ping/getSelection. `target` (4th) selects WHICH
-// connected Figma file the command goes to — a connId, a fileKey, or part of the file name. Omitted
-// with one file connected, required with several (the bridge refuses rather than guessing; see
-// server-core's resolveClient).
 import { createBridge } from "./server-core.ts";
 import { createRoute } from "./route.ts";
 import type { RouteRequest, Upstream } from "./route.ts";
@@ -148,10 +141,6 @@ function stripAssets(r: ExportReply): object {
 // client's cap is not "more useful", it is cut off mid-JSON (a real design-system export measured
 // 589 KB ≈ 147k tokens against a 25k cap). So an oversized inline result goes to disk on its own and
 // says so; an explicit writeToDisk:false is refused with the size instead, never silently truncated.
-//
-// This matters more than it looks: the CLI cannot be used as the disk path WHILE the MCP server is
-// running, because both call createBridge() and bind port 8787 — the second to start hits EADDRINUSE
-// and exits (server-core.ts). Before this, an MCP-only session had no way to get assets at all.
 import { writeAny, whenFree, assertInsideCwd, inlineLimitChars } from "./write-out.ts";
 import { decideDelivery, describeWrite } from "./delivery.ts";
 import { compactJsonWithin } from "./json-size.ts";
@@ -306,12 +295,6 @@ const formatShape = {
   format: z.enum(["outline", "json"]).optional().describe("Inline form. \"outline\" (default): one line per node; layout only, then a list of sections, when too big (the first line says which). \"json\": the raw node JSON."),
 };
 
-// Shared by every export tool, so the pair cannot end up declared on some and not others — the exact
-// failure mode the readOptsShape comment below records for skipAssets (an option a tool forgets to declare was silently
-// dropped before the handler saw it; it is refused by name now, registerTool).
-// WHICH connected Figma file a tool talks to. Declared on every tool that reaches the plugin, for the
-// same reason writeShape is shared: a tool that forgets to declare it would refuse `client`, and could not be pointed at
-// one of several connected files.
 // An array parameter that also accepts what some clients actually send for one — a JSON-encoded array
 // string ('["1:2"]'; Claude Code has stringified array/object args on their way to tools/call)
 // or a bare string where a one-element array was meant — including one that starts with "[" but does not
@@ -329,6 +312,8 @@ function tolerantStringArray() {
   }, z.array(z.string()));
 }
 
+// WHICH connected Figma file a tool talks to. Declared on every tool that reaches the plugin: one that forgets it
+// would refuse `client`, and could not be pointed at one of several connected files.
 const clientShape = {
   // The whole rule is said once, in the server's `instructions`; every tool's copy is the short form.
   client: z.string().optional().describe("Connected file, when several are: a connId, a fileKey or part of its name."),
@@ -1083,8 +1068,6 @@ function writeReply(sent: WriteResult, seeds: readonly SeedRecord[]) {
   return textResult(r);
 }
 
-// Constrain `op` to the ops the plugin actually implements — reject unknown ops at the
-// boundary rather than round-tripping them to the plugin. Other fields stay open (.passthrough).
 const writeOpsSchema = z.array(writeOpShape)
   // Writes are not transactional and cannot be undone from here, so a runaway batch is bounded:
   // 50 ops is several screens' worth of frames/text, and a larger job is simply several calls.
@@ -1121,7 +1104,7 @@ registerTool(
       "The designer must tick the plugin's 'Allow edits' (dry run: editsAllowed). A write may wait for their review (dry run: wouldWait): on {pending, ticket}, call figma_write {ticket} (not the ops) until it answers; cancel:true withdraws it.",
     inputSchema: {
       ...clientShape,
-      // Constrain `op` to the ops the plugin actually implements (writeOpsSchema). Optional only for a ticket poll.
+      // Optional only for a ticket poll.
       ops: tolerantWriteOps.optional(),
       // A write waiting for the designer's review, asked about again (or withdrawn): figma-plugin/src/review.ts.
       ticket: z.string().optional(),

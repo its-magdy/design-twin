@@ -1,7 +1,6 @@
-// staleness.ts — the plugin/daemon version-staleness notes, split out of server-core.ts so the CLI's
+// staleness.ts — the plugin/daemon version-staleness notes, apart from server-core.ts so the CLI's
 // pure, test-driven helpers (figma-pull.ts formatClients) and doctor.ts use them without loading the bridge
-// itself. This module's only load-time effect is reading bridge/package.json for
-// BRIDGE_VERSION. Every caller, server-core.ts included, imports the three public names from here.
+// itself. This module's only load-time effect is reading bridge/package.json for BRIDGE_VERSION.
 import fs from "node:fs";
 import { PLUGIN_MENU } from "./hints.ts";
 

@@ -48,8 +48,7 @@ const asText = (v: unknown): string | undefined => (v ? (typeof v === "string" ?
 
 // The ONE freshness rule, shared with design-to-code/drift-lint.ts: given a parsed document, what is its
 // export timestamp and how old is it? Callers own the POLICY (max-age threshold, warning codes,
-// wording); this owns only "which field, and is it parseable". Two copies of the parse rule meant
-// figma_status and drift-lint could disagree about the same file on disk.
+// wording); this owns only "which field, and is it parseable".
 export function snapshotAge(doc: unknown, now?: number): SnapshotAge {
   const exportedAt = asText(field(doc, "exportedAt"));
   if (!exportedAt) return { exportedAt: undefined, ageMs: undefined, problem: "missing" };

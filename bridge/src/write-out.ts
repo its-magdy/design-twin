@@ -69,12 +69,9 @@ export interface ChangeReport {
 // next to the bridge's own source. FIGMA_EXPORT_DIR is the same env var every reader honours
 // (export-reader.ts exportRoot), so figma_status looks for the snapshot exactly where this wrote it.
 //
-// The default is design/EXPORT, not design/. design/ had become two kinds of file under one name:
-// what a pull writes and may overwrite (pages/, design-system/, assets/, variables.json) and what a
-// human or a build step owns and cannot regenerate (target.json, the component map, plan/, audit/,
-// verify/). "Delete design/ and re-pull" is the obvious recovery move and it silently destroyed the
-// second kind. One subdirectory draws the line where it can be seen: everything dtwin writes is under
-// design/export/, and nothing else is.
+// The default is design/EXPORT, not design/: everything dtwin writes and may overwrite is under design/export/, and
+// nothing else is. The files beside it (target.json, the component map, plan/, audit/, verify/) cannot be
+// regenerated, so "delete it and re-pull" must never reach them.
 //
 // The precedence is export-reader.ts exportRoot's — the one every reader reads by — so a project still on the older
 // flat layout (its export directly in design/) is written where it is read, as the CLI's positional default always did.
@@ -138,9 +135,9 @@ function assertInsideCwd(outDir?: string | null, what = "outDir"): string {
 }
 
 // One pull at a time writes to an export directory. Two at once (a CLI pull beside the MCP server's, two terminals)
-// used to read the same index or variables.json and each write back only its own rows, so one pull's were lost; asset
-// names and page directories are chosen from what is on disk, so they raced too. Each write-out therefore runs whole
-// under one lock, `<export>/.write.lock`: the slow part (Figma's read) is over by then, and what is left is file writes.
+// would read the same index or variables.json and each write back only its own rows; asset names and page directories
+// are chosen from what is on disk, so they race too. Each write-out therefore runs whole under one lock,
+// `<export>/.write.lock`: the slow part (Figma's read) is over by then, and what is left is file writes.
 // `held` is the lock of the write running now (the writers are synchronous, so there is never more than one here).
 const WRITE_LOCK = ".write.lock";
 const WRITE_LOCK_WAIT_MS = 60_000;
@@ -457,21 +454,11 @@ function readExistingDirCaseFold(adir: string): Map<string, string> {
   return map;
 }
 
-// The CONTENT half of dedup, keyed independent of name — the gap the name-only check above cannot
-// close. A name-only check reuses `angle-left.svg` only when the NEW asset is ALSO named
-// `angle-left.svg` (mod case); it writes a second copy of the exact same icon under a name the plugin
-// (or a different screen's pull) happened to pick instead: a real
-// three-screen pull showed that, with the name check in place, it still produced `Ellipse_2327.svg`,
-// `Ellipse_2327-e9af26.svg`, `Ellipse_2327-51bd18.svg` AND `Ellipse_2327-51bd18_1.svg` — four files,
-// one icon — because each pull's own suffix (assigned by the PLUGIN's per-run `byName`, or by an
-// earlier version of this file) was a different, equally-valid-looking name, and writeAssets only ever
-// asked "is anything ALREADY WRITTEN under THIS exact name" instead of "does this content already
-// exist ANYWHERE in the shared directory".
+// The CONTENT half of dedup, keyed independent of name: two pulls can give one icon two names, and a name check
+// alone would then write a second copy of it.
 //
 // "The same content" is asset-compare.ts ContentIndex: an SVG fingerprint — def ids
-// canonical, every number within SVG_TOL — or the exact bytes for anything else. A hash of v1's rounded
-// text split real re-exports on three gaps (ids that embed the node id, `12` vs `11.9999`, a value either
-// side of a 0.1 rounding boundary), so 11 copies of one icon stayed 11 files. Built ONCE per writeScreen /
+// canonical, every number within SVG_TOL — or the exact bytes for anything else. Built ONCE per writeScreen /
 // writeExport over the files ALREADY on disk, updated as writeAssets writes, and handed on to
 // writeScreenAssets' `duplicates` — one scan, one rule, so a file writeAssets reuses can never show up
 // as a `duplicates` entry it did not also see. A file unchanged since an earlier pull in this process is
@@ -667,13 +654,8 @@ function writeAssets(dir: string, assets: Asset[] | null | undefined, log?: Log,
     let baseName = path.basename(a.file);
     const dirPrefix = path.dirname(a.file); // usually "assets"
 
-    // CONTENT check FIRST, independent of what name this asset arrived under: a
-    // name-only check only ever catches "this pull picked the SAME name as something already there".
-    // It has no way to see that `Ellipse_2327-e9af26.svg`'s bytes are already on disk as
-    // `Ellipse_2327.svg`, or that a drifted `arrow-down-<hash>.svg` is already there under a different
-    // hash suffix from an earlier pull — which is exactly the shape a live three-screen pull produced
-    // (4 Ellipse_2327* files, 6 arrow-down* files, 3 angle-left* files for what should be 1/1/2 real
-    // icons) even with the name-only reuse path already in place.
+    // CONTENT check FIRST, independent of what name this asset arrived under: a name check cannot see that
+    // the same bytes are already on disk under another name or hash suffix.
     const key = contentKey(baseName, bytes);
     // A reference PNG belongs to ONE frame (the plugin never dedups it — assets.ts register()): two frames
     // that render identically must keep their own `<id>_ref.png`, or both `reference`s would name one of
@@ -695,15 +677,8 @@ function writeAssets(dir: string, assets: Asset[] | null | undefined, log?: Log,
     let lower = baseName.toLowerCase();
     const priorName = claimed.get(lower);
     if (priorName !== undefined) {
-      // Reaching here means the CONTENT check above already ruled out "this is the same asset under
-      // any name" — so a name collision at this point is a same-name (mod case) DIFFERENT asset, full
-      // stop. It never fires for a content-duplicate, which is also what keeps the `_1` guard from
-      // producing `Ellipse_2327-51bd18_1.svg`: a genuinely identical asset reaching this branch with a
-      // hash-suffixed name that ALSO already existed (both suffix attempts being the exact same 6 hex
-      // chars, since both were hashes of the SAME content) would make the guard's `_N` mask a
-      // content-dedup failure instead of resolving a real 6-hex collision. With content checked first,
-      // the guard can only fire on a genuine collision between two DIFFERENT assets' hash suffixes,
-      // which is the vanishingly-unlikely case it is for.
+      // The reuse check above found no copy to point at, so the name is taken by a DIFFERENT file (mod case): add the
+      // content hash, and `_N` when that name is taken too.
       const ext = path.extname(baseName);
       const stem = baseName.slice(0, baseName.length - ext.length);
       baseName = stem + "-" + shortHashOf(a, bytes) + ext;
@@ -753,17 +728,13 @@ function writeAssets(dir: string, assets: Asset[] | null | undefined, log?: Log,
 
 // `assetsGeometry` counts graphics Figma's exporter returned no SVG for, recovered as raw path data
 // instead (figma-plugin/src/assets.ts geometryOf) — usable, but a strictly worse asset than a real export.
-// A real pull had 40% of a screen's nodes fall back this way with `manifest.warnings: []` and no pull-time
-// signal at all. Warning only at a share of nodes, or blaming "unusual paint/blend", misses the cause: on
-// the real exports every one of those fallbacks was a HIDDEN node, which the plugin does not export at
-// all (`assetSkipped:"hidden"`), or an icon container's own background rectangle, which is a
-// failure instead. What is left is a real degraded vector, so ANY fallback warns, and the line
+// A hidden node is not exported at all (`assetSkipped:"hidden"`) and an icon container's own background rectangle
+// is a failure instead, so what is left is a real degraded vector: ANY fallback warns, and the line
 // names up to five of them, `name (id)`, read from the tree as written. Exported for writeScreen and tests.
 const GEOMETRY_WARN_LIST = 5;
 // The tree's `geometry` leaves, apart: those that show, and those at 0% opacity (their own, or that of a layer above them:
 // in the tree, or above the pulled layer, which the root's `parent.faded` says). Figma gives no SVG for a vector at 0%, so
-// that one is no fallback: it was counted and named with the real ones, as a "visible vector" to check against a picture
-// it is not in, and five of them hid the name of a real one.
+// that one is no fallback, and nothing a picture could be checked for.
 interface GeometryLeaf { id: string; name: string }
 function geometryLeaves(tree: unknown): { shown: GeometryLeaf[]; faded: GeometryLeaf[] } {
   const shown: GeometryLeaf[] = [], faded: GeometryLeaf[] = [];
@@ -835,15 +806,8 @@ function unreadableLines(roots: ReadonlyArray<IrNode | null | undefined>): strin
   ];
 }
 
-// Reference PNGs land in assets/, the same place a --node pull puts the frame's own reference.
-//
-// They do not get a screenshots/ subdir of their own. The case for one — a discovery screenshot is not a
-// shipped asset — does not survive practice: a separate subdir produced three different answers to
-// "where is the PNG?" — the skill said screenshots/, `dtwin help` said assets/, the success message
-// and the `reference` field both printed assets/ while the byte landed in screenshots/ — and when
-// the node was later pulled, the pull wrote a byte-identical copy into assets/ anyway. One
-// directory, one name, no duplicate: shoot a node during discovery and the PNG is already in the
-// place build-screen reads, whether or not you go on to pull it.
+// Reference PNGs land in assets/, the same place a --node pull puts the frame's own reference: one
+// directory, one name, so a node shot during discovery is already where build-screen reads it.
 const REF_DIR = "assets";
 //
 // An explicit `scale` (a discovery thumbnail, e.g. 0.25) is NOT the frame's reference: it gets its own
@@ -1078,10 +1042,6 @@ function screenInto(outDir: string | null | undefined, r: Stamped<ScreenReply>, 
   fs.mkdirSync(path.join(dir, "pages", paths.dir), { recursive: true });
   writeSchemaDoc(dir, log);
 
-  // Stamp which Figma file this pull actually talked to, straight onto the screen doc's own
-  // top level — the ONE thing doctor.ts's exportSourceCounts() can read without opening a second file, and
-  // the reason a project pulled before this field existed is told apart from one whose source is
-  // simply unknown (undefined, never a guess). figma-pull.ts resolves it; this is just where it lands.
   // Assets FIRST: writeAssets reuses a byte-identical file already on disk under another name, and
   // version-suffixes a same-name (or same-name-but-case) different file. The plugin built every node's
   // `asset` and the root's `reference` from ITS names, so they are rewired to the names written before the
@@ -1099,6 +1059,8 @@ function screenInto(outDir: string | null | undefined, r: Stamped<ScreenReply>, 
     pointerExists: exactExists(dir),
     filePosed: svgPosed(dir),
   });
+  // Which Figma file this pull talked to, on the screen doc itself.
+  // Absent when unknown, never a guess.
   const screenDoc = r.sourceFile
     ? Object.assign({}, r.screen, { sourceFile: r.sourceFile }, r.sourceFileKey ? { sourceFileKey: r.sourceFileKey } : {})
     : r.screen;
@@ -1114,9 +1076,7 @@ function screenInto(outDir: string | null | undefined, r: Stamped<ScreenReply>, 
   // `variables` is always on a real screen reply; a hand-built one (the tests) may omit it.
   const variables = r.variables ? writeScreenVariables(dir, paths, r.variables, log, w, { exportedAt: r.screen.exportedAt, sourceFile: r.sourceFile, sourceFileKey: r.sourceFile ? r.sourceFileKey : undefined }) : null;
   const assetIndex = writeScreenAssets(dir, paths, r.assets, r.screen.nodes, contentIndex);
-  // A screen whose icons largely fell back to raw geometry
-  // (figma-plugin/src/assets.ts geometryOf) instead of a real SVG export gets a warning AT PULL TIME,
-  // not only if someone happens to go looking in manifest.assetsGeometry later.
+  // Unreadable nodes and raw-geometry fallbacks are said at pull time, not only in the manifest's counters.
   const lost = unreadableLines(r.screen.nodes || []);
   manifestWarnings(r.screen.manifest, w, lost);
   if (log) {
@@ -1313,19 +1273,12 @@ function readJsonOr(file: string, fallback: unknown): unknown {
 
 // Which assets belong to THIS screen, and which of them are byte-identical to each other.
 //
-// design/assets/ is flat, shared and cumulative: after three pulls it held 98 files, and the only way
-// to answer "which of these does THIS screen use" is to walk the screen JSON.
-// This index answers it directly, and the content hash makes the duplication visible — the same
-// sidebar icon exported once per instance path shows up as several names under one hash, so a
-// consumer can import one file instead of five without diffing bytes itself.
-// `duplicates` is computed over the WHOLE shared assets/ directory — not just this pull's own array.
-// `assets/` is explicitly shared and cumulative (see writeAssets' header), so a duplicate between this
-// screen's icon and one a DIFFERENT screen's pull wrote is exactly as real as one within this pull, and
-// a per-pull-array computation could never see that. The clobber-avoidance in
-// writeAssets means a NEW duplicate of this shape mostly can't be created (a re-pull of an
-// unchanged icon reuses the existing file), but files already on disk from an earlier export — or two
-// independently-named layers that just happen to render the same icon — still need catching, hence the
-// directory's ContentIndex (the same one writeAssets reused with) rather than trusting the write history.
+// The export's assets/ is flat, shared and cumulative, so without this index "which of these does THIS screen use" means
+// walking the screen JSON.
+// `duplicates` is computed over the WHOLE shared assets/ directory, not just this pull's own array: a duplicate
+// between this screen's icon and one a DIFFERENT screen's pull wrote is exactly as real as one within this pull.
+// writeAssets reuses a file it finds, but files already on disk from an earlier export still need catching,
+// hence the directory's ContentIndex (the same one writeAssets reused with).
 // Files are never deleted or merged: a re-pull points at the representative, the rest stay listed.
 
 export type { AssetOwner, AssetContext } from "./asset-owners.ts";
@@ -1488,7 +1441,7 @@ const goneBrandsLine = (names: readonly string[], from: string): string =>
 
 // variables.json is the ONE file two single-screen pulls share, and it must not be replaced wholesale
 // — pulling screen B would delete screen A's tokens. It accumulates:
-// the raw per-pull slice is kept verbatim under variables/<Screen>.json, and variables.json is the
+// the per-pull slice is kept beside its screen as <Screen>.vars.json, and variables.json is the
 // union of every slice, keyed on each variable's Figma key. See variables-merge.ts for the rules.
 function writeScreenVariables(dir: string, paths: ScreenPaths, slice: VariablesDoc, log?: Log, w: Warnings = warnings(log), pull: { exportedAt?: string | undefined; sourceFile?: string | undefined; sourceFileKey?: string | undefined } = {}): { total: number; fromThisScreen: number; added: number; conflicts: number; screens: number } {
   const target = path.join(dir, MERGED_VARIABLES_FILE);

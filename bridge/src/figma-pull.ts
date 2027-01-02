@@ -6,15 +6,10 @@
 // line into its arguments on Linux (GNU coreutils >= 8.30) and macOS alike; BusyBox's env (Alpine) has no
 // -S, so there the documented form is `bun --no-install --no-env-file <this file>` (bridge/README.md).
 //
-// ROUTING (see `cli()` near the bottom of this file): `dtwin mcp`, `dtwin init`, `dtwin doctor`,
-// `dtwin seed` and the verbs are dispatched there before anything else runs — in particular before the settings are read.
-// `dtwin mcp` routes to the MCP server (figma-mcp.ts). The .mcp.json entry `dtwin init --mcp` writes names
-// figma-mcp.ts itself (an absolute bun and path); this route must not disturb any existing invocation: the branch is taken
-// ONLY when this file is the process entry AND the first argument is exactly "mcp", so `dtwin …` and
-// importing this module from the test suites are untouched, and `bun bridge/src/figma-mcp.ts` still
-// works when invoked directly. Everything that reads argv lives inside the async `cli()`, where a
-// plain `return` stops the rest of the CLI (arg parsing, bridge setup) from ever loading in MCP mode;
-// the module top level holds only side-effect-free imports and the pure, test-driven helpers.
+// ROUTING: `cli()` near the bottom of this file dispatches the verbs with an entry point of their own before
+// anything else runs. The .mcp.json entry `dtwin init --mcp` writes names figma-mcp.ts itself (an absolute bun and
+// path). Everything that reads argv lives inside `cli()`; the module top level holds only side-effect-free imports
+// and the pure, test-driven helpers.
 
 // figma-pull — READ plane CLI.
 // Connects to the running Figma plugin over the localhost bridge, pulls the full
@@ -639,19 +634,12 @@ function parseArgs(args: string[]): ParsedArgs {
   return parsed;
 }
 
-// --list-libraries prints for a HUMAN (and for an agent skimming a terminal), not raw JSON: the
-// payload is a handful of rows, and an aligned table is the difference between "I can see at a glance
-// which library this file draws on" and "here is 80 lines of JSON to parse by eye". --list stays JSON
-// because its payload is an id catalogue you copy from; this one is a decision aid you READ.
-// Pure string-in/string-out so the test suite can drive the empty case (the one that must not look
-// like a failure) without a plugin on the other end.
-// The connected-files table. Same contract as formatLibraries below: prints for a HUMAN (and an agent
-// skimming a terminal), and the EMPTY case is the one that has to explain itself — "no files
-// connected" is the normal state before you open the plugin, not a broken bridge.
 /** A client row as formatClients reads it: every non-null object (each field is optional and checked where read). */
 function isClientRowLike(x: unknown): x is Partial<ClientRow> {
   return typeof x === "object" && x !== null;
 }
+// The connected-files table, for a HUMAN (and an agent skimming a terminal). The EMPTY case is the one that has to
+// explain itself — "no files connected" is the normal state before you open the plugin, not a broken bridge.
 function formatClients(rows: unknown): string {
   // Rows from this process's own bridge, or relayed by a daemon (possibly an older one — see the
   // daemon-staleness note below), or hand-built by the test suite: every field is optional here.
@@ -694,6 +682,8 @@ function formatClients(rows: unknown): string {
 /** The renderer tolerates gaps (`--json` fixtures, older plugins): every row field is read as optional. */
 type LibraryRowView = Partial<ListLibrariesReply["libraries"][number]>;
 
+// A table, not raw JSON: this is a decision aid you READ (--list stays JSON, an id catalogue you copy from).
+// The empty case must not look like a failure.
 function formatLibraries(r: { libraries?: LibraryRowView[]; warnings?: string[] } | null | undefined): string {
   const libs = (r && r.libraries) || [];
   const lines: string[] = [];
@@ -1006,16 +996,10 @@ async function openSession(parsed: ParsedArgs, settings: BridgeSettings): Promis
   const viaDaemon = up.kind === "daemon";
   if (viaDaemon) console.error("[dtwin] using the running daemon (" + up.address + ") — no reconnect needed.");
 
-  // outDir is created lazily by each writer (writeExport/writeScreen/writeScreenshot all
-  // fs.mkdirSync(dir, {recursive:true}) themselves) rather than eagerly here. Creating it up front —
-  // before the client was even resolved — would let a command that fails on the multi-client check (or any
-  // other pre-export validation) leave a stray empty outDir behind: `dtwin
-  // nonexistent` with two clients connected exited 1 on "say which one to use" and left `./nonexistent/`
-  // on disk. `--list`/`--children` never write outDir at all, so they need no mkdir either way.
+  // No mkdir of outDir here: each writer creates it, so a command that fails before it writes leaves no empty folder.
 
-  // An export-class command is the one shape a stalled one-shot pull hits: a pull or a screenshot — never
-  // an index command (cli-commands.ts FAMILIES `writes`), which is cheap and already excluded from the
-  // mkdir guard above for the same reason. Only these get the upfront no-daemon warning and the stall check.
+  // An export-class command is the one shape a stalled one-shot pull hits: a pull or a screenshot, never an index
+  // command (cli-commands.ts FAMILIES `writes`). Only these get the upfront no-daemon warning and the stall check.
   const isExportCmd = FAMILIES[command.family].writes;
   // Without `dtwin serve`, every pull opens a throwaway bridge and the plugin's
   // reconnect is what actually costs the time (measured 300s/908s vs 7.5-8.8s with a daemon warm).
@@ -1468,7 +1452,4 @@ if (import.meta.main) runCli(async (argv) => { await cli(argv); return Number(pr
 // actually lands on disk, and the freshness stamp (`exportedAt`/`file`, stamped by the plugin itself —
 // see collect.ts/components.ts) must survive that write byte-for-byte. figma-pull never adds, strips,
 // or re-derives the stamp; it only writes what the plugin sent.
-// formatLibraries is exported for the same reason parseArgs is: the case that MUST NOT look like a
-// failure (zero libraries — free plan, or none enabled in the UI) is unreachable from a test that
-// needs a live plugin, so the renderer is driven directly.
 export { tokenStatusLines, firstLines, parseArgs, readArgs, validateArgs, cliReadPlan, writeJson, formatLibraries, formatClients, formatDone, UsageError };

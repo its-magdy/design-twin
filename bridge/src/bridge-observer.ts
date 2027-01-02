@@ -3,11 +3,10 @@
 //
 // bridge-holder.ts takes the bridge (one-shot, serve, session): it commits the token, refreshes an installed plugin
 // copy, binds, and may publish on the daemon socket. `dtwin doctor` must do none of that — it is safe to run at any
-// moment, including while a daemon or the MCP server holds the port — so it used to re-derive the holder's order
-// itself (the daemon address, the socket check, its status, a port probe, a bridge of its own) and read the settings
-// again on the way. This module is that order, once, with the holder's own settings and no side effects. It finds the
-// daemon and binds through the holder's own pieces — daemonSide (the address the settings resolve to) and openBridge
-// (the one bind) — so doctor cannot look for the daemon somewhere else, or bind another way, than the holder does:
+// moment, including while a daemon or the MCP server holds the port. This module is the holder's order with the
+// holder's own settings; at most it binds a probe bridge for the wait. It finds the daemon and binds through the holder's own pieces —
+// daemonSide (the address the settings resolve to) and openBridge (the one bind) — so doctor cannot look for the
+// daemon somewhere else, or bind another way, than the holder does:
 //
 //   holder()  the daemon at the address the settings resolve to, or one on another port → { via: "daemon", status }, its
 //             status with the files of every bridge that is up (all-bridges.ts); else the port: free
@@ -161,7 +160,7 @@ export async function awaitDaemonPlugin(
 // three ports at a time (slower in a background window), hence the wait. The bridge's own stderr chatter is muted for
 // the duration: doctor reports the same facts itself, in one place. server-core is imported lazily, so a doctor run
 // that never probes does not load it. Bound as a session binds (openBridge, surviving): a port another process took
-// since holder() found it free is this probe's error — before, server-core's exit ended doctor, its message muted.
+// since holder() found it free is this probe's error, not an exit that ends doctor with its message muted.
 // Shared on the daemon socket while it is up, as a command's own bridge is (bridge-holder.ts), so that a command started
 // meanwhile uses it instead of finding the port held. ALWAYS closes.
 export async function probePlugin(settings: BridgeSettings, waitMs: number): Promise<OwnView> {

@@ -1,11 +1,8 @@
 // read-plan.ts — what a front-end sends for one read: the command, its arguments, its time budget and the
 // line that names it, or the read options that scope does not take.
 //
-// Both front-ends used to build these themselves — the CLI in exportCmd/screenshotCmd, the MCP server in
-// each export tool — and each one restated the rules: which command a scope is, that an empty page list is
-// no selector, that a catalog pull takes variantVisuals alone, which budget tier a scope gets (the CLI from
-// one call, the MCP server from five spelled-out constants). One function now, so a scope, a tier or a
-// read option reaches both at once. The route (route.ts) then carries the plan to the plugin.
+// One function for both front-ends, so a scope, a tier or a read option reaches both at once. The route
+// (route.ts) then carries the plan to the plugin.
 //
 // The rules it owns:
 //   - the command per scope, and its arguments: every read option the scope takes is SAID, as a boolean, in
@@ -27,12 +24,12 @@ import type { Commands, ExportCmd } from "./commands.ts";
 
 export type { ReadScopeKind } from "./read-opts.ts";
 
-/** One read: a scope and what it needs to name its target. */
 /** The largest screenshot scale: the most Figma's own image endpoint takes (0.01 to 4,
  *  developers.figma.com/docs/rest-api/file-endpoints). Past it a frame is a PNG of hundreds of megapixels, which can
  *  take the Figma window down with it. */
 export const MAX_SCREENSHOT_SCALE = 4;
 
+/** One read: a scope and what it needs to name its target. */
 export type ReadScope =
   | { kind: "node"; nodeId: string }
   | { kind: "selection" }

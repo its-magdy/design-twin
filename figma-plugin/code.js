@@ -7831,8 +7831,7 @@
     };
     const [paintStyles, textStyles, effectStyles] = await Promise.all([
       // Paint styles carry their ACTUAL colors, not just a name.
-      // `tokens` (boundVariables) was read for TEXT styles only, so a paint style bound to a color
-      // variable silently lost that link — the binding is what makes it a token rather than a hex.
+      // `tokens` (boundVariables) is what makes a colour a token rather than a hex.
       catalogRows([...paint, ...libraryOf("PAINT")], async (s) => ({ name: s.name, ...ifDefined("paints", await simplifyFills(s.paints)), ...ifDefined("tokens", await resolveBoundMap(s.boundVariables)), ...ifDefined("description", s.description || void 0), ...await styleMeta(s) })),
       catalogRows([...text, ...libraryOf("TEXT")], async (s) => ({
         name: s.name,
@@ -8612,10 +8611,8 @@
     const measurements = readPages.length ? collectMeasurements(r, readPages, measured) : void 0;
     const layersDoc = {
       exportedAt: exportedAt(),
-      // Three cases, not two. Folding an explicit --page into "current-page" left the consumer unable
-      // to tell whether it got the page it asked for, next to a `page` field naming a page that was
-      // never exported (the named page is loaded, NOT made current — so figma.currentPage is still
-      // whatever the user happens to be looking at).
+      // Three cases, not two: an explicit --page is loaded, NOT made current, so figma.currentPage is still
+      // whatever the user happens to be looking at.
       scope: allPages ? "all-pages" : wanted2.length ? "page" : "current-page",
       // `pages.map(...)[0]` rather than `pages[0]?.name`: the plugin bundle is ES2019, which has no `?.`.
       ...ifDefined("page", allPages || pages.length !== 1 ? void 0 : pages.map((p) => p.name)[0]),
@@ -25805,10 +25802,8 @@
         if (madeOn && madeOn !== parent && inDocument(madeOn)) joined(madeOn, t);
         return change.applied;
       }
-      // setFill/setText THROW rather than no-op. nodeById resolves to null for an invalid or
-      // removed id (and for invisible instance children when skipInvisibleInstanceChildren is on), and
-      // not every node type carries fills/characters. Returning {id} in those cases reported a write
-      // that never happened — over MCP the agent reads that as success and builds on a false premise.
+      // setFill/setText THROW rather than no-op: nodeById can resolve to null (see resolveParent), and not every
+      // node type carries fills/characters. Over MCP an {id} back reads as a write that happened.
       case "setFill": {
         const nd = op.nodeId ? await nodeById(op.nodeId) : null;
         if (!nd) throw new Error("setFill: no node with id '" + op.nodeId + "' (invalid or removed)");

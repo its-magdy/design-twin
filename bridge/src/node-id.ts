@@ -1,7 +1,5 @@
 // Figma node-id parsing — the ONE place that knows what a node id looks like and how it hides in a
-// Figma URL. Both Node-side consumers (the MCP write/read server and the seed-components CLI) import
-// this instead of carrying their own regex pair, which had already drifted into disagreeing about
-// which ids are valid.
+// Figma URL.
 //
 // A link may carry the id in any of four forms:
 //   dash "1-2" · colon "1:2" · percent-encoded "1%3A2" · nested-instance path "I1-2;3-4"
@@ -67,14 +65,10 @@ export function linkFile(input: unknown): { key: string; name: string | null } |
 
 // The LENIENT twin of parseNodeId, and the form every consumer actually wants: normalize when the
 // token is recognisable, otherwise pass the raw token through untouched so the plugin — not this
-// parser — gets to be the authority on what resolves. Every front-end (plugin collector, CLI, MCP)
-// was spelling `parseNodeId(x) || x` itself, in three slightly different ways; that put half of this
-// module's contract back into three files, which is the exact drift it exists to prevent.
+// parser — gets to be the authority on what resolves.
 export function toNodeId(raw: unknown): string {
   return parseNodeId(raw) || (raw == null ? "" : String(raw));
 }
 
-// NODE_ID_RE/normalizeNodeId stay module-private: exporting them invited a consumer to re-derive
-// half the contract, which is the drift this file exists to prevent. isNodeId hands out the colon-form
-// grammar as a predicate, so a consumer asking "is this already an id?" needs no regex of its own. ID is
-// exported only because seed-components.ts composes it into its own source-scanning regexes.
+// isNodeId hands out the colon-form grammar as a predicate, so a consumer asking "is this already an id?" needs
+// no regex of its own. ID is exported only because seed-components.ts composes it into its own regexes.

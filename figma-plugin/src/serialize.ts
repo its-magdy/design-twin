@@ -55,7 +55,6 @@ function solidStrokeBlends(node: SceneNode): string[] {
   return out;
 }
 
-// Hoisted: this was a fresh array allocated on EVERY node, the vast majority of which have no size limits.
 const SIZE_LIMIT_KEYS: Array<keyof SizeLimits> = ["minWidth", "maxWidth", "minHeight", "maxHeight"];
 
 // Own-scope plugin data (getPluginData) written by THIS plugin — round-trip metadata (e.g. a future
@@ -98,9 +97,7 @@ function sharedData(node: BaseNode): Record<string, Record<string, string>> | un
 
 // Figma's OWN computed CSS for the node — the oracle the paid get_design_context leans on. One async
 // call per node, so opt-in via the run's css read. Ground truth for a codegen self-correction loop.
-// getCSSAsync is declared directly on BaseNodeMixin (plugin-api.d.ts ~6367), i.e. every SceneNode has
-// it — the original `typeof n.getCSSAsync === "function"` guard predates that and is now unreachable
-// (kept as a try/catch instead, in case a given node type still rejects at runtime).
+// getCSSAsync is on every SceneNode; the try is for a node type that rejects at runtime.
 async function nodeCss(node: SceneNode): Promise<Record<string, string> | undefined> {
   try {
     const css = await node.getCSSAsync();
@@ -389,15 +386,11 @@ async function serializeNode(node: SceneNode, depth: number, parentControlsLayou
     out.fixedChildren = node.numberOfFixedChildren;
   }
 
-  // Clip — the difference between a ScrollView and a fixed frame (critical on mobile). The matching
-  // `scroll` (overflowDirection) read is table-driven above.
+  // Clip — the difference between a ScrollView and a fixed frame (critical on mobile).
   if ("clipsContent" in node && node.clipsContent) out.clip = true;
 
   // A text recoloured part by part keeps its old paint on the layer: every read of its fill below takes the shown one.
   const left = leftoverPaint(node);
-  // Three INDEPENDENT paint reads that each end in resolveBoundMap (a getVariableByIdAsync round trip
-  // on a cache miss), awaited one after another for no reason — none consumes another's result, and
-  // they write distinct keys. Same treatment as the fan-out at the end of this function.
   const { fills, strokes, effects } = await nodePaints(node, left);
   if (fills) out.fills = fills;
   if (strokes) out.strokes = strokes;
@@ -411,8 +404,7 @@ async function serializeNode(node: SceneNode, depth: number, parentControlsLayou
   const opacity = nodeOpacity(node);
   if (opacity !== undefined) out.opacity = opacity;
   if ("rotation" in node && node.rotation) out.rotation = round(node.rotation);
-  // Transform decomposition. `rotation` above covers the rotation term; this recovers the two parts
-  // of relativeTransform that were being thrown away.
+  // The mirror flip and the skew, which `rotation` above does not say.
   if ("relativeTransform" in node && Array.isArray(node.relativeTransform) && node.relativeTransform.length === 2) {
     const m = node.relativeTransform;
     // [[a c e],[b d f]] — column-major 2x3 affine, per developers.figma.com.
@@ -557,8 +549,7 @@ async function serializeNode(node: SceneNode, depth: number, parentControlsLayou
     variableModes(node),
     r.reads.css ? nodeCss(node) : Promise.resolve(undefined),
   ]);
-  // out.component stays the bare name (byte-identical to before) for every existing consumer;
-  // mainComponent is purely additive — the join keys (id/key/setId/setKey) back to the catalog.
+  // out.component is the bare name; mainComponent adds the join keys (id/key/setId/setKey) back to the catalog.
   if (mainRef) { out.component = mainRef.name; out.mainComponent = mainRef; }
   if (tokens) out.tokens = tokens;
   if (styles) out.styles = styles;
@@ -578,11 +569,6 @@ async function serializeNode(node: SceneNode, depth: number, parentControlsLayou
     const fb = await collectFallback(node);
     if (fb) out.fallback = fb;
   }
-  // NOTE: `inferredVariables` (Figma's guess at which token COULD apply to an unbound value) was
-  // emitted here as `inferredTokens` and has been REMOVED. A live export measured it at 20.5% of the
-  // whole payload — 2,151 occurrences — while the matches are pure value-coincidence (line-width
-  // tokens suggested for `opacity`), and a repo-wide audit found ZERO consumers in profiles/, skills
-  // or design-to-code/. Explicit bindings are in `tokens`; guesses are the codegen agent's job, not ours.
   // --no-assets suppressed a render that WOULD have produced an asset. Still a LEAF: the normal run
   // flattens this node to one SVG/PNG, so descending here would hand back a DIFFERENT tree than the
   // default export — the structural drift --no-assets promises not to cause. Flagged per-node (not
@@ -607,10 +593,8 @@ async function serializeNode(node: SceneNode, depth: number, parentControlsLayou
 
   // Tables expose NO `children` — cells are reached only via cellAt(r,c).
   if (node.type === "TABLE" && typeof node.numRows === "number" && typeof node.numColumns === "number") {
-    // EVERY cell is an independent read, so the whole table resolves in one fan-out — row by row, a
-    // 20x5 table still cost 20 serialized round-trip batches (and cell by cell, 200). The per-cell
-    // try/catch keeps its exact scope: one unreadable cell is a marked stub alone, not the row.
-    // Nested Promise.all is still ONE fan-out: every cell promise is created before the first await.
+    // EVERY cell is an independent read, so the whole table resolves in one fan-out (every cell promise is
+    // created before the first await). The try/catch is per cell: one unreadable cell is a marked stub alone.
     const grid = await Promise.all(
       Array.from({ length: node.numRows }, (_: unknown, r: number) => Promise.all(
         Array.from({ length: node.numColumns }, async (__: unknown, cc: number) => {
@@ -635,7 +619,7 @@ async function serializeNode(node: SceneNode, depth: number, parentControlsLayou
         })
       ))
     );
-    // Drop absent cells, then empty rows — exactly as the row-at-a-time version did.
+    // Drop absent cells, then empty rows.
     const rows = grid.map((row) => row.filter((c): c is TableCell => !!c)).filter((row) => row.length);
     if (rows.length) out.tableCells = rows;
   }

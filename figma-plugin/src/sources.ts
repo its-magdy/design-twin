@@ -434,8 +434,6 @@ export async function resolveSourceOps(ops: readonly WriteOp[], lookups: Lookups
   return { variables, styles, problems, imports: r.imports, importCount: r.importCount };
 }
 
-// ---------------------------------------------------------------- applying and putting back
-
 function figmaValue(value: SourceValue, refs: ResolvedRefs): VariableValue {
   if (typeof value === "object") {
     const target = refs.variables.get(value.aliasOf);
@@ -649,8 +647,6 @@ export async function applyStyle(t: StyleTarget, consent: () => void): Promise<C
   asLeft(st);
   return { applied: { id: st.id }, kind: "style change", what: "the " + st.type.toLowerCase() + " style '" + st.name + "'", restore };
 }
-
-// ---------------------------------------------------------------- what follows (the dry run)
 
 /** Every variable id `node` (or one of its paints) is bound to. `text`: what a text shows when its own paint is left over
  *  (text-paint.ts); its parts' paints then say the variables of its fill, not the node, which can still name an old one. `own`: its `fills`, already read. */

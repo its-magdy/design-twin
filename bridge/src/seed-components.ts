@@ -34,10 +34,8 @@ import { SEED_HELP } from "./verbs.ts"; // the one help text, shared with `dtwin
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", ".next", "out", "vendor", "Pods", ".build"]);
 const CODE_EXT = /\.(tsx?|jsx?|mjs|cjs|swift|kt|kts)$/;
 
-// Hoisted: extractMappings runs once per candidate file and `walk` enumerates the whole repo tree, so
-// building these per call recompiled three regexes thousands of times. Safe to share — every one is
-// driven by a `while ((m = re.exec(text)))` loop that runs until exec returns null, which resets
-// lastIndex to 0.
+// Hoisted: extractMappings runs once per candidate file of the whole repo tree. Safe to share — every one is
+// driven by a loop that runs until exec returns null, which resets lastIndex to 0.
 const URL_COMMENT_RE = new RegExp("\\/\\/\\s*url=(\\S*node-id=" + ID + "\\S*)", "g");
 const JS_CONNECT_RE = new RegExp("figma\\.connect\\(\\s*([A-Za-z0-9_$.]+)?\\s*,?\\s*[\"'`]([^\"'`]*node-id=" + ID + "[^\"'`]*)[\"'`]", "g");
 const NATIVE_URL_RE = new RegExp("[\"'`]([^\"'`]*node-id=" + ID + "[^\"'`]*)[\"'`]", "g");
@@ -210,10 +208,8 @@ export interface ComponentsEntry { component?: unknown; source?: unknown; nodeId
 
 interface SeedOptions { codeRoot: string; outDir: string; dryRun: boolean }
 
-// argv is everything AFTER the command: `process.argv.slice(2)` when run directly, `argv.slice(1)` of
-// `dtwin seed …`. Positions are unchanged from the original script: [codeRoot=.] [outDir=design], with
-// an empty string falling back to the default exactly as `argv[n] || default` always did. A help probe
-// wins over everything else and has no side effects; an unknown flag is refused instead of being taken
+// argv is everything AFTER the command: [codeRoot=.] [outDir=design], an empty string meaning the default. A help
+// probe wins over everything else and has no side effects; an unknown flag is refused instead of being taken
 // as a codeRoot spelled `--something`.
 export function main(argv: string[]): void {
   if (argv.some((a) => a === "--help" || a === "-h")) {

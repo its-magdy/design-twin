@@ -277,9 +277,8 @@ function diffManifest(oldDoc: DesignSystemManifest | null | undefined, newDoc: D
   return { kind: "manifest", summary: { added: 0, removed: 0, changed: fields.length ? 1 : 0 }, warnings: [], fields };
 }
 
-// Which kind of file is this? Each sniffer is the same "has the payload array" test the JS ran; the
-// matching doc-guards.ts guard then checks the payload, so a token file with a broken row is reported as
-// exactly that — not as "nothing here can be diffed" and not as a TypeError inside the diff.
+// Which kind of file is this? Each sniffer looks for the payload array; the matching doc-guards.ts guard then
+// checks it, so a token file with a broken row is reported as exactly that.
 const hasArray = (doc: unknown, key: string): boolean => isJsonObject(doc) && Array.isArray(doc[key]);
 // Checked AFTER tokens/catalog/styles/hygiene (none of which this can also match — none of THEM carry
 // both `counts` and `files` as plain objects) so ordering is safe either way, but kept last among the
@@ -541,14 +540,8 @@ function previous(file: string, against: string | undefined, cwd: string = proce
     if (!("doc" in r)) throw new Error(`the snapshot ${path.relative(cwd, snap)} ${r.error} — re-take it with --snapshot --force if the export has not been re-pulled yet; after the re-pull the snapshot would be the new export, so the diff then uses git HEAD or --against <an older copy>`);
     found.push({ doc: r.doc, source: path.relative(cwd, snap), kind: "snapshot", assets });
   }
-  // `--snapshot --force` keeps the baseline it is about to replace as `<name>.prev`
-  // (design-to-code/design-diff.ts's own --snapshot handler) specifically so it stays available as a
-  // diff baseline; `previous()` looks for it. The shape this covers: snapshot taken
-  // (B0) -> re-pull (E1) -> a MISTAKEN second `--snapshot` refused (dest still B0) -> `--force` (dest
-  // becomes E1, B0 saved as dest.prev) -> the current export IS E1, so the primary snapshot is now the
-  // SAME export as the file on disk and gets filtered out below exactly like any other same-export
-  // baseline — leaving `.prev` (B0) as the only genuinely older copy; without it the diff would say
-  // "There is no OLDER export to compare against" while it sat right there.
+  // `--snapshot --force` keeps the baseline it replaces as `<name>.prev`. When the export on disk IS the new
+  // snapshot, that one is filtered out below as the same export, and `.prev` is the only older copy left.
   // A `.prev` with a `.prev.diffed` beside it is the other kind: a SPENT snapshot a later sync replaced,
   // kept only so someone can diff against it by hand (--against). It is history, never a baseline.
   if (snap !== null && fs.existsSync(snap + ".prev") && !fs.existsSync(snap + ".prev" + DIFFED)) {
@@ -563,18 +556,9 @@ function previous(file: string, against: string | undefined, cwd: string = proce
   } catch { /* committed, but not JSON */ }
   const firstFound = found[0];
   if (firstFound === undefined) return null;
-  // The freshness signal for a screen export is `exportedAt`, stamped once by the plugin. A merged
-  // `variables.json` (bridge/src/variables-merge.ts) has no single `exportedAt` that means anything — it is
-  // the union of every screen ever pulled into this project — so without a fallback `at()` would be `null`
-  // for it, `previous()`'s "this baseline is the SAME export, don't use it" check could never fire, and
-  // a diff against a stale variables.json baseline that has since been re-pulled with a genuinely
-  // identical export would report nothing wrong to warn about... but also could never tell "same" from
-  // "different" this way. `_slices[]` (one per pulled screen) each carry their own `at`
-  // timestamp that DOES change meaningfully — this reads the MAX of them as the document's freshness,
-  // falling back to `exportedAt` for every other doc kind. This is a freshness signal only: the actual
-  // value comparison in diffTokens() is still by variable key (`keyed()`/`diffTokens`), so a
-  // `_slices[].at` that re-appends on every re-pull does not, by itself, manufacture a
-  // fake "changed" token — it only lets `previous()` recognise which baseline is newer.
+  // The freshness signal is `exportedAt`. A merged `variables.json` (bridge/src/variables-merge.ts) from before it
+  // carried one falls back to the MAX of `_slices[].at` (one per pulled screen). A freshness signal only:
+  // diffTokens() compares values by variable key, so a moved `at` alone is never a "changed" token.
   const at = (d: unknown): string | null => {
     if (!d || typeof d !== "object") return null;
     if ("exportedAt" in d && typeof d.exportedAt === "string") return d.exportedAt;
@@ -795,13 +779,8 @@ export function main(argv: string[]): number {
     const force = !!flags.force;
     const requested = positionals;
     if (!requested.length) { console.error(USAGE); return 2; }
-    // A snapshot of ONE file (e.g. design-system/tokens.json, or a screen's own
-    // <Screen>__<id>.json) is not a copy of the export it belongs to — no .vars.json, no
-    // .assets.json, no pages/index.json, and for a design-system snapshot none of its other 9
-    // sibling files, so a diff run later against it can't see a change that landed in a sibling (a
-    // token that moved collection, an asset that changed) and the asset sidecar covered "36 of 39
-    // entries" on a real run because assetPaths() only walks the tree, missing anything a sibling
-    // file alone would have recorded. Snapshotting a file therefore also snapshots its whole sibling set:
+    // A snapshot of ONE file is not a copy of the export it belongs to: a diff run later against it could not see
+    // a change that landed in a sibling. Snapshotting a file therefore also snapshots its whole sibling set:
     //   - a screen export -> its .vars.json, its OWN .assets.json (the real per-screen manifest,
     //     not the synthetic asset-hash sidecar this function writes below), and the pages/index.json
     //     it is indexed under (read-only evidence, never a diff target itself).

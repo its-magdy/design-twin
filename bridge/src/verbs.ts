@@ -33,8 +33,6 @@ export const VERBS: string[] = VERB_DEFS.map((v) => v.word);
 // that was working. Same opt-outs as a near-miss: a path, an existing folder, or `dtwin pull export`.
 const ALIASES: Record<string, string> = { export: "pull", get: "pull", fetch: "pull", download: "pull", sync: "pull", ls: "list", frames: "list", pages: "list pages", libraries: "list libraries", clients: "list clients",
   check: "doctor", diagnose: "doctor", setup: "init", install: "init", connect: "doctor", start: "serve", daemon: "serve", kill: "stop", tokens: "token" };
-// (`version` was listed here as an alias for `--version`, which made the real `dtwin version` a
-// did-you-mean error that pointed at itself. It is a verb row of its own now.)
 
 const isFlag = (a: unknown): boolean => typeof a === "string" && a.startsWith("-");
 

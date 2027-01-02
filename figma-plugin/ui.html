@@ -488,14 +488,14 @@ var DesignTwinRelay = (() => {
     // published plugin can only open sockets to ports named in manifest.json's `allowedDomains`, and
     // match patterns take no port wildcard, so every port here must also be listed there (and vice
     // versa). Adding a fourth port means shipping a new plugin VERSION through review — which is why
-    // FIGMA_BRIDGE_PORT can no longer be an arbitrary number; see bridge/server-core.js.
+    // FIGMA_BRIDGE_PORT can no longer be an arbitrary number; see bridge/src/ports.ts.
     var BRIDGE_PORTS = [8787, 8788, 8789];
     var portIdx = 0; // which one the NEXT connect() attempt uses; advances on every failure
     var assetsState = [];
     var layerFilesState = [];
     // A batch runs for items.length * 200ms — 80s for 400 assets — with the button still on screen.
-    // Two clicks used to start two interleaved batches writing the same status line and doubling the
-    // download rate back into the throttle the staggering exists to clear. One at a time.
+    // One at a time: two interleaved batches would write the same status line and double the download
+    // rate back into the throttle the staggering exists to clear.
     var batchRunning = false;
     var ws = null;
     var bridgeToken = "";
@@ -524,8 +524,7 @@ var DesignTwinRelay = (() => {
       var lb = $("layers"); if (lb) lb.disabled = batchRunning || layerFilesState.length === 0;
       var ab = $("assets"); if (ab) ab.disabled = batchRunning || assetsState.length === 0;
     }
-    // Thrown value -> message string. Byte-for-byte the body of bridge/errmsg.js, restated here only
-    // because a sandboxed iframe cannot import the bundle — one copy in this file, not one per catch.
+    // Thrown value -> message string, as bridge/src/errmsg.ts: a sandboxed iframe cannot import the bundle.
     function errText(e) { return typeof e === "string" ? e : String((e && e.message) || e); }
     function setStatus(text, isErr) {
       var s = $("status");
@@ -866,8 +865,7 @@ var DesignTwinRelay = (() => {
       if (m.type === "files") {
         runEnd();
         setBanner(""); // a fresh successful export clears the previous batch's failure notice
-        // The warnings COUNT, surfaced next to the summary. The list itself is in the export's own
-        // manifest; showing only `summary` meant a run with 40 unexported icons read as a clean one.
+        // The warnings COUNT, surfaced next to the summary. The list itself is in the export's own manifest.
         setStatus("Ready: " + m.summary
           + (m.warnings ? " — " + fmt(m.warnings) + " warning" + (m.warnings === 1 ? "" : "s") + ", see manifest.warnings in the export" : ""));
         var wrap = $("downloads");
@@ -984,9 +982,7 @@ var DesignTwinRelay = (() => {
     var refused = {};
     // Reconnect discipline. A socket that is over has its handlers taken off (dial's drop), so only `ws` and the
     // sockets in `trying` can drive state, and reconnects go through a single shared timer. Without both, each retired
-    // socket kept its own live reconnect chain: saving the token closed a socket AND called connect()
-    // immediately, then a redial later the closed socket's onclose connected again — so sockets multiplied
-    // with every save (and with every stale-socket terminate() from the bridge).
+    // socket would keep its own live reconnect chain, and sockets multiply with every save.
     var reconnectTimer = null;
     // The redial delay, one port per attempt, so a window that keeps missing walks all of BRIDGE_PORTS
     // in 3 s. A one-shot dtwin command opens its bridge at any moment and waits for this, so it is short;
@@ -1172,10 +1168,7 @@ var DesignTwinRelay = (() => {
           (function step() {
             if (i >= items.length) {
               done();
-              // Report the WHOLE outcome. Aborting the batch on the first failure — as this did —
-              // threw away every remaining item over one bad blob, and a partial delivery that
-              // announces itself as finished is the silent-truncation this file avoids everywhere
-              // else. One bad asset should cost you that asset, not the other 399.
+              // Report the WHOLE outcome: one bad asset costs you that asset, not the other 399.
               var delivered = items.length - failed.length;
               if (!failed.length) {
                 setStatus("Downloaded " + items.length + " " + label + " — if fewer arrived, allow “Automatic downloads” for figma.com and retry.");
@@ -1183,8 +1176,7 @@ var DesignTwinRelay = (() => {
                 // ZERO delivered is a different event from "3 of 400 failed": nothing landed on disk,
                 // and the cause is almost always Chrome's per-site "Automatic downloads" permission
                 // rather than the blobs themselves. It gets the persistent banner — a status line here
-                // is gone the moment the next selection change or export writes over it, which is how
-                // this failed silently before.
+                // is gone the moment the next selection change or export writes over it.
                 setBanner("Downloaded 0 of " + items.length + " " + label + " — nothing was saved. "
                   + "Allow “Automatic downloads” for figma.com in your browser/desktop-app settings, then click the button again. "
                   + "First failure: " + failed[0]);
@@ -1208,8 +1200,7 @@ var DesignTwinRelay = (() => {
         };
         var as = $("assets"); if (as) as.onclick = function () {
           // a.file is the name the plugin already wrote into the tree's `asset` path — use it verbatim
-          // rather than re-deriving the convention (this copy had already drifted: it sanitised the id
-          // but not the format).
+          // rather than re-deriving the convention.
           dlBatch(assetsState, "asset(s)", function (a) { return a.file; }, function (a) {
             var type = MIME[a.format] || "application/octet-stream";
             return a.text != null ? new Blob([a.text], { type: type }) : new Blob([b64ToBytes(a.base64)], { type: type });

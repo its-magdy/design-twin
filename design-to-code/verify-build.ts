@@ -89,7 +89,6 @@ const STDIN_WAIT_MS = (): number => { const n = Number(process.env.DTWIN_HOOK_ST
 let phase = "starting";
 const setPhase = (p: string): void => { phase = p; };
 
-
 // The Stop-hook JSON (hook-input.ts: read only when stdin is not a terminal, never stalled by a pipe
 // that never closes). The hard deadline sits a little inside the process watchdog, so its (more
 // specific) message is the one printed.
@@ -154,11 +153,6 @@ function projectRoots(cwd: string): [string, ...string[]] {
 function isOpen(p: PlanFile, cwd: string): boolean {
   return !isStale(p.file) && planStatus(cwd).open(p.plan);
 }
-
-// ================================================================ the export behind a plan
-
-// Every JSON read below (an export, its index, a verify report/expectation, a component map) is checked
-// against its doc-guards.ts guard; a lookup that finds only a broken file behaves as if it found nothing.
 
 // ================================================================ anchors (block 2)
 

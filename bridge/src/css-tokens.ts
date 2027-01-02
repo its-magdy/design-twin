@@ -336,10 +336,10 @@ export function cssDeclarations(input: string): { read: CssRead } | { error: str
   /** A context's layer key. Under a condition that is not read (`skip`) no layer is named: a layer first named under
    *  `@media print` takes its place only where that applies, and the declarations there are not seeded anyway. */
   const rankOf = (ctx: Ctx, at: number): readonly number[] => (noLayers(ctx) ? [OWN_LAYER] : layerKey(ctx.layer, at));
-  /** The declarations of a block at [i, end): each custom property, set at `target` (null: listed as `skipped`). */
   let depth = 0;
   /** One block deeper; past MAX_CSS_DEPTH the file is refused (each level is scanned once more). */
   const deeper = (at: number): void => { if (++depth > MAX_CSS_DEPTH) throw new CssError("the block at line " + lineAt(at) + " is nested more than " + MAX_CSS_DEPTH + " deep"); };
+  /** The declarations of a block at [i, end): each custom property, set at `target` (null: listed as `skipped`). */
   const readDecls = (i: number, end: number, target: CssTarget | null, skipped: string | null, layer: readonly number[]): void => {
     deeper(i);
     for (let k = i; k < end;) {

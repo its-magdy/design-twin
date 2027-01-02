@@ -19,11 +19,9 @@
 //        not have to load every gradient and shadow in the file to get it)
 //      - Components/ComponentSets are a third concept, with variant properties of their own.
 //        -> components.local.json / components.library.json
-//    The component split is a correctness fix, not just tidiness: entries flagged `remote: true` are
-//    NOT nodes in this file. They are library mains recovered by walking instances (see libraries.ts),
-//    so they have no id/page/pageId and their props may be INFERRED from the sample of instances
-//    present. Mixing them into one array with real local components meant every consumer had to know
-//    that half the rows are a different kind of thing. Now the filename says it.
+//    Entries flagged `remote: true` are NOT nodes in this file. They are library mains recovered by walking
+//    instances (see libraries.ts), so they have no id/page/pageId and their props may be INFERRED from the
+//    sample of instances present.
 // 3) hygiene is a lint-style report ABOUT the data, not data — it gets its own file.
 //
 // design-system.json stays, slim: the stamp (`exportedAt`/`file`/`colorProfile`) plus a `files`
@@ -102,9 +100,7 @@ export function byStyleKey<V>(value: (row: StyleKindRow) => V): StyleKeyed<V> {
 }
 
 // A library entry is one the plugin flagged `remote: true` (components.ts sets it for a consumed
-// library main). The task's other signal — "has id/page/pageId" — is the same partition seen from the
-// local side; `remote` is the flag the producer actually writes, so that is what we key on, and
-// anything without it is treated as local.
+// library main). Anything without the flag is treated as local.
 export function isLibraryEntry(c: { remote?: unknown } | null | undefined): boolean {
   return !!(c && c.remote === true);
 }
@@ -142,10 +138,9 @@ export function buildDesignSystemLayout(ds: DesignSystemDoc | null | undefined, 
   };
   const componentFiles: Array<PageLayoutFile<ComponentDetailFile>> = [];
   const local = rawLocal.map((c): CatalogComponent => {
-    // A standalone COMPONENT (variantVisuals also walks these now, components.ts) carries its own
-    // node tree directly on `.node` rather than under `.variants[].node` — same reason to split it out
-    // (unread by drift-lint.ts/map-bootstrap.ts, and it is the single biggest field on the entry), but
-    // mirrored as its own nodeFile pointer since there is no variants array to slim here.
+    // A standalone COMPONENT carries its own node tree directly on `.node` rather than under `.variants[].node`:
+    // split out for the same reason (unread by drift-lint.ts/map-bootstrap.ts, and the single biggest field on
+    // the entry), with its own nodeFile pointer since there is no variants array to slim here.
     if (c.type === "COMPONENT" && c.node) {
       const { node, ...rest } = c;
       const detailName = uniqueDetailName(c.name, c.id);

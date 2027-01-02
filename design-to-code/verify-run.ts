@@ -1,12 +1,6 @@
 // verify-run.ts — one verification run, as files on disk the tools (not the agent) write: status v2, atomic
 // writes, publishing a staged run into design/verify/, and waiting for a run to finish.
 //
-// Why it exists: the verifier's status file was hand-written prose
-// ({screen, phase, detail, at}) with a hand-typed timestamp, two docs disagreed on its phases, nothing tied it
-// to the measured file it described, and an orchestrator waited on it with a hand-rolled shell loop (one
-// zsh loop never saw the file change). Files were written in place, so a reader could see half a JSON, and the
-// agent wrote into design/verify/ while its own browser was open on a dev server that watched that tree (the
-// reload that aborted a measurement). So:
 //   - status v2: {schema, screen, runId, rev, phase, detail, at, by, shas…} written by the tools; `rev` counts
 //     writes within one run (a heartbeat an orchestrator can watch), the shas tie `done` to the exact files;
 //   - the LIVE status never touches the project tree a dev server watches: it lives in the run cache,
@@ -580,7 +574,6 @@ export function joinRun(base: string, o: JoinOptions): { kind: "joined"; partici
   return { kind: "joined", participant };
 }
 
-// Files the verify tools own (verify-sets.ts isToolOwned): a staged copy must never replace them.
 /**
  * --publish in two steps. `prepareStaged` copies every regular file of `stageDir` (top level only) to `<dest>.tmp-<pid>-<random>`
  * IN `destDir` — so the copy may cross filesystems (EXDEV) and the later rename is still atomic; a copy that fails

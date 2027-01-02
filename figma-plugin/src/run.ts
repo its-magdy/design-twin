@@ -309,7 +309,6 @@ export function manifestOf(r: Run): Manifest {
   return { ...r.stats, skipped: r.stats.truncated + r.stats.unreadable, reads, warnings: note ? all.concat(note) : all };
 }
 
-// ---------------------------------------------------------------- the run in progress
 // `current` is the run executing now: the scheduler's (info set) from openRun until closeRun, or — when a
 // collector or serialize is driven directly, with no scheduler — a detached one (info null) that lasts until the
 // next direct collector replaces it or a scheduled run opens. `last` is what assetRetention reports on.

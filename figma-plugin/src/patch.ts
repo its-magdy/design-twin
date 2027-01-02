@@ -477,8 +477,6 @@ export async function resolvePatchNode(nd: BaseNode, set: PatchSet, later: boole
   return { node, name, set, unbound: checkPatch(set).summary.unbound, props, refs: { instances: new Map(), variables: new Map(), textStyles: new Map(), paintStyles: new Map(), effectStyles: new Map(), components: new Map() }, bound, ...(swapsLater ? { swapsLater } : {}), ...(fontsLater ? { fontsLater } : {}) };
 }
 
-// ---------------------------------------------------------------- keeping and putting back
-
 /** Set `k` back to `v` when it differs (an unchanged field is not touched: setting some fields is only valid in some
  *  states, and a field the batch did not change needs no setting). */
 function putBack(n: object, k: string, v: unknown): void {
@@ -1120,8 +1118,6 @@ function ratioBack(n: SceneNode, was: Vector | null): string | null {
 export function ratioLost(to: Vector | null, was: Vector): string | null {
   return to && Math.abs(to.x * was.y - to.y * was.x) <= 0.01 * Math.abs(to.y * was.y) ? null : "it is locked to the proportions of its size, not to the ones it had (" + was.x + ":" + was.y + "), which a plugin cannot set";
 }
-
-// ---------------------------------------------------------------- applying
 
 const ALIGN_MAIN = { "flex-start": "MIN", center: "CENTER", "flex-end": "MAX", "space-between": "SPACE_BETWEEN", "space-evenly": "SPACE_EVENLY", "space-around": "SPACE_AROUND" } as const;
 const ALIGN_CROSS = { "flex-start": "MIN", center: "CENTER", "flex-end": "MAX", baseline: "BASELINE" } as const;

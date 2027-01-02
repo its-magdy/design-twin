@@ -399,8 +399,6 @@ async function loops(targets: ReadonlyMap<number, CreateTarget>, rows: readonly 
   return out;
 }
 
-// ---------------------------------------------------------------- applying and putting back
-
 /** A cell as Figma takes it: an alias of its target, an RGBA for a colour, else the value. */
 function cellValue(v: SourceValue, target: Target | undefined, refs: ResolvedRefs, type: VariableResolvedDataType): VariableValue {
   if (typeof v === "object") {
@@ -660,8 +658,6 @@ export function comparableStyle(st: AnyStyle): string {
   return JSON.stringify(parsed);
 }
 
-// ---------------------------------------------------------------- what an update in place changes
-
 /** Two numbers Figma may hold at float32: equal within its rounding. */
 const near = (a: unknown, b: number): boolean => typeof a === "number" && Math.abs(a - b) <= 1e-5 * Math.max(1, Math.abs(b));
 /** Two colour channels equal to within half a step of 8 bits. */
@@ -836,8 +832,6 @@ export async function applyCreates(res: CreateResolution, consent: () => void, c
   }
   return rows;
 }
-
-// ---------------------------------------------------------------- the dry run
 
 /** The dry run's file-side half for the create ops: what each would make and what it would update in place (a problem
  *  the file gives instead, when it has one). Reads only. */

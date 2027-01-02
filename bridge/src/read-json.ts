@@ -4,9 +4,7 @@
 // readJson(file, guard) reads, parses and checks the file against a guard (design-to-code/doc-guards.ts holds one per
 // document kind that layer reads; export-reader.ts holds the export index's and manifest's), and returns either the
 // typed document or a one-line reason. It never throws and never exits: each caller keeps its own reporting convention
-// (a CLI prints the reason and exits 2; a best-effort lookup treats an unreadable file as absent). This replaces the
-// `JSON.parse(fs.readFileSync(f)) as T` reads — and the five generic `<T>(f) => … as T` helpers — that trusted every
-// file to be what its name said.
+// (a CLI prints the reason and exits 2; a best-effort lookup treats an unreadable file as absent).
 import fs from "node:fs";
 import { errMsg } from "./errmsg.ts";
 

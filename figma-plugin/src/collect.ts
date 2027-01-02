@@ -9,10 +9,8 @@ import { safe, errMsg, exportedAt, nonEmpty, isList, readOr, round, solidHex } f
 // Figma URLs carry `123-456`, the API wants `123:456`. bridge/src/node-id.ts is "the ONE place that knows
 // what a node id looks like and how it hides in a Figma URL" — esbuild inlines that dependency-free
 // module into the plugin bundle exactly as it does pages-layout.ts, so the plugin uses the SAME parser
-// as the bridge front-ends instead of a weaker replace(/-/g,":") that accepted less (no URLs, no
-// percent-encoding, no nested-instance paths). toNodeId is its LENIENT entry point: a shape node-id.ts
-// doesn't recognise passes through and keeps working rather than becoming a new hard failure
-// — the caller's own "node not found" error is the better message either way.
+// as the bridge front-ends. toNodeId is its LENIENT entry point: a shape node-id.ts doesn't recognise
+// passes through — the caller's own "node not found" error is the better message.
 import { nearestNames } from "../../bridge/src/name-match.ts";
 import { toNodeId } from "../../bridge/src/node-id.ts";
 import { ifDefined } from "../../bridge/src/json-util.ts";
@@ -29,7 +27,6 @@ import { simplifyFills } from "./paint";
 import { type BuiltDesignSystem, buildDesignSystem } from "./components";
 import { type VariablesDump, dumpVariables, noteModeNames, resolvedModes } from "./variables";
 
-// ---------------------------------------------------------------- what the collectors return
 // The envelopes around the documented docs (doc-types.ts): subtypes of the per-command replies in
 // bridge/src/commands.ts that write-out.ts receives, the UI's download path unpacks (main.ts), and
 // test/harness.ts asserts on.
@@ -173,14 +170,11 @@ async function rootTree(r: Run, node: SceneNode): Promise<IrNode | null> {
 }
 
 // Assemble the screen doc + sibling docs shared by collectSelection and collectNode. One place owns
-// the screen-doc contract, so a new per-run field can't be added to one collector and missed on the
-// other (which is how `measurements` nearly shipped half-wired).
+// the screen-doc contract, so a new per-run field can't be added to one collector and missed on the other.
 // `title` is the human screen label; `fileBase` is what the output filename derives from — a
 // multi-frame selection is titled "selection" but still files under its first frame's name.
-// `origin` is the node's ADDRESS in the file — the owning page and the root node id. Without it a
-// single-screen export could only ever be filed flat under its layer name, which is how two frames
-// both called "Popup" silently overwrote each other and why a --node pull could not join the pages/
-// layout a --page pull writes. pageId (not the page NAME) is the identity:
+// `origin` is the node's ADDRESS in the file — the owning page and the root node id, which is what files a
+// single-screen export into the pages/ layout a --page pull writes. pageId (not the page NAME) is the identity:
 // PageNode.name is user-editable and the Plugin API documents no uniqueness constraint on it.
 async function screenResult(r: Run, title: string, fileBase: string, nodes: IrNode[], origin?: { page: PageNode | null; nodeId?: string }): Promise<ScreenResult> {
   // The variable dump runs first: a lookup that first fails there warns into the run, and the manifest is a
@@ -478,9 +472,7 @@ async function findNodeById(nodeId: string, sink: (msg: string) => void): Promis
   let node = await figma.getNodeByIdAsync(nodeId);
   if (!node) {
     for (const page of figma.root.children) {
-      // `continue`, not `break`: one page that can't be loaded must cost only that page. Breaking
-      // abandoned the whole scan on the FIRST such page, so a node on any later page reported "not in
-      // the open file" — a wrong answer, where skipping reports a merely incomplete one.
+      // `continue`, not `break`: one page that can't be loaded must cost only that page.
       if (!(await loadPageSafely(page, sink, "during node lookup"))) continue;
       node = await figma.getNodeByIdAsync(nodeId);
       if (node) break;
@@ -495,9 +487,7 @@ async function findNodeById(nodeId: string, sink: (msg: string) => void): Promis
 // Self-healing errors (the pattern Figma's own get_metadata uses, and git's ambiguous-SHA behaviour):
 // a failed lookup returns the valid choices so the caller can correct itself.
 // Figma ALLOWS duplicate page names, so the exact-name path needs the same ambiguity guard as the
-// case-insensitive one — it was pick-first, which is the more likely collision AND the one with no
-// safety net. Never guess: this tool is agent-driven, with no tty to prompt. One `pick` so the two
-// passes cannot disagree on the policy or on the wording of the error.
+// case-insensitive one. Never guess: this tool is agent-driven, with no tty to prompt.
 const MAX_PAGES_LISTED = 40;
 function resolvePages(wanted: ReadonlyArray<string>, all: ReadonlyArray<PageNode>): PageNode[] {
   // At most MAX_PAGES_LISTED, the likeliest first when there are more: the whole list is one cheap call away.
@@ -627,9 +617,7 @@ function collectMeasurements(r: Run, pages?: ReadonlyArray<PageNode>, read?: Set
       if (read) read.add(page.id);
       const side = (e: Measurement["start"] | undefined) => (e ? { nodeId: e.node && e.node.id, side: e.side } : undefined);
       for (const m of ms) {
-        // Always tagged, even for a single-page run. Emitting `page` only when targets.length > 1 gave
-        // consumers two shapes for one field and made the single-page case the one where you cannot
-        // tell WHICH page a redline came from without cross-referencing the doc's own scope.
+        // Always tagged, even for a single-page run: one shape for the field.
         const o: IrMeasurement = { page: page.name, pageId: page.id, ...ifDefined("start", side(m.start)), ...ifDefined("end", side(m.end)) };
         if (m.freeText) o.text = m.freeText;
         if (m.offset != null) o.offset = m.offset;
@@ -765,14 +753,11 @@ async function collectScreenshotOf(rawId: string, opts?: { scale?: number }): Pr
 // Containers first, then loose top-level canvas content — a standalone TEXT note, a logo VECTOR, an
 // image RECTANGLE, a TABLE placed directly on the page is real design too. Anything else (SLICE, etc.)
 // is warned, not dropped.
-// A Set, not an array: this is tested once per top-level child on every page walk, and a linear scan
-// of 15 strings is pure waste when the membership test is the whole point of the list.
 const TOP_LEVEL_TYPES = new Set([
   "FRAME", "COMPONENT", "COMPONENT_SET", "INSTANCE", "GROUP", "SECTION",
   "TEXT", "RECTANGLE", "ELLIPSE", "POLYGON", "STAR", "LINE", "VECTOR", "BOOLEAN_OPERATION", "TABLE", "TEXT_PATH", "TRANSFORM_GROUP",
 ]);
 
-// ---------------------------------------------------------------- cheap structural index
 // The MAP, not the territory. Every other read command deep-serializes (serializeWithRefs per frame),
 // so the only way to learn what a file contains was to export all of it — a measured 12+ minutes on a
 // real design system even with --no-assets. This walks pages and their TOP-LEVEL children only, with
@@ -848,7 +833,6 @@ async function listPagesTree(opts?: ListPagesArgs): Promise<ListPagesResult> {
   };
 }
 
-// ---------------------------------------------------------------- cheap structural index (node-scoped)
 // listPages depth 2 stops at a page's TOP-LEVEL frames — peeking INSIDE one of those meant either a
 // full recursive collectNode() (every property, every asset, minutes on a big frame) or nothing. This
 // closes that gap: list one node's DIRECT children only, same cost model as listPages depth 2 (no
@@ -1014,16 +998,11 @@ async function collectFullTree(opts?: CollectOpts): Promise<FullResult> {
   // An explicitly-passed-but-empty selector is a CALLER bug (an interpolated variable that came out
   // blank). Silently falling back to the current page would export the wrong thing and say nothing.
   if (rawWanted.length && rawWanted.every((s) => !s)) {
-    // Name the scope actually used. Hardcoding "the current page" was wrong whenever allPages was
-    // also set, which is the one case where this warning fires and the fallback ISN'T the open page.
     r.warn("page selector was empty after trimming — ignored, exported " + (allPages ? "every page instead" : "the current page instead"));
   }
   const wanted = rawWanted.filter(Boolean);
-  // Mutually exclusive scopes, refused HERE rather than only in the CLI's arg parser. The branch
-  // below is `if (allPages) … else if (wanted)`, so allPages silently won and a caller who asked for
-  // one page got all 25 — a plausible export of the WRONG scope, the failure you don't notice.
-  // figma-pull refused it at parse time; the MCP path had no such check, and every future caller
-  // would have needed its own. One guard at the collector covers all of them.
+  // Mutually exclusive scopes, refused HERE so that every caller is covered (CLI, MCP): the branch below tests
+  // allPages first, so it would silently win and export the WRONG scope.
   if (allPages && wanted.length) {
     throw new Error("allPages and page select different scopes — pass only one (page:[ids] for a bounded pull, allPages for the whole file).");
   }
@@ -1107,17 +1086,13 @@ async function collectFullTree(opts?: CollectOpts): Promise<FullResult> {
   // first would run the dump against an empty reference set.
   const designSystem = await buildDesignSystem();
   checkCancelled(); // the variant-walk backstop — see collectDesignSystemOnly
-  // Measurements are a PER-PAGE read. Scoping them to figma.currentPage while exporting a DIFFERENT
-  // page attached another page's redlines to this doc — silently, and mislabelled. Read them from
-  // the page(s) actually walked.
+  // Measurements are a PER-PAGE read: from the page(s) actually walked, not figma.currentPage.
   const measured = new Set<string>();
   const measurements = readPages.length ? collectMeasurements(r, readPages, measured) : undefined;
   const layersDoc: LayersDoc = {
     exportedAt: exportedAt(),
-    // Three cases, not two. Folding an explicit --page into "current-page" left the consumer unable
-    // to tell whether it got the page it asked for, next to a `page` field naming a page that was
-    // never exported (the named page is loaded, NOT made current — so figma.currentPage is still
-    // whatever the user happens to be looking at).
+    // Three cases, not two: an explicit --page is loaded, NOT made current, so figma.currentPage is still
+    // whatever the user happens to be looking at.
     scope: allPages ? "all-pages" : wanted.length ? "page" : "current-page",
     // `pages.map(...)[0]` rather than `pages[0]?.name`: the plugin bundle is ES2019, which has no `?.`.
     ...ifDefined("page", allPages || pages.length !== 1 ? undefined : pages.map((p) => p.name)[0]),
