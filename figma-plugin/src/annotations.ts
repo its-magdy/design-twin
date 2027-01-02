@@ -6,6 +6,7 @@
 // not say both may be written, so the ones already there go back with one of them (writable): a plain text reads the same
 // in both, one with formatting does not. A new one is a `label`: a question can hold "*", "_" or "#", which markdown would
 // take for formatting.
+import { noteWords } from "../../bridge/src/annotation-spec.ts";
 import type { AppliedWrite, WriteOp } from "../../bridge/src/commands.ts";
 import { keptSentence } from "./kept";
 import { goneFrom, nodeById, noNode, stillInDocument } from "./node-lookup";
@@ -21,8 +22,7 @@ export function noteProblem(n: BaseNode): string | null {
   return "annotations" in n ? null : "'" + n.name + "' (" + n.id + ") is a " + n.type + ", which has no annotations in Figma; name a frame, component, instance, text or shape";
 }
 const listOf = (n: BaseNode): readonly Annotation[] => ("annotations" in n && n.annotations) || [];
-const words = (s: string | undefined): string => (s || "").replace(/\s+/g, " ").trim();
-const has = (list: readonly Annotation[], text: string): boolean => list.some((a) => words(a.label) === words(text) || words(a.labelMarkdown) === words(text));
+const has = (list: readonly Annotation[], text: string): boolean => list.some((a) => noteWords(a.label) === noteWords(text) || noteWords(a.labelMarkdown) === noteWords(text));
 /** `n` has an annotation with this text, whoever made it. */
 export const isNoted = (n: BaseNode, text: string | undefined): boolean => has(listOf(n), text || "");
 

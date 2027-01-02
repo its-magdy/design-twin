@@ -164,7 +164,7 @@ import { inputIndex, loadSeedTokens, MAX_WRITE_OPS, seededPreview, seededReply }
 import { imagePreview, loadImageFiles } from "./image-file.ts";
 import { loadSvgFiles, svgPreview } from "./svg-file.ts";
 import { reviewDecision } from "./review-policy.ts";
-import { ALREADY_NOTED } from "./annotation-spec.ts";
+import { ALREADY_NOTED, notesApart } from "./annotation-spec.ts";
 import { lockedLine } from "./lock-spec.ts";
 import type { SeedRecord } from "./seed-file.ts";
 import { installOf } from "./install-layout.ts";
@@ -918,8 +918,9 @@ function previewWrites(ops: WriteOp[], settings: PluginWriteSettings, impact: Im
     });
     // A bulk change by rule always waits, whatever it matches.
     const bulkByRule = ops.some((o) => o.op === "patchWhere");
-    const repeated = impact.reply ? impact.reply.steps.filter((s) => s.change === ALREADY_NOTED).length : 0;
-    return reviewDecision({ checkbox: review.checkbox, sourceEdits, bulkByRule, annotations: steps.filter((s, i) => ops[i]?.op === "annotate" && s.invalid === undefined && s.refusedByFile === undefined).length - repeated, repeated, lockedLayers: locked ? locked.count : 0, existingDeletes, layers: ids.size + follows, sinceApproval: review.layers });
+    const there = new Set(impact.reply ? impact.reply.steps.filter((s) => s.change === ALREADY_NOTED).map((s) => s.index) : []);
+    const noted = (is: boolean): number => notesApart(ops.flatMap((o, i) => { const s = steps[i]; return o.op === "annotate" && s && s.invalid === undefined && s.refusedByFile === undefined && there.has(i) === is ? [{ layer: o.nodeId, text: o.text }] : []; }));
+    return reviewDecision({ checkbox: review.checkbox, sourceEdits, bulkByRule, annotations: noted(false), repeated: noted(true), lockedLayers: locked ? locked.count : 0, existingDeletes, layers: ids.size + follows, sinceApproval: review.layers });
   })() : null;
   // What a count means is said only when a step has it: a note on every dry run about fields that are not there is paid for each time.
   const has = (k: keyof (typeof steps)[number]): boolean => steps.some((s) => s[k] !== undefined);

@@ -644,6 +644,8 @@ void (async () => {
     const dryNote = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "annotate", nodeId: "c:3", text: "Which icon?" }, { op: "annotate", nodeId: "c:3", text: " " }, { op: "annotate", nodeId: "c:5", text: "Which one?" }] } }))) as WritePreview;
     ok(`[REVIEW] …an annotation always waits, counted as an overwrite; an empty one is invalid, and neither that one nor one the file refuses is counted as added (${String(dryNote.waitReason)}; ${JSON.stringify(dryNote.steps)})`,
       dryNote.wouldWait === true && /^it adds 1 annotation /.test(dryNote.waitReason ?? "") && dryNote.overwrites === 3 && dryNote.invalid === 1 && dryNote.steps[2]?.refusedByFile !== undefined && /^node c:3: one annotation more/.test(dryNote.steps[0]?.change ?? "") && /needs a text/.test(dryNote.steps[1]?.invalid ?? ""));
+    const drySame = JSON.parse(firstText(await client.callTool({ name: "figma_write", arguments: { dryRun: true, ops: [{ op: "annotate", nodeId: "c:3", text: "Which icon?" }, { op: "annotate", nodeId: "c:3", text: " Which\n icon? " }, { op: "annotate", nodeId: "c:6", text: "Which icon?" }] } }))) as WritePreview;
+    ok(`[REVIEW] …and two with the same words on one layer are one, as the write adds one (${String(drySame.waitReason)})`, /^it adds 2 annotations /.test(drySame.waitReason ?? ""));
     const reason = "Use the spacing token instead.";
     const rejectedText = await failText({ ok: false, applied: [], refused: "rejected", reason, error: rejectedMessage(reason) });
     ok(`[REVIEW] a rejected write is an error carrying the designer's reason, not a generic failure (got ${JSON.stringify(rejectedText)})`,

@@ -4296,6 +4296,8 @@
     if (text.length > MAX_ANNOTATION_CHARS) return "`" + at3 + ".text`: is " + text.length + " characters; an annotation takes at most " + MAX_ANNOTATION_CHARS;
     return null;
   }
+  var noteWords = (s) => (s || "").replace(/\s+/g, " ").trim();
+  var notesApart = (notes) => new Set(notes.map((n) => JSON.stringify([n.layer || "", noteWords(n.text)]))).size;
   var ALREADY_NOTED = "it has this annotation already, so nothing changes";
   var describeAnnotation = (nodeId) => "node " + (nodeId || "?") + ": one annotation more, beside the ones it has (none, when it has this text already); always waits for the designer's review";
 
@@ -10127,10 +10129,10 @@
         pair(j, i);
         if (crossed.has(x)) continue;
         const rivals = a.filter((i2, r) => isEdited(i2) && best.rival(r, y)).length ? a.filter((_, r) => best.rival(r, y)) : [];
-        const words4 = common2(i, j);
+        const words3 = common2(i, j);
         if (doubtful.has(i)) unsure.push({ child: j, olds: groups.get(O(i).whole).olds.map(old) });
         else if (rivals.length > 1) unsure.push({ child: j, olds: rivals.map(old) });
-        else if (words4 === 0 && isEdited(i)) {
+        else if (words3 === 0 && isEdited(i)) {
           if (a.length === 1 && b.length === 1) byPlace.push(j);
           else unsure.push({ child: j, olds: [old(i)] });
         }
@@ -11132,9 +11134,9 @@
   }
   var withPart = (base2, from, what) => withGroup(base2, from, what === "fills" ? FILL2 : STYLE);
   function withoutTheirs(after, now, theirs) {
-    const words4 = theirs.has("characters");
-    let out = words4 ? after : now;
-    for (const g of groupsOf([after, now])) if (held(g, theirs) !== words4) out = withGroup(out, words4 ? now : after, g);
+    const words3 = theirs.has("characters");
+    let out = words3 ? after : now;
+    for (const g of groupsOf([after, now])) if (held(g, theirs) !== words3) out = withGroup(out, words3 ? now : after, g);
     return out;
   }
   function withGroup(base2, from, g) {
@@ -11891,9 +11893,9 @@
       return typeof v === "number" ? Math.round(v * 100) / 100 : v;
     })];
   }
-  function valuesOf(n, s, words4, readText2) {
+  function valuesOf(n, s, words3, readText2) {
     const out = {};
-    const over = n.type === "INSTANCE" && words4.length ? overridden(n, s) || [] : [], below2 = /* @__PURE__ */ new Map([[n.id, n]]);
+    const over = n.type === "INSTANCE" && words3.length ? overridden(n, s) || [] : [], below2 = /* @__PURE__ */ new Map([[n.id, n]]);
     const add = (x) => {
       below2.set(x.id, x);
       if ("children" in x) x.children.forEach(add);
@@ -11925,7 +11927,7 @@
         over.filter((o) => o.word === w).map((o) => [o.id, o.field, inside(o.id, o.field)])
       ];
     };
-    for (const w of words4) {
+    for (const w of words3) {
       try {
         out[w] = canonical3(valueOf(w));
       } catch {
@@ -16934,8 +16936,7 @@
     return "annotations" in n ? null : "'" + n.name + "' (" + n.id + ") is a " + n.type + ", which has no annotations in Figma; name a frame, component, instance, text or shape";
   }
   var listOf = (n) => "annotations" in n && n.annotations || [];
-  var words3 = (s) => (s || "").replace(/\s+/g, " ").trim();
-  var has2 = (list, text) => list.some((a) => words3(a.label) === words3(text) || words3(a.labelMarkdown) === words3(text));
+  var has2 = (list, text) => list.some((a) => noteWords(a.label) === noteWords(text) || noteWords(a.labelMarkdown) === noteWords(text));
   var isNoted = (n, text) => has2(listOf(n), text || "");
   function writable(a) {
     return {
@@ -25583,8 +25584,8 @@
       for (const [n, i] of this.insides) if (inDocument(n) && sameSize(n, i.size) && await amiss(n, i, this.stood)) wry.push(n);
       const label11 = (n) => "'" + ("name" in n ? n.name : "") + "' (" + n.id + ")";
       for (const [n, l] of this.layouts) {
-        const words4 = this.unlaid(n, l, pass).map((k) => PLACE_WORDS[k] || (PLACED.indexOf(k) >= 0 ? "place in the auto-layout" : "auto-layout")).filter((x, i, all) => all.indexOf(x) === i);
-        if (words4.length) lost.push("the " + words4.join(" and ") + " of " + label11(n) + " could not all be put back");
+        const words3 = this.unlaid(n, l, pass).map((k) => PLACE_WORDS[k] || (PLACED.indexOf(k) >= 0 ? "place in the auto-layout" : "auto-layout")).filter((x, i, all) => all.indexOf(x) === i);
+        if (words3.length) lost.push("the " + words3.join(" and ") + " of " + label11(n) + " could not all be put back");
       }
       for (const [p, o] of this.orders) if (!o.theirs && inDocument(p) && !sameOrder(o.base, idsIn(p))) lost.push("the order of the layers in " + label11(p) + " could not be put back");
       const known = /* @__PURE__ */ new Map(), said2 = /* @__PURE__ */ new Set();
@@ -25592,22 +25593,22 @@
       for (const [n, was] of this.given) {
         const h = this.held.get(n);
         if (!inDocument(n) || sameSize(n, was.size) || h && sameSize(n, h.base.size)) continue;
-        const now = readBox(n), words4 = ["width", "height"].filter((k) => now.at[k] === null && !(h && (h.theirs.has(k) || h.was.at[k] !== null)) && Math.abs(now.size[k] - was.size[k]) > 0.01);
-        if (words4.length) other.push([n, was, words4]);
+        const now = readBox(n), words3 = ["width", "height"].filter((k) => now.at[k] === null && !(h && (h.theirs.has(k) || h.was.at[k] !== null)) && Math.abs(now.size[k] - was.size[k]) > 0.01);
+        if (words3.length) other.push([n, was, words3]);
       }
       for (let more = true; more; ) {
-        const left = other.filter(([n, was, words4]) => {
+        const left = other.filter(([n, was, words3]) => {
           if (!sameBasis(n, basisOf(n, known), was.basis, said2)) return true;
           said2.add(n.id);
-          lost.push("the " + words4.join(" and ") + " of " + label11(n) + " could not be put back");
+          lost.push("the " + words3.join(" and ") + " of " + label11(n) + " could not be put back");
           return false;
         });
         more = left.length < other.length && left.length > 0;
         other = left;
       }
       for (const [n, g] of this.given) {
-        const words4 = this.unsaid(n, g, pass).filter((o) => sameBasis(n, basisOf(n, known, o.k === "textAutoResize" ? o.was : void 0), g.basis, said2)).map((o) => o.k === "textAutoResize" ? "resizing" : "auto-layout").filter((x, i, all) => all.indexOf(x) === i);
-        if (words4.length) lost.push("the " + words4.join(" and ") + " of " + label11(n) + " could not be put back");
+        const words3 = this.unsaid(n, g, pass).filter((o) => sameBasis(n, basisOf(n, known, o.k === "textAutoResize" ? o.was : void 0), g.basis, said2)).map((o) => o.k === "textAutoResize" ? "resizing" : "auto-layout").filter((x, i, all) => all.indexOf(x) === i);
+        if (words3.length) lost.push("the " + words3.join(" and ") + " of " + label11(n) + " could not be put back");
       }
       for (const n of await this.folded(pass, wry)) if (inDocument(n) && !lost.some((x) => x.indexOf("auto-layout of " + label11(n)) >= 0)) lost.push("the auto-layout of " + label11(n) + " could not be put back");
       for (const n of wry) if (inDocument(n)) lost.push("the layers in " + label11(n) + " could not all be put back in their place");
@@ -25620,23 +25621,23 @@
       together(() => {
         for (const h of here) {
           const why = failed.get(h);
-          const said3 = pass.kept.get(h.n), words4 = wordsOf3(off(h).filter((k) => !(said3 && said3.has(k))));
-          if (words4.length) lost.push("the " + words4.join(" and ") + " of " + label11(h.n) + " could not be put back" + (why !== void 0 ? " (" + why + ")" : ""));
+          const said3 = pass.kept.get(h.n), words3 = wordsOf3(off(h).filter((k) => !(said3 && said3.has(k))));
+          if (words3.length) lost.push("the " + words3.join(" and ") + " of " + label11(h.n) + " could not be put back" + (why !== void 0 ? " (" + why + ")" : ""));
           const now = readBox(h.n, h.was);
           const away = h.base.parent !== h.was.parent && (h.moved.size > 0 || this.own.has(h.n)), spot = (k) => k === "x" || k === "y", own5 = wordsOf3(KEYS.filter((k) => h.theirs.has(k) && (!spot(k) || !!h.dragged && h.dragged.has(k)) && (h.moved.has(k) || spot(k) && (h.moved.has("x") || h.moved.has("y")) || this.own.has(h.n)) && !(said3 && said3.has(k)) && !sameBox(now, h.was, k)));
           theirs.set(h.n, away ? [...said3 && said3.has("place") ? [] : ["place"], ...own5.filter((w) => w !== "position")] : own5);
         }
       });
       for (const [n, l] of this.looks) if (l.theirs.length && inDocument(n)) {
-        const said3 = pass.kept.get(n), words4 = l.theirs.filter((k) => !(said3 && ["", "text:"].some((x) => said3.has(x + k) && !said3.has(x + unsaid(k)))) && !same2(meaning(getF7(n, k)), l.was.get(k)));
-        theirs.set(n, words4.map((k) => k === "characters" ? "text " + quoted2(getF7(n, k)) : LOOKS[k]).concat(theirs.get(n) || []));
+        const said3 = pass.kept.get(n), words3 = l.theirs.filter((k) => !(said3 && ["", "text:"].some((x) => said3.has(x + k) && !said3.has(x + unsaid(k)))) && !same2(meaning(getF7(n, k)), l.was.get(k)));
+        theirs.set(n, words3.map((k) => k === "characters" ? "text " + quoted2(getF7(n, k)) : LOOKS[k]).concat(theirs.get(n) || []));
       }
       for (const [n, g] of this.given) if (inDocument(n)) for (const o of g.own) {
         const said3 = pass.kept.get(n), now = getF7(n, o.k), had = theirs.get(n) || [], word = o.k === "textAutoResize" ? "resizing" : "auto-layout";
         if (o.theirs && now === o.v && now !== o.was && !(said3 && said3.has(o.k)) && had.indexOf(word) < 0) theirs.set(n, [...had, word]);
       }
-      for (const [n, words4] of theirs) if (words4.length) kept.push(keptSentence(label11(n), words4));
-      for (const [h, words4] of doubt) if (!failed.has(h)) lost.push(label11(h.n) + " has its old " + words4.join(" and ") + " again; if that was changed by hand while the batch ran, it is undone too, as it could not be told from the batch's own change");
+      for (const [n, words3] of theirs) if (words3.length) kept.push(keptSentence(label11(n), words3));
+      for (const [h, words3] of doubt) if (!failed.has(h)) lost.push(label11(h.n) + " has its old " + words3.join(" and ") + " again; if that was changed by hand while the batch ran, it is undone too, as it could not be told from the batch's own change");
       for (const m of this.blind) lost.push(m + ", so whether everything the batch moved is back in its place is not known");
       return { kept, lost };
     }
@@ -26182,8 +26183,11 @@
     const readCard = async () => {
       const reads = await readBatch(list, targets);
       out.layers = reads.layers;
-      const repeated = reads.ops.filter((o) => o.read.noted).length;
-      const decision = reviewDecision({ checkbox: await reviewWrites(), sourceEdits: reads.sourceEdits, bulkByRule, annotations: notes.targets.size - repeated, repeated, lockedLayers: reads.locked.length, existingDeletes: existingDeleteCount(structure.deletes.values(), structure.moves), layers: reads.layers, sinceApproval: layersSinceApproval() });
+      const noted = (is) => notesApart([...notes.targets].filter(([i]) => {
+        const o = reads.ops[i];
+        return (!!o && o.read.noted === true) === is;
+      }).map(([, t]) => ({ layer: t.node.id, text: t.text })));
+      const decision = reviewDecision({ checkbox: await reviewWrites(), sourceEdits: reads.sourceEdits, bulkByRule, annotations: noted(false), repeated: noted(true), lockedLayers: reads.locked.length, existingDeletes: existingDeleteCount(structure.deletes.values(), structure.moves), layers: reads.layers, sinceApproval: layersSinceApproval() });
       const lines = cardLines(list, reads.ops.map((o) => o.read));
       const shows = lines.map((l) => {
         const ids = [];

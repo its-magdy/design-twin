@@ -7,6 +7,7 @@ import { EDITS_OFF_MESSAGE, reviewLines, waitingMessage, writeOpError, type Appl
 import { cardLines } from "../../bridge/src/review-card.ts";
 import { checkPatch, isPatchSet } from "../../bridge/src/patch-spec.ts";
 import { takeRunWarnings } from "./text-runs";
+import { notesApart } from "../../bridge/src/annotation-spec.ts";
 import { previewOffered, reviewDecision } from "../../bridge/src/review-policy.ts";
 import { editsAllowed, editsAllowedNow } from "./edits";
 import { countUnreviewed, layersSinceApproval, openCard, outcomeOf, rememberWrite, reviewWrites, waitingTicket, type Card, type CardView, type PutBack, type Stale } from "./review";
@@ -739,8 +740,8 @@ async function batchWrites(list: WriteOp[], images: ImageTable | undefined, mode
   const readCard = async (): Promise<{ view: CardView; wait: boolean; locks: ReadonlySet<string> }> => {
     const reads = await readBatch(list, targets);
     out.layers = reads.layers;
-    const repeated = reads.ops.filter((o) => o.read.noted).length;
-    const decision = reviewDecision({ checkbox: await reviewWrites(), sourceEdits: reads.sourceEdits, bulkByRule, annotations: notes.targets.size - repeated, repeated, lockedLayers: reads.locked.length, existingDeletes: existingDeleteCount(structure.deletes.values(), structure.moves), layers: reads.layers, sinceApproval: layersSinceApproval() });
+    const noted = (is: boolean): number => notesApart([...notes.targets].filter(([i]) => { const o = reads.ops[i]; return (!!o && o.read.noted === true) === is; }).map(([, t]) => ({ layer: t.node.id, text: t.text })));
+    const decision = reviewDecision({ checkbox: await reviewWrites(), sourceEdits: reads.sourceEdits, bulkByRule, annotations: noted(false), repeated: noted(true), lockedLayers: reads.locked.length, existingDeletes: existingDeleteCount(structure.deletes.values(), structure.moves), layers: reads.layers, sinceApproval: layersSinceApproval() });
     const lines = cardLines(list, reads.ops.map((o) => o.read));
     const shows: CardView["shows"] = lines.map((l) => {
       const ids: string[] = [];

@@ -11,6 +11,11 @@ export function annotationTextError(text: unknown, at: string): string | null {
   return null;
 }
 
+/** An annotation's words, to compare two: the spaces and line breaks between them do not count. */
+export const noteWords = (s: string | undefined): string => (s || "").replace(/\s+/g, " ").trim();
+/** How many annotations `notes` add: the write adds one of those with the same words on one layer. */
+export const notesApart = (notes: ReadonlyArray<{ layer: string | undefined; text: string | undefined }>): number => new Set(notes.map((n) => JSON.stringify([n.layer || "", noteWords(n.text)]))).size;
+
 /** The plugin's answer for an op whose layer has the text already (the dry run's `change`). */
 export const ALREADY_NOTED = "it has this annotation already, so nothing changes";
 

@@ -78,6 +78,9 @@ export const cases: Case[] = [{
     ok("[ANNOTATE-AGAIN] one the designer wrote, in bold there, counts too", bold.r.applied[0]?.unchanged === true && json(list(t)) === was);
     const two = await applied(w, [note(row, "One?"), note(row, "Two?"), note(row, "One?")]);
     ok(`[ANNOTATE-AGAIN] in one batch: both, the repeat left out (${labels(row)}; ${json(two.r.applied)})`, labels(row) === "One? | Two?" && two.r.applied[2]?.unchanged === true && two.r.applied[1]?.annotations === 2);
+    row.annotations = [];
+    const twice = await applied(w, [note(row, "Which one?"), note(row, " Which  one? ")]);
+    ok(`[ANNOTATE-AGAIN] the same words twice on one layer in one batch: counted as the one it adds (${String(twice.card.why)}; ${String(list(row).length)})`, twice.r.ok && twice.card.why === "it adds 1 annotation that everyone with the file can read" && list(row).length === 1);
   },
 }, {
   name: "annotate: an empty or too long text, a kind without annotations and a missing layer are refused before anything changes (#300)",
