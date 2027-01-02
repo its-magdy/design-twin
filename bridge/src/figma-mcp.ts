@@ -14,7 +14,7 @@
 // bridge modules are imported directly, typed by their own source.
 import { ProtocolError, ProtocolErrorCode, Server } from "@modelcontextprotocol/server";
 import type { CallToolResult, ListToolsResult, ProgressToken, ServerContext, ToolAnnotations } from "@modelcontextprotocol/server";
-import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/stdio";
+import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { PassThrough } from "node:stream";
 import { slimSchema } from "./slim-schema.ts";
 import { MCP_TOOLS, planeOf, type McpToolName } from "./mcp-tools.ts";
@@ -378,8 +378,9 @@ interface RegisteredTool {
 }
 const tools = new Map<string, RegisteredTool>();
 
-/** An MCP server for ONE connection: the tools are the module's, what it keeps between calls is its own. serveStdio calls
- *  this once the client's first message shows which handshake it speaks (the 2026-07-28 one, or `initialize`).
+/** An MCP server for ONE connection: the tools are the module's, what it keeps between calls is its own.
+ *  Connected to a transport it takes the `initialize` handshake alone: a client that asks `server/discover` first (MCP
+ *  2026-07-28) is told there is no such method, and falls back to it.
  *  The SDK's low-level Server, not its McpServer: every word a client reads (the listed schemas, the refusal of an
  *  unknown tool or of bad arguments) is then written here, not in the SDK. */
 export function createServer(): Server {
@@ -1403,7 +1404,7 @@ async function startServer() {
   const input = new PassThrough();
   process.stdin.on("data", (chunk: Buffer) => { input.write(chunk); });
   process.stdin.on("error", () => { /* its close follows, and is the client going away */ });
-  serveStdio(createServer, { transport: new StdioServerTransport(input) });
+  await createServer().connect(new StdioServerTransport(input));
   presence.watchStdin();
   // Resolve the bridge up front, so a port problem is reported at startup — but only REPORTED: the
   // stdio session stays up, every tool call retries the resolution, and a held port comes back as that

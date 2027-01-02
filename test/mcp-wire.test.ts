@@ -10,10 +10,7 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { check, report } from "./assert.ts";
 import { bridgeEnv, MCP, startMcp, type McpChild } from "./children.ts";
-import { fakePlugin, HANG } from "./fake-plugin.ts";
-import { malformed } from "./fixtures.ts";
 import { MCP_TOOLS } from "../bridge/src/mcp-tools.ts";
-import type { ScreenReply } from "../bridge/src/commands.ts";
 
 // (short: a unix socket path is capped at 104 bytes on macOS; /tmp is not there on Windows)
 const BASE = fs.realpathSync.native(fs.mkdtempSync(path.join(process.platform === "win32" ? os.tmpdir() : "/tmp", "dtx-")));
@@ -82,41 +79,15 @@ try {
     check(`the call in flight is answered, then the server exits 0 (${s.replyLine(900) ?? "no answer"})`, done && s.exit()?.code === 0 && /stdin closed/.test(s.replyLine(900) ?? ""));
   }
 
-  console.log("the 2026-07-28 handshake:");
+  console.log("a client of the 2026-07-28 protocol, which the server does not speak:");
   {
-    const p = place(), s = start(p);
-    const found = await s.rpc("server/discover", { _meta: MODERN });
-    check("server/discover names the version, the tools capability and the instructions", json(found?.supportedVersions) === '["2026-07-28"]' && json(found?.capabilities) === '{"tools":{"listChanged":true}}' && /^`client` on a figma_\* tool/.test(String(found?.instructions)));
-    check("…the same tools are listed", json(names(await s.rpc("tools/list", { _meta: MODERN }))) === ALL);
-    check("…and refused in the same words", refused(await s.rpc("tools/call", { name: "nope", arguments: {}, _meta: MODERN })) === "MCP error -32602: Tool nope not found");
-    const port = (): string | undefined => /DT_TEST_EPHEMERAL_PORT: 8789 -> (\d+)/.exec(s.stderr())?.[1];
-    await until(() => port() !== undefined);
-    let hang = false;
-    const plugin = fakePlugin(Number(port()), { token: p.token, unhandled: HANG, on: {
-      ping: () => ({ pong: true, page: "Page A", file: "Sample File" }),
-      exportSelection: (_a, ctx) => {
-        if (hang) return HANG;
-        for (const index of [1, 2]) ctx.progress({ phase: "pages", page: { index, of: 2, name: "P" + index }, nodes: index });
-        return malformed<ScreenReply>({ screenName: "Sample", screen: { screen: "Sample", nodes: [{ id: "9:1", name: "Sample", type: "FRAME", box: { x: 0, y: 0, w: 10, h: 10 } }] }, variables: { collections: [], variables: [], hygiene: [] }, assets: [] });
-      },
-    } });
-    await plugin.opened;
-    const from = s.stdout().length;
-    const got = await s.rpc("tools/call", { name: "figma_export_selection", arguments: {}, _meta: { ...MODERN, progressToken: "p" } });
-    const frames = s.stdout().slice(from).split("\n").filter(Boolean).map((l) => rec(JSON.parse(l) as unknown));
-    check(`an export's progress reaches it, before the result (${json(frames.map((f) => f.method ?? "result"))})`, got?.isError !== true && json(frames.map((f) => f.method ?? "result")) === '["notifications/progress","notifications/progress","result"]' && rec(frames[0]?.params).progressToken === "p");
-    hang = true;
-    s.send({ id: 901, method: "tools/call", params: { name: "figma_export_selection", arguments: {}, _meta: MODERN } });
-    await until(() => plugin.commands("exportSelection").length === 2);
-    s.notify("notifications/cancelled", { requestId: 901 });
-    check("a cancelled call is cancelled in the plugin, and not answered", await until(() => plugin.cancels.length === 1) && s.replyLine(901) === undefined);
-    plugin.terminate();
-    s.kill();
-  }
-  {
-    const s = start();
-    await s.rpc("server/discover", { _meta: MODERN });
-    check("a client that asked, and then opens with initialize, gets the older handshake", (await initialize(s, "2025-06-18"))?.protocolVersion === "2025-06-18" && json(names(await s.rpc("tools/list", {}))) === ALL);
+    const s = start(), none = json({ rpcError: { code: -32601, message: "Method not found" } });
+    const asked = await Promise.all(["2026-07-28", "2099-01-01"].map((v) => s.rpc("server/discover", { _meta: { ...MODERN, "io.modelcontextprotocol/protocolVersion": v } })));
+    check(`server/discover is an unknown method, whatever version it names (${json(asked)})`, asked.every((r) => json(r) === none));
+    check("…and the client that then opens with initialize is served", (await initialize(s, "2025-06-18"))?.protocolVersion === "2025-06-18" && json(names(await s.rpc("tools/list", {}))) === ALL);
+    // (on a connection of its own, which it opens)
+    const fresh = start(), plain = await s.rpc("tools/list", {}), list = await fresh.rpc("tools/list", { _meta: MODERN }), no = await fresh.rpc("tools/call", { name: "nope", arguments: {}, _meta: MODERN });
+    check("a request that carries that protocol's `_meta` is answered as one without it", json(list) === json(plain) && json(no) === json({ content: [{ type: "text", text: "MCP error -32602: Tool nope not found" }], isError: true }));
     s.kill();
   }
   {
@@ -124,7 +95,7 @@ try {
     const c = new Client({ name: "wire", version: "0" }, { versionNegotiation: { mode: "auto" } });
     await c.connect(new StdioClientTransport({ command: process.execPath, args: [MCP], env, cwd: p.cwd, stderr: "ignore" }));
     const listed = (await c.listTools()).tools.map((t) => t.name);
-    check(`the SDK's own client, told to take the newest it can, connects and lists them (${c.getNegotiatedProtocolVersion()})`, c.getNegotiatedProtocolVersion() === "2026-07-28" && json(listed) === ALL);
+    check(`the SDK's own client, told to take the newest it can, falls back and lists them (${c.getNegotiatedProtocolVersion()})`, c.getNegotiatedProtocolVersion() === "2025-11-25" && json(listed) === ALL);
     await c.close();
   }
 } finally {
